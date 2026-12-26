@@ -568,6 +568,54 @@ private fun JSONObject.optClean(key: String): String {
     return if (s.equals("null", ignoreCase = true)) "" else s
 }
 
+private fun lanPortLabel(p: Int): String = when (p) {
+    21 -> "FTP"
+    22 -> "SSH"
+    23 -> "Telnet"
+    25 -> "SMTP"
+    53 -> "DNS"
+    80 -> "HTTP"
+    139 -> "NetBIOS"
+    443 -> "HTTPS"
+    445 -> "SMB"
+    548 -> "AFP"
+    554 -> "RTSP"
+    631 -> "IPP"
+    3389 -> "RDP"
+    5000 -> "UPnP/Web"
+    5353 -> "mDNS"
+    5900 -> "VNC"
+    7000 -> "AirPlay"
+    8008 -> "Cast"
+    8009 -> "CastTLS"
+    8080 -> "HTTP-Alt"
+    8443 -> "HTTPS-Alt"
+    9100 -> "Print"
+    62078 -> "iOS Sync"
+    else -> "TCP"
+}
+
+@Composable
+private fun LanCapBadge(label: String, color: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(color)
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            color = Color.White,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.ExtraBold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
 @Composable
 fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var subTab by remember { mutableIntStateOf(0) } // 0 Traffic, 1 Info, 2 LAN, 3 Tools, 4 Speed, 5 Ports
@@ -587,6 +635,10 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var lanCurrentIp by remember { mutableStateOf("") }
     var lanStage by remember { mutableStateOf("") }
     var lanElapsedMs by remember { mutableLongStateOf(0L) }
+    var expandedHostIp by remember { mutableStateOf<String?>(null) }
+    var hostFilter by remember { mutableStateOf("") }
+    var hostPortScans by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
+    var hostScanningIp by remember { mutableStateOf<String?>(null) }
     var toolKind by remember { mutableIntStateOf(0) } // 0 Ping, 1 Route, 2 Ports, 3 Whois, 4 DNS, 5 MAC, 6 IPCalc
     var toolInput by remember { mutableStateOf("1.1.1.1") }
     var dnsType by remember { mutableStateOf("ALL") }
@@ -786,6 +838,20 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
             lanScanning = false
             pollJob.cancel()
             busy = false
+        }
+    }
+
+    fun runFullHostPortScan(ip: String) {
+        if (hostScanningIp != null) return
+        hostScanningIp = ip
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                OStatBridge.safeNetAnalyzerJson("ports", ip)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            }
+            if (res != null) {
+                hostPortScans = hostPortScans + (ip to res)
+            }
+            hostScanningIp = null
         }
     }
 
@@ -1004,21 +1070,293 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     }
                     when (lanMode) {
                         0 -> {
-                            val hosts = lanJson?.optJSONArray("hosts")
-                            if (hosts != null && hosts.length() > 0) {
-                                Text("${lanJson?.optString("subnet_cidr")} · ${hosts.length()} hosts (${lanJson?.optLong("scan_ms")} ms)", color = theme.accent, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
-                                for (i in 0 until minOf(hosts.length(), 20)) {
-                                    val h = hosts.getJSONObject(i)
-                                    val lbl = h.optString("hostname", "").ifBlank { h.optString("ip") }
-                                    val sub = listOfNotNull(
-                                        h.optString("ip").takeIf { it != lbl },
-                                        h.optString("vendor", "").takeIf { it.isNotBlank() },
-                                        if (h.optBoolean("is_gateway")) "[GW]" else null,
-                                        if (h.optBoolean("is_self")) "[ME]" else null
-                                    ).joinToString(" · ")
-                                    InfoRow(lbl, sub.ifBlank { h.optString("mac", "UP") }, theme)
+                            val hostsArr = lanJson?.optJSONArray("hosts")
+                            if (hostsArr != null && hostsArr.length() > 0) {
+                                Text(
+                                    "${lanJson?.optClean("subnet_cidr")} · ${hostsArr.length()} hosts (${lanJson?.optLong("scan_ms")} ms)",
+                                    color = theme.accent,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                // Badge legend strip
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    listOf(
+                                        Triple("G", "Gateway", Color(0xFFE55365)),
+                                        Triple("S", "Self", Color(0xFFFAAD42)),
+                                        Triple("W", "Web", Color(0xFF28B5D9)),
+                                        Triple("B", "Bonjour", Color(0xFFB87A3D)),
+                                        Triple("P", "Reachable", Color(0xFF38C77A)),
+                                    ).forEach { (code, name, col) ->
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            LanCapBadge(code, col)
+                                            Text(name, color = theme.textSecondary, fontSize = 9.5.sp, maxLines = 1, softWrap = false)
+                                        }
+                                    }
                                 }
-                            } else {
+                                if (hostsArr.length() > 6) {
+                                    OutlinedTextField(
+                                        value = hostFilter,
+                                        onValueChange = { hostFilter = it },
+                                        singleLine = true,
+                                        placeholder = { Text("Filter hosts by IP, name, or vendor…", color = theme.textSecondary, fontSize = 11.sp) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
+                                    )
+                                }
+                                val q = hostFilter.trim().lowercase()
+                                for (i in 0 until minOf(hostsArr.length(), 120)) {
+                                    val h = hostsArr.getJSONObject(i)
+                                    val ip = h.optClean("ip")
+                                    val hostname = h.optClean("hostname")
+                                    val title = hostname.ifBlank { ip }
+                                    val vendor = h.optClean("vendor")
+                                    val mac = h.optClean("mac")
+                                    val isGw = h.optBoolean("is_gateway")
+                                    val isSelf = h.optBoolean("is_self")
+                                    val hasWeb = h.optBoolean("has_web")
+                                    val hasBonjour = h.optBoolean("has_bonjour")
+                                    val lat = if (!h.isNull("latency_ms")) h.optDouble("latency_ms", -1.0).takeIf { it >= 0.0 } else null
+
+                                    if (q.isNotEmpty()) {
+                                        val hay = "$title $ip $vendor $mac".lowercase()
+                                        if (!hay.contains(q)) continue
+                                    }
+
+                                    // Collect initial + any inline full-port-scan open ports
+                                    val openPortList = mutableListOf<Pair<Int, String>>()
+                                    val seenPorts = HashSet<Int>()
+                                    val fullScan = hostPortScans[ip]
+                                    val fullPortsArr = fullScan?.optJSONArray("open_ports")
+                                    if (fullPortsArr != null) {
+                                        for (pi in 0 until fullPortsArr.length()) {
+                                            val po = fullPortsArr.getJSONObject(pi)
+                                            val pNum = po.optInt("port")
+                                            if (pNum > 0 && seenPorts.add(pNum)) {
+                                                val svc = po.optClean("service").ifBlank { lanPortLabel(pNum) }
+                                                openPortList.add(pNum to svc)
+                                            }
+                                        }
+                                    }
+                                    val basePortsArr = h.optJSONArray("open_ports")
+                                    if (basePortsArr != null) {
+                                        for (pi in 0 until basePortsArr.length()) {
+                                            val pNum = basePortsArr.optInt(pi)
+                                            if (pNum > 0 && seenPorts.add(pNum)) {
+                                                openPortList.add(pNum to lanPortLabel(pNum))
+                                            }
+                                        }
+                                    }
+                                    openPortList.sortBy { it.first }
+                                    val hasSsh = seenPorts.contains(22)
+                                    val hasSmb = seenPorts.contains(445) || seenPorts.contains(548)
+                                    val hasWebEff = hasWeb || seenPorts.contains(80) || seenPorts.contains(443) || seenPorts.contains(8080) || seenPorts.contains(8443)
+                                    val hasBonjourEff = hasBonjour || seenPorts.contains(5353) || seenPorts.contains(62078) || seenPorts.contains(7000)
+                                    val expanded = expandedHostIp == ip
+
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (expanded) theme.accent.copy(alpha = if (theme.isLight) 0.14f else 0.16f)
+                                                else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.05f)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (expanded) theme.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                                                RoundedCornerShape(12.dp)
+                                            )
+                                            .clickable { expandedHostIp = if (expanded) null else ip }
+                                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    title,
+                                                    color = theme.textPrimary,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val subLine = listOfNotNull(
+                                                    ip.takeIf { it.isNotBlank() },
+                                                    vendor.takeIf { it.isNotBlank() }
+                                                ).joinToString(" · ")
+                                                Text(
+                                                    subLine,
+                                                    color = theme.textSecondary,
+                                                    fontSize = 10.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                val topRight = mac.ifBlank { lat?.let { "${"%.1f".format(it)} ms" } ?: "" }
+                                                if (topRight.isNotBlank()) {
+                                                    Text(
+                                                        topRight,
+                                                        color = theme.textSecondary,
+                                                        fontSize = 9.5.sp,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    if (isGw) LanCapBadge("G", Color(0xFFE55365))
+                                                    if (isSelf) LanCapBadge("S", Color(0xFFFAAD42))
+                                                    if (hasWebEff) LanCapBadge("W", Color(0xFF28B5D9))
+                                                    if (hasBonjourEff) LanCapBadge("B", Color(0xFFB87A3D))
+                                                    if (hasSsh) LanCapBadge("SSH", Color(0xFF9B6BFA))
+                                                    if (hasSmb) LanCapBadge("SMB", Color(0xFF668FFF))
+                                                    if (lat != null || openPortList.isNotEmpty()) LanCapBadge("P", Color(0xFF38C77A))
+                                                    Text(
+                                                        if (expanded) "▾" else "▸",
+                                                        color = theme.textSecondary,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (expanded) {
+                                            Box(
+                                                Modifier.fillMaxWidth().height(1.dp)
+                                                    .background(Color.White.copy(alpha = 0.10f))
+                                            )
+                                            InfoRow("IP Address", ip, theme)
+                                            if (hostname.isNotBlank() && hostname != ip) InfoRow("Hostname", hostname, theme)
+                                            if (mac.isNotBlank()) InfoRow("MAC Address", mac, theme)
+                                            if (vendor.isNotBlank()) InfoRow("Vendor", vendor, theme)
+                                            lat?.let { InfoRow("Latency", "${"%.1f".format(it)} ms", theme) }
+
+                                            // Open Port Chips
+                                            if (openPortList.isNotEmpty()) {
+                                                Text(
+                                                    if (fullScan != null) "OPEN PORTS (${openPortList.size} found · ${fullScan.optInt("scanned_count")} scanned)"
+                                                    else "DETECTED PORTS (${openPortList.size})",
+                                                    color = theme.accent,
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = 0.5.sp
+                                                )
+                                                Row(
+                                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    openPortList.forEach { (pNum, svc) ->
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(8.dp))
+                                                                .background(Color(0xFF38C77A).copy(alpha = 0.18f))
+                                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        ) {
+                                                            Text(
+                                                                ":$pNum $svc",
+                                                                color = Color(0xFF47DB8F),
+                                                                fontSize = 10.sp,
+                                                                fontFamily = FontFamily.Monospace,
+                                                                fontWeight = FontWeight.Bold,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            } else if (fullScan != null) {
+                                                Text(
+                                                    "Full scan complete (${fullScan.optInt("scanned_count")} ports · ${fullScan.optLong("scan_ms")} ms): 0 open TCP ports.",
+                                                    color = theme.textSecondary,
+                                                    fontSize = 10.sp
+                                                )
+                                            }
+
+                                            // Action buttons: Inline Full Port Scan + Ping / Route / DNS / MAC
+                                            Row(
+                                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                val scanningThis = hostScanningIp == ip
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(99.dp))
+                                                        .background(Color(0xFF38C77A))
+                                                        .clickable { runFullHostPortScan(ip) }
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text(
+                                                        if (scanningThis) "Scanning 44 ports…" else "⚡ Full Port Scan",
+                                                        color = Color.White,
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(99.dp))
+                                                        .background(theme.accent.copy(alpha = 0.22f))
+                                                        .clickable {
+                                                            toolKind = 0; toolInput = ip; subTab = 3; runTool()
+                                                        }
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text("Ping", color = theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(99.dp))
+                                                        .background(theme.accent.copy(alpha = 0.22f))
+                                                        .clickable {
+                                                            toolKind = 1; toolInput = ip; subTab = 3; runTool()
+                                                        }
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text("Route", color = theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(99.dp))
+                                                        .background(theme.accent.copy(alpha = 0.22f))
+                                                        .clickable {
+                                                            toolKind = 4; toolInput = hostname.ifBlank { ip }; subTab = 3; runTool()
+                                                        }
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text("DNS", color = theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                }
+                                                if (mac.isNotBlank()) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(99.dp))
+                                                            .background(theme.accent.copy(alpha = 0.22f))
+                                                            .clickable {
+                                                                toolKind = 5; toolInput = mac; subTab = 3; runTool()
+                                                            }
+                                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    ) {
+                                                        Text("MAC", color = theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (!lanScanning) {
                                 Text("Tap Scan to sweep your local /24 subnet.", color = theme.textSecondary, fontSize = 11.sp)
                             }
                         }
