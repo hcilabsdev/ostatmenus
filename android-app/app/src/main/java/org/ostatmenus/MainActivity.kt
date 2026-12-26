@@ -180,6 +180,7 @@ data class MobileTelemetry(
     val totalProcesses: Int = 0,
     val totalThreads: Int = 0,
     val processes: List<ProcessRow> = emptyList(),
+    val processMode: String = "sandbox",
     val rustEngineActive: Boolean = false,
 )
 
@@ -405,6 +406,13 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     } catch (_: Throwable) {}
                 }
 
+                val powerProcs = AndroidPowerTelemetry.collectProcesses(
+                    ctx = context,
+                    rustSelfRows = procRows,
+                    rustTotalProcs = totalProcs,
+                    rustTotalThreads = totalThrs
+                )
+
                 MobileTelemetry(
                     cpuTotalPct = cpuTot,
                     cpuUserPct = cpuU,
@@ -444,9 +452,10 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     healthGrade = hGrade,
                     bottleneck = bottleneck,
                     insights = insList,
-                    totalProcesses = totalProcs,
-                    totalThreads = totalThrs,
-                    processes = procRows,
+                    totalProcesses = powerProcs.totalCount,
+                    totalThreads = powerProcs.totalThreads,
+                    processes = powerProcs.rows,
+                    processMode = powerProcs.mode,
                     rustEngineActive = OStatBridge.isNativeLoaded,
                 )
             }

@@ -1100,7 +1100,11 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
     }
 
     LaunchedEffect(Unit) {
-        breakdown = withContext(Dispatchers.IO) { parseBreakdownJson(OStatBridge.safeStorageBreakdownJson()) }
+        breakdown = withContext(Dispatchers.IO) {
+            AndroidPowerTelemetry.collectRealStorageBreakdown(
+                ctx, t.storageTotalBytes, t.storageUsedBytes, t.storageFreeBytes
+            ) ?: parseBreakdownJson(OStatBridge.safeStorageBreakdownJson())
+        }
     }
 
     fun scanSpace(root: String = "", pushCurrent: Boolean = false) {
@@ -1414,7 +1418,10 @@ private fun fmtCpuTimeSec(secs: Double): String {
 
 @Composable
 fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
-    var sortIdx by remember { mutableIntStateOf(0) } // 0 = CPU, 1 = Size, 2 = Threads, 3 = Time
+    val ctx = LocalContext.current
+    var sortIdx by remember { mutableIntStateOf(0) } // 0 = CPU/Act, 1 = Size, 2 = Threads/State, 3 = Time
+    val isUsageMode = t.processMode == "usage"
+    val isRootMode = t.processMode == "root"
     val sorted = remember(t.processes, sortIdx) {
         when (sortIdx) {
             1 -> t.processes.sortedByDescending { it.memoryBytes }
@@ -1423,13 +1430,52 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
             else -> t.processes.sortedByDescending { it.cpuPct }
         }
     }
+    val trailingBadge = when (t.processMode) {
+        "root" -> "${t.totalProcesses} PIDs · Root"
+        "usage" -> "${t.totalProcesses} apps · Usage"
+        else -> "${t.totalProcesses} procs · ${t.totalThreads} thr"
+    }
     GlassCardBox(
         "ACTIVITY MONITOR",
-        "${t.totalProcesses} procs · ${t.totalThreads} thr",
+        trailingBadge,
         theme
     ) {
+        if (BuildConfig.IS_POWER_EDITION && t.processMode == "sandbox") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFFFAAD42).copy(alpha = 0.14f))
+                    .clickable { AndroidPowerTelemetry.openUsageAccessSettings(ctx) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Unlock All-App Monitor (Usage Access) →",
+                        color = Color(0xFFFAAD42),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "Android SELinux hides other apps' /proc/<pid>. Grant Usage Access for all active apps & real sizes.",
+                        color = theme.textSecondary,
+                        fontSize = 9.5.sp,
+                        maxLines = 2
+                    )
+                }
+            }
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(0 to "CPU %", 1 to "Size", 2 to "Threads", 3 to "Time").forEach { (idx, lbl) ->
+            val labels = if (isUsageMode) {
+                listOf(0 to "Activity", 1 to "Size", 2 to "State", 3 to "FG Time")
+            } else {
+                listOf(0 to "CPU %", 1 to "Size", 2 to "Threads", 3 to "Time")
+            }
+            labels.forEach { (idx, lbl) ->
                 val active = sortIdx == idx
                 Box(
                     modifier = Modifier
@@ -1440,7 +1486,7 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
                         .padding(vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(lbl, color = if (active) Color.White else theme.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(lbl, color = if (active) Color.White else theme.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -1452,25 +1498,42 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
             )
         } else {
             Row(Modifier.fillMaxWidth()) {
-                Text("PROCESS (PID · THR)", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("CPU%", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(46.dp))
+                Text(
+                    if (isUsageMode) "APP (UID · STATE)" else "PROCESS (PID · THR)",
+                    color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
+                )
+                Text(
+                    if (isUsageMode) "ACT%" else "CPU%",
+                    color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(46.dp)
+                )
                 Text("SIZE", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(66.dp))
-                Text("TIME", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(44.dp))
+                Text(
+                    if (isUsageMode) "FG" else "TIME",
+                    color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(48.dp)
+                )
             }
-            sorted.take(14).forEach { p ->
+            sorted.take(20).forEach { p ->
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(p.name, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("PID ${p.pid} · ${p.threads}t · ${p.state}", color = theme.textSecondary, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+                        val sub = if (isUsageMode && !p.name.contains("(Live)")) {
+                            "UID ${p.pid} · ${p.state}"
+                        } else {
+                            "PID ${p.pid} · ${p.threads}t · ${p.state}"
+                        }
+                        Text(sub, color = theme.textSecondary, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
                     }
                     Text("${"%.1f".format(p.cpuPct)}%", color = if (p.cpuPct >= 20.0) Color(0xFFFAAD42) else theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(46.dp))
-                    Text(fmtBytesPublic(p.memoryBytes), color = theme.textPrimary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(66.dp))
-                    Text(fmtCpuTimeSec(p.cpuTimeSecs), color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(44.dp))
+                    Text(if (p.memoryBytes > 0L) fmtBytesPublic(p.memoryBytes) else "—", color = theme.textPrimary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(66.dp))
+                    Text(fmtCpuTimeSec(p.cpuTimeSecs), color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(48.dp))
                 }
             }
+        }
+        if (isRootMode) {
+            Text("Elevated Root mode: kernel-wide /proc process table active.", color = Color(0xFF47DB8F), fontSize = 9.5.sp)
         }
     }
 }
