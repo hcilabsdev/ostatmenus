@@ -1336,6 +1336,67 @@ impl Canvas {
         }
     }
 
+    pub fn clip_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
+        self.add_rounded_rect_path(x, y, w, h, r);
+        unsafe { CGContextClip(self.ctx) };
+    }
+
+    pub fn fill_stroke_polygon(&self, pts: &[(f64, f64)], fill: Rgba, stroke: Rgba, stroke_w: f64) {
+        if pts.len() < 3 {
+            return;
+        }
+        unsafe {
+            CGContextSaveGState(self.ctx);
+            CGContextBeginPath(self.ctx);
+            CGContextMoveToPoint(self.ctx, pts[0].0, pts[0].1);
+            for &(px, py) in &pts[1..] {
+                CGContextAddLineToPoint(self.ctx, px, py);
+            }
+            CGContextClosePath(self.ctx);
+            CGContextSetRGBFillColor(self.ctx, fill.0, fill.1, fill.2, fill.3);
+            CGContextFillPath(self.ctx);
+
+            if stroke_w > 0.0 && stroke.3 > 0.0 {
+                CGContextBeginPath(self.ctx);
+                CGContextMoveToPoint(self.ctx, pts[0].0, pts[0].1);
+                for &(px, py) in &pts[1..] {
+                    CGContextAddLineToPoint(self.ctx, px, py);
+                }
+                CGContextClosePath(self.ctx);
+                CGContextSetRGBStrokeColor(self.ctx, stroke.0, stroke.1, stroke.2, stroke.3);
+                CGContextSetLineWidth(self.ctx, stroke_w);
+                CGContextSetLineJoin(self.ctx, kCGLineJoinRound);
+                CGContextStrokePath(self.ctx);
+            }
+            CGContextRestoreGState(self.ctx);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn stroke_quad_curve(
+        &self,
+        x0: f64,
+        y0: f64,
+        cx: f64,
+        cy: f64,
+        x1: f64,
+        y1: f64,
+        lw: f64,
+        color: Rgba,
+    ) {
+        unsafe {
+            CGContextSaveGState(self.ctx);
+            CGContextSetRGBStrokeColor(self.ctx, color.0, color.1, color.2, color.3);
+            CGContextSetLineWidth(self.ctx, lw);
+            CGContextSetLineCap(self.ctx, kCGLineCapRound);
+            CGContextBeginPath(self.ctx);
+            CGContextMoveToPoint(self.ctx, x0, y0);
+            CGContextAddQuadCurveToPoint(self.ctx, cx, cy, x1, y1);
+            CGContextStrokePath(self.ctx);
+            CGContextRestoreGState(self.ctx);
+        }
+    }
+
     pub fn finish(self) -> Option<OwnedCgImage> {
         let img = unsafe { CGBitmapContextCreateImage(self.ctx) };
         if img.is_null() {

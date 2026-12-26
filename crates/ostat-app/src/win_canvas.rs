@@ -1603,6 +1603,95 @@ impl Canvas {
         }
     }
 
+    pub fn clip_rounded_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
+        let clip_path = self.make_rounded_rect_path(x, y, w, h, r);
+        if !clip_path.is_null() {
+            unsafe {
+                GdipSetClipPath(self.gfx, clip_path, COMBINE_MODE_INTERSECT);
+                GdipDeletePath(clip_path);
+            }
+        }
+    }
+
+    pub fn fill_stroke_polygon(&self, pts: &[(f64, f64)], fill: Rgba, stroke: Rgba, stroke_w: f64) {
+        if pts.len() < 3 {
+            return;
+        }
+        unsafe {
+            let mut path: *mut GpPath = ptr::null_mut();
+            if GdipCreatePath(FILL_MODE_ALTERNATE, &mut path) != 0 || path.is_null() {
+                return;
+            }
+            for w in pts.windows(2) {
+                GdipAddPathLine(
+                    path,
+                    w[0].0 as f32,
+                    self.gy(w[0].1),
+                    w[1].0 as f32,
+                    self.gy(w[1].1),
+                );
+            }
+            GdipClosePathFigure(path);
+
+            let mut brush: *mut GpSolidFill = ptr::null_mut();
+            if GdipCreateSolidFill(argb(fill), &mut brush) == 0 && !brush.is_null() {
+                GdipFillPath(self.gfx, brush.cast(), path);
+                GdipDeleteBrush(brush.cast());
+            }
+            if stroke_w > 0.0 && stroke.3 > 0.0 {
+                let mut pen: *mut GpPen = ptr::null_mut();
+                if GdipCreatePen1(argb(stroke), stroke_w as f32, UNIT_PIXEL, &mut pen) == 0 && !pen.is_null() {
+                    GdipSetPenLineJoin(pen, LINE_JOIN_ROUND);
+                    GdipDrawPath(self.gfx, pen, path);
+                    GdipDeletePen(pen);
+                }
+            }
+            GdipDeletePath(path);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn stroke_quad_curve(
+        &self,
+        x0: f64,
+        y0: f64,
+        cx: f64,
+        cy: f64,
+        x1: f64,
+        y1: f64,
+        lw: f64,
+        color: Rgba,
+    ) {
+        // Elevate quadratic Bézier (p0, pc, p1) to exact cubic Bézier for GDI+
+        let cp1x = (x0 + (2.0 / 3.0) * (cx - x0)) as f32;
+        let cp1y = self.gy(y0 + (2.0 / 3.0) * (cy - y0));
+        let cp2x = (x1 + (2.0 / 3.0) * (cx - x1)) as f32;
+        let cp2y = self.gy(y1 + (2.0 / 3.0) * (cy - y1));
+        unsafe {
+            let mut path: *mut GpPath = ptr::null_mut();
+            if GdipCreatePath(FILL_MODE_ALTERNATE, &mut path) == 0 && !path.is_null() {
+                GdipAddPathBezier(
+                    path,
+                    x0 as f32,
+                    self.gy(y0),
+                    cp1x,
+                    cp1y,
+                    cp2x,
+                    cp2y,
+                    x1 as f32,
+                    self.gy(y1),
+                );
+                let mut pen: *mut GpPen = ptr::null_mut();
+                if GdipCreatePen1(argb(color), lw as f32, UNIT_PIXEL, &mut pen) == 0 && !pen.is_null() {
+                    GdipSetPenLineCap197819(pen, LINE_CAP_ROUND, LINE_CAP_ROUND, 0);
+                    GdipDrawPath(self.gfx, pen, path);
+                    GdipDeletePen(pen);
+                }
+                GdipDeletePath(path);
+            }
+        }
+    }
+
     pub fn finish(mut self) -> Option<OwnedCgImage> {
         unsafe {
             if !self.fmt.is_null() {

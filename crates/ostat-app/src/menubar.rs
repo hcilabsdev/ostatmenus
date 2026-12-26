@@ -293,6 +293,7 @@ fn apply_async_payload(ui: &mut PanelUiState, payload: AsyncPayload) {
                 ui.space_nav_stack.clear();
             }
             ui.space_map = Some(result);
+            ui.selected_treemap_path = None;
             ui.busy_spacemap = false;
         }
         AsyncPayload::Inspector(ins) => {
@@ -538,50 +539,22 @@ define_class!(
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, event: *mut AnyObject) {
             let pt = event_local_point(self as *const Self as *const AnyObject, event);
-            let hovered_chart = STATE.with(|cell| {
-                let mut guard = cell.borrow_mut();
-                let st = guard.as_mut()?;
-                st.popover.ui.hover_pos = Some((pt.x, pt.y));
-                let chart = st
-                    .popover
-                    .flyouts
-                    .iter()
-                    .find(|f| f.rect.contains(pt.x, pt.y))
-                    .copied();
-                st.popover.ui.active_flyout = chart.map(|f| f.kind);
-                let frame: CGRect = unsafe { msg_send![&*st.popover.panel, frame] };
-                let range = st.popover.ui.history_range;
-                Some((chart, frame, range))
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.popover.ui.hover_pos = Some((pt.x, pt.y));
+                }
             });
             redraw_popover_only();
-            if let Some((Some(reg), frame, range)) = hovered_chart {
-                open_or_update_flyout(
-                    reg.kind,
-                    FlyoutSource::Popover,
-                    frame,
-                    reg.rect.origin.y + reg.rect.size.height,
-                    range,
-                );
-            } else {
-                maybe_close_flyout_unless_hovered(FlyoutSource::Popover);
-            }
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: *mut AnyObject) {
-            let keep_flyout = is_mouse_near_flyout();
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
                     st.popover.ui.hover_pos = None;
-                    if !keep_flyout {
-                        st.popover.ui.active_flyout = None;
-                    }
                 }
             });
             redraw_popover_only();
-            if !keep_flyout {
-                maybe_close_flyout_unless_hovered(FlyoutSource::Popover);
-            }
         }
 
         #[unsafe(method(keyDown:))]
@@ -734,7 +707,7 @@ define_class!(
         fn mouse_moved(&self, event: *mut AnyObject) {
             let self_ptr = self as *const Self as usize;
             let pt = event_local_point(self as *const Self as *const AnyObject, event);
-            let info = STATE.with(|cell| {
+            let det_id = STATE.with(|cell| {
                 let mut guard = cell.borrow_mut();
                 let st = guard.as_mut()?;
                 let det = st
@@ -742,35 +715,16 @@ define_class!(
                     .iter_mut()
                     .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)?;
                 det.ui.hover_pos = Some((pt.x, pt.y));
-                let chart = det
-                    .flyouts
-                    .iter()
-                    .find(|f| f.rect.contains(pt.x, pt.y))
-                    .copied();
-                det.ui.active_flyout = chart.map(|f| f.kind);
-                let frame: CGRect = unsafe { msg_send![&*det.panel, frame] };
-                Some((det.id, chart, frame, det.ui.history_range))
+                Some(det.id)
             });
-            if let Some((det_id, chart, frame, range)) = info {
-                redraw_detached(det_id);
-                if let Some(reg) = chart {
-                    open_or_update_flyout(
-                        reg.kind,
-                        FlyoutSource::Detached(det_id),
-                        frame,
-                        reg.rect.origin.y + reg.rect.size.height,
-                        range,
-                    );
-                } else {
-                    maybe_close_flyout_unless_hovered(FlyoutSource::Detached(det_id));
-                }
+            if let Some(id) = det_id {
+                redraw_detached(id);
             }
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: *mut AnyObject) {
             let self_ptr = self as *const Self as usize;
-            let keep_flyout = is_mouse_near_flyout();
             let det_id = STATE.with(|cell| {
                 let mut guard = cell.borrow_mut();
                 let st = guard.as_mut()?;
@@ -779,16 +733,10 @@ define_class!(
                     .iter_mut()
                     .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)?;
                 det.ui.hover_pos = None;
-                if !keep_flyout {
-                    det.ui.active_flyout = None;
-                }
                 Some(det.id)
             });
             if let Some(id) = det_id {
                 redraw_detached(id);
-                if !keep_flyout {
-                    maybe_close_flyout_unless_hovered(FlyoutSource::Detached(id));
-                }
             }
         }
     }
@@ -867,11 +815,7 @@ define_class!(
                     st.flyout.hover_pos = None;
                 }
             });
-            if !is_mouse_near_flyout_source() {
-                close_flyout();
-            } else {
-                redraw_flyout_only();
-            }
+            redraw_flyout_only();
         }
     }
 );
@@ -1179,6 +1123,7 @@ fn is_mouse_near_flyout() -> bool {
     })
 }
 
+#[allow(dead_code)]
 fn is_mouse_near_flyout_source() -> bool {
     let pt = mouse_screen_location();
     STATE.with(|cell| {
@@ -1820,12 +1765,22 @@ fn redraw_flyout_only() {
         let Some(snap) = st.last_snapshot.as_ref() else {
             return;
         };
+        let owner_ui = match st.flyout.source {
+            Some(FlyoutSource::Detached(id)) => st
+                .detached
+                .iter()
+                .find(|d| d.id == id)
+                .map(|d| &d.ui)
+                .unwrap_or(&st.popover.ui),
+            _ => &st.popover.ui,
+        };
         let Some(rendered) = render_detail_flyout(
             kind,
             snap,
             &st.collector.history,
             st.history.as_ref(),
             &st.config,
+            owner_ui,
             st.flyout.range,
             st.flyout.hover_pos,
         ) else {
@@ -1897,6 +1852,7 @@ fn close_flyout() {
     }
 }
 
+#[allow(dead_code)]
 fn maybe_close_flyout_unless_hovered(expected_source: FlyoutSource) {
     if is_mouse_near_flyout() {
         return;
@@ -2154,6 +2110,100 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             }
             need_flyout = true;
         }
+        UiAction::ToggleFlyout(kind) => {
+            let source = match detached_id {
+                Some(id) => FlyoutSource::Detached(id),
+                None => FlyoutSource::Popover,
+            };
+            let next = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let already_open = st.flyout.active_kind == Some(kind) && st.flyout.source == Some(source);
+                if already_open {
+                    return Some(None);
+                }
+                match source {
+                    FlyoutSource::Popover => {
+                        st.popover.ui.active_flyout = Some(kind);
+                        let frame: CGRect = unsafe { msg_send![&*st.popover.panel, frame] };
+                        let top_y = st
+                            .popover
+                            .flyouts
+                            .iter()
+                            .find(|f| f.kind == kind)
+                            .map(|f| f.rect.origin.y + f.rect.size.height)
+                            .unwrap_or(frame.size.height * 0.75);
+                        Some(Some((frame, top_y, st.popover.ui.history_range)))
+                    }
+                    FlyoutSource::Detached(id) => {
+                        let det = st.detached.iter_mut().find(|d| d.id == id)?;
+                        det.ui.active_flyout = Some(kind);
+                        let frame: CGRect = unsafe { msg_send![&*det.panel, frame] };
+                        let top_y = det
+                            .flyouts
+                            .iter()
+                            .find(|f| f.kind == kind)
+                            .map(|f| f.rect.origin.y + f.rect.size.height)
+                            .unwrap_or(frame.size.height * 0.75);
+                        Some(Some((frame, top_y, det.ui.history_range)))
+                    }
+                }
+            });
+            match next {
+                Some(None) => {
+                    close_flyout();
+                    return;
+                }
+                Some(Some((frame, top_y, range))) => {
+                    open_or_update_flyout(kind, source, frame, top_y, range);
+                    if let Some(id) = detached_id {
+                        need_detached = Some(id);
+                    } else {
+                        need_popover = true;
+                    }
+                }
+                None => {}
+            }
+        }
+        UiAction::CloseFlyout => {
+            close_flyout();
+            return;
+        }
+        UiAction::FlyoutToggleMapGlobal => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    match st.flyout.source {
+                        Some(FlyoutSource::Detached(id)) => {
+                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                                d.ui.flyout_map_global = !d.ui.flyout_map_global;
+                            }
+                        }
+                        _ => {
+                            st.popover.ui.flyout_map_global = !st.popover.ui.flyout_map_global;
+                        }
+                    }
+                }
+            });
+            need_flyout = true;
+        }
+        UiAction::SelectTreemapTile(path_opt) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.selected_treemap_path = path_opt;
+                        }
+                    } else {
+                        st.popover.ui.selected_treemap_path = path_opt;
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
         UiAction::FlyoutSelectRange(r) => {
             let src = STATE.with(|cell| {
                 let mut guard = cell.borrow_mut();
@@ -2299,7 +2349,13 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             }
         }
         UiAction::RevealPath(path) => {
-            let _ = std::process::Command::new("open").arg(path).spawn();
+            let is_mount_root = path == "/"
+                || (path.starts_with("/Volumes/") && path.trim_end_matches('/').matches('/').count() <= 2);
+            if is_mount_root {
+                let _ = std::process::Command::new("open").arg(&path).spawn();
+            } else {
+                let _ = std::process::Command::new("open").args(["-R", &path]).spawn();
+            }
             if detached_id.is_none() {
                 close_popover();
             }
@@ -2474,13 +2530,40 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
         UiAction::SelectTrafficSankeyMode(m) => {
-            STATE.with(|cell| {
-                if let Some(st) = cell.borrow_mut().as_mut() {
-                    if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.traffic_sankey_mode = m; } }
-                    else { st.popover.ui.traffic_sankey_mode = m; }
+            let fly_src = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                if let Some(id) = detached_id {
+                    if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                        d.ui.traffic_sankey_mode = m;
+                    }
+                } else if let Some(FlyoutSource::Detached(id)) = st.flyout.source {
+                    if st.flyout.active_kind == Some(DetailChartKind::TrafficSankey) {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.traffic_sankey_mode = m;
+                        }
+                    } else {
+                        st.popover.ui.traffic_sankey_mode = m;
+                    }
+                } else {
+                    st.popover.ui.traffic_sankey_mode = m;
+                }
+                if st.flyout.active_kind == Some(DetailChartKind::TrafficSankey) {
+                    st.flyout.source
+                } else {
+                    None
                 }
             });
-            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else if let Some(FlyoutSource::Detached(id)) = fly_src {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+            if fly_src.is_some() {
+                need_flyout = true;
+            }
         }
         UiAction::SelectLanHost(ip) => {
             STATE.with(|cell| {

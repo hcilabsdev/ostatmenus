@@ -268,7 +268,7 @@ struct ModuleDetailView: View {
     @State private var procSort: Int = 0 // 0 = CPU, 1 = Size, 2 = Threads, 3 = Time
     @State private var expandedProcId: String? = nil
     @State private var selectedTreemapRect: TreemapRect? = nil
-    @State private var fullscreenSankeyIsPorts: Bool? = nil
+    @State private var fullscreenSankeyMode: Int? = nil // 0=FileLocks, 1=OpenPorts, 2=TrafficFlow
     @State private var showFullscreenTreemap: Bool = false
     @State private var showFolderPicker: Bool = false
     @State private var copiedHint: String? = nil
@@ -1061,10 +1061,10 @@ struct ModuleDetailView: View {
             fullscreenTreemapSheet
         }
         .sheet(isPresented: Binding(
-            get: { fullscreenSankeyIsPorts != nil },
-            set: { if !$0 { fullscreenSankeyIsPorts = nil } }
+            get: { fullscreenSankeyMode != nil },
+            set: { if !$0 { fullscreenSankeyMode = nil } }
         )) {
-            fullscreenSankeySheet(isPorts: fullscreenSankeyIsPorts ?? false)
+            fullscreenSankeySheet(mode: fullscreenSankeyMode ?? 0)
         }
         #endif
     }
@@ -1451,6 +1451,18 @@ struct ModuleDetailView: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Spacer()
+                            #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
+                            Button {
+                                UIPasteboard.general.string = sm.root_path
+                                copiedHint = "Copied path"
+                            } label: {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .padding(6)
+                                    .background(Circle().fill(Color.white.opacity(0.10)))
+                            }
+                            .buttonStyle(.plain)
+                            #endif
                             #if !os(tvOS)
                             Button {
                                 showFolderPicker = true
@@ -1701,29 +1713,74 @@ struct ModuleDetailView: View {
         }
     }
 
-    private func fullscreenSankeySheet(isPorts: Bool) -> some View {
-        NavigationStack {
+    private func fullscreenSankeySheet(mode: Int) -> some View {
+        let flows: [SankeyFlow] = {
+            switch mode {
+            case 1: return engine.inspector?.port_flows ?? []
+            case 2: return trafficSankeyFlows
+            default: return engine.inspector?.file_flows ?? []
+            }
+        }()
+        let title: String = {
+            switch mode {
+            case 1: return "Process ⇄ Port Sankey"
+            case 2: return "Traffic Flow Sankey"
+            default: return "Process ⇄ File Lock Sankey"
+            }
+        }()
+        return NavigationStack {
             ZStack {
                 LinearGradient(colors: engine.theme.bgGradient, startPoint: .topLeading, endPoint: .bottomTrailing)
                     .ignoresSafeArea()
                 ScrollView {
-                    SankeyDiagramView(
-                        flows: isPorts ? (engine.inspector?.port_flows ?? []) : (engine.inspector?.file_flows ?? []),
-                        theme: engine.theme,
-                        emptyMessage: "Tap Scan first.",
-                        height: 420
-                    )
+                    VStack(spacing: 14) {
+                        SankeyDiagramView(
+                            flows: flows,
+                            theme: engine.theme,
+                            emptyMessage: mode == 2 ? "Waiting for active network flows." : "Tap Scan first.",
+                            height: 390
+                        )
+                        if !flows.isEmpty {
+                            GlassCard(theme: engine.theme, title: "Flow Breakdown", trailing: "\(flows.count) flows") {
+                                ForEach(Array(flows.prefix(24).enumerated()), id: \.offset) { _, f in
+                                    let col = SankeyDiagramView.tagColor(f.tag, theme: engine.theme)
+                                    HStack(spacing: 8) {
+                                        Text(f.source)
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .lineLimit(1)
+                                        Text("→")
+                                            .font(.caption2)
+                                            .foregroundStyle(engine.theme.secondaryText)
+                                        Text(f.target)
+                                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer(minLength: 4)
+                                        Text(f.tag)
+                                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Capsule().fill(col.opacity(0.18)))
+                                            .foregroundStyle(col)
+                                        Text("×\(f.weight)")
+                                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(engine.theme.secondaryText)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     .padding()
                 }
                 .foregroundStyle(engine.theme.primaryText)
             }
-            .navigationTitle(isPorts ? "Process ⇄ Port Sankey" : "Process ⇄ File Lock Sankey")
+            .navigationTitle(title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { fullscreenSankeyIsPorts = nil }
+                    Button("Done") { fullscreenSankeyMode = nil }
                 }
             }
         }
@@ -1873,10 +1930,10 @@ struct ModuleDetailView: View {
         }
         #if !os(tvOS)
         .sheet(isPresented: Binding(
-            get: { fullscreenSankeyIsPorts != nil },
-            set: { if !$0 { fullscreenSankeyIsPorts = nil } }
+            get: { fullscreenSankeyMode != nil },
+            set: { if !$0 { fullscreenSankeyMode = nil } }
         )) {
-            fullscreenSankeySheet(isPorts: fullscreenSankeyIsPorts ?? true)
+            fullscreenSankeySheet(mode: fullscreenSankeyMode ?? 1)
         }
         #endif
         .sheet(isPresented: $showMacBrowserSheet) {
@@ -2046,6 +2103,18 @@ struct ModuleDetailView: View {
                             .foregroundStyle(engine.theme.primaryText)
                     }.buttonStyle(.plain)
                 }
+                #if !os(tvOS)
+                Button {
+                    fullscreenSankeyMode = 2
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.white.opacity(0.10)))
+                        .foregroundStyle(engine.theme.primaryText)
+                }.buttonStyle(.plain)
+                #endif
             }
             SankeyDiagramView(
                 flows: trafficSankeyFlows,
@@ -2054,6 +2123,11 @@ struct ModuleDetailView: View {
                     ? "Inspecting active network hosts…"
                     : "Waiting for interface RX/TX traffic counters…"
             )
+            #if !os(tvOS)
+            .onTapGesture {
+                fullscreenSankeyMode = 2
+            }
+            #endif
             if trafficSankeyMode == 0 {
                 HStack(spacing: 12) {
                     ForEach([
@@ -4075,7 +4149,7 @@ struct ModuleDetailView: View {
                         .foregroundStyle(engine.theme.secondaryText)
                     Spacer()
                     Button {
-                        fullscreenSankeyIsPorts = isPorts
+                        fullscreenSankeyMode = isPorts ? 1 : 0
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -4099,6 +4173,11 @@ struct ModuleDetailView: View {
                         ? "No active app sockets right now. Tap Scan during live network activity (or on macOS/Linux/Windows for system-wide ports)."
                         : "Tap Scan to map locked databases & open file descriptors."
                 )
+                #if !os(tvOS)
+                .onTapGesture {
+                    fullscreenSankeyMode = isPorts ? 1 : 0
+                }
+                #endif
             }
 
             // 3. Detailed Ownership List (Tap to Copy on iOS)

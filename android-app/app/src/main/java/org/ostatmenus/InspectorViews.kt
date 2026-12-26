@@ -1,5 +1,7 @@
 package org.ostatmenus
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -20,9 +22,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -362,8 +367,14 @@ fun StorageBreakdownCard(br: StorageBreakdownData, theme: GlassTheme, onOpenSpac
 }
 
 @Composable
-fun SankeyDiagramCanvas(flows: List<FlowRibbon>, theme: GlassTheme, emptyMsg: String) {
+fun SankeyDiagramCanvas(
+    flows: List<FlowRibbon>,
+    theme: GlassTheme,
+    emptyMsg: String,
+    allowDetailDialog: Boolean = true,
+) {
     var selectedNode by remember(flows) { mutableStateOf<String?>(null) }
+    var showDetail by remember { mutableStateOf(false) }
     val leftTotals = remember(flows) {
         flows.groupBy { it.source }.mapValues { (_, v) -> v.sumOf { it.weight }.toDouble() }
             .entries.sortedByDescending { it.value }.take(7).map { it.key to it.value }
@@ -397,9 +408,10 @@ fun SankeyDiagramCanvas(flows: List<FlowRibbon>, theme: GlassTheme, emptyMsg: St
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(216.dp)
+                .height(if (allowDetailDialog) 216.dp else 310.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color.Black.copy(alpha = if (theme.isLight) 0.05f else 0.28f))
+                .then(if (allowDetailDialog) Modifier.clickable { showDetail = true } else Modifier)
                 .padding(8.dp)
         ) {
             Row(Modifier.fillMaxSize()) {
@@ -524,11 +536,31 @@ fun SankeyDiagramCanvas(flows: List<FlowRibbon>, theme: GlassTheme, emptyMsg: St
                 }
             }
         }
-        // Filter chips
+        // Filter chips + Click-to-Expand Detail pill
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            if (allowDetailDialog) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(theme.accent.copy(alpha = 0.22f))
+                        .border(1.dp, theme.accent.copy(alpha = 0.55f), RoundedCornerShape(99.dp))
+                        .clickable { showDetail = true }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        "⤢ Detail",
+                        color = theme.textPrimary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
             listOf<String?>(null).plus(leftTotals.map { it.first }).forEach { node ->
                 val activeChip = selectedNode == node
                 Box(
@@ -546,6 +578,114 @@ fun SankeyDiagramCanvas(flows: List<FlowRibbon>, theme: GlassTheme, emptyMsg: St
                         maxLines = 1,
                         softWrap = false,
                     )
+                }
+            }
+        }
+    }
+
+    if (allowDetailDialog && showDetail) {
+        Dialog(
+            onDismissRequest = { showDetail = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.95f)
+                    .fillMaxHeight(0.86f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(theme.bgTop)
+                    .border(1.dp, theme.border, RoundedCornerShape(20.dp))
+                    .padding(14.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "SANKEY FLOW DETAIL",
+                        color = theme.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "${flows.size} flows",
+                        color = theme.textSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(end = 10.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable { showDetail = false }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text("Done", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                SankeyDiagramCanvas(
+                    flows = flows,
+                    theme = theme,
+                    emptyMsg = emptyMsg,
+                    allowDetailDialog = false,
+                )
+
+                Text(
+                    "FLOW BREAKDOWN",
+                    color = theme.textSecondary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                flows.take(30).forEach { f ->
+                    val col = tagColor(f.tag, theme)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.05f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            f.source,
+                            color = theme.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(0.36f)
+                        )
+                        Text("→", color = theme.textSecondary, fontSize = 10.sp)
+                        Text(
+                            f.target,
+                            color = theme.textPrimary,
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(0.42f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(col.copy(alpha = 0.18f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(f.tag, color = col, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        }
+                        Text(
+                            "×${f.weight}",
+                            color = theme.textSecondary,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
                 }
             }
         }
@@ -2976,38 +3116,104 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
                         }
                     }
 
+                    var copiedToast by remember { mutableStateOf<String?>(null) }
+                    fun copyPath(p: String) {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("path", p))
+                        copiedToast = "Copied"
+                    }
+
                     spaceMap?.rootPath?.takeIf { it.isNotBlank() }?.let { rp ->
-                        Text(rp, color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                rp,
+                                color = theme.textSecondary,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .clickable { copyPath(rp) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(copiedToast ?: "Copy Path", color = theme.textPrimary, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                        }
                     }
 
                     // Selected Tile Inspector Banner ABOVE the treemap
                     selectedTile?.let { sel ->
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color.White.copy(alpha = if (theme.isLight) 0.45f else 0.10f))
                                 .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(sel.name, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-                                Text(
-                                    "${fmtBytesPublic(sel.bytes)} · ${"%.1f".format(sel.pct)}% · ${sel.category}",
-                                    color = theme.accent,
-                                    fontSize = 10.sp,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-                            if (sel.isDir) {
+                            Text(sel.name, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                            Text(
+                                "${fmtBytesPublic(sel.bytes)} · ${"%.1f".format(sel.pct)}% · ${sel.category}",
+                                color = theme.accent,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                sel.path,
+                                color = theme.textSecondary,
+                                fontSize = 9.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (sel.isDir) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(theme.accent)
+                                            .clickable { scanSpace(sel.path, true) }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text("▸ Drill In", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(99.dp))
-                                        .background(theme.accent)
-                                        .clickable { scanSpace(sel.path, true) }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .clickable { copyPath(sel.path) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
                                 ) {
-                                    Text("Drill In →", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text("Copy Path", color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .clickable {
+                                            runCatching {
+                                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                                    setDataAndType(Uri.parse("file://${sel.path}"), "resource/folder")
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                ctx.startActivity(intent)
+                                            }.onFailure {
+                                                copyPath(sel.path)
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text("Open Files", color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                             }
                         }

@@ -23,8 +23,13 @@ pub enum DetailChartKind {
     NetworkBandwidth,
     SensorsTemp,
     BatteryLevel,
+    TrafficSankey,
+    PortsSankey,
+    FileLocksSankey,
+    GeoMap,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub struct HoverFlyoutRegion {
     pub rect: CGRect,
@@ -115,10 +120,14 @@ pub enum UiAction {
     RefreshInspectorElevated,
     RefreshSpaceMap(Option<String>),
     SpaceMapGoUp,
+    SelectTreemapTile(Option<String>),
     DetachCurrentPanel,
     CloseDetachedPanel,
     ToggleDetachedFloat,
+    ToggleFlyout(DetailChartKind),
+    CloseFlyout,
     FlyoutSelectRange(HistoryRange),
+    FlyoutToggleMapGlobal,
     Quit,
     // Studio 3-Pane Settings actions
     SelectSettingsTab(usize),
@@ -203,6 +212,7 @@ pub struct PanelUiState {
     pub ipcalc_tool: Option<ostat_core::net_analyzer::IpCalcResult>,
     pub space_map: Option<ostat_core::storage_map::SpaceMapSnapshot>,
     pub space_nav_stack: Vec<String>,
+    pub selected_treemap_path: Option<String>,
     pub triage_report: Option<ostat_core::triage::FirstFiveMinutesReport>,
     pub selected_triage_step: Option<u8>,
     pub disk_bench_vol_idx: usize,
@@ -216,6 +226,7 @@ pub struct PanelUiState {
     pub detached: bool,
     pub pinned_on_top: bool,
     pub active_flyout: Option<DetailChartKind>,
+    pub flyout_map_global: bool,
 }
 
 impl Default for PanelUiState {
@@ -273,6 +284,7 @@ impl Default for PanelUiState {
             ipcalc_tool: None,
             space_map: None,
             space_nav_stack: Vec::new(),
+            selected_treemap_path: None,
             triage_report: None,
             selected_triage_step: None,
             disk_bench_vol_idx: 0,
@@ -286,6 +298,7 @@ impl Default for PanelUiState {
             detached: false,
             pinned_on_top: true,
             active_flyout: None,
+            flyout_map_global: false,
         }
     }
 }
@@ -444,25 +457,45 @@ fn draw_panel_shell(c: &Canvas, pal: &ThemePalette, w: f64, h: f64) {
 
 fn register_chart_card(
     c: &Canvas,
+    hits: &mut Vec<HitRegion>,
     flyouts: &mut Vec<HoverFlyoutRegion>,
     ui: &PanelUiState,
     pal: &ThemePalette,
     rect: CGRect,
     kind: DetailChartKind,
 ) {
-    let is_active = hovered(ui, rect) || ui.active_flyout == Some(kind);
-    if is_active {
-        // Luminous blue focus border matching iStat Menus 7 hovered chart card!
+    let is_open = ui.active_flyout == Some(kind);
+    let is_hov = hovered(ui, rect);
+    if is_open {
         c.stroke_rounded_rect(
             rect.origin.x + 0.5,
             rect.origin.y + 0.5,
             rect.size.width - 1.0,
             rect.size.height - 1.0,
             10.0,
-            1.4,
-            pal.accent.with_alpha(0.88),
+            1.6,
+            pal.accent.with_alpha(0.95),
+        );
+    } else if is_hov {
+        // Subtle clickable focus cue — NEVER pops out on hover (click only!)
+        c.stroke_rounded_rect(
+            rect.origin.x + 0.5,
+            rect.origin.y + 0.5,
+            rect.size.width - 1.0,
+            rect.size.height - 1.0,
+            10.0,
+            1.1,
+            pal.accent.with_alpha(0.45),
         );
     }
+    // Insert at front so inner buttons/pills always take click priority over card click
+    hits.insert(
+        0,
+        HitRegion {
+            rect,
+            action: UiAction::ToggleFlyout(kind),
+        },
+    );
     flyouts.push(HoverFlyoutRegion { rect, kind });
 }
 
@@ -1115,7 +1148,7 @@ fn render_cpu_panel(
     // 1. CPU Stacked Histogram Card (Blue User + Pink System + Live Temp!)
     let cpu_card_rect = CGRect::new(10.0, y - cpu_card_h, w - 20.0, cpu_card_h);
     c.draw_glass_card(10.0, y - cpu_card_h, w - 20.0, cpu_card_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    register_chart_card(&c, &mut flyouts, ui, pal, cpu_card_rect, DetailChartKind::CpuHistory);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, cpu_card_rect, DetailChartKind::CpuHistory);
     c.draw_text("CPU", 22.0, y - 18.0, 10.5, true, pal.text_muted);
     if let Some(t) = snap.sensors.cpu_temp_c {
         c.draw_mono(&cfg.format_temp_short(t), 52.0, y - 18.0, 10.5, true, pal.text_primary);
@@ -1159,7 +1192,7 @@ fn render_cpu_panel(
     // 2. Per-Core Glowing Ring Row (Screenshot 1!)
     let cores_card_rect = CGRect::new(10.0, y - cores_card_h, w - 20.0, cores_card_h);
     c.draw_glass_card(10.0, y - cores_card_h, w - 20.0, cores_card_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    register_chart_card(&c, &mut flyouts, ui, pal, cores_card_rect, DetailChartKind::CpuCores);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, cores_card_rect, DetailChartKind::CpuCores);
     let max_rings = snap.cpu.cores.len().clamp(1, 18);
     let row_w = w - 44.0;
     let slot = row_w / max_rings as f64;
@@ -1249,7 +1282,7 @@ fn render_cpu_panel(
     // 4. GPU 4-Ring Gauge Card (GPU | MEM | TMP | FPS) + Top GPU Processes! (Screenshot 1!)
     let gpu_card_rect = CGRect::new(10.0, y - gpu_card_h, w - 20.0, gpu_card_h);
     c.draw_glass_card(10.0, y - gpu_card_h, w - 20.0, gpu_card_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    register_chart_card(&c, &mut flyouts, ui, pal, gpu_card_rect, DetailChartKind::GpuHistory);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, gpu_card_rect, DetailChartKind::GpuHistory);
     let gpu_name = snap.gpu.devices.first().map(|g| g.name.as_str()).unwrap_or("GPU");
     let fps = display_refresh_fps();
     c.draw_text(&format!("GPU · {gpu_name}"), 22.0, y - 18.0, 9.8, true, pal.text_muted);
@@ -1376,7 +1409,7 @@ fn render_memory_panel(
     // Dual Large Rings + Breakdown Rows Card (Screenshot 3!)
     let mem_rings_rect = CGRect::new(10.0, y - rings_h, w - 20.0, rings_h);
     c.draw_glass_card(10.0, y - rings_h, w - 20.0, rings_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    register_chart_card(&c, &mut flyouts, ui, pal, mem_rings_rect, DetailChartKind::MemoryPressure);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, mem_rings_rect, DetailChartKind::MemoryPressure);
     let p_col = match m.pressure_level {
         PressureLevel::Normal => pal.cpu_user,
         PressureLevel::Warning => pal.warn,
@@ -1423,7 +1456,7 @@ fn render_memory_panel(
     // Pressure History Chart
     let mem_hist_rect = CGRect::new(10.0, y - hist_h, w - 20.0, hist_h);
     c.draw_glass_card(10.0, y - hist_h, w - 20.0, hist_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    register_chart_card(&c, &mut flyouts, ui, pal, mem_hist_rect, DetailChartKind::MemoryPressure);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, mem_hist_rect, DetailChartKind::MemoryPressure);
     c.draw_text("PRESSURE HISTORY", 22.0, y - 18.0, 9.5, true, pal.text_muted);
     draw_range_selector(&c, &mut hits, ui, pal, w - 20.0, y - 22.0);
     let series: Vec<f64> = if ui.history_range == HistoryRange::Live {
@@ -1927,7 +1960,7 @@ fn render_disks_panel(
     // 2. Centered Mirrored Disk Activity Waveform Card (Screenshot 4!)
     let disk_wave_rect = CGRect::new(10.0, y - wave_h, w - 20.0, wave_h);
     c.draw_glass_card(10.0, y - wave_h, w - 20.0, wave_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    register_chart_card(&c, &mut flyouts, ui, pal, disk_wave_rect, DetailChartKind::DiskActivity);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, disk_wave_rect, DetailChartKind::DiskActivity);
     draw_range_selector(&c, &mut hits, ui, pal, w - 20.0, y - 22.0);
     c.draw_text("ACTIVITY", 22.0, y - 18.0, 9.8, true, pal.text_muted);
 
@@ -2125,6 +2158,21 @@ fn draw_sankey_diagram(
     flows: &[ostat_core::inspector::SankeyFlow],
     empty_msg: &str,
 ) {
+    let _ = draw_sankey_diagram_opts(c, pal, rect, flows, empty_msg, 7, 12, 14, None);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_sankey_diagram_opts(
+    c: &Canvas,
+    pal: &ThemePalette,
+    rect: CGRect,
+    flows: &[ostat_core::inspector::SankeyFlow],
+    empty_msg: &str,
+    max_nodes: usize,
+    left_chars: usize,
+    right_chars: usize,
+    hover_pos: Option<(f64, f64)>,
+) -> Option<String> {
     c.fill_rounded_rect(
         rect.origin.x,
         rect.origin.y,
@@ -2143,7 +2191,7 @@ fn draw_sankey_diagram(
             false,
             pal.text_muted,
         );
-        return;
+        return None;
     }
 
     let mut left_totals: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
@@ -2152,7 +2200,7 @@ fn draw_sankey_diagram(
     }
     let mut left_nodes: Vec<(String, f64)> = left_totals.into_iter().collect();
     left_nodes.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    left_nodes.truncate(7);
+    left_nodes.truncate(max_nodes);
     let left_set: std::collections::HashSet<&str> =
         left_nodes.iter().map(|(s, _)| s.as_str()).collect();
 
@@ -2167,7 +2215,7 @@ fn draw_sankey_diagram(
     }
     let mut right_nodes: Vec<(String, f64)> = right_filtered.into_iter().collect();
     right_nodes.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    right_nodes.truncate(7);
+    right_nodes.truncate(max_nodes);
     let right_set: std::collections::HashSet<&str> =
         right_nodes.iter().map(|(s, _)| s.as_str()).collect();
     active_flows.retain(|f| right_set.contains(f.target.as_str()));
@@ -2182,7 +2230,7 @@ fn draw_sankey_diagram(
             false,
             pal.text_muted,
         );
-        return;
+        return None;
     }
 
     let mut l_sum: std::collections::HashMap<&str, f64> = std::collections::HashMap::new();
@@ -2235,7 +2283,7 @@ fn draw_sankey_diagram(
     let layout_column = |nodes: &[(String, f64)]| -> Vec<(f64, f64)> {
         let n = nodes.len().max(1);
         let usable = (avail_h - gap * (n.saturating_sub(1) as f64)).max(12.0);
-        let min_h = (usable / n as f64).min(11.0);
+        let min_h = (usable / n as f64).min(12.0);
         let tot_w: f64 = nodes.iter().map(|(_, w)| *w).sum::<f64>().max(1.0);
         let mut heights: Vec<f64> = nodes
             .iter()
@@ -2260,11 +2308,38 @@ fn draw_sankey_diagram(
     let l_pos = layout_column(&left_nodes);
     let r_pos = layout_column(&right_nodes);
 
-    let l_bar_x = rect.origin.x + 88.0;
-    let bar_w = 5.5;
-    let r_bar_x = rect.origin.x + rect.size.width - 96.0;
+    let wide = rect.size.width >= 380.0;
+    let l_margin = if wide { 128.0 } else { 88.0 };
+    let r_margin = if wide { 138.0 } else { 96.0 };
+    let l_bar_x = rect.origin.x + l_margin;
+    let bar_w = if wide { 6.5 } else { 5.5 };
+    let r_bar_x = rect.origin.x + rect.size.width - r_margin;
     let ribbon_x0 = l_bar_x + bar_w + 1.0;
     let ribbon_x1 = r_bar_x - 1.0;
+
+    // Detect hovered node (left or right) when rendered inside an interactive detail flyout
+    let mut hovered_node: Option<(bool, String, f64)> = None;
+    if let Some((hx, hy)) = hover_pos {
+        if rect.contains(hx, hy) {
+            if hx <= l_bar_x + bar_w + 12.0 {
+                for (i, (name, wt)) in left_nodes.iter().enumerate() {
+                    let (bot, top) = l_pos[i];
+                    if hy >= bot - 2.0 && hy <= top + 2.0 {
+                        hovered_node = Some((true, name.clone(), *wt));
+                        break;
+                    }
+                }
+            } else if hx >= r_bar_x - 12.0 {
+                for (i, (name, wt)) in right_nodes.iter().enumerate() {
+                    let (bot, top) = r_pos[i];
+                    if hy >= bot - 2.0 && hy <= top + 2.0 {
+                        hovered_node = Some((false, name.clone(), *wt));
+                        break;
+                    }
+                }
+            }
+        }
+    }
 
     let mut l_cur: Vec<f64> = l_pos.iter().map(|&(_, top)| top).collect();
     let mut r_cur: Vec<f64> = r_pos.iter().map(|&(_, top)| top).collect();
@@ -2298,7 +2373,13 @@ fn draw_sankey_diagram(
         let y1_bot = (y1_top - r_span).max(r_pos[ri].0);
         r_cur[ri] = y1_bot;
 
-        let col = sankey_tag_color(&f.tag, pal);
+        let mut col = sankey_tag_color(&f.tag, pal);
+        if let Some((is_left, ref hname, _)) = hovered_node {
+            let matches = if is_left { &f.source == hname } else { &f.target == hname };
+            if !matches {
+                col = col.with_alpha(0.18);
+            }
+        }
         c.draw_sankey_ribbon(ribbon_x0, y0_top, y0_bot, ribbon_x1, y1_top, y1_bot, col);
     }
 
@@ -2314,17 +2395,24 @@ fn draw_sankey_diagram(
     for (i, (name, _)) in left_nodes.iter().enumerate() {
         let (bot, top) = l_pos[i];
         let nh = (top - bot).max(4.0);
-        let col = node_palette[i % node_palette.len()];
+        let mut col = node_palette[i % node_palette.len()];
+        let dimmed = hovered_node
+            .as_ref()
+            .map(|(is_l, hn, _)| *is_l && hn != name)
+            .unwrap_or(false);
+        if dimmed {
+            col = col.with_alpha(0.35);
+        }
         c.fill_rounded_rect(l_bar_x, bot, bar_w, nh, 2.2, col);
         let mid_y = (bot + top) * 0.5 - 3.6;
         c.draw_text_right(
-            &trunc_label(name, 12),
+            &trunc_label(name, left_chars),
             l_bar_x - 5.0,
             mid_y,
-            8.4,
+            if wide { 8.9 } else { 8.4 },
             false,
             true,
-            pal.text_primary,
+            if dimmed { pal.text_muted } else { pal.text_primary },
         );
     }
 
@@ -2336,189 +2424,42 @@ fn draw_sankey_diagram(
             .find(|f| f.target == *name)
             .map(|f| f.tag.as_str())
             .unwrap_or("");
-        let col = sankey_tag_color(tag, pal);
+        let mut col = sankey_tag_color(tag, pal);
+        let dimmed = hovered_node
+            .as_ref()
+            .map(|(is_l, hn, _)| !*is_l && hn != name)
+            .unwrap_or(false);
+        if dimmed {
+            col = col.with_alpha(0.35);
+        }
         c.fill_rounded_rect(r_bar_x, bot, bar_w, nh, 2.2, col);
         let mid_y = (bot + top) * 0.5 - 3.6;
         c.draw_mono(
-            &trunc_label(name, 14),
+            &trunc_label(name, right_chars),
             r_bar_x + bar_w + 5.0,
             mid_y,
-            8.1,
+            if wide { 8.5 } else { 8.1 },
             true,
-            pal.text_primary,
+            if dimmed { pal.text_muted } else { pal.text_primary },
         );
     }
+
+    hovered_node.map(|(is_left, name, wt)| {
+        let peers: Vec<String> = active_flows
+            .iter()
+            .filter(|f| if is_left { f.source == name } else { f.target == name })
+            .take(3)
+            .map(|f| if is_left { format!("{} ({})", f.target, f.tag) } else { format!("{} ({})", f.source, f.tag) })
+            .collect();
+        let dir = if is_left { "→" } else { "←" };
+        format!("{} {dir} {} · weight {:.0}", name, peers.join(", "), wt)
+    })
 }
 
-// ---------------------------------------------------------------------------
-// 4. NETWORK PANEL (Traffic + On-Demand Open Ports & Locked Files Sankey!)
-// ---------------------------------------------------------------------------
-fn render_network_panel(
+fn build_traffic_sankey_flows(
     snap: &TelemetrySnapshot,
-    hist: &TelemetryHistory,
-    db: Option<&HistoryStore>,
-    cfg: &AppConfig,
     ui: &PanelUiState,
-    pal: &ThemePalette,
-) -> Option<RenderedPanel> {
-    let w = PANEL_WIDTH;
-    let tab_bar_h = 28.0;
-
-    if ui.network_tab == 1 {
-        return render_network_info_panel(ui, pal, w, tab_bar_h);
-    }
-    if ui.network_tab == 2 {
-        return render_network_lan_panel(ui, pal, w, tab_bar_h);
-    }
-    if ui.network_tab == 3 {
-        return render_network_tools_panel(ui, pal, w, tab_bar_h);
-    }
-    if ui.network_tab == 4 {
-        return render_inspector_panel(ui, pal, w, tab_bar_h, true);
-    }
-
-    let vpn_h = if snap.network.vpn.active { 46.0 } else { 0.0 };
-    let wave_h = 138.0;
-    let sankey_h = 172.0;
-    let wifi_h = if snap.network.wifi.connected { 46.0 } else { 0.0 };
-    let ip_h = 74.0;
-    let has_sockets = snap.network.sockets.tcp_established > 0
-        || snap.network.sockets.tcp_listen > 0
-        || snap.network.sockets.udp_sockets > 0;
-    let ping_h = if has_sockets { 52.0 } else { 36.0 };
-    let iface_n = snap.network.interfaces.len().min(3);
-    let iface_h = 26.0 + iface_n.max(1) as f64 * 20.0 + 6.0;
-    let proc_n = snap.network.top_processes.len().min(3);
-    let proc_h = if proc_n > 0 { 26.0 + proc_n as f64 * 20.0 + 6.0 } else { 0.0 };
-
-    let h = 12.0
-        + tab_bar_h
-        + 6.0
-        + if vpn_h > 0.0 { vpn_h + 8.0 } else { 0.0 }
-        + wave_h
-        + 8.0
-        + sankey_h
-        + 8.0
-        + if wifi_h > 0.0 { wifi_h + 8.0 } else { 0.0 }
-        + ip_h
-        + 8.0
-        + ping_h
-        + 8.0
-        + iface_h
-        + if proc_h > 0.0 { 8.0 + proc_h } else { 0.0 }
-        + 12.0
-        + 38.0;
-
-    let c = Canvas::new(w, h, 2.0)?;
-    let mut hits = Vec::new();
-    let mut flyouts = Vec::new();
-    draw_panel_shell(&c, pal, w, h);
-    let mut y = h - 12.0;
-
-    draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
-    y -= tab_bar_h + 6.0;
-
-    // 0. Clear VPN Active Banner Card (when VPN tunnel is active!)
-    if snap.network.vpn.active {
-        c.draw_glass_card(10.0, y - vpn_h, w - 20.0, vpn_h, 10.0, pal.good.with_alpha(0.16), pal.good.with_alpha(0.55), pal.specular);
-        let proto = snap.network.vpn.protocol.as_deref().unwrap_or("VPN Tunnel");
-        let ifn = snap.network.vpn.interface.as_deref().unwrap_or("tunnel");
-        c.draw_text(&format!("🔒 VPN ACTIVE · {proto}"), 22.0, y - 17.5, 9.2, true, pal.good);
-        c.draw_text_right(ifn, w - 22.0, y - 17.5, 8.8, true, true, pal.text_primary);
-        let sub = match snap.network.vpn.ipv4.as_deref() {
-            Some(ip) => format!("Tunnel {ip} · WAN/DNS/Route via VPN · LAN via Wi-Fi"),
-            None => "WAN IP, DNS, Ping & Route traverse VPN tunnel".to_string(),
-        };
-        c.draw_mono(&trunc_label(&sub, 44), 22.0, y - 35.0, 8.0, false, pal.text_secondary);
-        y -= vpn_h + 8.0;
-    }
-
-    // 1. Centered Mirrored Bandwidth Waveform Card (Screenshot 5!)
-    let net_wave_rect = CGRect::new(10.0, y - wave_h, w - 20.0, wave_h);
-    c.draw_glass_card(10.0, y - wave_h, w - 20.0, wave_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    register_chart_card(&c, &mut flyouts, ui, pal, net_wave_rect, DetailChartKind::NetworkBandwidth);
-    let prim_name = snap.network.primary_interface.as_deref().unwrap_or("Automatic");
-    c.draw_text(&format!("NETWORK · {prim_name}"), 22.0, y - 18.0, 9.6, true, pal.text_muted);
-    draw_range_selector(&c, &mut hits, ui, pal, w - 20.0, y - 22.0);
-
-    c.draw_text_center(
-        &format_rate(snap.network.total_tx_bytes_per_sec),
-        w * 0.28,
-        y - 42.0,
-        14.0,
-        true,
-        true,
-        pal.text_primary,
-    );
-    c.fill_circle(w * 0.28 - 26.0, y - 51.0, 3.2, pal.net_up);
-    c.draw_text("Upload", w * 0.28 - 18.0, y - 54.5, 9.8, false, pal.text_secondary);
-
-    c.draw_text_center(
-        &format_rate(snap.network.total_rx_bytes_per_sec),
-        w * 0.72,
-        y - 42.0,
-        14.0,
-        true,
-        true,
-        pal.text_primary,
-    );
-    c.fill_circle(w * 0.72 - 32.0, y - 51.0, 3.2, pal.net_down);
-    c.draw_text("Download", w * 0.72 - 24.0, y - 54.5, 9.8, false, pal.text_secondary);
-
-    let series_dn_up: Vec<(f64, f64)> = if ui.history_range == HistoryRange::Live {
-        hist.network.iter().copied().collect()
-    } else if let Some(store) = db {
-        let s = store.query_network_series(ui.history_range, snap.timestamp.timestamp(), 60);
-        if s.is_empty() { hist.network.iter().copied().collect() } else { s }
-    } else {
-        hist.network.iter().copied().collect()
-    };
-    let series_up_dn: Vec<(f64, f64)> = series_dn_up.iter().map(|&(dn, up)| (up, dn)).collect();
-    let peak = series_dn_up.iter().map(|&(a, b)| a.max(b)).fold(1024.0 * 16.0, f64::max);
-
-    let wrect = CGRect::new(20.0, y - wave_h + 24.0, w - 40.0, 50.0);
-    c.fill_rounded_rect(wrect.origin.x, wrect.origin.y, wrect.size.width, wrect.size.height, 4.0, pal.well_bg);
-    if cfg.centered_waveforms {
-        c.draw_centered_mirrored_waveform(wrect, &series_up_dn, peak, 56, pal.net_up, pal.net_down, pal.grid);
-    } else {
-        let ds: Vec<f64> = series_dn_up.iter().map(|&(a, _)| a).collect();
-        let us: Vec<f64> = series_dn_up.iter().map(|&(_, b)| b).collect();
-        c.draw_smooth_area_chart(wrect, &ds, peak, pal.net_down, 0.36);
-        c.draw_smooth_area_chart(wrect, &us, peak, pal.net_up, 0.30);
-    }
-    let ds: Vec<f64> = series_dn_up.iter().map(|&(a, _)| a).collect();
-    draw_chart_hover_overlay(&c, ui, pal, wrect, &ds, peak, pal.net_down, |v| {
-        format!("↓ {}", format_rate(v))
-    });
-
-    let primary_totals = snap.network.interfaces.iter().find(|i| i.is_primary);
-    c.draw_mono(
-        &format!(
-            "Up {}",
-            primary_totals.map(|i| format_bytes(i.total_tx_bytes)).unwrap_or_else(|| "—".into())
-        ),
-        22.0,
-        y - wave_h + 8.0,
-        9.0,
-        false,
-        pal.text_secondary,
-    );
-    c.draw_text_right(
-        &format!(
-            "Down {}",
-            primary_totals.map(|i| format_bytes(i.total_rx_bytes)).unwrap_or_else(|| "—".into())
-        ),
-        w - 22.0,
-        y - wave_h + 8.0,
-        9.0,
-        true,
-        false,
-        pal.text_secondary,
-    );
-    y -= wave_h + 8.0;
-
-    // 1b. Traffic Flow Sankey Card (Defaults to Hosts; switchable Hosts | Ifaces | Live)
-    c.draw_glass_card(10.0, y - sankey_h, w - 20.0, sankey_h, 10.0, pal.card_bg, pal.border, pal.specular);
+) -> (Vec<ostat_core::inspector::SankeyFlow>, &'static str) {
     let mut traffic_flows: Vec<ostat_core::inspector::SankeyFlow> = Vec::new();
     let sankey_subtitle = match ui.traffic_sankey_mode {
         0 => {
@@ -2622,6 +2563,181 @@ fn render_network_panel(
             "LIVE RATE"
         }
     };
+    (traffic_flows, sankey_subtitle)
+}
+
+// ---------------------------------------------------------------------------
+// 4. NETWORK PANEL (Traffic + On-Demand Open Ports & Locked Files Sankey!)
+// ---------------------------------------------------------------------------
+fn render_network_panel(
+    snap: &TelemetrySnapshot,
+    hist: &TelemetryHistory,
+    db: Option<&HistoryStore>,
+    cfg: &AppConfig,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+) -> Option<RenderedPanel> {
+    let w = PANEL_WIDTH;
+    let tab_bar_h = 28.0;
+
+    if ui.network_tab == 1 {
+        return render_network_info_panel(ui, pal, w, tab_bar_h);
+    }
+    if ui.network_tab == 2 {
+        return render_network_lan_panel(ui, pal, w, tab_bar_h);
+    }
+    if ui.network_tab == 3 {
+        return render_network_tools_panel(ui, pal, w, tab_bar_h);
+    }
+    if ui.network_tab == 4 {
+        return render_inspector_panel(ui, pal, w, tab_bar_h, true);
+    }
+
+    let vpn_h = if snap.network.vpn.active { 46.0 } else { 0.0 };
+    let wave_h = 138.0;
+    let sankey_h = 172.0;
+    let wifi_h = if snap.network.wifi.connected { 46.0 } else { 0.0 };
+    let ip_h = 74.0;
+    let has_sockets = snap.network.sockets.tcp_established > 0
+        || snap.network.sockets.tcp_listen > 0
+        || snap.network.sockets.udp_sockets > 0;
+    let ping_h = if has_sockets { 52.0 } else { 36.0 };
+    let iface_n = snap.network.interfaces.len().min(3);
+    let iface_h = 26.0 + iface_n.max(1) as f64 * 20.0 + 6.0;
+    let proc_n = snap.network.top_processes.len().min(3);
+    let proc_h = if proc_n > 0 { 26.0 + proc_n as f64 * 20.0 + 6.0 } else { 0.0 };
+
+    let h = 12.0
+        + tab_bar_h
+        + 6.0
+        + if vpn_h > 0.0 { vpn_h + 8.0 } else { 0.0 }
+        + wave_h
+        + 8.0
+        + sankey_h
+        + 8.0
+        + if wifi_h > 0.0 { wifi_h + 8.0 } else { 0.0 }
+        + ip_h
+        + 8.0
+        + ping_h
+        + 8.0
+        + iface_h
+        + if proc_h > 0.0 { 8.0 + proc_h } else { 0.0 }
+        + 12.0
+        + 38.0;
+
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let mut flyouts = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+
+    draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
+    y -= tab_bar_h + 6.0;
+
+    // 0. Clear VPN Active Banner Card (when VPN tunnel is active!)
+    if snap.network.vpn.active {
+        c.draw_glass_card(10.0, y - vpn_h, w - 20.0, vpn_h, 10.0, pal.good.with_alpha(0.16), pal.good.with_alpha(0.55), pal.specular);
+        let proto = snap.network.vpn.protocol.as_deref().unwrap_or("VPN Tunnel");
+        let ifn = snap.network.vpn.interface.as_deref().unwrap_or("tunnel");
+        c.draw_text(&format!("🔒 VPN ACTIVE · {proto}"), 22.0, y - 17.5, 9.2, true, pal.good);
+        c.draw_text_right(ifn, w - 22.0, y - 17.5, 8.8, true, true, pal.text_primary);
+        let sub = match snap.network.vpn.ipv4.as_deref() {
+            Some(ip) => format!("Tunnel {ip} · WAN/DNS/Route via VPN · LAN via Wi-Fi"),
+            None => "WAN IP, DNS, Ping & Route traverse VPN tunnel".to_string(),
+        };
+        c.draw_mono(&trunc_label(&sub, 44), 22.0, y - 35.0, 8.0, false, pal.text_secondary);
+        y -= vpn_h + 8.0;
+    }
+
+    // 1. Centered Mirrored Bandwidth Waveform Card (Screenshot 5!)
+    let net_wave_rect = CGRect::new(10.0, y - wave_h, w - 20.0, wave_h);
+    c.draw_glass_card(10.0, y - wave_h, w - 20.0, wave_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, net_wave_rect, DetailChartKind::NetworkBandwidth);
+    let prim_name = snap.network.primary_interface.as_deref().unwrap_or("Automatic");
+    c.draw_text(&format!("NETWORK · {prim_name}"), 22.0, y - 18.0, 9.6, true, pal.text_muted);
+    draw_range_selector(&c, &mut hits, ui, pal, w - 20.0, y - 22.0);
+
+    c.draw_text_center(
+        &format_rate(snap.network.total_tx_bytes_per_sec),
+        w * 0.28,
+        y - 42.0,
+        14.0,
+        true,
+        true,
+        pal.text_primary,
+    );
+    c.fill_circle(w * 0.28 - 26.0, y - 51.0, 3.2, pal.net_up);
+    c.draw_text("Upload", w * 0.28 - 18.0, y - 54.5, 9.8, false, pal.text_secondary);
+
+    c.draw_text_center(
+        &format_rate(snap.network.total_rx_bytes_per_sec),
+        w * 0.72,
+        y - 42.0,
+        14.0,
+        true,
+        true,
+        pal.text_primary,
+    );
+    c.fill_circle(w * 0.72 - 32.0, y - 51.0, 3.2, pal.net_down);
+    c.draw_text("Download", w * 0.72 - 24.0, y - 54.5, 9.8, false, pal.text_secondary);
+
+    let series_dn_up: Vec<(f64, f64)> = if ui.history_range == HistoryRange::Live {
+        hist.network.iter().copied().collect()
+    } else if let Some(store) = db {
+        let s = store.query_network_series(ui.history_range, snap.timestamp.timestamp(), 60);
+        if s.is_empty() { hist.network.iter().copied().collect() } else { s }
+    } else {
+        hist.network.iter().copied().collect()
+    };
+    let series_up_dn: Vec<(f64, f64)> = series_dn_up.iter().map(|&(dn, up)| (up, dn)).collect();
+    let peak = series_dn_up.iter().map(|&(a, b)| a.max(b)).fold(1024.0 * 16.0, f64::max);
+
+    let wrect = CGRect::new(20.0, y - wave_h + 24.0, w - 40.0, 50.0);
+    c.fill_rounded_rect(wrect.origin.x, wrect.origin.y, wrect.size.width, wrect.size.height, 4.0, pal.well_bg);
+    if cfg.centered_waveforms {
+        c.draw_centered_mirrored_waveform(wrect, &series_up_dn, peak, 56, pal.net_up, pal.net_down, pal.grid);
+    } else {
+        let ds: Vec<f64> = series_dn_up.iter().map(|&(a, _)| a).collect();
+        let us: Vec<f64> = series_dn_up.iter().map(|&(_, b)| b).collect();
+        c.draw_smooth_area_chart(wrect, &ds, peak, pal.net_down, 0.36);
+        c.draw_smooth_area_chart(wrect, &us, peak, pal.net_up, 0.30);
+    }
+    let ds: Vec<f64> = series_dn_up.iter().map(|&(a, _)| a).collect();
+    draw_chart_hover_overlay(&c, ui, pal, wrect, &ds, peak, pal.net_down, |v| {
+        format!("↓ {}", format_rate(v))
+    });
+
+    let primary_totals = snap.network.interfaces.iter().find(|i| i.is_primary);
+    c.draw_mono(
+        &format!(
+            "Up {}",
+            primary_totals.map(|i| format_bytes(i.total_tx_bytes)).unwrap_or_else(|| "—".into())
+        ),
+        22.0,
+        y - wave_h + 8.0,
+        9.0,
+        false,
+        pal.text_secondary,
+    );
+    c.draw_text_right(
+        &format!(
+            "Down {}",
+            primary_totals.map(|i| format_bytes(i.total_rx_bytes)).unwrap_or_else(|| "—".into())
+        ),
+        w - 22.0,
+        y - wave_h + 8.0,
+        9.0,
+        true,
+        false,
+        pal.text_secondary,
+    );
+    y -= wave_h + 8.0;
+
+    // 1b. Traffic Flow Sankey Card (Defaults to Hosts; switchable Hosts | Ifaces | Live)
+    let sankey_card_rect = CGRect::new(10.0, y - sankey_h, w - 20.0, sankey_h);
+    c.draw_glass_card(10.0, y - sankey_h, w - 20.0, sankey_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, sankey_card_rect, DetailChartKind::TrafficSankey);
+    let (traffic_flows, sankey_subtitle) = build_traffic_sankey_flows(snap, ui);
     c.draw_text("TRAFFIC FLOW · HOSTS", 22.0, y - 18.0, 9.4, true, pal.text_muted);
     c.draw_text_right(sankey_subtitle, w - 22.0, y - 18.0, 8.4, true, false, pal.text_secondary);
     let sm_w = (w - 40.0 - 8.0) / 3.0;
@@ -2821,66 +2937,221 @@ pub fn resolve_net_tool_target(ui: &PanelUiState) -> (String, String) {
     (host, mac)
 }
 
-/// Renders an equirectangular GeoIP GPS World Map with stylized landmass blocks,
-/// lat/lon graticule, route polyline dots, and glowing GPS pins (macOS & Windows!).
+const WORLD_COASTLINES: &[&[(f64, f64)]] = &[
+    // North & Central America (lon, lat)
+    &[(-166.0,60.0),(-162.0,70.0),(-140.0,70.0),(-124.0,69.0),(-104.0,69.0),(-94.0,63.0),(-82.0,63.0),(-78.0,53.0),(-64.0,59.0),(-55.0,52.0),(-60.0,46.0),(-66.0,44.0),(-70.0,42.0),(-74.0,40.0),(-76.0,35.0),(-81.0,31.0),(-80.0,25.0),(-82.0,25.0),(-83.0,29.0),(-89.0,30.0),(-97.0,26.0),(-97.0,21.0),(-95.0,18.0),(-90.0,21.0),(-87.0,21.0),(-88.0,16.0),(-83.0,15.0),(-83.0,10.0),(-78.0,8.0),(-80.0,9.0),(-85.0,10.0),(-89.0,13.0),(-93.0,15.0),(-100.0,17.0),(-105.0,20.0),(-109.0,24.0),(-112.0,24.0),(-111.0,29.0),(-117.0,32.0),(-121.0,35.0),(-124.0,41.0),(-124.0,48.0),(-130.0,54.0),(-138.0,59.0),(-151.0,60.0),(-160.0,56.0)],
+    // Greenland
+    &[(-52.0,60.0),(-42.0,60.0),(-34.0,68.0),(-22.0,71.0),(-18.0,79.0),(-28.0,83.0),(-48.0,83.0),(-68.0,77.0),(-56.0,68.0)],
+    // Cuba / Caribbean
+    &[(-84.0,22.0),(-79.0,23.0),(-74.0,20.0),(-77.0,20.0),(-82.0,22.0)],
+    // South America
+    &[(-78.0,9.0),(-74.0,11.0),(-70.0,12.0),(-62.0,10.0),(-52.0,4.0),(-48.0,0.0),(-35.0,-6.0),(-38.0,-14.0),(-41.0,-22.0),(-48.0,-26.0),(-54.0,-34.0),(-58.0,-38.0),(-65.0,-43.0),(-68.0,-55.0),(-74.0,-52.0),(-75.0,-46.0),(-72.0,-35.0),(-71.0,-18.0),(-77.0,-12.0),(-81.0,-5.0),(-80.0,1.0),(-78.0,4.0)],
+    // Iceland
+    &[(-24.0,64.0),(-14.0,64.0),(-14.0,66.0),(-23.0,66.0)],
+    // Great Britain & Ireland
+    &[(-6.0,50.0),(2.0,51.0),(1.0,53.0),(-2.0,56.0),(-2.0,58.0),(-6.0,58.0),(-6.0,54.0),(-5.0,51.0)],
+    &[(-10.0,52.0),(-6.0,52.0),(-6.0,55.0),(-9.0,55.0)],
+    // Europe
+    &[(-9.0,37.0),(-9.0,43.0),(-2.0,43.0),(-4.0,48.0),(2.0,51.0),(8.0,54.0),(10.0,58.0),(5.0,61.0),(11.0,65.0),(18.0,70.0),(30.0,70.0),(42.0,66.0),(48.0,56.0),(40.0,47.0),(31.0,46.0),(29.0,41.0),(24.0,38.0),(22.0,37.0),(20.0,40.0),(14.0,45.0),(16.0,40.0),(18.0,40.0),(15.0,38.0),(12.0,42.0),(9.0,44.0),(5.0,43.0),(0.0,39.0),(-5.0,36.0)],
+    // Africa
+    &[(-17.0,15.0),(-16.0,21.0),(-12.0,28.0),(-6.0,35.0),(3.0,37.0),(10.0,37.0),(11.0,33.0),(20.0,32.0),(32.0,31.0),(34.0,27.0),(43.0,12.0),(51.0,11.0),(45.0,2.0),(41.0,-2.0),(40.0,-15.0),(35.0,-24.0),(31.0,-30.0),(20.0,-35.0),(18.0,-33.0),(14.0,-22.0),(12.0,-6.0),(9.0,4.0),(2.0,6.0),(-8.0,5.0),(-15.0,11.0)],
+    // Madagascar
+    &[(44.0,-25.0),(47.0,-25.0),(50.0,-14.0),(48.0,-12.0),(44.0,-20.0)],
+    // Asia
+    &[(27.0,40.0),(36.0,41.0),(42.0,42.0),(48.0,45.0),(50.0,55.0),(60.0,64.0),(70.0,72.0),(105.0,76.0),(142.0,72.0),(175.0,66.0),(168.0,60.0),(162.0,55.0),(155.0,51.0),(141.0,53.0),(136.0,44.0),(130.0,40.0),(129.0,35.0),(126.0,37.0),(122.0,39.0),(119.0,34.0),(122.0,31.0),(120.0,23.0),(110.0,20.0),(108.0,12.0),(103.0,1.0),(100.0,8.0),(98.0,16.0),(94.0,16.0),(88.0,22.0),(80.0,10.0),(77.0,8.0),(72.0,21.0),(67.0,25.0),(56.0,26.0),(59.0,22.0),(52.0,16.0),(44.0,13.0),(36.0,28.0),(35.0,36.0)],
+    // Japan
+    &[(130.0,31.0),(135.0,34.0),(140.0,35.0),(141.0,41.0),(145.0,44.0),(141.0,45.0),(139.0,40.0),(136.0,36.0),(131.0,34.0)],
+    // Indonesia / Borneo / New Guinea
+    &[(96.0,5.0),(105.0,-6.0),(106.0,-7.0),(98.0,0.0)],
+    &[(109.0,1.0),(118.0,5.0),(118.0,-3.0),(111.0,-3.0)],
+    &[(132.0,-2.0),(141.0,-3.0),(148.0,-9.0),(144.0,-9.0),(136.0,-5.0)],
+    // Australia
+    &[(114.0,-22.0),(122.0,-17.0),(130.0,-12.0),(136.0,-12.0),(137.0,-15.0),(142.0,-11.0),(146.0,-18.0),(153.0,-27.0),(150.0,-37.0),(141.0,-38.0),(136.0,-35.0),(129.0,-32.0),(122.0,-34.0),(115.0,-34.0)],
+    // New Zealand
+    &[(167.0,-46.0),(171.0,-44.0),(174.0,-41.0),(178.0,-37.0),(173.0,-35.0),(172.0,-40.0),(168.0,-44.0)],
+];
+
+/// Renders a high-clarity vector GeoIP GPS World Map with real continent coastline
+/// polygons, auto-zoom viewport (or global world view), lat/lon graticule, glowing
+/// curved geodesic route arcs, and multi-ring GPS pins (macOS & Windows!).
 fn draw_geo_world_map(
     c: &Canvas,
     pal: &ThemePalette,
     rect: CGRect,
     pins: &[(f64, f64, String)], // (lat, lon, label)
 ) {
-    c.fill_rounded_rect(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, 6.0, pal.well_bg);
-    // Subtle lat/lon graticule
-    for i in 1..4 {
-        let gy = rect.origin.y + rect.size.height * (i as f64 / 4.0);
-        c.fill_rounded_rect(rect.origin.x + 2.0, gy, rect.size.width - 4.0, 0.7, 0.0, pal.grid);
-    }
-    for i in 1..6 {
-        let gx = rect.origin.x + rect.size.width * (i as f64 / 6.0);
-        c.fill_rounded_rect(gx, rect.origin.y + 2.0, 0.7, rect.size.height - 4.0, 0.0, pal.grid);
-    }
+    draw_geo_world_map_opts(c, pal, rect, pins, false);
+}
+
+fn draw_geo_world_map_opts(
+    c: &Canvas,
+    pal: &ThemePalette,
+    rect: CGRect,
+    pins: &[(f64, f64, String)],
+    global_view: bool,
+) {
+    c.save();
+    c.clip_rounded_rect(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, 8.0);
+
+    // Ocean vertical gradient
+    let (ocean_top, ocean_bot) = if pal.is_light {
+        (Rgba(0.82, 0.89, 0.98, 0.95), Rgba(0.74, 0.83, 0.96, 0.95))
+    } else {
+        (Rgba(0.04, 0.07, 0.16, 0.96), Rgba(0.07, 0.11, 0.23, 0.96))
+    };
+    c.fill_rounded_gradient_v(
+        rect.origin.x,
+        rect.origin.y,
+        rect.size.width,
+        rect.size.height,
+        8.0,
+        ocean_top,
+        ocean_bot,
+    );
+
+    // Smart auto-zoom bounding box (or full world when global_view)
+    let (min_lon, max_lon, min_lat, max_lat) = if global_view || pins.is_empty() {
+        (-180.0, 180.0, -58.0, 78.0)
+    } else if pins.len() == 1 {
+        let (la, lo, _) = pins[0];
+        let half_lon = 42.0;
+        let half_lat = 21.0;
+        (
+            (lo - half_lon).max(-180.0),
+            (lo + half_lon).min(180.0),
+            (la - half_lat).max(-58.0),
+            (la + half_lat).min(78.0),
+        )
+    } else {
+        let mut lo0 = f64::INFINITY;
+        let mut lo1 = f64::NEG_INFINITY;
+        let mut la0 = f64::INFINITY;
+        let mut la1 = f64::NEG_INFINITY;
+        for &(la, lo, _) in pins {
+            lo0 = lo0.min(lo);
+            lo1 = lo1.max(lo);
+            la0 = la0.min(la);
+            la1 = la1.max(la);
+        }
+        let dlo = ((lo1 - lo0) * 0.28).max(24.0);
+        let dla = ((la1 - la0) * 0.32).max(14.0);
+        let mut min_lo = (lo0 - dlo).max(-180.0);
+        let mut max_lo = (lo1 + dlo).min(180.0);
+        let min_la = (la0 - dla).max(-58.0);
+        let max_la = (la1 + dla).min(78.0);
+        let span_lo = max_lo - min_lo;
+        let span_la = max_la - min_la;
+        let aspect = (rect.size.width / rect.size.height.max(1.0)).clamp(1.6, 3.2);
+        if span_lo < span_la * aspect {
+            let pad = (span_la * aspect - span_lo) * 0.5;
+            min_lo = (min_lo - pad).max(-180.0);
+            max_lo = (max_lo + pad).min(180.0);
+        }
+        (min_lo, max_lo, min_la, max_la)
+    };
+
+    let lon_span = (max_lon - min_lon).max(1.0);
+    let lat_span = (max_lat - min_lat).max(1.0);
     let project = |lat: f64, lon: f64| -> (f64, f64) {
-        let x = rect.origin.x + ((lon.clamp(-180.0, 180.0) + 180.0) / 360.0) * rect.size.width;
-        let y = rect.origin.y + ((lat.clamp(-85.0, 85.0) + 85.0) / 170.0) * rect.size.height;
+        let x = rect.origin.x + ((lon - min_lon) / lon_span) * rect.size.width;
+        let y = rect.origin.y + ((lat - min_lat) / lat_span) * rect.size.height;
         (x, y)
     };
-    // Stylized continent silhouettes (lon_min, lat_min, lon_max, lat_max)
-    let land_col = pal.text_muted.with_alpha(0.22);
-    for &(lon0, lat0, lon1, lat1) in &[
-        (-130.0, 18.0, -62.0, 66.0),  // N. America
-        (-82.0, -52.0, -36.0, 12.0),  // S. America
-        (-10.0, 36.0, 42.0, 68.0),    // Europe
-        (-18.0, -34.0, 48.0, 34.0),   // Africa
-        (42.0, 8.0, 145.0, 68.0),     // Asia
-        (112.0, -40.0, 154.0, -12.0), // Australia
-    ] {
-        let (x0, y0) = project(lat0, lon0);
-        let (x1, y1) = project(lat1, lon1);
-        c.fill_rounded_rect(x0, y0, (x1 - x0).max(4.0), (y1 - y0).max(4.0), 4.0, land_col);
+
+    // Subtle lat/lon graticule grid
+    let grid_col = if pal.is_light {
+        Rgba(0.28, 0.39, 0.59, 0.15)
+    } else {
+        Rgba(1.0, 1.0, 1.0, 0.065)
+    };
+    let mut lo = -150.0;
+    while lo <= 180.0 {
+        if lo >= min_lon && lo <= max_lon {
+            let (gx, _) = project(0.0, lo);
+            c.line(gx, rect.origin.y, gx, rect.origin.y + rect.size.height, 0.6, grid_col);
+        }
+        lo += 30.0;
+    }
+    let mut la = -60.0;
+    while la <= 75.0 {
+        if la >= min_lat && la <= max_lat {
+            let (_, gy) = project(la, 0.0);
+            c.line(rect.origin.x, gy, rect.origin.x + rect.size.width, gy, 0.6, grid_col);
+        }
+        la += 15.0;
     }
 
-    // Route arc dots between sequential pins
+    // Crisp vector coastline polygons
+    let (land_fill, land_stroke) = if pal.is_light {
+        (Rgba(0.60, 0.72, 0.89, 0.75), Rgba(0.35, 0.50, 0.72, 0.72))
+    } else {
+        (Rgba(0.15, 0.23, 0.40, 0.90), Rgba(0.36, 0.52, 0.82, 0.58))
+    };
+    let mut poly_buf: Vec<(f64, f64)> = Vec::with_capacity(48);
+    for poly in WORLD_COASTLINES {
+        poly_buf.clear();
+        for &(plon, plat) in *poly {
+            poly_buf.push(project(plat, plon));
+        }
+        c.fill_stroke_polygon(&poly_buf, land_fill, land_stroke, 0.95);
+    }
+
+    // Glowing curved geodesic route arcs between consecutive pins
     let pts: Vec<(f64, f64)> = pins.iter().map(|(la, lo, _)| project(*la, *lo)).collect();
     for pair in pts.windows(2) {
         let (x0, y0) = pair[0];
         let (x1, y1) = pair[1];
-        let steps = 14;
-        for s in 1..steps {
-            let t = s as f64 / steps as f64;
-            let px = x0 + (x1 - x0) * t;
-            let py = y0 + (y1 - y0) * t + (t * (1.0 - t)) * 10.0;
-            c.fill_circle(px, py, 1.3, pal.accent.with_alpha(0.75));
+        let dist = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
+        if dist < 2.0 {
+            continue;
         }
+        let mx = (x0 + x1) * 0.5;
+        let lift = (dist * 0.22).min(36.0);
+        let my = (y0 + y1) * 0.5 + lift;
+        c.stroke_quad_curve(x0, y0, mx, my, x1, y1, 4.4, Rgba(0.22, 0.78, 0.91, 0.28));
+        c.stroke_quad_curve(x0, y0, mx, my, x1, y1, 1.8, pal.good.with_alpha(0.95));
     }
-    // Glowing GPS pins
+
+    // Multi-ring glowing GPS pins + dark-glass city/IP label pills
     for (idx, ((px, py), (_, _, lbl))) in pts.iter().zip(pins.iter()).enumerate() {
-        let col = if idx + 1 == pins.len() { pal.good } else { pal.accent };
-        c.fill_circle(*px, *py, 5.0, col.with_alpha(0.28));
-        c.fill_circle(*px, *py, 2.7, col);
-        if idx == 0 || idx + 1 == pins.len() {
-            c.draw_mono(&trunc_label(lbl, 14), (*px + 5.0).min(rect.origin.x + rect.size.width - 72.0), *py - 3.0, 7.2, true, pal.text_primary);
+        let is_key = idx == 0 || idx + 1 == pins.len();
+        let col = if idx + 1 == pins.len() {
+            pal.good
+        } else if idx == 0 {
+            Rgba(0.22, 0.78, 0.91, 1.0)
+        } else {
+            pal.accent
+        };
+        c.fill_circle(*px, *py, if is_key { 9.5 } else { 6.0 }, col.with_alpha(0.22));
+        c.fill_circle(*px, *py, if is_key { 5.8 } else { 3.8 }, col.with_alpha(0.45));
+        c.fill_circle(*px, *py, if is_key { 3.6 } else { 2.6 }, Rgba(1.0, 1.0, 1.0, 0.96));
+        c.fill_circle(*px, *py, if is_key { 2.3 } else { 1.7 }, col);
+
+        if is_key && !lbl.is_empty() {
+            let txt = trunc_label(lbl, 18);
+            let tw = (c.measure_text(&txt, 7.6, true, true) + 10.0).min(rect.size.width * 0.55);
+            let th = 14.0;
+            let lx = (*px + 8.0)
+                .min(rect.origin.x + rect.size.width - tw - 4.0)
+                .max(rect.origin.x + 4.0);
+            let ly = (*py - th * 0.5)
+                .clamp(rect.origin.y + 4.0, rect.origin.y + rect.size.height - th - 4.0);
+            c.fill_rounded_rect(lx, ly, tw, th, 4.0, Rgba(0.05, 0.08, 0.16, 0.86));
+            c.stroke_rounded_rect(lx, ly, tw, th, 4.0, 0.75, col.with_alpha(0.68));
+            c.draw_mono(&txt, lx + 5.0, ly + 3.6, 7.6, true, Rgba(1.0, 1.0, 1.0, 0.96));
         }
     }
+
+    c.restore();
+    c.stroke_rounded_rect(
+        rect.origin.x + 0.4,
+        rect.origin.y + 0.4,
+        rect.size.width - 0.8,
+        rect.size.height - 0.8,
+        8.0,
+        0.9,
+        pal.border,
+    );
 }
 
 fn render_network_tools_panel(
@@ -2899,7 +3170,7 @@ fn render_network_tools_panel(
 
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
-    let flyouts = Vec::new();
+    let mut flyouts = Vec::new();
     draw_panel_shell(&c, pal, w, h);
     let mut y = h - 12.0;
 
@@ -3168,8 +3439,10 @@ fn render_network_tools_panel(
                     Some((lat, lon, lbl))
                 }).collect();
                 if !geo_pins.is_empty() {
-                    let map_h = 98.0;
-                    draw_geo_world_map(&c, pal, CGRect::new(20.0, ry - map_h, w - 40.0, map_h), &geo_pins);
+                    let map_h = 104.0;
+                    let mrect = CGRect::new(20.0, ry - map_h, w - 40.0, map_h);
+                    draw_geo_world_map(&c, pal, mrect, &geo_pins);
+                    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, mrect, DetailChartKind::GeoMap);
                     ry -= map_h + 14.0;
                 }
                 for hop in tr.hops.iter().take(10) {
@@ -3294,7 +3567,7 @@ fn render_network_info_panel(
     let speed_running = if is_lan { iperf_running } else { ui.busy_speed };
 
     let conn_h = if ui.busy_ext_ip { 164.0 } else { 138.0 };
-    let geo_h = if ui.public_ip_geo.is_some() { 154.0 } else { 0.0 };
+    let geo_h = if ui.public_ip_geo.is_some() { 172.0 } else { 0.0 };
     let wifi_v6_extra = if !info.wifi.ipv6_addresses.is_empty() { 18.0 } else { 0.0 };
     let wifi_h = 148.0 + wifi_v6_extra;
     let speed_h = (if is_lan { 268.0 } else { 236.0 }) + if speed_running { 28.0 } else { 0.0 };
@@ -3302,7 +3575,7 @@ fn render_network_info_panel(
 
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
-    let flyouts = Vec::new();
+    let mut flyouts = Vec::new();
     draw_panel_shell(&c, pal, w, h);
     let mut y = h - 12.0;
 
@@ -3376,14 +3649,16 @@ fn render_network_info_panel(
 
     // 1b. Clickable Public IP GeoIP & GPS Card
     if let Some(ref geo) = ui.public_ip_geo {
+        let geo_card_rect = CGRect::new(10.0, y - geo_h, w - 20.0, geo_h);
         c.draw_glass_card(10.0, y - geo_h, w - 20.0, geo_h, 10.0, pal.card_bg, pal.border, pal.specular);
+        register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, geo_card_rect, DetailChartKind::GeoMap);
         c.draw_text("PUBLIC IP · GPS & rDNS", 22.0, y - 17.0, 9.2, true, pal.text_muted);
         c.draw_text_right(&geo.ip, w - 22.0, y - 17.0, 8.8, true, true, pal.accent);
-        let mut gy = y - 32.0;
+        let mut gy = y - 30.0;
         if let (Some(lat), Some(lon)) = (geo.lat, geo.lon) {
             let lbl = geo.city.clone().unwrap_or_else(|| geo.ip.clone());
-            draw_geo_world_map(&c, pal, CGRect::new(20.0, gy - 72.0, w - 40.0, 72.0), &[(lat, lon, lbl)]);
-            gy -= 84.0;
+            draw_geo_world_map(&c, pal, CGRect::new(20.0, gy - 92.0, w - 40.0, 92.0), &[(lat, lon, lbl)]);
+            gy -= 104.0;
             c.draw_mono(&format!("{:.4}°, {:.4}°", lat, lon), 22.0, gy, 8.0, false, pal.text_secondary);
             c.draw_text_right(
                 &trunc_label(&format!("{}, {}", geo.city.as_deref().unwrap_or(""), geo.country_code.as_deref().unwrap_or("")), 28),
@@ -3931,14 +4206,38 @@ fn render_space_map_panel(
     w: f64,
     tab_bar_h: f64,
 ) -> Option<RenderedPanel> {
-    let summary_h = if ui.busy_spacemap { 76.0 } else { 50.0 };
-    let treemap_h = 232.0;
+    let reveal_lbl = if cfg!(target_os = "windows") { "Explorer" } else { "Finder" };
+    let selected_tile: Option<(String, String, u64, f64, String, bool)> =
+        ui.selected_treemap_path.as_deref().and_then(|sp| {
+            ui.space_map.as_ref().and_then(|sm| {
+                sm.rects
+                    .iter()
+                    .find(|r| r.path == sp)
+                    .map(|r| (r.name.clone(), r.path.clone(), r.bytes, r.pct, r.category.clone(), r.is_dir))
+                    .or_else(|| {
+                        let tot = sm.total_bytes.max(1) as f64;
+                        sm.largest_items.iter().find(|r| r.path == sp).map(|r| {
+                            (
+                                r.name.clone(),
+                                r.path.clone(),
+                                r.bytes,
+                                (r.bytes as f64 / tot) * 100.0,
+                                r.category.clone(),
+                                r.is_dir,
+                            )
+                        })
+                    })
+            })
+        });
+    let summary_h = if ui.busy_spacemap { 96.0 } else if ui.space_map.is_some() { 70.0 } else { 50.0 };
+    let sel_bar_h = if selected_tile.is_some() { 54.0 } else { 0.0 };
+    let treemap_h = 224.0 + sel_bar_h;
     let row_count = ui
         .space_map
         .as_ref()
         .map(|s| s.largest_items.len().clamp(1, 8))
         .unwrap_or(2);
-    let list_h = 30.0 + row_count as f64 * 22.0 + 10.0;
+    let list_h = 30.0 + row_count as f64 * 23.0 + 10.0;
     let h = 12.0 + tab_bar_h + 6.0 + summary_h + 8.0 + treemap_h + 8.0 + list_h + 12.0 + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
@@ -3950,7 +4249,7 @@ fn render_space_map_panel(
     draw_disk_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
-    // 1. Summary + Path + Up / Rescan Button + Live Progress Bar
+    // 1. Summary + Path + Up / Copy / Finder / Rescan Buttons + Live Progress Bar
     c.draw_glass_card(10.0, y - summary_h, w - 20.0, summary_h, 10.0, pal.card_bg, pal.border, pal.specular);
     if let Some(sm) = &ui.space_map {
         c.draw_text("SPACE MAP · ON-DEMAND", 22.0, y - 16.5, 9.0, true, pal.text_muted);
@@ -3963,27 +4262,39 @@ fn render_space_map_panel(
             false,
             pal.good,
         );
-        let mut px = 22.0;
+        // Path row
+        c.draw_mono(&trunc_label(&sm.root_path, 42), 22.0, y - 35.0, 8.2, false, pal.text_secondary);
+        // Action pills row: ↑ Up | Copy Path | Finder/Explorer | ↻ Scan
+        let py = y - 61.0;
+        let mut bx = 20.0;
         if !ui.space_nav_stack.is_empty() {
             draw_pill_button(
-                &c,
-                &mut hits,
-                ui,
-                pal,
-                CGRect::new(20.0, y - 42.0, 40.0, 17.5),
+                &c, &mut hits, ui, pal,
+                CGRect::new(bx, py, 44.0, 18.0),
                 "↑ Up",
                 false,
                 UiAction::SpaceMapGoUp,
             );
-            px = 66.0;
+            bx += 49.0;
         }
-        c.draw_mono(&trunc_label(&sm.root_path, 30), px, y - 37.0, 8.5, false, pal.text_secondary);
         draw_pill_button(
-            &c,
-            &mut hits,
-            ui,
-            pal,
-            CGRect::new(w - 82.0, y - 42.0, 62.0, 17.5),
+            &c, &mut hits, ui, pal,
+            CGRect::new(bx, py, 74.0, 18.0),
+            "Copy Path",
+            false,
+            UiAction::CopyText(sm.root_path.clone()),
+        );
+        bx += 79.0;
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(bx, py, 66.0, 18.0),
+            reveal_lbl,
+            false,
+            UiAction::RevealPath(sm.root_path.clone()),
+        );
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(w - 82.0, py, 62.0, 18.0),
             if ui.busy_spacemap { "Scanning" } else { "↻ Scan" },
             !ui.busy_spacemap,
             UiAction::RefreshSpaceMap(Some(sm.root_path.clone())),
@@ -4018,11 +4329,16 @@ fn render_space_map_panel(
     }
     y -= summary_h + 8.0;
 
-    // 2. Squarified Treemap Card
+    // 2. Squarified Treemap Card (+ Selected Tile Copy / Finder / Drill-In Bar!)
     c.draw_glass_card(10.0, y - treemap_h, w - 20.0, treemap_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("STORAGE TREEMAP (CLICK FOLDER TO DRILL IN)", 22.0, y - 17.0, 8.6, true, pal.text_muted);
+    c.draw_text("STORAGE TREEMAP (CLICK TILE TO INSPECT)", 22.0, y - 17.0, 8.5, true, pal.text_muted);
 
-    let trect = CGRect::new(18.0, y - treemap_h + 26.0, w - 36.0, treemap_h - 48.0);
+    let trect = CGRect::new(
+        18.0,
+        y - treemap_h + 26.0 + sel_bar_h,
+        w - 36.0,
+        treemap_h - 48.0 - sel_bar_h,
+    );
     c.fill_rounded_rect(trect.origin.x, trect.origin.y, trect.size.width, trect.size.height, 6.0, pal.well_bg);
 
     let mut hovered_tile: Option<&ostat_core::storage_map::TreemapRect> = None;
@@ -4035,6 +4351,7 @@ fn render_space_map_panel(
             let ry = trect.origin.y + trect.size.height - (r.y + r.h) * trect.size.height + 1.0;
             let tile = CGRect::new(rx, ry, rw, rh);
             let is_hov = ui.hover_pos.map(|(hx, hy)| tile.contains(hx, hy)).unwrap_or(false);
+            let is_sel = ui.selected_treemap_path.as_deref() == Some(r.path.as_str());
             if is_hov {
                 hovered_tile = Some(r);
             }
@@ -4045,7 +4362,7 @@ fn render_space_map_panel(
                 rw,
                 rh,
                 3.0,
-                base.with_alpha(if is_hov { 0.92 } else { 0.68 }),
+                base.with_alpha(if is_sel { 0.96 } else if is_hov { 0.88 } else { 0.68 }),
             );
             c.stroke_rounded_rect(
                 rx,
@@ -4053,8 +4370,8 @@ fn render_space_map_panel(
                 rw,
                 rh,
                 3.0,
-                if is_hov { 1.4 } else { 0.6 },
-                if is_hov { pal.text_primary } else { Rgba(1.0, 1.0, 1.0, 0.22) },
+                if is_sel { 1.8 } else if is_hov { 1.3 } else { 0.6 },
+                if is_sel { Rgba(1.0, 1.0, 1.0, 0.98) } else if is_hov { pal.text_primary } else { Rgba(1.0, 1.0, 1.0, 0.22) },
             );
             if rw >= 44.0 && rh >= 22.0 {
                 let max_ch = ((rw - 8.0) / 5.5).max(4.0) as usize;
@@ -4063,10 +4380,12 @@ fn render_space_map_panel(
                     c.draw_mono(&format_bytes(r.bytes), rx + 4.0, ry + rh - 24.0, 7.6, false, Rgba(1.0, 1.0, 1.0, 0.82));
                 }
             }
-            let action = if r.is_dir {
+            // First click selects tile (revealing Copy Path & Finder/Explorer + Drill In);
+            // clicking an already-selected folder drills directly into it!
+            let action = if is_sel && r.is_dir {
                 UiAction::RefreshSpaceMap(Some(r.path.clone()))
             } else {
-                UiAction::CopyText(r.path.clone())
+                UiAction::SelectTreemapTile(Some(r.path.clone()))
             };
             hits.push(HitRegion { rect: tile, action });
         }
@@ -4082,13 +4401,74 @@ fn render_space_map_panel(
         );
     }
 
+    // Selected Tile Inspector Bar (Copy Path + Open in Finder/Explorer + Drill In!)
+    if let Some((sel_name, sel_path, sel_bytes, sel_pct, sel_cat, sel_is_dir)) = selected_tile {
+        let sby = y - treemap_h + 24.0;
+        let sb_rect = CGRect::new(18.0, sby, w - 36.0, sel_bar_h - 4.0);
+        c.fill_rounded_rect(sb_rect.origin.x, sb_rect.origin.y, sb_rect.size.width, sb_rect.size.height, 7.0, pal.well_bg);
+        c.stroke_rounded_rect(sb_rect.origin.x, sb_rect.origin.y, sb_rect.size.width, sb_rect.size.height, 7.0, 0.9, pal.accent.with_alpha(0.65));
+        let col = storage_cat_color(&sel_cat, pal);
+        c.fill_rounded_rect(sb_rect.origin.x + 5.0, sb_rect.origin.y + 6.0, 3.5, sb_rect.size.height - 12.0, 1.8, col);
+        c.draw_text(
+            &trunc_label(&format!("{} · {} ({:.1}%)", sel_name, format_bytes(sel_bytes), sel_pct), 38),
+            sb_rect.origin.x + 13.0,
+            sb_rect.origin.y + sb_rect.size.height - 14.5,
+            8.4,
+            true,
+            pal.text_primary,
+        );
+        // Dismiss × pill
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(sb_rect.origin.x + sb_rect.size.width - 24.0, sb_rect.origin.y + sb_rect.size.height - 19.0, 18.0, 15.0),
+            "×",
+            false,
+            UiAction::SelectTreemapTile(None),
+        );
+        c.draw_mono(
+            &trunc_label(&sel_path, 44),
+            sb_rect.origin.x + 13.0,
+            sb_rect.origin.y + sb_rect.size.height - 26.5,
+            7.4,
+            false,
+            pal.text_secondary,
+        );
+        let btn_y = sb_rect.origin.y + 4.5;
+        let mut bx = sb_rect.origin.x + 13.0;
+        if sel_is_dir {
+            draw_pill_button(
+                &c, &mut hits, ui, pal,
+                CGRect::new(bx, btn_y, 68.0, 16.5),
+                "▸ Drill In",
+                true,
+                UiAction::RefreshSpaceMap(Some(sel_path.clone())),
+            );
+            bx += 73.0;
+        }
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(bx, btn_y, 74.0, 16.5),
+            "Copy Path",
+            false,
+            UiAction::CopyText(sel_path.clone()),
+        );
+        bx += 79.0;
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(bx, btn_y, 82.0, 16.5),
+            &format!("Open {reveal_lbl}"),
+            false,
+            UiAction::RevealPath(sel_path),
+        );
+    }
+
     // Bottom hover/status line inside Treemap card
     if let Some(ht) = hovered_tile {
         c.draw_mono(
-            &trunc_label(&format!("{} · {} ({:.1}%) [{}]", ht.name, format_bytes(ht.bytes), ht.pct, ht.category), 44),
+            &trunc_label(&format!("{} · {} ({:.1}%) [{}]", ht.name, format_bytes(ht.bytes), ht.pct, ht.category), 46),
             20.0,
-            y - treemap_h + 9.0,
-            8.3,
+            y - treemap_h + 7.5,
+            8.1,
             true,
             pal.text_primary,
         );
@@ -4099,11 +4479,11 @@ fn render_space_map_panel(
             .take(4)
             .map(|c| format!("{} {}", c.label, format_bytes(c.bytes)))
             .collect();
-        c.draw_mono(&trunc_label(&leg.join(" · "), 45), 20.0, y - treemap_h + 9.0, 8.0, false, pal.text_secondary);
+        c.draw_mono(&trunc_label(&leg.join(" · "), 46), 20.0, y - treemap_h + 7.5, 7.9, false, pal.text_secondary);
     }
     y -= treemap_h + 8.0;
 
-    // 3. Largest Files & Folders list
+    // 3. Largest Files & Folders list (with 1-click Copy & Finder/Explorer micro-pills!)
     c.draw_glass_card(10.0, y - list_h, w - 20.0, list_h, 10.0, pal.card_bg, pal.border, pal.specular);
     c.draw_text("LARGEST FOLDERS & FILES", 22.0, y - 17.0, 9.0, true, pal.text_muted);
     if let Some(toast) = &ui.copied_toast {
@@ -4111,24 +4491,39 @@ fn render_space_map_panel(
     }
     if let Some(sm) = &ui.space_map {
         for (i, it) in sm.largest_items.iter().take(row_count).enumerate() {
-            let ry = y - 38.0 - i as f64 * 22.0;
-            let row_rect = CGRect::new(16.0, ry - 4.0, w - 32.0, 19.0);
-            if hovered(ui, row_rect) {
-                c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 4.0, pal.card_hover);
+            let ry = y - 39.0 - i as f64 * 23.0;
+            let row_rect = CGRect::new(16.0, ry - 4.0, w - 134.0, 20.0);
+            let is_sel = ui.selected_treemap_path.as_deref() == Some(it.path.as_str());
+            if is_sel || hovered(ui, row_rect) {
+                c.fill_rounded_rect(16.0, ry - 4.0, w - 32.0, 20.0, 4.0, pal.card_hover);
             }
             let col = storage_cat_color(&it.category, pal);
-            c.fill_circle(24.0, ry + 5.0, 2.8, col);
+            c.fill_circle(24.0, ry + 5.5, 2.8, col);
             let prefix = if it.is_dir { "▸ " } else { "" };
-            c.draw_text(&trunc_label(&format!("{prefix}{}", it.name), 24), 32.0, ry + 1.0, 9.4, it.is_dir, pal.text_primary);
-            c.draw_text_right(&format_bytes(it.bytes), w - 22.0, ry + 1.2, 9.0, true, true, col);
+            c.draw_text(&trunc_label(&format!("{prefix}{}", it.name), 18), 32.0, ry + 1.5, 9.0, it.is_dir, pal.text_primary);
+            c.draw_text_right(&format_bytes(it.bytes), w - 118.0, ry + 1.8, 8.4, true, true, col);
             hits.push(HitRegion {
                 rect: row_rect,
                 action: if it.is_dir {
                     UiAction::RefreshSpaceMap(Some(it.path.clone()))
                 } else {
-                    UiAction::CopyText(it.path.clone())
+                    UiAction::SelectTreemapTile(Some(it.path.clone()))
                 },
             });
+            draw_pill_button(
+                &c, &mut hits, ui, pal,
+                CGRect::new(w - 112.0, ry - 2.5, 42.0, 16.5),
+                "Copy",
+                false,
+                UiAction::CopyText(it.path.clone()),
+            );
+            draw_pill_button(
+                &c, &mut hits, ui, pal,
+                CGRect::new(w - 67.0, ry - 2.5, 48.0, 16.5),
+                reveal_lbl,
+                false,
+                UiAction::RevealPath(it.path.clone()),
+            );
         }
     }
 
@@ -4166,7 +4561,7 @@ fn render_inspector_panel(
 
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
-    let flyouts = Vec::new();
+    let mut flyouts = Vec::new();
     draw_panel_shell(&c, pal, w, h);
     let mut y = h - 12.0;
 
@@ -4261,7 +4656,21 @@ fn render_inspector_panel(
     }
     y -= summary_h + 8.0;
 
+    let sankey_card_rect = CGRect::new(10.0, y - sankey_h, w - 20.0, sankey_h);
     c.draw_glass_card(10.0, y - sankey_h, w - 20.0, sankey_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    register_chart_card(
+        &c,
+        &mut hits,
+        &mut flyouts,
+        ui,
+        pal,
+        sankey_card_rect,
+        if is_ports {
+            DetailChartKind::PortsSankey
+        } else {
+            DetailChartKind::FileLocksSankey
+        },
+    );
     c.draw_text(
         if is_ports {
             "PROCESS ⇄ PORT SANKEY"
@@ -4450,7 +4859,7 @@ fn render_sensors_panel(
     // 1. 3-Ring Hero Card: CPU ° | GPU ° | FANS % (Screenshot 6!)
     let sens_rings_rect = CGRect::new(10.0, y - rings_h, w - 20.0, rings_h);
     c.draw_glass_card(10.0, y - rings_h, w - 20.0, rings_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    register_chart_card(&c, &mut flyouts, ui, pal, sens_rings_rect, DetailChartKind::SensorsTemp);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, sens_rings_rect, DetailChartKind::SensorsTemp);
     let cpu_t = snap.sensors.cpu_temp_c.unwrap_or(35.0);
     let gpu_t = snap.sensors.gpu_temp_c.unwrap_or(cpu_t);
     let fan_pct = snap
@@ -4488,7 +4897,7 @@ fn render_sensors_panel(
     // 2. Temperature History Sparkline
     let sens_hist_rect = CGRect::new(10.0, y - hist_h, w - 20.0, hist_h);
     c.draw_glass_card(10.0, y - hist_h, w - 20.0, hist_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    register_chart_card(&c, &mut flyouts, ui, pal, sens_hist_rect, DetailChartKind::SensorsTemp);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, sens_hist_rect, DetailChartKind::SensorsTemp);
     c.draw_text("THERMAL", 22.0, y - 17.0, 9.5, true, pal.text_muted);
     draw_range_selector(&c, &mut hits, ui, pal, w - 20.0, y - 21.0);
     let series: Vec<f64> = if ui.history_range == HistoryRange::Live {
@@ -4733,7 +5142,7 @@ fn render_battery_panel(
     // 3. History Chart
     let bat_hist_rect = CGRect::new(10.0, y - hist_h, w - 20.0, hist_h);
     c.draw_glass_card(10.0, y - hist_h, w - 20.0, hist_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    register_chart_card(&c, &mut flyouts, ui, pal, bat_hist_rect, DetailChartKind::BatteryLevel);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, bat_hist_rect, DetailChartKind::BatteryLevel);
     c.draw_text(if b.present { "BATTERY" } else { "POWER" }, 22.0, y - 17.0, 9.5, true, pal.text_muted);
     draw_range_selector(&c, &mut hits, ui, pal, w - 20.0, y - 21.0);
     let series: Vec<f64> = if b.present {
@@ -5219,7 +5628,7 @@ fn render_combined_panel(
         let ch = 90.0;
         let r = CGRect::new(10.0, y - ch, w - 20.0, ch);
         c.draw_glass_card(10.0, y - ch, w - 20.0, ch, 10.0, pal.card_bg, pal.border, pal.specular);
-        register_chart_card(&c, &mut flyouts, ui, pal, r, DetailChartKind::CpuHistory);
+        register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, r, DetailChartKind::CpuHistory);
         c.draw_text("CPU", 22.0, y - 17.0, 10.0, true, pal.text_muted);
         if let Some(t) = snap.sensors.cpu_temp_c {
             c.draw_text_right(&cfg.format_temp_short(t), w - 22.0, y - 17.0, 10.5, true, true, pal.text_primary);
@@ -5242,7 +5651,7 @@ fn render_combined_panel(
         let m = &snap.memory;
         let r = CGRect::new(10.0, y - mh, w - 20.0, mh);
         c.draw_glass_card(10.0, y - mh, w - 20.0, mh, 10.0, pal.card_bg, pal.border, pal.specular);
-        register_chart_card(&c, &mut flyouts, ui, pal, r, DetailChartKind::MemoryPressure);
+        register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, r, DetailChartKind::MemoryPressure);
         let cy = y - mh * 0.5;
         c.draw_ring_gauge(w * 0.28, cy, 36.0, 4.8, m.pressure_pct / 100.0, pal.well_bg, pal.cpu_user);
         c.draw_text_center(&format!("{:.0}%", m.pressure_pct.round()), w * 0.28, cy + 1.0, 15.0, true, true, pal.text_primary);
@@ -5285,7 +5694,7 @@ fn render_combined_panel(
         let nh = 104.0;
         let r = CGRect::new(10.0, y - nh, w - 20.0, nh);
         c.draw_glass_card(10.0, y - nh, w - 20.0, nh, 10.0, pal.card_bg, pal.border, pal.specular);
-        register_chart_card(&c, &mut flyouts, ui, pal, r, DetailChartKind::NetworkBandwidth);
+        register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, r, DetailChartKind::NetworkBandwidth);
         c.draw_text_center(&format_rate(snap.network.total_tx_bytes_per_sec), w * 0.28, y - 22.0, 12.5, true, true, pal.text_primary);
         c.draw_text_center("● Upload", w * 0.28, y - 34.0, 9.0, false, false, pal.net_up);
         c.draw_text_center(&format_rate(snap.network.total_rx_bytes_per_sec), w * 0.72, y - 22.0, 12.5, true, true, pal.text_primary);
@@ -5302,7 +5711,7 @@ fn render_combined_panel(
         let sh = 88.0;
         let r = CGRect::new(10.0, y - sh, w - 20.0, sh);
         c.draw_glass_card(10.0, y - sh, w - 20.0, sh, 10.0, pal.card_bg, pal.border, pal.specular);
-        register_chart_card(&c, &mut flyouts, ui, pal, r, DetailChartKind::SensorsTemp);
+        register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, r, DetailChartKind::SensorsTemp);
         let cpu_t = snap.sensors.cpu_temp_c.unwrap_or(35.0);
         let gpu_t = snap.sensors.gpu_temp_c.unwrap_or(cpu_t);
         let fan_pct = snap.sensors.fans.first().map(|f| f.speed_pct()).unwrap_or(0.0);
@@ -5388,12 +5797,20 @@ pub fn render_detail_flyout(
     hist: &TelemetryHistory,
     db: Option<&HistoryStore>,
     cfg: &AppConfig,
+    ui: &PanelUiState,
     range: HistoryRange,
     hover_pos: Option<(f64, f64)>,
 ) -> Option<RenderedFlyout> {
     let pal = cfg.theme.palette();
-    let w = FLYOUT_W;
-    let h = FLYOUT_H;
+    let is_expanded = matches!(
+        kind,
+        DetailChartKind::TrafficSankey
+            | DetailChartKind::PortsSankey
+            | DetailChartKind::FileLocksSankey
+            | DetailChartKind::GeoMap
+    );
+    let w = if is_expanded { 468.0 } else { FLYOUT_W };
+    let h = if is_expanded { 316.0 } else { FLYOUT_H };
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
 
@@ -5409,13 +5826,77 @@ pub fn render_detail_flyout(
         DetailChartKind::NetworkBandwidth => ("NETWORK", snap.network.primary_interface.clone().unwrap_or_else(|| "Primary".into())),
         DetailChartKind::SensorsTemp => ("TEMPERATURE", format!("{} Sensors · {} Fans", snap.sensors.temperatures.len(), snap.sensors.fans.len())),
         DetailChartKind::BatteryLevel => (if snap.battery.present { "BATTERY" } else { "SYSTEM POWER" }, snap.battery.power_source.clone()),
+        DetailChartKind::TrafficSankey => (
+            "TRAFFIC FLOW SANKEY",
+            match ui.traffic_sankey_mode {
+                0 => "Active Hosts (Apps → Endpoints)".into(),
+                1 => "Interface Boot Volume".into(),
+                _ => "Live Bandwidth Rate".into(),
+            },
+        ),
+        DetailChartKind::PortsSankey => (
+            "PROCESS ⇄ OPEN PORTS SANKEY",
+            ui.inspector
+                .as_ref()
+                .map(|ins| format!("{} Listening · {} Active · {} ms", ins.total_listening_ports, ins.total_active_ports, ins.scan_ms))
+                .unwrap_or_else(|| "On-Demand Socket Ownership".into()),
+        ),
+        DetailChartKind::FileLocksSankey => (
+            "PROCESS ⇄ FILE LOCKS SANKEY",
+            ui.inspector
+                .as_ref()
+                .map(|ins| format!("{} Locked · {} Write FDs · {} ms", ins.total_locked_files, ins.total_open_write_files, ins.scan_ms))
+                .unwrap_or_else(|| "On-Demand File Lock Ownership".into()),
+        ),
+        DetailChartKind::GeoMap => (
+            "GPS & GEOIP ROUTE MAP",
+            if ui.network_tab == 3 {
+                ui.route_tool
+                    .as_ref()
+                    .map(|tr| format!("{} · {} hops", tr.host, tr.hops.len()))
+                    .unwrap_or_else(|| "Traceroute GeoIP".into())
+            } else {
+                ui.public_ip_geo
+                    .as_ref()
+                    .map(|g| format!("{} · {}", g.ip, g.city.as_deref().unwrap_or("GeoIP")))
+                    .unwrap_or_else(|| "Public IP GeoIP".into())
+            },
+        ),
     };
 
     c.draw_text(title, 22.0, h - 28.0, 11.2, true, pal.text_muted);
     c.draw_text(&subtitle, 22.0, h - 41.0, 9.2, false, pal.text_secondary);
 
-    // Clickable timeframe selector pills right in the flyout header (Live | 1h | 24h | 7d | 30d)!
-    if kind != DetailChartKind::CpuCores {
+    let dummy_ui = PanelUiState {
+        hover_pos,
+        ..PanelUiState::default()
+    };
+    // Crisp × Close pill button in top-right of every click-opened detail flyout
+    let close_w = 20.0;
+    let close_x = w - 20.0 - close_w;
+    let header_pill_y = h - 35.0;
+    draw_pill_button(
+        &c,
+        &mut hits,
+        &dummy_ui,
+        &pal,
+        CGRect::new(close_x, header_pill_y, close_w, 17.5),
+        "×",
+        false,
+        UiAction::CloseFlyout,
+    );
+
+    // Header mode/timeframe selector pills right next to the × Close button!
+    if matches!(
+        kind,
+        DetailChartKind::CpuHistory
+            | DetailChartKind::GpuHistory
+            | DetailChartKind::MemoryPressure
+            | DetailChartKind::DiskActivity
+            | DetailChartKind::NetworkBandwidth
+            | DetailChartKind::SensorsTemp
+            | DetailChartKind::BatteryLevel
+    ) {
         let ranges = [
             HistoryRange::Live,
             HistoryRange::OneHour,
@@ -5423,32 +5904,57 @@ pub fn render_detail_flyout(
             HistoryRange::SevenDays,
             HistoryRange::ThirtyDays,
         ];
-        let pw = 30.0;
+        let pw = 29.0;
         let ph = 17.5;
-        let gap = 3.5;
+        let gap = 3.0;
         let total_w = ranges.len() as f64 * pw + (ranges.len() - 1) as f64 * gap;
-        let mut rx = w - 20.0 - total_w;
-        let ry = h - 35.0;
-        let dummy_ui = PanelUiState {
-            hover_pos,
-            ..PanelUiState::default()
-        };
+        let mut rx = close_x - 6.0 - total_w;
         for r in ranges {
             draw_pill_button(
                 &c,
                 &mut hits,
                 &dummy_ui,
                 &pal,
-                CGRect::new(rx, ry, pw, ph),
+                CGRect::new(rx, header_pill_y, pw, ph),
                 r.label(),
                 range == r,
                 UiAction::FlyoutSelectRange(r),
             );
             rx += pw + gap;
         }
+    } else if kind == DetailChartKind::TrafficSankey {
+        let modes = [(0, "Hosts"), (1, "Ifaces"), (2, "Live")];
+        let pw = 44.0;
+        let gap = 4.0;
+        let total_w = modes.len() as f64 * pw + (modes.len() - 1) as f64 * gap;
+        let mut rx = close_x - 8.0 - total_w;
+        for (m, lbl) in modes {
+            draw_pill_button(
+                &c,
+                &mut hits,
+                &dummy_ui,
+                &pal,
+                CGRect::new(rx, header_pill_y, pw, 17.5),
+                lbl,
+                ui.traffic_sankey_mode == m,
+                UiAction::SelectTrafficSankeyMode(m),
+            );
+            rx += pw + gap;
+        }
+    } else if kind == DetailChartKind::GeoMap {
+        draw_pill_button(
+            &c,
+            &mut hits,
+            &dummy_ui,
+            &pal,
+            CGRect::new(close_x - 68.0, header_pill_y, 60.0, 17.5),
+            if ui.flyout_map_global { "Region" } else { "Global" },
+            ui.flyout_map_global,
+            UiAction::FlyoutToggleMapGlobal,
+        );
     }
 
-    let chart_rect = CGRect::new(20.0, 44.0, w - 40.0, 128.0);
+    let chart_rect = CGRect::new(20.0, 44.0, w - 40.0, h - 96.0);
     c.fill_rounded_rect(chart_rect.origin.x, chart_rect.origin.y, chart_rect.size.width, chart_rect.size.height, 6.0, pal.well_bg);
 
     let (stat1, stat2, stat3) = match kind {
@@ -5688,6 +6194,122 @@ pub fn render_detail_flyout(
                 snap.battery.power_source.clone(),
             )
         }
+        DetailChartKind::TrafficSankey => {
+            let (flows, mode_lbl) = build_traffic_sankey_flows(snap, ui);
+            let hov_tip = draw_sankey_diagram_opts(
+                &c,
+                &pal,
+                chart_rect,
+                &flows,
+                "Waiting for active network flows…",
+                10,
+                19,
+                21,
+                hover_pos,
+            );
+            let srcs: std::collections::HashSet<&str> = flows.iter().map(|f| f.source.as_str()).collect();
+            let tgts: std::collections::HashSet<&str> = flows.iter().map(|f| f.target.as_str()).collect();
+            if let Some(tip) = hov_tip {
+                (trunc_label(&tip, 44), String::new(), format!("{} flows", flows.len()))
+            } else {
+                (
+                    format!("{} sources → {} targets", srcs.len(), tgts.len()),
+                    "Hover node to highlight".into(),
+                    format!("{} · {} flows", mode_lbl, flows.len()),
+                )
+            }
+        }
+        DetailChartKind::PortsSankey => {
+            let empty = Vec::new();
+            let flows = ui.inspector.as_ref().map(|i| &i.port_flows).unwrap_or(&empty);
+            let hov_tip = draw_sankey_diagram_opts(
+                &c,
+                &pal,
+                chart_rect,
+                flows,
+                "Click ↻ Scan in Open Ports tab first",
+                10,
+                19,
+                21,
+                hover_pos,
+            );
+            if let Some(tip) = hov_tip {
+                (trunc_label(&tip, 44), String::new(), format!("{} flows", flows.len()))
+            } else if let Some(ins) = &ui.inspector {
+                (
+                    format!("{} listening · {} active", ins.total_listening_ports, ins.total_active_ports),
+                    "Hover node to inspect".into(),
+                    format!("{} flows", flows.len()),
+                )
+            } else {
+                ("No port scan yet".into(), String::new(), "On-Demand".into())
+            }
+        }
+        DetailChartKind::FileLocksSankey => {
+            let empty = Vec::new();
+            let flows = ui.inspector.as_ref().map(|i| &i.file_flows).unwrap_or(&empty);
+            let hov_tip = draw_sankey_diagram_opts(
+                &c,
+                &pal,
+                chart_rect,
+                flows,
+                "Click ↻ Scan in File Locks tab first",
+                10,
+                19,
+                21,
+                hover_pos,
+            );
+            if let Some(tip) = hov_tip {
+                (trunc_label(&tip, 44), String::new(), format!("{} flows", flows.len()))
+            } else if let Some(ins) = &ui.inspector {
+                (
+                    format!("{} locked · {} write FDs", ins.total_locked_files, ins.total_open_write_files),
+                    "Hover node to inspect".into(),
+                    format!("{} flows", flows.len()),
+                )
+            } else {
+                ("No file lock scan yet".into(), String::new(), "On-Demand".into())
+            }
+        }
+        DetailChartKind::GeoMap => {
+            let mut pins: Vec<(f64, f64, String)> = Vec::new();
+            let mut s1 = String::from("No GPS fix");
+            let mut s2 = String::new();
+            let mut s3 = String::new();
+            if ui.network_tab == 3 {
+                if let Some(ref tr) = ui.route_tool {
+                    pins = tr
+                        .hops
+                        .iter()
+                        .filter_map(|h| {
+                            let (lat, lon) = (h.lat?, h.lon?);
+                            let lbl = h
+                                .city
+                                .clone()
+                                .or_else(|| h.country_code.clone())
+                                .unwrap_or_else(|| format!("#{}", h.hop));
+                            Some((lat, lon, lbl))
+                        })
+                        .collect();
+                    s1 = format!("{} geo hops / {} total", pins.len(), tr.hops.len());
+                    s2 = format!("{} ms", tr.elapsed_ms);
+                    s3 = tr.resolved_ip.clone().unwrap_or_else(|| tr.host.clone());
+                }
+            }
+            if pins.is_empty() {
+                if let Some(ref geo) = ui.public_ip_geo {
+                    if let (Some(lat), Some(lon)) = (geo.lat, geo.lon) {
+                        let lbl = geo.city.clone().unwrap_or_else(|| geo.ip.clone());
+                        pins.push((lat, lon, lbl));
+                        s1 = format!("{:.4}°, {:.4}°", lat, lon);
+                        s2 = trunc_label(geo.hostname.as_deref().unwrap_or("—"), 22);
+                        s3 = trunc_label(geo.isp.as_deref().unwrap_or("—"), 20);
+                    }
+                }
+            }
+            draw_geo_world_map_opts(&c, &pal, chart_rect, &pins, ui.flyout_map_global);
+            (s1, s2, s3)
+        }
     };
 
     // Bottom live summary strip inside the flyout
@@ -5766,6 +6388,10 @@ mod tests {
                 DetailChartKind::NetworkBandwidth,
                 DetailChartKind::SensorsTemp,
                 DetailChartKind::BatteryLevel,
+                DetailChartKind::TrafficSankey,
+                DetailChartKind::PortsSankey,
+                DetailChartKind::FileLocksSankey,
+                DetailChartKind::GeoMap,
             ] {
                 assert!(render_detail_flyout(
                     fk,
@@ -5773,6 +6399,7 @@ mod tests {
                     &collector.history,
                     None,
                     &cfg,
+                    &ui,
                     HistoryRange::Live,
                     Some((160.0, 100.0)),
                 )

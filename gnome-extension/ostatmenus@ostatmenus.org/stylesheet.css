@@ -287,8 +287,13 @@
 }
 
 .ostat-flyout-shell {
-    width: 396px;
+    min-width: 396px;
     min-height: 224px;
+}
+
+.ostat-flyout-wide {
+    min-width: 472px;
+    min-height: 292px;
 }
 
 .ostat-detached-shell {

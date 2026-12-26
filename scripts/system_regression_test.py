@@ -280,6 +280,26 @@ def check_parity_matrix() -> Tuple[str, str]:
             ["desktop", "gnome", "apple", "android"],
             r"SelectTriageStep|ostat-fold-row|selectedTriageStep|expandedTriageStep|expandedStep",
         ),
+        (
+            "Vector World Coastlines GeoIP Map (Zero Boxy Continents)",
+            ["desktop", "gnome", "apple", "android"],
+            r"WORLD_COASTLINES|WORLD_CONTINENTS|private static let continents",
+        ),
+        (
+            "Sankey & GeoMap Expanded Detail Views Across Platforms",
+            ["desktop", "gnome", "apple", "android"],
+            r"DetailChartKind::TrafficSankey|traffic-sankey|fullscreenSankeyMode|allowDetailDialog",
+        ),
+        (
+            "Click-Only Graph Pop-Outs (Never Hover-Triggered)",
+            ["desktop", "gnome"],
+            r"UiAction::ToggleFlyout|button-press-event",
+        ),
+        (
+            "Treemap Copy Path & Open in Finder/Explorer/Files",
+            ["desktop", "gnome", "apple", "android"],
+            r"SelectTreemapTile|_openInFiles|UIPasteboard\.general\.string = sel\.path|Open Files",
+        ),
     ]
 
     cache = {}

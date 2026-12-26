@@ -846,6 +846,7 @@ fn apply_win_async_payload(ui: &mut PanelUiState, payload: WinAsyncPayload) {
                 ui.space_nav_stack.clear();
             }
             ui.space_map = Some(result);
+            ui.selected_treemap_path = None;
             ui.busy_spacemap = false;
         }
         WinAsyncPayload::Inspector(ins) => { ui.inspector = Some(ins); ui.busy_inspector = false; }
@@ -914,7 +915,7 @@ struct WinAppState {
     pop_drag_start_cursor: POINT,
     pop_drag_start_win: POINT,
 
-    // Hover-Over-Charts Expanded Detail Flyout
+    // Click-On-Charts Expanded Detail Flyout
     fly_hwnd: HWND,
     fly_kind: Option<DetailChartKind>,
     fly_range: HistoryRange,
@@ -922,6 +923,8 @@ struct WinAppState {
     fly_image: Option<OwnedCgImage>,
     fly_hits: Vec<HitRegion>,
     fly_owner_hwnd: HWND,
+    fly_logical_w: f64,
+    fly_logical_h: f64,
 
     // Detachable Floating Desktop Panels
     detached: HashMap<usize, DetachedPanelWin>,
@@ -1341,17 +1344,29 @@ impl WinAppState {
         self.fly_kind = Some(kind);
         self.fly_owner_hwnd = owner_hwnd;
 
+        let owner_ui = self
+            .detached
+            .get(&(owner_hwnd as usize))
+            .map(|dw| &dw.ui)
+            .unwrap_or(&self.pop_ui);
+
         let Some(rf) = render_detail_flyout(
             kind,
             &snap,
             &self.collector.history,
             self.history_db.as_ref(),
             &self.config,
+            owner_ui,
             self.fly_range,
             self.fly_hover,
         ) else {
             return;
         };
+
+        let size_changed = (self.fly_logical_w - rf.width).abs() > 0.5
+            || (self.fly_logical_h - rf.height).abs() > 0.5;
+        self.fly_logical_w = rf.width;
+        self.fly_logical_h = rf.height;
 
         let scale = get_dpi_scale(self.fly_hwnd);
         let w_px = (rf.width * scale).round() as i32;
@@ -1370,7 +1385,7 @@ impl WinAppState {
         self.fly_hits = rf.hits;
         self.fly_image = Some(final_img);
 
-        if changed || unsafe { IsWindowVisible(self.fly_hwnd) == 0 } {
+        if changed || size_changed || unsafe { IsWindowVisible(self.fly_hwnd) == 0 } {
             let mut own_rc = RECT::default();
             unsafe { GetWindowRect(owner_hwnd, &mut own_rc) };
             let mon = unsafe {
@@ -1411,6 +1426,10 @@ impl WinAppState {
         self.fly_kind = None;
         self.fly_hover = None;
         self.fly_owner_hwnd = ptr::null_mut();
+        self.pop_ui.active_flyout = None;
+        for dw in self.detached.values_mut() {
+            dw.ui.active_flyout = None;
+        }
         if !self.fly_hwnd.is_null() {
             unsafe { ShowWindow(self.fly_hwnd, SW_HIDE) };
         }
@@ -1617,6 +1636,66 @@ impl WinAppState {
                     self.render_popover(false);
                 }
             }
+            UiAction::ToggleFlyout(kind) => {
+                let owner = detached_key
+                    .and_then(|k| self.detached.get(&k).map(|d| d.hwnd))
+                    .unwrap_or(self.pop_hwnd);
+                let already = self.fly_kind == Some(kind) && self.fly_owner_hwnd == owner;
+                if already {
+                    self.hide_flyout();
+                    if let Some(k) = detached_key {
+                        self.render_detached_window(k, false);
+                    } else {
+                        self.render_popover(false);
+                    }
+                } else {
+                    if let Some(k) = detached_key {
+                        if let Some(dw) = self.detached.get_mut(&k) {
+                            dw.ui.active_flyout = Some(kind);
+                            self.fly_range = dw.ui.history_range;
+                        }
+                        self.render_detached_window(k, false);
+                    } else {
+                        self.pop_ui.active_flyout = Some(kind);
+                        self.fly_range = self.pop_ui.history_range;
+                        self.render_popover(false);
+                    }
+                    self.show_or_update_flyout(owner, kind);
+                }
+            }
+            UiAction::CloseFlyout => {
+                let owner = self.fly_owner_hwnd;
+                self.hide_flyout();
+                let key = owner as usize;
+                if self.detached.contains_key(&key) {
+                    self.render_detached_window(key, false);
+                } else {
+                    self.render_popover(false);
+                }
+            }
+            UiAction::FlyoutToggleMapGlobal => {
+                let owner = self.fly_owner_hwnd;
+                let key = owner as usize;
+                if let Some(dw) = self.detached.get_mut(&key) {
+                    dw.ui.flyout_map_global = !dw.ui.flyout_map_global;
+                } else {
+                    self.pop_ui.flyout_map_global = !self.pop_ui.flyout_map_global;
+                }
+                if let Some(k) = self.fly_kind {
+                    self.show_or_update_flyout(owner, k);
+                }
+            }
+            UiAction::SelectTreemapTile(path_opt) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.selected_treemap_path = path_opt;
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.selected_treemap_path = path_opt;
+                    self.render_popover(false);
+                }
+            }
             UiAction::FlyoutSelectRange(r) => {
                 self.fly_range = r;
                 if let Some(k) = self.fly_kind {
@@ -1675,7 +1754,13 @@ impl WinAppState {
                 }
             }
             UiAction::RevealPath(p) => {
-                let _ = Command::new("explorer.exe").arg(&p).spawn();
+                let trimmed = p.trim_end_matches(['\\', '/']);
+                let is_drive_root = trimmed.len() <= 2 && trimmed.ends_with(':');
+                if is_drive_root {
+                    let _ = Command::new("explorer.exe").arg(&p).spawn();
+                } else {
+                    let _ = Command::new("explorer.exe").arg(format!("/select,{p}")).spawn();
+                }
             }
             UiAction::EjectVolume(_) => {}
             UiAction::LaunchApp(app) => launch_windows_utility(app),
@@ -1772,8 +1857,25 @@ impl WinAppState {
                 }
             }
             UiAction::SelectTrafficSankeyMode(m) => {
-                if let Some(k) = detached_key { if let Some(dw) = self.detached.get_mut(&k) { dw.ui.traffic_sankey_mode = m; } self.render_detached_window(k, false); }
-                else { self.pop_ui.traffic_sankey_mode = m; self.render_popover(false); }
+                let fly_det_key = if detached_key.is_none() && self.fly_kind == Some(DetailChartKind::TrafficSankey) {
+                    let fk = self.fly_owner_hwnd as usize;
+                    if self.detached.contains_key(&fk) { Some(fk) } else { None }
+                } else {
+                    None
+                };
+                if let Some(k) = detached_key.or(fly_det_key) {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.traffic_sankey_mode = m;
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.traffic_sankey_mode = m;
+                    self.render_popover(false);
+                }
+                if self.fly_kind == Some(DetailChartKind::TrafficSankey) {
+                    let own = self.fly_owner_hwnd;
+                    self.show_or_update_flyout(own, DetailChartKind::TrafficSankey);
+                }
             }
             UiAction::SelectLanHost(ip) => {
                 if let Some(k) = detached_key { if let Some(dw) = self.detached.get_mut(&k) { dw.ui.selected_lan_host = ip; } self.render_detached_window(k, false); }
@@ -2884,46 +2986,14 @@ unsafe extern "system" fn pop_wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LP
                 let lx = mx_px / scale;
                 let ly_cg = app.pop_logical_h - (my_px / scale);
                 app.pop_ui.hover_pos = Some((lx, ly_cg));
-                let hovered_chart = app
-                    .pop_hover_regions
-                    .iter()
-                    .find(|hr| hr.rect.contains(lx, ly_cg))
-                    .map(|hr| hr.kind);
-                if hovered_chart != app.pop_ui.active_flyout {
-                    app.pop_ui.active_flyout = hovered_chart;
-                    app.render_popover(false);
-                    if let Some(ck) = hovered_chart {
-                        app.show_or_update_flyout(hwnd, ck);
-                    } else if app.fly_owner_hwnd == hwnd {
-                        let mut pt = POINT::default();
-                        GetCursorPos(&mut pt);
-                        let mut frc = RECT::default();
-                        GetWindowRect(app.fly_hwnd, &mut frc);
-                        if pt.x < frc.left || pt.x > frc.right || pt.y < frc.top || pt.y > frc.bottom {
-                            app.hide_flyout();
-                        }
-                    }
-                }
+                app.render_popover(false);
             });
             0
         }
         WM_MOUSELEAVE => {
             let _ = with_app_mut(|app| {
                 app.pop_ui.hover_pos = None;
-                let mut pt = POINT::default();
-                GetCursorPos(&mut pt);
-                let mut frc = RECT::default();
-                GetWindowRect(app.fly_hwnd, &mut frc);
-                let in_fly = IsWindowVisible(app.fly_hwnd) != 0
-                    && pt.x >= frc.left
-                    && pt.x <= frc.right
-                    && pt.y >= frc.top
-                    && pt.y <= frc.bottom;
-                if !in_fly && app.fly_owner_hwnd == hwnd {
-                    app.pop_ui.active_flyout = None;
-                    app.hide_flyout();
-                    app.render_popover(false);
-                }
+                app.render_popover(false);
             });
             0
         }
@@ -2992,7 +3062,7 @@ unsafe extern "system" fn fly_wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LP
                 };
                 TrackMouseEvent(&mut tme);
                 let lx = mx_px / scale;
-                let ly_cg = FLYOUT_H - (my_px / scale);
+                let ly_cg = app.fly_logical_h - (my_px / scale);
                 app.fly_hover = Some((lx, ly_cg));
                 if let Some(fk) = app.fly_kind {
                     let own = app.fly_owner_hwnd;
@@ -3004,14 +3074,9 @@ unsafe extern "system" fn fly_wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LP
         WM_MOUSELEAVE => {
             let _ = with_app_mut(|app| {
                 app.fly_hover = None;
-                let mut pt = POINT::default();
-                GetCursorPos(&mut pt);
-                let mut orc = RECT::default();
-                if !app.fly_owner_hwnd.is_null() {
-                    GetWindowRect(app.fly_owner_hwnd, &mut orc);
-                    if pt.x < orc.left || pt.x > orc.right || pt.y < orc.top || pt.y > orc.bottom {
-                        app.hide_flyout();
-                    }
+                if let Some(fk) = app.fly_kind {
+                    let own = app.fly_owner_hwnd;
+                    app.show_or_update_flyout(own, fk);
                 }
             });
             0
@@ -3021,7 +3086,7 @@ unsafe extern "system" fn fly_wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LP
             let scale = get_dpi_scale(hwnd);
             let _ = with_app_mut(|app| {
                 let lx = mx_px / scale;
-                let ly_cg = FLYOUT_H - (my_px / scale);
+                let ly_cg = app.fly_logical_h - (my_px / scale);
                 if let Some(hit) = app.fly_hits.iter().rev().find(|h| h.rect.contains(lx, ly_cg)) {
                     let act = hit.action.clone();
                     app.handle_action(act, None);
@@ -3078,31 +3143,12 @@ unsafe extern "system" fn detached_wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, l
                 };
                 TrackMouseEvent(&mut tme);
 
-                let mut next_chart = None;
-                let mut changed = false;
                 if let Some(dw) = app.detached.get_mut(&key) {
                     let lx = mx_px / scale;
                     let ly_cg = dw.logical_h - (my_px / scale);
                     dw.ui.hover_pos = Some((lx, ly_cg));
-                    let found = dw
-                        .hover_regions
-                        .iter()
-                        .find(|hr| hr.rect.contains(lx, ly_cg))
-                        .map(|hr| hr.kind);
-                    if found != dw.ui.active_flyout {
-                        dw.ui.active_flyout = found;
-                        changed = true;
-                    }
-                    next_chart = found;
                 }
-                if changed {
-                    app.render_detached_window(key, false);
-                    if let Some(ck) = next_chart {
-                        app.show_or_update_flyout(hwnd, ck);
-                    } else if app.fly_owner_hwnd == hwnd {
-                        app.hide_flyout();
-                    }
-                }
+                app.render_detached_window(key, false);
             });
             0
         }
@@ -3110,21 +3156,6 @@ unsafe extern "system" fn detached_wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, l
             let _ = with_app_mut(|app| {
                 if let Some(dw) = app.detached.get_mut(&key) {
                     dw.ui.hover_pos = None;
-                    dw.ui.active_flyout = None;
-                }
-                if app.fly_owner_hwnd == hwnd {
-                    let mut pt = POINT::default();
-                    GetCursorPos(&mut pt);
-                    let mut frc = RECT::default();
-                    GetWindowRect(app.fly_hwnd, &mut frc);
-                    let in_fly = IsWindowVisible(app.fly_hwnd) != 0
-                        && pt.x >= frc.left
-                        && pt.x <= frc.right
-                        && pt.y >= frc.top
-                        && pt.y <= frc.bottom;
-                    if !in_fly {
-                        app.hide_flyout();
-                    }
                 }
                 app.render_detached_window(key, false);
             });
@@ -3382,8 +3413,12 @@ pub fn test_all_panels() {
         ("net", DetailChartKind::NetworkBandwidth),
         ("sens", DetailChartKind::SensorsTemp),
         ("bat", DetailChartKind::BatteryLevel),
+        ("traffic_sankey", DetailChartKind::TrafficSankey),
+        ("ports_sankey", DetailChartKind::PortsSankey),
+        ("files_sankey", DetailChartKind::FileLocksSankey),
+        ("geomap", DetailChartKind::GeoMap),
     ] {
-        let f = render_detail_flyout(fk, &snap, &collector.history, db.as_ref(), &cfg, HistoryRange::Live, Some((120.0, 90.0)));
+        let f = render_detail_flyout(fk, &snap, &collector.history, db.as_ref(), &cfg, &ui, HistoryRange::Live, Some((120.0, 90.0)));
         println!("FLYOUT {name}: {}", if f.is_some() { "OK" } else { "NONE" });
     }
     let sui = SettingsUiState::default();
@@ -3581,6 +3616,8 @@ pub fn run_windows_app(open_settings_on_start: bool) {
         fly_image: None,
         fly_hits: Vec::new(),
         fly_owner_hwnd: ptr::null_mut(),
+        fly_logical_w: FLYOUT_W,
+        fly_logical_h: FLYOUT_H,
         detached: HashMap::new(),
         settings_hwnd,
         settings_ui: SettingsUiState::default(),

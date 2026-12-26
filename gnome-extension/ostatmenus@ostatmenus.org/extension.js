@@ -581,7 +581,73 @@ export default class OStatMenusExtension extends Extension {
     }
 
     // -----------------------------------------------------------------------
-    // Hover-Over-Charts Expanded Liquid Glass Detail Flyout
+    // Clipboard & System File Manager Helpers (GNOME Shell)
+    // -----------------------------------------------------------------------
+    _copyText(text) {
+        if (!text) return;
+        try {
+            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, String(text));
+            this.state.copiedToast = 'Copied path';
+            this._refreshOpenPanelsIdle();
+        } catch (_e) {}
+    }
+
+    _openInFiles(path) {
+        if (!path) return;
+        try {
+            const f = Gio.File.new_for_path(String(path));
+            const target = (f.query_file_type(Gio.FileQueryInfoFlags.NONE, null) === Gio.FileType.DIRECTORY)
+                ? f
+                : (f.get_parent() || f);
+            Gio.AppInfo.launch_default_for_uri(target.get_uri(), null);
+        } catch (_e) {
+            try { GLib.spawn_command_line_async(`xdg-open "${String(path).replace(/"/g, '\\"')}"`); } catch (_e2) {}
+        }
+    }
+
+    _buildTrafficSankeyFlows() {
+        const snap = this.state.snapshot;
+        if (!snap) return {flows: [], label: 'Hosts'};
+        const sMode = this.state.trafficSankeyMode || 0;
+        let tFlows = [];
+        let modeLbl = 'Apps → Hosts';
+        if (sMode === 0) {
+            tFlows = (this.state.trafficHostFlows?.length ? this.state.trafficHostFlows : (this.state.inspector?.host_flows || [])).slice(0, 18);
+            if (tFlows.length === 0) {
+                const src = snap.network.primary_interface || 'Active Link';
+                const conn = this.state.netInfo?.connection;
+                if (conn?.default_gateway_v4) tFlows.push({source: src, target: `GW ${conn.default_gateway_v4}`, weight: 5, tag: 'LAN'});
+                for (const dns of (conn?.dns_servers_v4 || []).slice(0, 2)) {
+                    tFlows.push({source: src, target: `DNS ${dns}`, weight: 3, tag: 'DNS'});
+                }
+                if (snap.network.public_ip) tFlows.push({source: src, target: snap.network.public_ip, weight: 4, tag: 'HTTPS'});
+                if (snap.network.ping?.host) tFlows.push({source: src, target: snap.network.ping.host, weight: 3, tag: 'ESTABLISHED'});
+                for (const h of (this.state.lanScan?.hosts || []).slice(0, 4)) {
+                    tFlows.push({source: src, target: (h.hostname || h.ip).slice(0, 18), weight: Math.max(2, (h.open_ports || []).length + 1), tag: 'LAN'});
+                }
+                modeLbl = tFlows.length > 0 ? 'Link → Hosts' : 'Hosts';
+            }
+        } else if (sMode === 2) {
+            modeLbl = 'Live Rate';
+            for (const p of (snap.network.top_processes || []).slice(0, 8)) {
+                if (p.rx_bytes_per_sec >= 64) tFlows.push({source: p.name, target: '↓ Download', weight: Math.max(1, Math.round(p.rx_bytes_per_sec / 64)), tag: 'RX'});
+                if (p.tx_bytes_per_sec >= 64) tFlows.push({source: p.name, target: '↑ Upload', weight: Math.max(1, Math.round(p.tx_bytes_per_sec / 64)), tag: 'TX'});
+            }
+        }
+        if (sMode === 1 || (sMode === 2 && tFlows.length === 0)) {
+            modeLbl = sMode === 1 ? 'Boot Volume' : 'Live Rate';
+            for (const iface of (snap.network.interfaces || [])) {
+                const rxW = iface.total_rx_bytes > 0 ? Math.max(1, Math.round(iface.total_rx_bytes / (1024 * 1024))) : 0;
+                const txW = iface.total_tx_bytes > 0 ? Math.max(1, Math.round(iface.total_tx_bytes / (1024 * 1024))) : 0;
+                if (rxW > 0) tFlows.push({source: iface.name, target: '↓ Download', weight: rxW, tag: 'RX'});
+                if (txW > 0) tFlows.push({source: iface.name, target: '↑ Upload', weight: txW, tag: 'TX'});
+            }
+        }
+        return {flows: tFlows, label: modeLbl};
+    }
+
+    // -----------------------------------------------------------------------
+    // Click-On-Charts Expanded Liquid Glass Detail Flyout (NEVER Hover-Open!)
     // -----------------------------------------------------------------------
     showFlyout(kind, anchorActor, cardActor, range, onRangeSync) {
         let cachedCy = 60;
@@ -591,15 +657,12 @@ export default class OStatMenusExtension extends Extension {
                 if (Number.isFinite(cy)) cachedCy = cy;
             }
         } catch (_e) {}
-        this._flyoutMeta = {kind, anchorActor, cachedCy, range, hoverIdx: -1, onRangeSync};
+        this._flyoutMeta = {kind, anchorActor, cachedCy, range, hoverIdx: -1, hoverPos: null, onRangeSync};
         if (!this._flyout) {
             this._flyout = new St.BoxLayout({
                 vertical: true,
                 reactive: true,
                 style_class: 'ostat-glass-shell ostat-flyout-shell',
-            });
-            this._flyout.connect('leave-event', () => {
-                this.hideFlyout();
             });
             Main.layoutManager.uiGroup.add_child(this._flyout);
         }
@@ -634,7 +697,7 @@ export default class OStatMenusExtension extends Extension {
         const pal = getPalette(cfg.theme);
 
         let px = 400;
-        let pw = 340;
+        let pw = 368;
         try {
             if (!anchorActor || !anchorActor.mapped) {
                 this.hideFlyout();
@@ -647,14 +710,19 @@ export default class OStatMenusExtension extends Extension {
             return;
         }
 
+        const isWide = kind === 'traffic-sankey' || kind === 'ports-sankey' || kind === 'files-sankey' || kind === 'geomap';
+        const shellW = isWide ? 470 : 410;
+        const canvasW = isWide ? 432 : 368;
+        const canvasH = isWide ? 228 : 132;
+
         this._flyout.destroy_all_children();
-        this._flyout.set_style_class_name(`ostat-glass-shell ostat-flyout-shell ${pal.cls}`);
+        this._flyout.set_style_class_name(`ostat-glass-shell ostat-flyout-shell ${isWide ? 'ostat-flyout-wide' : ''} ${pal.cls}`);
 
         // Position left of panel if space allows, else right
         const mon = Main.layoutManager.primaryMonitor;
-        let fx = px - 396 - 10;
-        if (fx < mon.x + 8) fx = Math.min(mon.x + mon.width - 404, px + pw + 10);
-        const fy = Math.max(mon.y + 34, Math.min(mon.y + mon.height - 240, cachedCy));
+        let fx = px - shellW - 10;
+        if (fx < mon.x + 8) fx = Math.min(mon.x + mon.width - shellW - 8, px + pw + 10);
+        const fy = Math.max(mon.y + 34, Math.min(mon.y + mon.height - (canvasH + 100), cachedCy));
         this._flyout.set_position(Math.round(fx), Math.round(fy));
 
         const card = new St.BoxLayout({vertical: true, style_class: 'ostat-card'});
@@ -663,6 +731,10 @@ export default class OStatMenusExtension extends Extension {
             cpu: 'CPU', cores: 'CPU CORES', gpu: 'GPU',
             memory: 'MEMORY PRESSURE', disk: 'DISK ACTIVITY',
             network: 'NETWORK', temp: 'TEMPERATURE', battery: 'BATTERY',
+            'traffic-sankey': 'TRAFFIC FLOW SANKEY',
+            'ports-sankey': 'PROCESS ⇄ OPEN PORTS SANKEY',
+            'files-sankey': 'PROCESS ⇄ FILE LOCKS SANKEY',
+            geomap: 'GPS & GEOIP MAP',
         };
         hdr.add_child(new St.Label({
             text: titleMap[kind] || 'DETAILS',
@@ -670,7 +742,35 @@ export default class OStatMenusExtension extends Extension {
             x_expand: true,
         }));
 
-        if (kind !== 'cores') {
+        if (kind === 'traffic-sankey') {
+            const sMode = this.state.trafficSankeyMode || 0;
+            for (const [m, lbl] of [[0, 'Hosts'], [1, 'Ifaces'], [2, 'Live']]) {
+                const b = new St.Button({
+                    label: lbl,
+                    style_class: `ostat-pill ${sMode === m ? 'ostat-pill-active' : ''}`,
+                });
+                b.connect('clicked', () => {
+                    this.state.trafficSankeyMode = m;
+                    if (m === 0) this.sendCommand({cmd: 'traffic_host_flows'});
+                    this._refreshOpenPanelsIdle();
+                    GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                        this._redrawFlyout();
+                        return GLib.SOURCE_REMOVE;
+                    });
+                });
+                hdr.add_child(b);
+            }
+        } else if (kind === 'geomap') {
+            const gBtn = new St.Button({
+                label: this.state.flyoutMapGlobal ? 'Region' : 'Global',
+                style_class: `ostat-pill ${this.state.flyoutMapGlobal ? 'ostat-pill-active' : ''}`,
+            });
+            gBtn.connect('clicked', () => {
+                this.state.flyoutMapGlobal = !this.state.flyoutMapGlobal;
+                this._redrawFlyout();
+            });
+            hdr.add_child(gBtn);
+        } else if (kind !== 'cores' && kind !== 'ports-sankey' && kind !== 'files-sankey') {
             for (const r of ['Live', '1h', '24h', '7d', '30d']) {
                 const btn = new St.Button({
                     label: r,
@@ -688,21 +788,36 @@ export default class OStatMenusExtension extends Extension {
                 hdr.add_child(btn);
             }
         }
+
+        const closeBtn = new St.Button({label: '×', style_class: 'ostat-pill'});
+        closeBtn.connect('clicked', () => this.hideFlyout());
+        hdr.add_child(closeBtn);
         card.add_child(hdr);
 
         const tipLabel = new St.Label({
-            text: 'Hover over chart to inspect samples',
+            text: isWide
+                ? (kind === 'geomap' ? 'Click Region/Global to switch projection' : 'Hover node to inspect flows')
+                : 'Hover over chart to inspect samples',
             style_class: 'ostat-label-secondary',
         });
 
-        const canvas = new St.DrawingArea({width: 356, height: 128, reactive: true});
+        const canvas = new St.DrawingArea({width: canvasW, height: canvasH, reactive: true});
         canvas.connect('motion-event', (a, ev) => {
-            const [ex] = ev.get_coords();
-            const [ax] = a.get_transformed_position();
+            const [ex, ey] = ev.get_coords();
+            const [ax, ay] = a.get_transformed_position();
             const [aw] = a.get_transformed_size();
             const frac = Math.max(0, Math.min(1, (ex - ax) / Math.max(1, aw)));
             const seriesLen = this._flyoutSeriesLen(kind, range);
             this._flyoutMeta.hoverIdx = Math.round(frac * Math.max(0, seriesLen - 1));
+            this._flyoutMeta.hoverPos = [ex - ax, ey - ay];
+            a.queue_repaint();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        canvas.connect('leave-event', a => {
+            if (this._flyoutMeta) {
+                this._flyoutMeta.hoverIdx = -1;
+                this._flyoutMeta.hoverPos = null;
+            }
             a.queue_repaint();
             return Clutter.EVENT_PROPAGATE;
         });
@@ -710,6 +825,7 @@ export default class OStatMenusExtension extends Extension {
             const cr = area.get_context();
             const [w, h] = area.get_surface_size();
             const hi = this._flyoutMeta?.hoverIdx ?? -1;
+            const hp = this._flyoutMeta?.hoverPos ?? null;
             if (kind === 'cpu') {
                 const s = range === 'Live' ? hist.cpu : (this.state.sqlSeries[`cpu:${range}`] || hist.cpu);
                 drawStackedHistogram(cr, w, h, s, pal, 96, hi);
@@ -739,6 +855,38 @@ export default class OStatMenusExtension extends Extension {
                 const s = range === 'Live' ? hist.cpu_temp_c : (this.state.sqlSeries[`temp:${range}`] || hist.cpu_temp_c);
                 drawSmoothAreaChart(cr, w, h, s, 105, pal.cpuSys, pal, hi);
                 if (hi >= 0 && s[hi] !== undefined) tipLabel.set_text(`Temperature: ${formatTemp(s[hi], cfg.fahrenheit)}`);
+            } else if (kind === 'traffic-sankey') {
+                const {flows, label} = this._buildTrafficSankeyFlows();
+                const tip = drawSankeyDiagram(cr, w, h, flows, pal, {hoverPos: hp, emptyMsg: 'Waiting for active flows…'});
+                tipLabel.set_text(tip || `${label} · ${flows.length} flows · Hover node to highlight`);
+            } else if (kind === 'ports-sankey') {
+                const flows = this.state.inspector?.port_flows || [];
+                const tip = drawSankeyDiagram(cr, w, h, flows, pal, {hoverPos: hp, emptyMsg: 'Click Scan in Open Ports tab first'});
+                const ins = this.state.inspector;
+                tipLabel.set_text(tip || (ins ? `${ins.total_listening_ports} listening · ${ins.total_active_ports} active · ${flows.length} flows` : 'On-demand port ownership'));
+            } else if (kind === 'files-sankey') {
+                const flows = this.state.inspector?.file_flows || [];
+                const tip = drawSankeyDiagram(cr, w, h, flows, pal, {hoverPos: hp, emptyMsg: 'Click Scan in File Locks tab first'});
+                const ins = this.state.inspector;
+                tipLabel.set_text(tip || (ins ? `${ins.total_locked_files} locked · ${ins.total_open_write_files} write FDs · ${flows.length} flows` : 'On-demand file lock ownership'));
+            } else if (kind === 'geomap') {
+                let gPins = [];
+                let summary = 'No GPS fix';
+                if (this.state.netTab === 3 && this.state.netToolResult?.action === 'route') {
+                    const out = this.state.netToolResult.output || {};
+                    gPins = (out.hops || []).filter(hh => hh.lat != null && hh.lon != null)
+                        .map(hh => ({lat: hh.lat, lon: hh.lon, label: hh.city || `#${hh.hop}`}));
+                    summary = `${gPins.length} geo hops / ${(out.hops || []).length} total · ${out.elapsed_ms || 0} ms`;
+                }
+                if (gPins.length === 0 && this.state.publicIpGeo) {
+                    const g = this.state.publicIpGeo;
+                    if (g.lat != null && g.lon != null) {
+                        gPins = [{lat: g.lat, lon: g.lon, label: g.city || g.ip}];
+                        summary = `${g.lat.toFixed(4)}°, ${g.lon.toFixed(4)}° · ${g.city || ''} ${g.country_code || ''} · ${g.isp || ''}`.trim();
+                    }
+                }
+                drawGeoRouteMap(cr, w, h, gPins, pal, {globalView: !!this.state.flyoutMapGlobal});
+                tipLabel.set_text(summary);
             } else {
                 const s = hist.gpu || [];
                 drawSmoothAreaChart(cr, w, h, s, 100, pal.gpu, pal, hi);
@@ -783,12 +931,33 @@ export default class OStatMenusExtension extends Extension {
         const mkCard = (flyoutKind = null) => {
             const card = new St.BoxLayout({vertical: true, reactive: !!flyoutKind, style_class: 'ostat-card'});
             if (flyoutKind) {
+                if (this._flyout && this._flyoutMeta?.kind === flyoutKind) {
+                    card.add_style_class_name('ostat-card-hover-focus');
+                }
                 card.connect('enter-event', () => {
                     card.add_style_class_name('ostat-card-hover-focus');
-                    this.showFlyout(flyoutKind, opts.anchorActor, card, opts.range, opts.onRangeChange);
                 });
                 card.connect('leave-event', () => {
-                    card.remove_style_class_name('ostat-card-hover-focus');
+                    if (!this._flyout || this._flyoutMeta?.kind !== flyoutKind) {
+                        card.remove_style_class_name('ostat-card-hover-focus');
+                    }
+                });
+                card.connect('button-press-event', (_a, ev) => {
+                    if (ev.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
+                    // Never hijack clicks meant for inner St.Button controls
+                    let src = ev.get_source();
+                    while (src && src !== card) {
+                        if (src instanceof St.Button) return Clutter.EVENT_PROPAGATE;
+                        src = src.get_parent?.();
+                    }
+                    if (this._flyout && this._flyoutMeta?.kind === flyoutKind) {
+                        this.hideFlyout();
+                        card.remove_style_class_name('ostat-card-hover-focus');
+                    } else {
+                        card.add_style_class_name('ostat-card-hover-focus');
+                        this.showFlyout(flyoutKind, opts.anchorActor, card, opts.range, opts.onRangeChange);
+                    }
+                    return Clutter.EVENT_STOP;
                 });
             }
             container.add_child(card);
@@ -1183,17 +1352,23 @@ export default class OStatMenusExtension extends Extension {
                 });
                 scanBtn.connect('clicked', () => {
                     this.state.spaceMapBusy = true;
+                    this.state.selectedTreemapPath = null;
                     this.sendCommand({cmd: 'scan_space_map', root_path: sm?.root_path || null});
                     this._refreshOpenPanelsIdle();
                 });
                 btnRow.add_child(scanBtn);
-                if (sm) {
-                    btnRow.add_child(new St.Label({
-                        text: ` ${formatBytes(sm.total_bytes)} · ${sm.total_files} files`,
-                        style_class: 'ostat-label-secondary',
-                    }));
+                if (sm?.root_path) {
+                    const cpBtn = new St.Button({label: 'Copy Path', style_class: 'ostat-pill'});
+                    cpBtn.connect('clicked', () => this._copyText(sm.root_path));
+                    btnRow.add_child(cpBtn);
+                    const fmBtn = new St.Button({label: 'Files', style_class: 'ostat-pill'});
+                    fmBtn.connect('clicked', () => this._openInFiles(sm.root_path));
+                    btnRow.add_child(fmBtn);
                 }
                 cs.add_child(btnRow);
+                if (sm) {
+                    addRow(cs, (sm.root_path || '').slice(-32), `${formatBytes(sm.total_bytes)} · ${sm.total_files} files`);
+                }
                 if (this.state.spaceMapBusy) {
                     const pBar = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 28}));
                     pBar.connect('repaint', a => {
@@ -1204,34 +1379,98 @@ export default class OStatMenusExtension extends Extension {
                     });
                     cs.add_child(pBar);
                 }
-                const tCanvas = new St.DrawingArea({width: 324, height: 176});
+                const tCanvas = new St.DrawingArea({width: 324, height: 176, reactive: true});
                 tCanvas.connect('repaint', a => {
                     const cr = a.get_context();
                     const [w, h] = a.get_surface_size();
-                    drawStorageTreemap(cr, w, h, sm?.rects || [], pal);
+                    drawStorageTreemap(cr, w, h, sm?.rects || [], pal, this.state.selectedTreemapPath);
                     cr.$dispose();
                 });
+                tCanvas.connect('button-press-event', (a, ev) => {
+                    if (!sm?.rects || ev.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
+                    const [ex, ey] = ev.get_coords();
+                    const [ax, ay] = a.get_transformed_position();
+                    const [aw, ah] = a.get_transformed_size();
+                    const nx = (ex - ax) / Math.max(1, aw);
+                    const ny = (ey - ay) / Math.max(1, ah);
+                    const hit = sm.rects.find(r => nx >= r.x && nx <= r.x + r.w && ny >= r.y && ny <= r.y + r.h);
+                    if (hit) {
+                        if (this.state.selectedTreemapPath === hit.path && hit.is_dir) {
+                            if (sm.root_path && sm.root_path !== hit.path) this.state.spaceNavStack.push(sm.root_path);
+                            this.state.selectedTreemapPath = null;
+                            this.state.spaceMapBusy = true;
+                            this.sendCommand({cmd: 'scan_space_map', root_path: hit.path});
+                        } else {
+                            this.state.selectedTreemapPath = hit.path;
+                        }
+                        this._refreshOpenPanelsIdle();
+                        return Clutter.EVENT_STOP;
+                    }
+                    return Clutter.EVENT_PROPAGATE;
+                });
                 cs.add_child(tCanvas);
+                const selItem = this.state.selectedTreemapPath && sm
+                    ? (sm.rects.find(r => r.path === this.state.selectedTreemapPath) || sm.largest_items.find(r => r.path === this.state.selectedTreemapPath))
+                    : null;
+                if (selItem) {
+                    const selBox = new St.BoxLayout({vertical: true, style_class: 'ostat-fold-body'});
+                    addRow(selBox, selItem.name.slice(0, 26), formatBytes(selItem.bytes));
+                    selBox.add_child(new St.Label({text: (selItem.path || '').slice(-44), style_class: 'ostat-label-secondary'}));
+                    const aRow = new St.BoxLayout({style_class: 'ostat-row'});
+                    if (selItem.is_dir) {
+                        const dr = new St.Button({label: '▸ Drill In', style_class: 'ostat-pill ostat-pill-active'});
+                        dr.connect('clicked', () => {
+                            if (sm.root_path && sm.root_path !== selItem.path) this.state.spaceNavStack.push(sm.root_path);
+                            this.state.selectedTreemapPath = null;
+                            this.state.spaceMapBusy = true;
+                            this.sendCommand({cmd: 'scan_space_map', root_path: selItem.path});
+                            this._refreshOpenPanelsIdle();
+                        });
+                        aRow.add_child(dr);
+                    }
+                    const cp = new St.Button({label: 'Copy Path', style_class: 'ostat-pill'});
+                    cp.connect('clicked', () => this._copyText(selItem.path));
+                    aRow.add_child(cp);
+                    const op = new St.Button({label: 'Open Files', style_class: 'ostat-pill'});
+                    op.connect('clicked', () => this._openInFiles(selItem.path));
+                    aRow.add_child(op);
+                    const clx = new St.Button({label: '×', style_class: 'ostat-pill'});
+                    clx.connect('clicked', () => { this.state.selectedTreemapPath = null; this._refreshOpenPanelsIdle(); });
+                    aRow.add_child(clx);
+                    selBox.add_child(aRow);
+                    cs.add_child(selBox);
+                }
                 if (sm && sm.largest_items) {
                     const cl = mkCard();
-                    addHeader(cl, 'LARGEST FOLDERS & FILES (CLICK TO DRILL IN)');
+                    addHeader(cl, 'LARGEST FOLDERS & FILES', this.state.copiedToast || null);
                     for (const it of sm.largest_items.slice(0, 7)) {
-                        if (it.is_dir && it.path) {
-                            const db = new St.Button({x_expand: true, style_class: 'ostat-fold-row'});
-                            const r = new St.BoxLayout({style_class: 'ostat-row', x_expand: true});
-                            r.add_child(new St.Label({text: `▸ ${it.name.slice(0, 24)}`, style_class: 'ostat-label-secondary', x_expand: true}));
-                            r.add_child(new St.Label({text: formatBytes(it.bytes), style_class: 'ostat-value-mono'}));
-                            db.set_child(r);
-                            db.connect('clicked', () => {
+                        const row = new St.BoxLayout({style_class: 'ostat-row', x_expand: true});
+                        const nameBtn = new St.Button({x_expand: true, style_class: 'ostat-fold-row'});
+                        const nr = new St.BoxLayout({style_class: 'ostat-row', x_expand: true});
+                        nr.add_child(new St.Label({text: `${it.is_dir ? '▸ ' : ''}${it.name.slice(0, 17)}`, style_class: 'ostat-label-secondary', x_expand: true}));
+                        nr.add_child(new St.Label({text: formatBytes(it.bytes), style_class: 'ostat-value-mono'}));
+                        nameBtn.set_child(nr);
+                        nameBtn.connect('clicked', () => {
+                            if (it.is_dir && it.path) {
                                 if (sm.root_path && sm.root_path !== it.path) this.state.spaceNavStack.push(sm.root_path);
+                                this.state.selectedTreemapPath = null;
                                 this.state.spaceMapBusy = true;
                                 this.sendCommand({cmd: 'scan_space_map', root_path: it.path});
-                                this._refreshOpenPanelsIdle();
-                            });
-                            cl.add_child(db);
-                        } else {
-                            addRow(cl, it.name.slice(0, 26), formatBytes(it.bytes));
+                            } else {
+                                this.state.selectedTreemapPath = it.path;
+                            }
+                            this._refreshOpenPanelsIdle();
+                        });
+                        row.add_child(nameBtn);
+                        if (it.path) {
+                            const cBtn = new St.Button({label: 'Copy', style_class: 'ostat-pill'});
+                            cBtn.connect('clicked', () => this._copyText(it.path));
+                            row.add_child(cBtn);
+                            const fBtn = new St.Button({label: 'Files', style_class: 'ostat-pill'});
+                            fBtn.connect('clicked', () => this._openInFiles(it.path));
+                            row.add_child(fBtn);
                         }
+                        cl.add_child(row);
                     }
                 }
             } else if (tab === 3) {
@@ -1374,8 +1613,8 @@ export default class OStatMenusExtension extends Extension {
                 }
             } else {
                 const ins = this.state.inspector;
-                const cf = mkCard();
-                addHeader(cf, 'FILE LOCKS · SANKEY (ON-DEMAND)', this.state.inspectorBusy ? 'Scanning…' : (ins ? `${ins.scan_ms} ms` : 'Idle'));
+                const cf = mkCard('files-sankey');
+                addHeader(cf, 'FILE LOCKS · SANKEY (CLICK FOR DETAIL)', this.state.inspectorBusy ? 'Scanning…' : (ins ? `${ins.scan_ms} ms` : 'Idle'));
                 const bRow = new St.BoxLayout({style_class: 'ostat-row'});
                 const rBtn = new St.Button({label: this.state.inspectorBusy ? 'Scanning…' : '↻ Scan', style_class: 'ostat-pill ostat-pill-active'});
                 rBtn.connect('clicked', () => {
@@ -1498,10 +1737,10 @@ export default class OStatMenusExtension extends Extension {
                     addRow(cc, 'HTTP Proxy', ni.connection?.http_proxy || 'N/A');
                     if (this.state.publicIpGeo) {
                         const g = this.state.publicIpGeo;
-                        const cg = mkCard();
+                        const cg = mkCard('geomap');
                         addHeader(cg, 'PUBLIC IP · GPS & rDNS', g.ip || '');
                         if (g.lat != null && g.lon != null) {
-                            const gm = new St.DrawingArea({width: 324, height: 84});
+                            const gm = new St.DrawingArea({width: 324, height: 96});
                             gm.connect('repaint', a => {
                                 const cr = a.get_context();
                                 const [w, h] = a.get_surface_size();
@@ -1957,12 +2196,18 @@ export default class OStatMenusExtension extends Extension {
                     } else if (act === 'route') {
                         const gPins = (out.hops || []).filter(h => h.lat != null && h.lon != null).map(h => ({lat: h.lat, lon: h.lon, label: h.city || `#${h.hop}`}));
                         if (gPins.length > 0) {
-                            const gm = new St.DrawingArea({width: 324, height: 88});
+                            const gm = new St.DrawingArea({width: 324, height: 98, reactive: true});
                             gm.connect('repaint', a => {
                                 const cr = a.get_context();
                                 const [w, h] = a.get_surface_size();
                                 drawGeoRouteMap(cr, w, h, gPins, pal);
                                 cr.$dispose();
+                            });
+                            gm.connect('button-press-event', (_a, ev) => {
+                                if (ev.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
+                                if (this._flyout && this._flyoutMeta?.kind === 'geomap') this.hideFlyout();
+                                else this.showFlyout('geomap', opts.anchorActor, gm, opts.range, opts.onRangeChange);
+                                return Clutter.EVENT_STOP;
                             });
                             ct.add_child(gm);
                         }
@@ -1989,8 +2234,8 @@ export default class OStatMenusExtension extends Extension {
                 }
             } else if (modId === 'network' && ntab === 4) {
                 const ins = this.state.inspector;
-                const cp = mkCard();
-                addHeader(cp, 'OPEN PORTS · SANKEY (ON-DEMAND)', this.state.inspectorBusy ? 'Scanning…' : (ins ? `${ins.scan_ms} ms` : 'Idle'));
+                const cp = mkCard('ports-sankey');
+                addHeader(cp, 'OPEN PORTS · SANKEY (CLICK FOR DETAIL)', this.state.inspectorBusy ? 'Scanning…' : (ins ? `${ins.scan_ms} ms` : 'Idle'));
                 const bRow = new St.BoxLayout({style_class: 'ostat-row'});
                 const rBtn = new St.Button({label: this.state.inspectorBusy ? 'Scanning…' : '↻ Scan', style_class: 'ostat-pill ostat-pill-active'});
                 rBtn.connect('clicked', () => {
@@ -2046,42 +2291,9 @@ export default class OStatMenusExtension extends Extension {
                 });
                 c1.add_child(canvas);
                 if (modId === 'network') {
-                    const cSankey = mkCard();
-                    const sMode = this.state.trafficSankeyMode || 0; // 0=Hosts (Default), 1=Ifaces, 2=Live
-                    let tFlows = [];
-                    let modeLbl = 'Apps → Hosts';
-                    if (sMode === 0) {
-                        tFlows = (this.state.trafficHostFlows?.length ? this.state.trafficHostFlows : (this.state.inspector?.host_flows || [])).slice(0, 14);
-                        if (tFlows.length === 0) {
-                            const src = snap.network.primary_interface || 'Active Link';
-                            const conn = this.state.netInfo?.connection;
-                            if (conn?.default_gateway_v4) tFlows.push({source: src, target: `GW ${conn.default_gateway_v4}`, weight: 5, tag: 'LAN'});
-                            for (const dns of (conn?.dns_servers_v4 || []).slice(0, 2)) {
-                                tFlows.push({source: src, target: `DNS ${dns}`, weight: 3, tag: 'DNS'});
-                            }
-                            if (snap.network.public_ip) tFlows.push({source: src, target: snap.network.public_ip, weight: 4, tag: 'HTTPS'});
-                            if (snap.network.ping?.host) tFlows.push({source: src, target: snap.network.ping.host, weight: 3, tag: 'ESTABLISHED'});
-                            for (const h of (this.state.lanScan?.hosts || []).slice(0, 4)) {
-                                tFlows.push({source: src, target: (h.hostname || h.ip).slice(0, 16), weight: Math.max(2, (h.open_ports || []).length + 1), tag: 'LAN'});
-                            }
-                            modeLbl = tFlows.length > 0 ? 'Link → Hosts' : 'Hosts';
-                        }
-                    } else if (sMode === 2) {
-                        modeLbl = 'Live Rate';
-                        for (const p of (snap.network.top_processes || []).slice(0, 6)) {
-                            if (p.rx_bytes_per_sec >= 64) tFlows.push({source: p.name, target: '↓ Download', weight: Math.max(1, Math.round(p.rx_bytes_per_sec / 64)), tag: 'RX'});
-                            if (p.tx_bytes_per_sec >= 64) tFlows.push({source: p.name, target: '↑ Upload', weight: Math.max(1, Math.round(p.tx_bytes_per_sec / 64)), tag: 'TX'});
-                        }
-                    }
-                    if (sMode === 1 || (sMode === 2 && tFlows.length === 0)) {
-                        modeLbl = sMode === 1 ? 'Boot Volume' : 'Live Rate';
-                        for (const iface of (snap.network.interfaces || [])) {
-                            const rxW = iface.total_rx_bytes > 0 ? Math.max(1, Math.round(iface.total_rx_bytes / (1024 * 1024))) : 0;
-                            const txW = iface.total_tx_bytes > 0 ? Math.max(1, Math.round(iface.total_tx_bytes / (1024 * 1024))) : 0;
-                            if (rxW > 0) tFlows.push({source: iface.name, target: '↓ Download', weight: rxW, tag: 'RX'});
-                            if (txW > 0) tFlows.push({source: iface.name, target: '↑ Upload', weight: txW, tag: 'TX'});
-                        }
-                    }
+                    const cSankey = mkCard('traffic-sankey');
+                    const sMode = this.state.trafficSankeyMode || 0;
+                    const {flows: tFlows, label: modeLbl} = this._buildTrafficSankeyFlows();
                     addHeader(cSankey, 'TRAFFIC FLOW · HOSTS', modeLbl);
                     const smRow = new St.BoxLayout({style_class: 'ostat-row'});
                     for (const [m, lbl] of [[0, 'Hosts'], [1, 'Ifaces'], [2, 'Live']]) {

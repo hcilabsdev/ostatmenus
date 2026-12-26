@@ -709,7 +709,7 @@ export function drawStorageBreakdownBar(cr, w, h, breakdown, pal) {
     }
 }
 
-export function drawStorageTreemap(cr, w, h, rects, pal) {
+export function drawStorageTreemap(cr, w, h, rects, pal, selectedPath = null) {
     roundRect(cr, 0, 0, w, h, 6);
     setColor(cr, pal.well);
     cr.fill();
@@ -726,12 +726,13 @@ export function drawStorageTreemap(cr, w, h, rects, pal) {
         const ry = r.y * h + 1;
         const rw = Math.max(2, r.w * w - 2);
         const rh = Math.max(2, r.h * h - 2);
+        const isSel = selectedPath && r.path === selectedPath;
         const col = storageCatColor(r.category, pal);
         roundRect(cr, rx, ry, rw, rh, 3);
-        cr.setSourceRGBA(col[0], col[1], col[2], 0.72);
+        cr.setSourceRGBA(col[0], col[1], col[2], isSel ? 0.96 : 0.72);
         cr.fillPreserve();
-        cr.setSourceRGBA(1, 1, 1, 0.24);
-        cr.setLineWidth(0.7);
+        cr.setSourceRGBA(1, 1, 1, isSel ? 0.96 : 0.24);
+        cr.setLineWidth(isSel ? 1.8 : 0.7);
         cr.stroke();
 
         if (rw >= 44 && rh >= 22) {
@@ -755,7 +756,7 @@ export function drawStorageTreemap(cr, w, h, rects, pal) {
     }
 }
 
-export function drawSankeyDiagram(cr, w, h, flows, pal) {
+export function drawSankeyDiagram(cr, w, h, flows, pal, opts = {}) {
     roundRect(cr, 0, 0, w, h, 6);
     setColor(cr, pal.well);
     cr.fill();
@@ -764,8 +765,8 @@ export function drawSankeyDiagram(cr, w, h, flows, pal) {
         cr.setFontSize(10);
         setColor(cr, pal.textMuted);
         cr.moveTo(w * 0.20, h * 0.52);
-        cr.showText('Click Scan to map live flows');
-        return;
+        cr.showText(opts.emptyMsg || 'Click Scan to map live flows');
+        return null;
     }
 
     const tagCol = tag => {
@@ -779,18 +780,23 @@ export function drawSankeyDiagram(cr, w, h, flows, pal) {
         return pal.accent || [0.66, 0.54, 0.98, 1];
     };
 
+    const wide = w >= 380;
+    const maxNodes = opts.maxNodes || (wide ? 10 : 7);
+    const lChars = opts.leftChars || (wide ? 19 : 12);
+    const rChars = opts.rightChars || (wide ? 21 : 13);
+
     const lMap = new Map();
     for (const f of flows) lMap.set(f.source, (lMap.get(f.source) || 0) + Math.max(1, f.weight));
-    const leftNodes = [...lMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7);
+    const leftNodes = [...lMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, maxNodes);
     const lSet = new Set(leftNodes.map(x => x[0]));
 
     let active = flows.filter(f => lSet.has(f.source));
     const rMap = new Map();
     for (const f of active) rMap.set(f.target, (rMap.get(f.target) || 0) + Math.max(1, f.weight));
-    const rightNodes = [...rMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7);
+    const rightNodes = [...rMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, maxNodes);
     const rSet = new Set(rightNodes.map(x => x[0]));
     active = active.filter(f => rSet.has(f.target));
-    if (active.length === 0) return;
+    if (active.length === 0) return null;
 
     const lIdx = new Map(leftNodes.map((x, i) => [x[0], i]));
     const rIdx = new Map(rightNodes.map((x, i) => [x[0], i]));
@@ -817,12 +823,32 @@ export function drawSankeyDiagram(cr, w, h, flows, pal) {
     const lCur = lPos.map(p => p[0]);
     const rCur = rPos.map(p => p[0]);
 
-    const barW = 5;
-    const lBarX = 88;
-    const rBarX = w - 98;
+    const barW = wide ? 6 : 5;
+    const lBarX = wide ? 128 : 88;
+    const rBarX = w - (wide ? 138 : 98);
     const x0 = lBarX + barW + 1;
     const x1 = rBarX - 1;
     const mx = (x0 + x1) * 0.5;
+
+    let hoveredNode = null;
+    if (opts.hoverPos) {
+        const [hx, hy] = opts.hoverPos;
+        if (hx <= lBarX + barW + 14) {
+            for (let i = 0; i < leftNodes.length; i++) {
+                if (hy >= lPos[i][0] - 2 && hy <= lPos[i][1] + 2) {
+                    hoveredNode = {isLeft: true, name: leftNodes[i][0], wt: leftNodes[i][1]};
+                    break;
+                }
+            }
+        } else if (hx >= rBarX - 14) {
+            for (let i = 0; i < rightNodes.length; i++) {
+                if (hy >= rPos[i][0] - 2 && hy <= rPos[i][1] + 2) {
+                    hoveredNode = {isLeft: false, name: rightNodes[i][0], wt: rightNodes[i][1]};
+                    break;
+                }
+            }
+        }
+    }
 
     for (const f of active) {
         const li = lIdx.get(f.source);
@@ -838,6 +864,7 @@ export function drawSankeyDiagram(cr, w, h, flows, pal) {
         const y1b = Math.min(rPos[ri][1], y1t + rSpan);
         rCur[ri] = y1b;
         const col = tagCol(f.tag);
+        const dim = hoveredNode && (hoveredNode.isLeft ? f.source !== hoveredNode.name : f.target !== hoveredNode.name);
 
         cr.newPath();
         cr.moveTo(x0, y0t);
@@ -845,13 +872,13 @@ export function drawSankeyDiagram(cr, w, h, flows, pal) {
         cr.lineTo(x1, y1b);
         cr.curveTo(mx, y1b, mx, y0b, x0, y0b);
         cr.closePath();
-        cr.setSourceRGBA(col[0], col[1], col[2], 0.44);
+        cr.setSourceRGBA(col[0], col[1], col[2], dim ? 0.12 : 0.44);
         cr.fill();
 
         cr.newPath();
         cr.moveTo(x0, y0t);
         cr.curveTo(mx, y0t, mx, y1t, x1, y1t);
-        cr.setSourceRGBA(col[0], col[1], col[2], 0.85);
+        cr.setSourceRGBA(col[0], col[1], col[2], dim ? 0.22 : 0.85);
         cr.setLineWidth(0.9);
         cr.stroke();
     }
@@ -859,100 +886,237 @@ export function drawSankeyDiagram(cr, w, h, flows, pal) {
     const nodePalette = [pal.cpuUser, pal.good, pal.accent, pal.warn, pal.cpuSys];
     for (let i = 0; i < leftNodes.length; i++) {
         const [yt, yb] = lPos[i];
+        const dim = hoveredNode && hoveredNode.isLeft && hoveredNode.name !== leftNodes[i][0];
+        const nc = nodePalette[i % nodePalette.length];
         roundRect(cr, lBarX, yt, barW, Math.max(4, yb - yt), 2);
-        setColor(cr, nodePalette[i % nodePalette.length]);
+        cr.setSourceRGBA(nc[0], nc[1], nc[2], dim ? 0.32 : 1.0);
         cr.fill();
         cr.selectFontFace('Sans', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
-        cr.setFontSize(8.4);
-        setColor(cr, pal.textPrimary);
-        const lbl = leftNodes[i][0].slice(0, 12);
+        cr.setFontSize(wide ? 8.8 : 8.4);
+        setColor(cr, dim ? pal.textMuted : pal.textPrimary);
+        const lbl = leftNodes[i][0].slice(0, lChars);
         cr.moveTo(4, (yt + yb) * 0.5 + 3);
         cr.showText(lbl);
     }
     for (let i = 0; i < rightNodes.length; i++) {
         const [yt, yb] = rPos[i];
         const first = active.find(f => f.target === rightNodes[i][0]);
+        const dim = hoveredNode && !hoveredNode.isLeft && hoveredNode.name !== rightNodes[i][0];
+        const tc = tagCol(first?.tag);
         roundRect(cr, rBarX, yt, barW, Math.max(4, yb - yt), 2);
-        setColor(cr, tagCol(first?.tag));
+        cr.setSourceRGBA(tc[0], tc[1], tc[2], dim ? 0.32 : 1.0);
         cr.fill();
         cr.selectFontFace('Monospace', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
-        cr.setFontSize(8.0);
-        setColor(cr, pal.textPrimary);
-        const lbl = rightNodes[i][0].slice(0, 13);
+        cr.setFontSize(wide ? 8.4 : 8.0);
+        setColor(cr, dim ? pal.textMuted : pal.textPrimary);
+        const lbl = rightNodes[i][0].slice(0, rChars);
         cr.moveTo(rBarX + barW + 4, (yt + yb) * 0.5 + 3);
         cr.showText(lbl);
     }
+
+    if (!hoveredNode) return null;
+    const peers = active
+        .filter(f => hoveredNode.isLeft ? f.source === hoveredNode.name : f.target === hoveredNode.name)
+        .slice(0, 3)
+        .map(f => hoveredNode.isLeft ? `${f.target} (${f.tag})` : `${f.source} (${f.tag})`);
+    return `${hoveredNode.name} ${hoveredNode.isLeft ? '→' : '←'} ${peers.join(', ')} · wt ${hoveredNode.wt}`;
 }
 
-export function drawGeoRouteMap(cr, w, h, pins, pal) {
-    roundRect(cr, 0, 0, w, h, 6);
-    setColor(cr, pal.well);
+const WORLD_COASTLINES = [
+    // North & Central America
+    [[-166,60],[-162,70],[-140,70],[-124,69],[-104,69],[-94,63],[-82,63],[-78,53],[-64,59],[-55,52],[-60,46],[-66,44],[-70,42],[-74,40],[-76,35],[-81,31],[-80,25],[-82,25],[-83,29],[-89,30],[-97,26],[-97,21],[-95,18],[-90,21],[-87,21],[-88,16],[-83,15],[-83,10],[-78,8],[-80,9],[-85,10],[-89,13],[-93,15],[-100,17],[-105,20],[-109,24],[-112,24],[-111,29],[-117,32],[-121,35],[-124,41],[-124,48],[-130,54],[-138,59],[-151,60],[-160,56]],
+    // Greenland
+    [[-52,60],[-42,60],[-34,68],[-22,71],[-18,79],[-28,83],[-48,83],[-68,77],[-56,68]],
+    // Cuba / Caribbean
+    [[-84,22],[-79,23],[-74,20],[-77,20],[-82,22]],
+    // South America
+    [[-78,9],[-74,11],[-70,12],[-62,10],[-52,4],[-48,0],[-35,-6],[-38,-14],[-41,-22],[-48,-26],[-54,-34],[-58,-38],[-65,-43],[-68,-55],[-74,-52],[-75,-46],[-72,-35],[-71,-18],[-77,-12],[-81,-5],[-80,1],[-78,4]],
+    // Iceland
+    [[-24,64],[-14,64],[-14,66],[-23,66]],
+    // UK & Ireland
+    [[-6,50],[2,51],[1,53],[-2,56],[-2,58],[-6,58],[-6,54],[-5,51]],
+    [[-10,52],[-6,52],[-6,55],[-9,55]],
+    // Europe
+    [[-9,37],[-9,43],[-2,43],[-4,48],[2,51],[8,54],[10,58],[5,61],[11,65],[18,70],[30,70],[42,66],[48,56],[40,47],[31,46],[29,41],[24,38],[22,37],[20,40],[14,45],[16,40],[18,40],[15,38],[12,42],[9,44],[5,43],[0,39],[-5,36]],
+    // Africa
+    [[-17,15],[-16,21],[-12,28],[-6,35],[3,37],[10,37],[11,33],[20,32],[32,31],[34,27],[43,12],[51,11],[45,2],[41,-2],[40,-15],[35,-24],[31,-30],[20,-35],[18,-33],[14,-22],[12,-6],[9,4],[2,6],[-8,5],[-15,11]],
+    // Madagascar
+    [[44,-25],[47,-25],[50,-14],[48,-12],[44,-20]],
+    // Asia
+    [[27,40],[36,41],[42,42],[48,45],[50,55],[60,64],[70,72],[105,76],[142,72],[175,66],[168,60],[162,55],[155,51],[141,53],[136,44],[130,40],[129,35],[126,37],[122,39],[119,34],[122,31],[120,23],[110,20],[108,12],[103,1],[100,8],[98,16],[94,16],[88,22],[80,10],[77,8],[72,21],[67,25],[56,26],[59,22],[52,16],[44,13],[36,28],[35,36]],
+    // Japan
+    [[130,31],[135,34],[140,35],[141,41],[145,44],[141,45],[139,40],[136,36],[131,34]],
+    // Indonesia / Borneo / New Guinea
+    [[96,5],[105,-6],[106,-7],[98,0]],
+    [[109,1],[118,5],[118,-3],[111,-3]],
+    [[132,-2],[141,-3],[148,-9],[144,-9],[136,-5]],
+    // Australia
+    [[114,-22],[122,-17],[130,-12],[136,-12],[137,-15],[142,-11],[146,-18],[153,-27],[150,-37],[141,-38],[136,-35],[129,-32],[122,-34],[115,-34]],
+    // New Zealand
+    [[167,-46],[171,-44],[174,-41],[178,-37],[173,-35],[172,-40],[168,-44]],
+];
+
+export function drawGeoRouteMap(cr, w, h, pins, pal, opts = {}) {
+    const isLight = pal.cls === 'ostat-theme-light';
+    cr.save();
+    roundRect(cr, 0, 0, w, h, 8);
+    cr.clip();
+
+    // Ocean vertical gradient
+    const bg = new Cairo.LinearGradient(0, 0, 0, h);
+    if (isLight) {
+        bg.addColorStopRGBA(0, 0.82, 0.89, 0.98, 0.94);
+        bg.addColorStopRGBA(1, 0.75, 0.84, 0.96, 0.94);
+    } else {
+        bg.addColorStopRGBA(0, 0.04, 0.07, 0.16, 0.96);
+        bg.addColorStopRGBA(1, 0.06, 0.10, 0.22, 0.96);
+    }
+    cr.setSource(bg);
+    cr.rectangle(0, 0, w, h);
     cr.fill();
+
+    const list = pins || [];
+    let minLon = -180, maxLon = 180, minLat = -58, maxLat = 78;
+    if (!opts.globalView && list.length === 1) {
+        const p = list[0];
+        minLon = Math.max(-180, p.lon - 38);
+        maxLon = Math.min(180, p.lon + 38);
+        minLat = Math.max(-58, p.lat - 20);
+        maxLat = Math.min(78, p.lat + 20);
+    } else if (!opts.globalView && list.length > 1) {
+        const lons = list.map(p => p.lon);
+        const lats = list.map(p => p.lat);
+        const lo0 = Math.min(...lons), lo1 = Math.max(...lons);
+        const la0 = Math.min(...lats), la1 = Math.max(...lats);
+        const dLo = Math.max(24, (lo1 - lo0) * 0.28);
+        const dLa = Math.max(14, (la1 - la0) * 0.32);
+        minLon = Math.max(-180, lo0 - dLo);
+        maxLon = Math.min(180, lo1 + dLo);
+        minLat = Math.max(-58, la0 - dLa);
+        maxLat = Math.min(78, la1 + dLa);
+        if ((maxLon - minLon) < (maxLat - minLat) * 1.65) {
+            const pad = ((maxLat - minLat) * 1.65 - (maxLon - minLon)) * 0.5;
+            minLon = Math.max(-180, minLon - pad);
+            maxLon = Math.min(180, maxLon + pad);
+        }
+    }
+
+    const lonSpan = Math.max(1, maxLon - minLon);
+    const latSpan = Math.max(1, maxLat - minLat);
+    const proj = (lat, lon) => [
+        ((lon - minLon) / lonSpan) * w,
+        ((maxLat - lat) / latSpan) * h,
+    ];
 
     // Subtle lat/lon graticule
     cr.setLineWidth(0.6);
-    setColor(cr, pal.grid || [1, 1, 1, 0.12]);
-    for (let i = 1; i < 4; i++) {
-        cr.moveTo(2, (h * i) / 4);
-        cr.lineTo(w - 2, (h * i) / 4);
+    cr.setSourceRGBA(isLight ? 0.28 : 1, isLight ? 0.39 : 1, isLight ? 0.59 : 1, isLight ? 0.14 : 0.065);
+    for (let lo = -150; lo <= 180; lo += 30) {
+        if (lo >= minLon && lo <= maxLon) {
+            const [gx] = proj(0, lo);
+            cr.moveTo(gx, 0);
+            cr.lineTo(gx, h);
+        }
     }
-    for (let i = 1; i < 6; i++) {
-        cr.moveTo((w * i) / 6, 2);
-        cr.lineTo((w * i) / 6, h - 2);
+    for (let la = -60; la <= 75; la += 15) {
+        if (la >= minLat && la <= maxLat) {
+            const [, gy] = proj(la, 0);
+            cr.moveTo(0, gy);
+            cr.lineTo(w, gy);
+        }
     }
     cr.stroke();
 
-    const proj = (lat, lon) => [
-        ((Math.max(-180, Math.min(180, lon)) + 180) / 360) * w,
-        ((85 - Math.max(-85, Math.min(85, lat))) / 170) * h,
-    ];
-
-    // Stylized landmass silhouettes
-    const land = pal.textMuted ? [...pal.textMuted.slice(0, 3), 0.22] : [0.6, 0.65, 0.75, 0.22];
-    setColor(cr, land);
-    const continents = [
-        [-130, 18, -62, 66], [-82, -52, -36, 12], [-10, 36, 42, 68],
-        [-18, -34, 48, 34], [42, 8, 145, 68], [112, -40, 154, -12],
-    ];
-    for (const [lon0, lat0, lon1, lat1] of continents) {
-        const [x0, y1] = proj(lat0, lon0);
-        const [x1, y0] = proj(lat1, lon1);
-        roundRect(cr, x0, y0, Math.max(4, x1 - x0), Math.max(4, y1 - y0), 3);
-        cr.fill();
+    // Vector world coastline polygons
+    const landFill = isLight ? [0.60, 0.72, 0.89, 0.72] : [0.15, 0.23, 0.40, 0.88];
+    const landStroke = isLight ? [0.35, 0.50, 0.72, 0.70] : [0.36, 0.52, 0.82, 0.55];
+    for (const poly of WORLD_COASTLINES) {
+        cr.newPath();
+        for (let i = 0; i < poly.length; i++) {
+            const [px, py] = proj(poly[i][1], poly[i][0]);
+            if (i === 0) cr.moveTo(px, py); else cr.lineTo(px, py);
+        }
+        cr.closePath();
+        setColor(cr, landFill);
+        cr.fillPreserve();
+        setColor(cr, landStroke);
+        cr.setLineWidth(0.95);
+        cr.setLineJoin(Cairo.LineJoin.ROUND);
+        cr.stroke();
     }
 
-    const pts = (pins || []).map(p => [...proj(p.lat, p.lon), p.label || '']);
+    // Glowing curved geodesic route arcs
+    const pts = list.map(p => [...proj(p.lat, p.lon), p.label || '']);
     if (pts.length > 1) {
-        setColor(cr, pal.accent || [0.4, 0.56, 1.0, 0.9]);
-        cr.setLineWidth(1.5);
+        cr.setLineCap(Cairo.LineCap.ROUND);
         for (let i = 0; i < pts.length - 1; i++) {
             const [x0, y0] = pts[i];
             const [x1, y1] = pts[i + 1];
+            const dist = Math.hypot(x1 - x0, y1 - y0);
+            if (dist < 2) continue;
             const mx = (x0 + x1) * 0.5;
-            const my = (y0 + y1) * 0.5 - 10;
+            const my = (y0 + y1) * 0.5 - Math.min(36, dist * 0.22);
+            cr.setSourceRGBA(0.22, 0.78, 0.91, 0.28);
+            cr.setLineWidth(4.5);
+            cr.moveTo(x0, y0);
+            cr.curveTo(mx, my, mx, my, x1, y1);
+            cr.stroke();
+            setColor(cr, pal.good || [0.28, 0.86, 0.56, 0.95]);
+            cr.setLineWidth(1.8);
             cr.moveTo(x0, y0);
             cr.curveTo(mx, my, mx, my, x1, y1);
             cr.stroke();
         }
     }
 
+    // Multi-ring GPS pins + crisp dark-glass label pill
     for (let i = 0; i < pts.length; i++) {
         const [px, py, lbl] = pts[i];
-        const col = i === pts.length - 1 ? (pal.good || [0.28, 0.86, 0.56, 1]) : (pal.accent || [0.4, 0.56, 1.0, 1]);
-        cr.setSourceRGBA(col[0], col[1], col[2], 0.28);
-        cr.arc(px, py, 5.5, 0, Math.PI * 2);
+        const col = i === pts.length - 1
+            ? (pal.good || [0.28, 0.86, 0.56, 1])
+            : (i === 0 ? [0.22, 0.78, 0.91, 1] : (pal.accent || [0.4, 0.56, 1.0, 1]));
+        const isKey = i === 0 || i === pts.length - 1;
+        cr.setSourceRGBA(col[0], col[1], col[2], 0.22);
+        cr.arc(px, py, isKey ? 10 : 6.5, 0, Math.PI * 2);
+        cr.fill();
+        cr.setSourceRGBA(col[0], col[1], col[2], 0.44);
+        cr.arc(px, py, isKey ? 6.2 : 4.2, 0, Math.PI * 2);
+        cr.fill();
+        cr.setSourceRGBA(1, 1, 1, 0.96);
+        cr.arc(px, py, isKey ? 3.8 : 2.8, 0, Math.PI * 2);
         cr.fill();
         cr.setSourceRGBA(col[0], col[1], col[2], 1.0);
-        cr.arc(px, py, 2.8, 0, Math.PI * 2);
+        cr.arc(px, py, isKey ? 2.4 : 1.8, 0, Math.PI * 2);
         cr.fill();
-        if (i === 0 || i === pts.length - 1) {
+
+        if (isKey && lbl) {
+            const text = String(lbl).slice(0, 18);
             cr.selectFontFace('Monospace', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
             cr.setFontSize(8.0);
-            setColor(cr, pal.textPrimary || [1, 1, 1, 0.95]);
-            cr.moveTo(Math.min(px + 5, w - 74), Math.max(10, py + 3));
-            cr.showText(String(lbl).slice(0, 14));
+            const ext = cr.textExtents(text);
+            const pillW = ext.width + 10;
+            const pillH = 14;
+            const lx = Math.max(4, Math.min(w - pillW - 4, px + 8));
+            const ly = Math.max(4, Math.min(h - pillH - 4, py - pillH * 0.5));
+            roundRect(cr, lx, ly, pillW, pillH, 4);
+            cr.setSourceRGBA(0.05, 0.08, 0.16, 0.86);
+            cr.fill();
+            roundRect(cr, lx, ly, pillW, pillH, 4);
+            cr.setSourceRGBA(col[0], col[1], col[2], 0.65);
+            cr.setLineWidth(0.75);
+            cr.stroke();
+            cr.setSourceRGBA(1, 1, 1, 0.96);
+            cr.moveTo(lx + 5, ly + 10);
+            cr.showText(text);
         }
     }
+
+    // Subtle crisp inner map border
+    roundRect(cr, 0.5, 0.5, w - 1, h - 1, 8);
+    setColor(cr, pal.outline || [1, 1, 1, 0.16]);
+    cr.setLineWidth(0.9);
+    cr.stroke();
+    cr.restore();
 }
 
 export function drawProgressBar(cr, w, h, frac, accent, leftLabel, rightLabel, animTick, pal) {
