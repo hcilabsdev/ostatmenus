@@ -773,6 +773,7 @@ impl DiskCollector {
                         }
                     }
                 }
+                #[allow(unused_mut)]
                 let mut info = SmartDriveInfo {
                     model,
                     protocol: protocol.to_string(),
@@ -1634,9 +1635,12 @@ impl ProcessCollector {
             if rest.len() < 22 {
                 continue;
             }
+            let state_ch = rest[0].chars().next().unwrap_or('S');
+            let ppid = rest[1].parse::<i32>().unwrap_or(0);
             let utime = rest[11].parse::<u64>().unwrap_or(0);
             let stime = rest[12].parse::<u64>().unwrap_or(0);
             let threads = rest[17].parse::<u32>().unwrap_or(1);
+            let vsize = rest[20].parse::<u64>().unwrap_or(0);
             let rss_pages = rest[21].parse::<u64>().unwrap_or(0);
             let cpu_ticks = utime.saturating_add(stime);
             let mem_bytes = rss_pages.saturating_mul(self.page_size);
@@ -1672,6 +1676,16 @@ impl ProcessCollector {
                 _ => (0.0, 0.0, 0.0),
             };
 
+            let state = match state_ch {
+                'R' => "Running",
+                'D' => "Disk Wait",
+                'Z' => "Zombie",
+                'T' | 't' => "Stopped",
+                'I' => "Idle",
+                _ => "Sleeping",
+            };
+            let arch = if cfg!(target_arch = "aarch64") { "ARM64" } else { "x86_64" };
+
             entries.push(ProcessEntry {
                 pid,
                 name,
@@ -1681,6 +1695,12 @@ impl ProcessCollector {
                 disk_write_bytes_per_sec: dw_s,
                 idle_wakeups_per_sec: 0.0,
                 threads,
+                user: String::new(),
+                state: state.to_string(),
+                cpu_time_secs: cpu_ticks as f64 / self.ticks_per_sec,
+                virtual_bytes: vsize,
+                arch: arch.to_string(),
+                ppid,
             });
         }
 

@@ -30,7 +30,35 @@ struct TelemetrySnapshot: Decodable {
     let battery: BatteryStats
     let weather: WeatherStats
     let astronomy: AstronomyInfo
+    let processes: ProcessStats?
     let insights: SystemInsights?
+}
+
+struct ProcessEntry: Decodable, Identifiable {
+    var id: String { "\(pid)-\(name)" }
+    let pid: Int32
+    let name: String
+    let cpu_pct: Double
+    let memory_bytes: UInt64
+    let disk_read_bytes_per_sec: Double
+    let disk_write_bytes_per_sec: Double
+    let idle_wakeups_per_sec: Double
+    let threads: UInt32
+    let user: String?
+    let state: String?
+    let cpu_time_secs: Double?
+    let virtual_bytes: UInt64?
+    let arch: String?
+    let ppid: Int32?
+}
+
+struct ProcessStats: Decodable {
+    let total_processes: Int
+    let total_threads: Int
+    let top_cpu: [ProcessEntry]
+    let top_memory: [ProcessEntry]
+    let top_disk: [ProcessEntry]
+    let top_energy: [ProcessEntry]
 }
 
 struct InsightItem: Decodable, Identifiable {

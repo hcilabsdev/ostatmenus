@@ -44,6 +44,18 @@ pub struct ProcessEntry {
     pub idle_wakeups_per_sec: f64,
     #[serde(default)]
     pub threads: u32,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub cpu_time_secs: f64,
+    #[serde(default)]
+    pub virtual_bytes: u64,
+    #[serde(default)]
+    pub arch: String,
+    #[serde(default)]
+    pub ppid: i32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -77,6 +89,7 @@ struct PrevProc {
 pub struct ProcessCollector {
     timebase_ns: f64,
     prev: HashMap<i32, PrevProc>,
+    uid_cache: HashMap<u32, String>,
 }
 
 #[cfg(target_os = "macos")]
@@ -85,9 +98,28 @@ impl ProcessCollector {
         let mut c = Self {
             timebase_ns: timebase_ns_factor(),
             prev: HashMap::new(),
+            uid_cache: HashMap::new(),
         };
-        let _ = c.sample(0.0, 5);
+        let _ = c.sample(0.0, 16);
         c
+    }
+
+    fn resolve_user(&mut self, uid: u32) -> String {
+        if let Some(u) = self.uid_cache.get(&uid) {
+            return u.clone();
+        }
+        let name = unsafe {
+            let pw = libc::getpwuid(uid);
+            if !pw.is_null() && !(*pw).pw_name.is_null() {
+                std::ffi::CStr::from_ptr((*pw).pw_name)
+                    .to_string_lossy()
+                    .to_string()
+            } else {
+                format!("uid:{uid}")
+            }
+        };
+        self.uid_cache.insert(uid, name.clone());
+        name
     }
 
     pub fn sample(&mut self, dt_secs: f64, top_n: usize) -> ProcessStats {
@@ -186,6 +218,17 @@ impl ProcessCollector {
                 },
             );
 
+            let user = self.resolve_user(info.pbsd.pbi_uid);
+            let state = match info.pbsd.pbi_status {
+                1 => "Idle",
+                2 => if cpu_pct >= 0.3 { "Running" } else { "Sleeping" },
+                3 => "Sleeping",
+                4 => "Stopped",
+                5 => "Zombie",
+                _ => if cpu_pct >= 0.3 { "Running" } else { "Sleeping" },
+            };
+            let arch = if cfg!(target_arch = "aarch64") { "Apple" } else { "Intel" };
+
             entries.push(ProcessEntry {
                 pid,
                 name,
@@ -195,6 +238,12 @@ impl ProcessCollector {
                 disk_write_bytes_per_sec: disk_w_rate,
                 idle_wakeups_per_sec: wakeup_rate,
                 threads: info.ptinfo.pti_threadnum.max(0) as u32,
+                user,
+                state: state.to_string(),
+                cpu_time_secs: cpu_ns as f64 / 1e9,
+                virtual_bytes: info.ptinfo.pti_virtual_size,
+                arch: arch.to_string(),
+                ppid: info.pbsd.pbi_ppid as i32,
             });
         }
 

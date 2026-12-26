@@ -868,11 +868,212 @@ pub fn sample_bluetooth_batteries() -> Vec<BluetoothDeviceBattery> {
 }
 
 pub struct ProcessCollector;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct TimeValue {
+    seconds: i32,
+    microseconds: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct ThreadBasicInfo {
+    user_time: TimeValue,
+    system_time: TimeValue,
+    cpu_usage: i32, // scaled by TH_USAGE_SCALE (1000)
+    policy: i32,
+    run_state: i32,
+    flags: i32,
+    suspend_count: i32,
+    sleep_time: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct TaskVmInfo {
+    virtual_size: u64,
+    region_count: i32,
+    page_size: i32,
+    resident_size: u64,
+    resident_size_peak: u64,
+    device: u64,
+    device_peak: u64,
+    internal: u64,
+    internal_peak: u64,
+    external: u64,
+    external_peak: u64,
+    reusable: u64,
+    reusable_peak: u64,
+    purgeable_volatile_pmap: u64,
+    purgeable_volatile_resident: u64,
+    purgeable_volatile_virtual: u64,
+    compressed: u64,
+    compressed_peak: u64,
+    compressed_lifetime: u64,
+    phys_footprint: u64,
+}
+
+const TASK_VM_INFO: i32 = 22;
+const THREAD_BASIC_INFO: i32 = 3;
+
+extern "C" {
+    fn task_info(
+        target_task: u32,
+        flavor: i32,
+        task_info_out: *mut integer_t,
+        task_info_out_cnt: *mut natural_t,
+    ) -> kern_return_t;
+    fn task_threads(
+        target_task: u32,
+        act_list: *mut *mut u32,
+        act_list_cnt: *mut natural_t,
+    ) -> kern_return_t;
+    fn thread_info(
+        target_act: u32,
+        flavor: i32,
+        thread_info_out: *mut integer_t,
+        thread_info_out_cnt: *mut natural_t,
+    ) -> kern_return_t;
+    fn mach_port_deallocate(task: u32, name: u32) -> kern_return_t;
+}
+
 impl ProcessCollector {
     pub fn new() -> Self {
         Self
     }
-    pub fn sample(&mut self, _dt_secs: f64, _limit: usize) -> ProcessStats {
-        ProcessStats::default()
+
+    /// Inspects live Mach task footprint + all active Mach threads of this process
+    /// (100% public Mach APIs, works across iOS, iPadOS, tvOS, visionOS, and watchOS).
+    pub fn sample(&mut self, _dt_secs: f64, limit: usize) -> ProcessStats {
+        let task = unsafe { mach_task_self() };
+        let pid = std::process::id() as i32;
+
+        // 1. Read exact physical footprint & virtual memory size of our process
+        let mut vm = TaskVmInfo::default();
+        let mut vm_cnt = (mem::size_of::<TaskVmInfo>() / mem::size_of::<integer_t>()) as natural_t;
+        let _ = unsafe {
+            task_info(
+                task,
+                TASK_VM_INFO,
+                (&mut vm as *mut TaskVmInfo).cast::<integer_t>(),
+                &mut vm_cnt,
+            )
+        };
+        let app_mem = if vm.phys_footprint > 0 { vm.phys_footprint } else { vm.resident_size };
+        let app_virt = vm.virtual_size;
+
+        // 2. Enumerate live Mach threads (`task_threads` + `THREAD_BASIC_INFO`)
+        let mut thr_list: *mut u32 = ptr::null_mut();
+        let mut thr_cnt: natural_t = 0;
+        let mut thread_rows = Vec::new();
+        let mut total_cpu_pct = 0.0_f64;
+        let mut total_cpu_time = 0.0_f64;
+
+        if unsafe { task_threads(task, &mut thr_list, &mut thr_cnt) } == KERN_SUCCESS
+            && !thr_list.is_null()
+        {
+            let slice = unsafe { std::slice::from_raw_parts(thr_list, thr_cnt as usize) };
+            for (idx, &th) in slice.iter().enumerate() {
+                let mut tbi = ThreadBasicInfo::default();
+                let mut cnt =
+                    (mem::size_of::<ThreadBasicInfo>() / mem::size_of::<integer_t>()) as natural_t;
+                if unsafe {
+                    thread_info(
+                        th,
+                        THREAD_BASIC_INFO,
+                        (&mut tbi as *mut ThreadBasicInfo).cast::<integer_t>(),
+                        &mut cnt,
+                    )
+                } == KERN_SUCCESS
+                {
+                    let pct = (tbi.cpu_usage.max(0) as f64) / 10.0; // TH_USAGE_SCALE = 1000 -> %
+                    let secs = (tbi.user_time.seconds.max(0) + tbi.system_time.seconds.max(0)) as f64
+                        + (tbi.user_time.microseconds.max(0) + tbi.system_time.microseconds.max(0)) as f64
+                            / 1_000_000.0;
+                    total_cpu_pct += pct;
+                    total_cpu_time += secs;
+                    let state = match tbi.run_state {
+                        1 => "Running",
+                        2 => "Stopped",
+                        3 => "Waiting",
+                        4 => "Uninterruptible",
+                        _ => "Idle",
+                    };
+                    let role = if idx == 0 {
+                        "Main UI Thread".to_string()
+                    } else if pct >= 0.5 {
+                        format!("Active Worker #{idx}")
+                    } else {
+                        format!("Mach Thread #{idx}")
+                    };
+                    thread_rows.push(crate::processes::ProcessEntry {
+                        pid: th as i32,
+                        name: role,
+                        cpu_pct: pct,
+                        memory_bytes: app_mem / (thr_cnt.max(1) as u64),
+                        disk_read_bytes_per_sec: 0.0,
+                        disk_write_bytes_per_sec: 0.0,
+                        idle_wakeups_per_sec: 0.0,
+                        threads: 1,
+                        user: "mobile".into(),
+                        state: state.into(),
+                        cpu_time_secs: secs,
+                        virtual_bytes: app_virt,
+                        arch: "Apple".into(),
+                        ppid: pid,
+                    });
+                }
+                unsafe {
+                    mach_port_deallocate(task, th);
+                }
+            }
+            unsafe {
+                vm_deallocate(
+                    task,
+                    thr_list as vm_address_t,
+                    (thr_cnt as usize) * mem::size_of::<u32>(),
+                );
+            }
+        }
+
+        // Prepend the aggregate OpenStatMenus process row first, followed by top active Mach threads
+        thread_rows.sort_by(|a, b| {
+            b.cpu_pct
+                .total_cmp(&a.cpu_pct)
+                .then_with(|| b.cpu_time_secs.total_cmp(&a.cpu_time_secs))
+        });
+
+        let mut entries = Vec::with_capacity(thread_rows.len() + 1);
+        entries.push(crate::processes::ProcessEntry {
+            pid,
+            name: "OpenStatMenus (App)".into(),
+            cpu_pct: total_cpu_pct,
+            memory_bytes: app_mem,
+            disk_read_bytes_per_sec: 0.0,
+            disk_write_bytes_per_sec: 0.0,
+            idle_wakeups_per_sec: 0.0,
+            threads: thr_cnt,
+            user: "mobile".into(),
+            state: "Running".into(),
+            cpu_time_secs: total_cpu_time,
+            virtual_bytes: app_virt,
+            arch: "Apple".into(),
+            ppid: 1,
+        });
+        entries.extend(thread_rows);
+        entries.truncate(limit.max(12));
+
+        let mut top_mem = entries.clone();
+        top_mem.sort_by(|a, b| b.memory_bytes.cmp(&a.memory_bytes));
+
+        ProcessStats {
+            total_processes: 1,
+            total_threads: thr_cnt as usize,
+            top_cpu: entries.clone(),
+            top_memory: top_mem,
+            top_disk: Vec::new(),
+            top_energy: entries,
+        }
     }
 }

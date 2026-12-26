@@ -858,3 +858,75 @@ fun fmtBytesPublic(b: Long): String {
         else -> "$b B"
     }
 }
+
+private fun fmtCpuTimeSec(secs: Double): String {
+    val s = max(0, secs.toInt())
+    return when {
+        s >= 3600 -> "${s / 3600}h${"%02d".format((s % 3600) / 60)}m"
+        s >= 60 -> "${s / 60}m${"%02d".format(s % 60)}s"
+        else -> "${"%.1f".format(max(0.0, secs))}s"
+    }
+}
+
+@Composable
+fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
+    var sortIdx by remember { mutableIntStateOf(0) } // 0 = CPU, 1 = Size, 2 = Threads, 3 = Time
+    val sorted = remember(t.processes, sortIdx) {
+        when (sortIdx) {
+            1 -> t.processes.sortedByDescending { it.memoryBytes }
+            2 -> t.processes.sortedByDescending { it.threads }
+            3 -> t.processes.sortedByDescending { it.cpuTimeSecs }
+            else -> t.processes.sortedByDescending { it.cpuPct }
+        }
+    }
+    GlassCardBox(
+        "ACTIVITY MONITOR · PROCESSES",
+        "${t.totalProcesses} procs · ${t.totalThreads} thr",
+        theme
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0 to "CPU %", 1 to "Size", 2 to "Threads", 3 to "Time").forEach { (idx, lbl) ->
+                val active = sortIdx == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
+                        .clickable { sortIdx = idx }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(lbl, color = if (active) Color.White else theme.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
+        if (sorted.isEmpty()) {
+            Text(
+                "Process table reflects processes visible to the app sandbox.",
+                color = theme.textSecondary,
+                fontSize = 11.sp
+            )
+        } else {
+            Row(Modifier.fillMaxWidth()) {
+                Text("PROCESS (PID · THR)", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("CPU%", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(46.dp))
+                Text("SIZE", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
+                Text("TIME", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(42.dp))
+            }
+            sorted.take(14).forEach { p ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.name, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("PID ${p.pid} · ${p.threads}t · ${p.state}", color = theme.textSecondary, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+                    }
+                    Text("${"%.1f".format(p.cpuPct)}%", color = if (p.cpuPct >= 20.0) Color(0xFFFAAD42) else theme.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(46.dp))
+                    Text(fmtBytesPublic(p.memoryBytes), color = theme.textPrimary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
+                    Text(fmtCpuTimeSec(p.cpuTimeSecs), color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(42.dp))
+                }
+            }
+        }
+    }
+}

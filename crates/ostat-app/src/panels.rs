@@ -71,6 +71,8 @@ pub enum UiAction {
     SelectSensorTab(usize),
     SelectNetworkTab(usize),
     SelectDiskTab(usize),
+    SelectCpuTab(usize),
+    SelectProcSort(usize),
     RefreshInspector,
     RefreshInspectorElevated,
     RefreshSpaceMap(Option<String>),
@@ -116,6 +118,8 @@ pub struct PanelUiState {
     pub sensor_tab: usize,
     pub network_tab: usize,
     pub disk_tab: usize,
+    pub cpu_tab: usize,
+    pub proc_sort: usize,
     pub inspector: Option<ostat_core::inspector::InspectorSnapshot>,
     pub space_map: Option<ostat_core::storage_map::SpaceMapSnapshot>,
     pub space_nav_stack: Vec<String>,
@@ -135,6 +139,8 @@ impl Default for PanelUiState {
             sensor_tab: 0,
             network_tab: 0,
             disk_tab: 0,
+            cpu_tab: 0,
+            proc_sort: 0,
             inspector: None,
             space_map: None,
             space_nav_stack: Vec::new(),
@@ -471,8 +477,185 @@ pub fn render_panel(
     }
 }
 
+fn format_cpu_time(secs: f64) -> String {
+    let s = secs.max(0.0) as u64;
+    if s >= 3600 {
+        format!("{}h{:02}m", s / 3600, (s % 3600) / 60)
+    } else if s >= 60 {
+        format!("{}m{:02}s", s / 60, s % 60)
+    } else {
+        format!("{:.1}s", secs.max(0.0))
+    }
+}
+
+fn draw_cpu_tab_strip(
+    c: &Canvas,
+    hits: &mut Vec<HitRegion>,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    y_top: f64,
+) {
+    c.draw_glass_card(10.0, y_top - 28.0, w - 20.0, 28.0, 9.0, pal.card_bg, pal.border, pal.specular);
+    let tw = (w - 20.0 - 18.0) / 2.0;
+    let py = y_top - 23.5;
+    draw_pill_button(c, hits, ui, pal, CGRect::new(16.0, py, tw, 19.0), "Overview", ui.cpu_tab == 0, UiAction::SelectCpuTab(0));
+    draw_pill_button(c, hits, ui, pal, CGRect::new(16.0 + tw + 6.0, py, tw, 19.0), "Activity Monitor", ui.cpu_tab == 1, UiAction::SelectCpuTab(1));
+}
+
+fn render_cpu_activity_monitor(
+    snap: &TelemetrySnapshot,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    tab_bar_h: f64,
+) -> Option<RenderedPanel> {
+    let mut list: Vec<&ostat_core::processes::ProcessEntry> = match ui.proc_sort {
+        1 => snap.processes.top_memory.iter().collect(),
+        3 => snap.processes.top_disk.iter().collect(),
+        4 => snap.processes.top_energy.iter().collect(),
+        _ => snap.processes.top_cpu.iter().collect(),
+    };
+    if ui.proc_sort == 2 {
+        list.sort_by(|a, b| b.threads.cmp(&a.threads).then_with(|| b.cpu_pct.total_cmp(&a.cpu_pct)));
+    }
+    let row_count = list.len().clamp(1, 13);
+    let summary_h = 64.0;
+    let table_h = 40.0 + row_count as f64 * 30.0 + 8.0;
+    let h = 12.0 + tab_bar_h + 6.0 + summary_h + 8.0 + table_h + 12.0 + 38.0;
+
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let flyouts = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+
+    draw_cpu_tab_strip(&c, &mut hits, ui, pal, w, y);
+    y -= tab_bar_h + 6.0;
+
+    // 1. Summary & Sort Pills Card
+    c.draw_glass_card(10.0, y - summary_h, w - 20.0, summary_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("ACTIVITY MONITOR", 22.0, y - 16.5, 9.2, true, pal.text_muted);
+    c.draw_text_right(
+        &format!(
+            "{} procs · {} threads · {:.0}% CPU",
+            snap.processes.total_processes,
+            snap.processes.total_threads,
+            snap.cpu.total_pct
+        ),
+        w - 22.0,
+        y - 16.5,
+        8.6,
+        true,
+        true,
+        pal.text_primary,
+    );
+    let sorts = [(0, "CPU %"), (1, "Size"), (2, "Threads"), (3, "Disk"), (4, "Energy")];
+    let pw = (w - 40.0 - 16.0) / 5.0;
+    for (i, (idx, lbl)) in sorts.iter().enumerate() {
+        draw_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(20.0 + i as f64 * (pw + 4.0), y - 54.0, pw, 19.0),
+            lbl,
+            ui.proc_sort == *idx,
+            UiAction::SelectProcSort(*idx),
+        );
+    }
+    if let Some(toast) = &ui.copied_toast {
+        c.draw_text(toast, 22.0, y - 31.0, 8.2, true, pal.good);
+    } else {
+        c.draw_mono(
+            &format!("Load {:.2} {:.2} {:.2} · User {:.0}% Sys {:.0}%", snap.cpu.load_1m, snap.cpu.load_5m, snap.cpu.load_15m, snap.cpu.user_pct, snap.cpu.system_pct),
+            22.0,
+            y - 31.0,
+            8.2,
+            false,
+            pal.text_secondary,
+        );
+    }
+    y -= summary_h + 8.0;
+
+    // 2. Multi-Column Process Table (Name/PID/User | CPU% | Size | Threads | CPU Time)
+    c.draw_glass_card(10.0, y - table_h, w - 20.0, table_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("PROCESS (PID · USER)", 22.0, y - 16.0, 8.0, true, pal.text_muted);
+    c.draw_text_right("CPU%", w - 122.0, y - 16.0, 8.0, true, true, pal.text_muted);
+    c.draw_text_right("SIZE", w - 66.0, y - 16.0, 8.0, true, true, pal.text_muted);
+    c.draw_text_right("THR/TIME", w - 20.0, y - 16.0, 8.0, true, true, pal.text_muted);
+    c.fill_rect(18.0, y - 24.0, w - 36.0, 0.7, pal.grid);
+
+    let max_cpu = list.iter().map(|p| p.cpu_pct).fold(25.0_f64, f64::max);
+    for (i, p) in list.iter().take(row_count).enumerate() {
+        let ry = y - 42.0 - i as f64 * 30.0;
+        let row_rect = CGRect::new(15.0, ry - 9.0, w - 30.0, 27.0);
+        if hovered(ui, row_rect) {
+            c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, pal.card_hover);
+        }
+        // Subtle proportional CPU/Size backdrop bar
+        let frac = match ui.proc_sort {
+            1 => (p.memory_bytes as f64 / snap.memory.total_bytes.max(1) as f64 * 4.0).clamp(0.0, 1.0),
+            _ => (p.cpu_pct / max_cpu).clamp(0.0, 1.0),
+        };
+        if frac > 0.02 {
+            c.fill_rounded_rect(16.0, ry - 8.0, (w - 32.0) * frac * 0.48, 25.0, 4.0, pal.cpu_user.with_alpha(0.11));
+        }
+
+        let st_col = if p.state == "Running" || p.cpu_pct >= 1.0 {
+            pal.good
+        } else if p.state == "Zombie" || p.state == "Disk Wait" {
+            pal.crit
+        } else {
+            pal.text_muted
+        };
+        c.fill_circle(23.0, ry + 7.0, 2.6, st_col);
+        c.draw_text(&trunc_label(&p.name, 19), 30.0, ry + 3.0, 9.4, true, pal.text_primary);
+        let sub = format!(
+            "PID {} · {} · {}",
+            p.pid,
+            if p.user.is_empty() { &p.state } else { &p.user },
+            if p.arch.is_empty() { "Native" } else { &p.arch }
+        );
+        c.draw_mono(&trunc_label(&sub, 25), 30.0, ry - 7.0, 7.6, false, pal.text_muted);
+
+        let cpu_col = if p.cpu_pct >= 50.0 { pal.crit } else if p.cpu_pct >= 15.0 { pal.warn } else { pal.text_primary };
+        c.draw_text_right(&format!("{:.1}%", p.cpu_pct), w - 122.0, ry + 2.5, 9.0, true, true, cpu_col);
+        c.draw_text_right(&format_bytes(p.memory_bytes), w - 66.0, ry + 2.5, 8.6, true, false, pal.text_primary);
+        c.draw_text_right(&format!("{}t", p.threads), w - 20.0, ry + 3.0, 8.2, true, true, pal.accent);
+        c.draw_text_right(&format_cpu_time(p.cpu_time_secs), w - 20.0, ry - 6.5, 7.5, true, false, pal.text_muted);
+
+        let copy_str = format!(
+            "{} (PID {}, {}) — CPU {:.1}% ({}), Size {} (Virt {}), {} threads, Disk R {}/W {}",
+            p.name,
+            p.pid,
+            p.state,
+            p.cpu_pct,
+            format_cpu_time(p.cpu_time_secs),
+            format_bytes(p.memory_bytes),
+            format_bytes(p.virtual_bytes),
+            p.threads,
+            format_rate(p.disk_read_bytes_per_sec),
+            format_rate(p.disk_write_bytes_per_sec),
+        );
+        hits.push(HitRegion {
+            rect: row_rect,
+            action: UiAction::CopyText(copy_str),
+        });
+    }
+
+    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    Some(RenderedPanel {
+        image: c.finish()?,
+        hits,
+        flyouts,
+        width: w,
+        height: h,
+    })
+}
+
 // ---------------------------------------------------------------------------
-// 1. CPU & GPU PANEL (Screenshot 1 Parity!)
+// 1. CPU & GPU PANEL (Overview + Full Activity Monitor!)
 // ---------------------------------------------------------------------------
 fn render_cpu_panel(
     snap: &TelemetrySnapshot,
@@ -483,21 +666,29 @@ fn render_cpu_panel(
     pal: &ThemePalette,
 ) -> Option<RenderedPanel> {
     let w = PANEL_WIDTH;
+    let tab_bar_h = 28.0;
+    if ui.cpu_tab == 1 {
+        return render_cpu_activity_monitor(snap, ui, pal, w, tab_bar_h);
+    }
+
     let proc_n = snap.processes.top_cpu.len().min(cfg.process_count.clamp(2, 6));
     let gpu_proc_n = snap.gpu.top_processes.len().min(2);
     let cpu_card_h = 98.0;
     let cores_card_h = 84.0;
-    let proc_card_h = 26.0 + proc_n.max(1) as f64 * 20.0 + 6.0;
+    let proc_card_h = 28.0 + proc_n.max(1) as f64 * 22.0 + 6.0;
     let gpu_card_h = 104.0 + gpu_proc_n as f64 * 20.0;
     let load_h = 34.0;
     let uptime_h = 34.0;
-    let h = 12.0 + cpu_card_h + 8.0 + cores_card_h + 8.0 + proc_card_h + 8.0 + gpu_card_h + 8.0 + load_h + 8.0 + uptime_h + 12.0 + 38.0;
+    let h = 12.0 + tab_bar_h + 6.0 + cpu_card_h + 8.0 + cores_card_h + 8.0 + proc_card_h + 8.0 + gpu_card_h + 8.0 + load_h + 8.0 + uptime_h + 12.0 + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
     let mut flyouts = Vec::new();
     draw_panel_shell(&c, pal, w, h);
     let mut y = h - 12.0;
+
+    draw_cpu_tab_strip(&c, &mut hits, ui, pal, w, y);
+    y -= tab_bar_h + 6.0;
 
     // 1. CPU Stacked Histogram Card (Blue User + Pink System + Live Temp!)
     let cpu_card_rect = CGRect::new(10.0, y - cpu_card_h, w - 20.0, cpu_card_h);
@@ -608,16 +799,29 @@ fn render_cpu_panel(
     c.draw_text_right(&format!("{:.0}%", e_avg.round()), w - 22.0, y - 73.5, 10.5, true, true, pal.text_primary);
     y -= cores_card_h + 8.0;
 
-    // 3. CPU Processes Card
-    let max_cpu = snap.processes.top_cpu.first().map(|p| p.cpu_pct.max(100.0)).unwrap_or(100.0);
-    let rows: Vec<_> = snap
-        .processes
-        .top_cpu
-        .iter()
-        .take(proc_n)
-        .map(|p| (p.name.clone(), format!("{:4.1}%", p.cpu_pct), p.cpu_pct / max_cpu, pal.cpu_user))
-        .collect();
-    draw_process_card(&c, pal, 10.0, y, w - 20.0, "CPU PROCESSES", &rows);
+    // 3. CPU Processes Card (with CPU %, Memory Size, and Thread Count!)
+    let max_cpu = snap.processes.top_cpu.first().map(|p| p.cpu_pct.max(50.0)).unwrap_or(50.0);
+    c.draw_glass_card(10.0, y - proc_card_h, w - 20.0, proc_card_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("CPU PROCESSES", 22.0, y - 17.0, 9.2, true, pal.text_muted);
+    c.draw_text_right("CPU% · SIZE · THR", w - 22.0, y - 17.0, 8.0, true, false, pal.text_muted);
+    for (i, p) in snap.processes.top_cpu.iter().take(proc_n).enumerate() {
+        let py = y - 37.0 - i as f64 * 22.0;
+        let frac = (p.cpu_pct / max_cpu).clamp(0.0, 1.0);
+        if frac > 0.02 {
+            c.fill_rounded_rect(18.0, py - 3.5, (w - 36.0) * frac * 0.45, 17.0, 4.0, pal.cpu_user.with_alpha(0.14));
+        }
+        draw_app_badge(&c, 22.0, py, &p.name, pal.cpu_user);
+        c.draw_text(&trunc_label(&p.name, 16), 41.0, py + 0.5, 9.8, false, pal.text_primary);
+        c.draw_text_right(
+            &format!("{:4.1}% · {} · {}t", p.cpu_pct, format_bytes(p.memory_bytes), p.threads),
+            w - 22.0,
+            py + 1.0,
+            8.4,
+            true,
+            true,
+            pal.text_primary,
+        );
+    }
     y -= proc_card_h + 8.0;
 
     // 4. GPU 4-Ring Gauge Card (GPU | MEM | TMP | FPS) + Top GPU Processes! (Screenshot 1!)

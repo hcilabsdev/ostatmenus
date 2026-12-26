@@ -111,6 +111,14 @@ fn run_export_previews(dir: &str) {
         }
     }
 
+    let mut act_ui = PanelUiState::default();
+    act_ui.cpu_tab = 1;
+    if let Some(p) = render_panel(PanelKind::Cpu, &snap, &collector.history, db.as_ref(), &cfg, &act_ui) {
+        let path = out_dir.join("panel_cpu_activity.png");
+        let _ = p.image.save_png(&path);
+        println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
+    }
+
     // Also render on-demand Open Ports Sankey, Disk Space Map Treemap, and Disk File Locks Sankey!
     let ins_snap = ostat_core::inspector::sample_ports_and_files();
     let mut net_ui = PanelUiState::default();

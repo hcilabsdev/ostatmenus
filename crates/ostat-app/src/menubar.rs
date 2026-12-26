@@ -1378,6 +1378,8 @@ fn detach_current_popover(offset: (f64, f64), order_front: bool) -> Option<u64> 
             sensor_tab: st.popover.ui.sensor_tab,
             network_tab: st.popover.ui.network_tab,
             disk_tab: st.popover.ui.disk_tab,
+            cpu_tab: st.popover.ui.cpu_tab,
+            proc_sort: st.popover.ui.proc_sort,
             inspector: st.popover.ui.inspector.clone(),
             space_map: st.popover.ui.space_map.clone(),
             space_nav_stack: st.popover.ui.space_nav_stack.clone(),
@@ -2109,6 +2111,42 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     }
                 });
             }
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::SelectCpuTab(idx) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.cpu_tab = idx;
+                        }
+                    } else {
+                        st.popover.ui.cpu_tab = idx;
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::SelectProcSort(idx) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.proc_sort = idx;
+                        }
+                    } else {
+                        st.popover.ui.proc_sort = idx;
+                    }
+                }
+            });
             if let Some(id) = detached_id {
                 need_detached = Some(id);
             } else {

@@ -220,6 +220,9 @@ struct ModuleDetailView: View {
     let module: OStatModule
     @State private var networkSubTab: Int = 0 // 0 = Traffic, 1 = Open Ports
     @State private var storageSubTab: Int = 0 // 0 = Overview, 1 = Space Map, 2 = File Locks
+    @State private var cpuSubTab: Int = 0 // 0 = Overview, 1 = Activity Monitor
+    @State private var procSort: Int = 0 // 0 = CPU, 1 = Size, 2 = Threads, 3 = Time
+    @State private var expandedProcId: String? = nil
     @State private var selectedTreemapRect: TreemapRect? = nil
     @State private var fullscreenSankeyIsPorts: Bool? = nil
     @State private var showFullscreenTreemap: Bool = false
@@ -341,90 +344,350 @@ struct ModuleDetailView: View {
         }
     }
 
-    // MARK: CPU & GPU
+    // MARK: CPU & GPU (Overview + Activity Monitor!)
 
     private var cpuSection: some View {
-        #if os(tvOS)
-        HStack(alignment: .top, spacing: 24) {
-            VStack(spacing: 20) {
-                cpuCard
-                if let s = engine.snapshot {
-                    GlassCard(theme: engine.theme, title: "GPU & System", trailing: engine.metalGpuName) {
-                        infoRow("Chip / Model", s.cpu.model_id)
-                        infoRow("Load Average", String(format: "%.2f  %.2f  %.2f", s.cpu.load_1m, s.cpu.load_5m, s.cpu.load_15m))
-                        infoRow("Uptime", OStatFmt.uptime(s.cpu.uptime_secs))
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity)
-
-            if let s = engine.snapshot {
-                GlassCard(theme: engine.theme, title: "Per-Core Activity", trailing: "\(s.cpu.logical_cores) Cores") {
-                    let colCount = s.cpu.cores.count <= 4 ? max(1, s.cpu.cores.count) : 3
-                    let cols = Array(repeating: GridItem(.flexible(), spacing: 18), count: colCount)
-                    LazyVGrid(columns: cols, spacing: 20) {
-                        ForEach(s.cpu.cores) { c in
-                            RingGauge(
-                                fraction: c.total_pct / 100.0,
-                                lineWidth: 8,
-                                tint: c.is_efficiency ? engine.theme.accent : engine.theme.secondary,
-                                track: Color.white.opacity(0.12),
-                                valueText: String(format: "%.0f%%", c.total_pct),
-                                label: c.is_efficiency ? "E\(c.index)" : "P\(c.index)",
-                                textColor: engine.theme.primaryText
-                            )
-                            .frame(width: 96, height: 96)
-                        }
-                    }
-                    HStack {
-                        Label("Performance (\(s.cpu.performance_cores))", systemImage: "circle.fill")
-                            .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.secondary)
-                        Spacer()
-                        Label("Efficiency (\(s.cpu.efficiency_cores))", systemImage: "circle.fill")
-                            .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.accent)
-                    }
-                    .padding(.top, 8)
-                }
-                .frame(maxWidth: .infinity)
-            }
-        }
-        #else
         VStack(spacing: 14) {
-            cpuCard
-            if let s = engine.snapshot {
-                GlassCard(theme: engine.theme, title: "Per-Core Activity", trailing: "\(s.cpu.logical_cores) Cores") {
-                    let colCount = s.cpu.cores.count == 6 ? 3 : (s.cpu.cores.count <= 4 ? s.cpu.cores.count : 4)
-                    let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: max(1, colCount))
-                    LazyVGrid(columns: cols, spacing: 12) {
-                        ForEach(s.cpu.cores) { c in
-                            RingGauge(
-                                fraction: c.total_pct / 100.0,
-                                lineWidth: 5,
-                                tint: c.is_efficiency ? engine.theme.accent : engine.theme.secondary,
-                                track: Color.white.opacity(0.10),
-                                valueText: String(format: "%.0f", c.total_pct),
-                                label: c.is_efficiency ? "E\(c.index)" : "P\(c.index)",
-                                textColor: engine.theme.primaryText
-                            )
-                            .frame(width: 56, height: 56)
+            HStack(spacing: 8) {
+                ForEach([(0, "Overview", "cpu"), (1, "Activity Monitor", "list.bullet.rectangle.portrait")], id: \.0) { idx, title, icon in
+                    let active = cpuSubTab == idx
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            cpuSubTab = idx
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: icon)
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(title)
+                                .font(.system(size: 13, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .padding(.horizontal, 10)
+                        .background(
+                            Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
+                        )
+                        .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
+                    .tvGlassFocusClean()
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+                }
+            }
+
+            if cpuSubTab == 1 {
+                activityMonitorSection
+            } else {
+                #if os(tvOS)
+                HStack(alignment: .top, spacing: 24) {
+                    VStack(spacing: 20) {
+                        cpuCard
+                        if let s = engine.snapshot {
+                            GlassCard(theme: engine.theme, title: "GPU & System", trailing: engine.metalGpuName) {
+                                infoRow("Chip / Model", s.cpu.model_id)
+                                infoRow("Load Average", String(format: "%.2f  %.2f  %.2f", s.cpu.load_1m, s.cpu.load_5m, s.cpu.load_15m))
+                                infoRow("Uptime", OStatFmt.uptime(s.cpu.uptime_secs))
+                            }
                         }
                     }
-                    HStack {
-                        Label("Performance (\(s.cpu.performance_cores))", systemImage: "circle.fill")
-                            .font(.caption2).foregroundStyle(engine.theme.secondary)
-                        Spacer()
-                        Label("Efficiency (\(s.cpu.efficiency_cores))", systemImage: "circle.fill")
-                            .font(.caption2).foregroundStyle(engine.theme.accent)
+                    .frame(maxWidth: .infinity)
+
+                    if let s = engine.snapshot {
+                        VStack(spacing: 20) {
+                            GlassCard(theme: engine.theme, title: "Per-Core Activity", trailing: "\(s.cpu.logical_cores) Cores") {
+                                let colCount = s.cpu.cores.count <= 4 ? max(1, s.cpu.cores.count) : 3
+                                let cols = Array(repeating: GridItem(.flexible(), spacing: 18), count: colCount)
+                                LazyVGrid(columns: cols, spacing: 20) {
+                                    ForEach(s.cpu.cores) { c in
+                                        RingGauge(
+                                            fraction: c.total_pct / 100.0,
+                                            lineWidth: 8,
+                                            tint: c.is_efficiency ? engine.theme.accent : engine.theme.secondary,
+                                            track: Color.white.opacity(0.12),
+                                            valueText: String(format: "%.0f%%", c.total_pct),
+                                            label: c.is_efficiency ? "E\(c.index)" : "P\(c.index)",
+                                            textColor: engine.theme.primaryText
+                                        )
+                                        .frame(width: 96, height: 96)
+                                    }
+                                }
+                                HStack {
+                                    Label("Performance (\(s.cpu.performance_cores))", systemImage: "circle.fill")
+                                        .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.secondary)
+                                    Spacer()
+                                    Label("Efficiency (\(s.cpu.efficiency_cores))", systemImage: "circle.fill")
+                                        .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.accent)
+                                }
+                                .padding(.top, 8)
+                            }
+                            compactProcessPreviewCard
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                 }
-                GlassCard(theme: engine.theme, title: "GPU & System", trailing: engine.metalGpuName) {
-                    infoRow("Chip / Model", s.cpu.model_id)
-                    infoRow("Load Average", String(format: "%.2f  %.2f  %.2f", s.cpu.load_1m, s.cpu.load_5m, s.cpu.load_15m))
-                    infoRow("Uptime", OStatFmt.uptime(s.cpu.uptime_secs))
+                #else
+                VStack(spacing: 14) {
+                    cpuCard
+                    if let s = engine.snapshot {
+                        GlassCard(theme: engine.theme, title: "Per-Core Activity", trailing: "\(s.cpu.logical_cores) Cores") {
+                            let colCount = s.cpu.cores.count == 6 ? 3 : (s.cpu.cores.count <= 4 ? s.cpu.cores.count : 4)
+                            let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: max(1, colCount))
+                            LazyVGrid(columns: cols, spacing: 12) {
+                                ForEach(s.cpu.cores) { c in
+                                    RingGauge(
+                                        fraction: c.total_pct / 100.0,
+                                        lineWidth: 5,
+                                        tint: c.is_efficiency ? engine.theme.accent : engine.theme.secondary,
+                                        track: Color.white.opacity(0.10),
+                                        valueText: String(format: "%.0f", c.total_pct),
+                                        label: c.is_efficiency ? "E\(c.index)" : "P\(c.index)",
+                                        textColor: engine.theme.primaryText
+                                    )
+                                    .frame(width: 56, height: 56)
+                                }
+                            }
+                            HStack {
+                                Label("Performance (\(s.cpu.performance_cores))", systemImage: "circle.fill")
+                                    .font(.caption2).foregroundStyle(engine.theme.secondary)
+                                Spacer()
+                                Label("Efficiency (\(s.cpu.efficiency_cores))", systemImage: "circle.fill")
+                                    .font(.caption2).foregroundStyle(engine.theme.accent)
+                            }
+                        }
+                        compactProcessPreviewCard
+                        GlassCard(theme: engine.theme, title: "GPU & System", trailing: engine.metalGpuName) {
+                            infoRow("Chip / Model", s.cpu.model_id)
+                            infoRow("Load Average", String(format: "%.2f  %.2f  %.2f", s.cpu.load_1m, s.cpu.load_5m, s.cpu.load_15m))
+                            infoRow("Uptime", OStatFmt.uptime(s.cpu.uptime_secs))
+                        }
+                    }
+                }
+                #endif
+            }
+        }
+    }
+
+    private func formatCpuTime(_ secs: Double) -> String {
+        let s = max(0, Int(secs))
+        if s >= 3600 { return String(format: "%dh%02dm", s / 3600, (s % 3600) / 60) }
+        if s >= 60 { return String(format: "%dm%02ds", s / 60, s % 60) }
+        return String(format: "%.1fs", max(0, secs))
+    }
+
+    private var compactProcessPreviewCard: some View {
+        let procs = engine.snapshot?.processes
+        let top = Array((procs?.top_cpu ?? []).prefix(5))
+        return GlassCard(
+            theme: engine.theme,
+            title: "Processes & Threads",
+            trailing: procs.map { "\($0.total_threads) threads" } ?? "—"
+        ) {
+            if top.isEmpty {
+                Text("Sampling process & thread activity…")
+                    .font(.caption)
+                    .foregroundStyle(engine.theme.secondaryText)
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(top) { p in
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill((p.state == "Running" || p.cpu_pct >= 0.5) ? Color(red: 0.28, green: 0.86, blue: 0.56) : engine.theme.secondaryText.opacity(0.5))
+                                .frame(width: 6, height: 6)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(p.name)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .lineLimit(1)
+                                Text("PID \(p.pid) · \(p.threads)t · \(formatCpuTime(p.cpu_time_secs ?? 0))")
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text(String(format: "%.1f%%", p.cpu_pct))
+                                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(p.cpu_pct >= 20 ? Color.orange : engine.theme.accent)
+                                Text(OStatFmt.bytes(p.memory_bytes))
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                            }
+                        }
+                    }
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { cpuSubTab = 1 }
+                    } label: {
+                        HStack {
+                            Text("Open Full Activity Monitor")
+                                .font(.system(size: 12, weight: .semibold))
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(engine.theme.accent.opacity(0.15)))
+                        .foregroundStyle(engine.theme.accent)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
-        #endif
+    }
+
+    private var activityMonitorSection: some View {
+        let procs = engine.snapshot?.processes
+        let rawList: [ProcessEntry] = {
+            guard let p = procs else { return [] }
+            switch procSort {
+            case 1: return p.top_memory.sorted { $0.memory_bytes > $1.memory_bytes }
+            case 2: return p.top_cpu.sorted { $0.threads > $1.threads }
+            case 3: return p.top_cpu.sorted { ($0.cpu_time_secs ?? 0) > ($1.cpu_time_secs ?? 0) }
+            default: return p.top_cpu.sorted { $0.cpu_pct > $1.cpu_pct }
+            }
+        }()
+        let appProc = procs?.top_cpu.first
+        return VStack(spacing: 14) {
+            GlassCard(
+                theme: engine.theme,
+                title: "Activity Monitor",
+                trailing: procs.map { "\($0.total_processes) proc · \($0.total_threads) thr" } ?? "—"
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let app = appProc {
+                        HStack(spacing: 8) {
+                            inspectorStatPill(value: OStatFmt.bytes(app.memory_bytes), label: "FOOTPRINT", color: engine.theme.accent)
+                            inspectorStatPill(value: String(format: "%.1f%%", app.cpu_pct), label: "CPU", color: Color(red: 0.28, green: 0.86, blue: 0.56))
+                        }
+                    }
+                    // Sort pills
+                    HStack(spacing: 6) {
+                        ForEach([(0, "CPU %"), (1, "Size"), (2, "Threads"), (3, "Time")], id: \.0) { idx, lbl in
+                            let on = procSort == idx
+                            Button {
+                                procSort = idx
+                            } label: {
+                                Text(lbl)
+                                    .font(.system(size: 11, weight: .bold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(on ? engine.theme.accent : Color.white.opacity(0.08)))
+                                    .foregroundStyle(on ? .white : engine.theme.secondaryText)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            GlassCard(
+                theme: engine.theme,
+                title: "Process & Thread Details",
+                trailing: copiedHint ?? "Tap row for details"
+            ) {
+                VStack(spacing: 8) {
+                    // Column header
+                    HStack {
+                        Text("PROCESS / THREAD")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(engine.theme.secondaryText)
+                        Spacer()
+                        Text("CPU%")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundStyle(engine.theme.secondaryText)
+                            .frame(width: 48, alignment: .trailing)
+                        Text("SIZE")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundStyle(engine.theme.secondaryText)
+                            .frame(width: 58, alignment: .trailing)
+                        Text("TIME")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundStyle(engine.theme.secondaryText)
+                            .frame(width: 46, alignment: .trailing)
+                    }
+                    Divider().opacity(0.22)
+
+                    ForEach(rawList) { p in
+                        let isExp = expandedProcId == p.id
+                        let running = p.state == "Running" || p.cpu_pct >= 0.5
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(running ? Color(red: 0.28, green: 0.86, blue: 0.56) : engine.theme.secondaryText.opacity(0.45))
+                                    .frame(width: 6, height: 6)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(p.name)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .lineLimit(1)
+                                    Text("ID \(p.pid) · \(p.threads)t · \(p.state ?? "Active")")
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundStyle(engine.theme.secondaryText)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                Text(String(format: "%.1f%%", p.cpu_pct))
+                                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(p.cpu_pct >= 20 ? Color.orange : engine.theme.primaryText)
+                                    .frame(width: 48, alignment: .trailing)
+                                Text(OStatFmt.bytes(p.memory_bytes))
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(engine.theme.primaryText)
+                                    .frame(width: 58, alignment: .trailing)
+                                Text(formatCpuTime(p.cpu_time_secs ?? 0))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                    .frame(width: 46, alignment: .trailing)
+                            }
+                            if isExp {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    infoRow("State & Kind", "\(p.state ?? "Active") · \(p.arch ?? "Apple")")
+                                    infoRow("Physical Size", OStatFmt.bytes(p.memory_bytes))
+                                    if let virt = p.virtual_bytes, virt > 0 {
+                                        infoRow("Virtual Memory", OStatFmt.bytes(virt))
+                                    }
+                                    infoRow("Threads · User", "\(p.threads) · \(p.user ?? "mobile")")
+                                    infoRow("CPU Time", formatCpuTime(p.cpu_time_secs ?? 0))
+                                    if p.disk_read_bytes_per_sec > 0 || p.disk_write_bytes_per_sec > 0 {
+                                        infoRow("Disk I/O", "R \(OStatFmt.rate(p.disk_read_bytes_per_sec)) / W \(OStatFmt.rate(p.disk_write_bytes_per_sec))")
+                                    }
+                                    #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
+                                    Button {
+                                        UIPasteboard.general.string = "\(p.name) (ID \(p.pid)) CPU \(String(format: "%.1f%%", p.cpu_pct)) Size \(OStatFmt.bytes(p.memory_bytes)) Threads \(p.threads) Time \(formatCpuTime(p.cpu_time_secs ?? 0))"
+                                        copiedHint = "Copied \(p.name)"
+                                    } label: {
+                                        Label("Copy Process Summary", systemImage: "doc.on.doc")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(Capsule().fill(engine.theme.accent.opacity(0.18)))
+                                            .foregroundStyle(engine.theme.accent)
+                                    }
+                                    .buttonStyle(.plain)
+                                    #endif
+                                }
+                                .padding(10)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(engine.theme.isLight ? 0.45 : 0.06)))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                expandedProcId = isExp ? nil : p.id
+                            }
+                        }
+                    }
+
+                    Text("iOS App Sandbox exposes this app's physical footprint & live Mach threads. macOS, Linux, Windows, and Android Power Edition display every host process.")
+                        .font(.caption2)
+                        .foregroundStyle(engine.theme.secondaryText)
+                        .padding(.top, 4)
+                }
+            }
+        }
     }
 
     private var cpuCard: some View {

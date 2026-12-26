@@ -1571,6 +1571,28 @@ impl WinAppState {
                     self.render_popover(false);
                 }
             }
+            UiAction::SelectCpuTab(t) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.cpu_tab = t;
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.cpu_tab = t;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::SelectProcSort(s) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.proc_sort = s;
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.proc_sort = s;
+                    self.render_popover(false);
+                }
+            }
             UiAction::SelectDiskTab(t) => {
                 if let Some(k) = detached_key {
                     if let Some(dw) = self.detached.get_mut(&k) {

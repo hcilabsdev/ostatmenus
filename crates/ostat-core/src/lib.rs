@@ -213,7 +213,7 @@ impl TelemetryCollector {
             bluetooth: sample_bluetooth_batteries(),
             weather,
             astronomy,
-            processes: self.processes.sample(dt, 6),
+            processes: self.processes.sample(dt, 16),
             insights: SystemInsights::default(),
         };
         snap.insights = analyze_snapshot(&snap);

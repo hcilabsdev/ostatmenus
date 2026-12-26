@@ -706,9 +706,31 @@ export default class OStatMenusExtension extends Extension {
                 addRow(c2, `Load · Uptime`, `${snap.cpu.load_1m.toFixed(2)} · ${formatUptime(snap.cpu.uptime_secs)}${freqPart}${thrPart}`);
 
                 const c3 = mkCard();
-                addHeader(c3, 'CPU PROCESSES');
-                for (const p of snap.processes.top_cpu.slice(0, cfg.process_count || 5)) {
-                    addRow(c3, p.name.slice(0, 24), `${p.cpu_pct.toFixed(1)}%`);
+                const psort = this.state.procSort || 'cpu';
+                addHeader(c3, `ACTIVITY MONITOR (${snap.processes.total_processes}p · ${snap.processes.total_threads || 0}t)`);
+                const sRow = new St.BoxLayout({style_class: 'ostat-row'});
+                for (const [key, lbl] of [['cpu', 'CPU%'], ['mem', 'Size'], ['thr', 'Thr'], ['pwr', 'Pwr']]) {
+                    const sb = new St.Button({
+                        label: lbl,
+                        x_expand: true,
+                        style_class: `ostat-pill ${psort === key ? 'ostat-pill-active' : ''}`,
+                    });
+                    sb.connect('clicked', () => {
+                        this.state.procSort = key;
+                        this._refreshOpenPanelsIdle();
+                    });
+                    sRow.add_child(sb);
+                }
+                c3.add_child(sRow);
+                let plist = [...(psort === 'mem' ? snap.processes.top_memory : psort === 'pwr' ? snap.processes.top_energy : snap.processes.top_cpu)];
+                if (psort === 'thr') plist.sort((a, b) => (b.threads || 0) - (a.threads || 0));
+                for (const p of plist.slice(0, Math.max(8, cfg.process_count || 8))) {
+                    const tm = p.cpu_time_secs >= 60 ? `${Math.floor(p.cpu_time_secs / 60)}m` : `${(p.cpu_time_secs || 0).toFixed(0)}s`;
+                    addRow(
+                        c3,
+                        `${p.name.slice(0, 14)} (${p.pid})`,
+                        `${p.cpu_pct.toFixed(1)}% · ${formatBytes(p.memory_bytes)} · ${p.threads || 1}t · ${tm}`
+                    );
                 }
             }
         }

@@ -504,10 +504,24 @@ impl ProcSort {
     fn label(self) -> &'static str {
         match self {
             ProcSort::Cpu => "CPU",
-            ProcSort::Mem => "MEM",
+            ProcSort::Mem => "SIZE",
             ProcSort::Disk => "DISK",
             ProcSort::Energy => "ENERGY",
         }
+    }
+}
+
+fn fmt_cpu_time(secs: f64) -> String {
+    if secs >= 3600.0 {
+        let h = (secs / 3600.0).floor() as u64;
+        let m = ((secs % 3600.0) / 60.0).floor() as u64;
+        format!("{h}h{m:02}m")
+    } else if secs >= 60.0 {
+        let m = (secs / 60.0).floor() as u64;
+        let s = (secs % 60.0).floor() as u64;
+        format!("{m}m{s:02}s")
+    } else {
+        format!("{secs:.1}s")
     }
 }
 
@@ -944,7 +958,12 @@ fn render_frame(
     let needle = st.filter.to_lowercase();
     let procs: Vec<_> = base_procs
         .iter()
-        .filter(|p| needle.is_empty() || p.name.to_lowercase().contains(&needle))
+        .filter(|p| {
+            needle.is_empty()
+                || p.name.to_lowercase().contains(&needle)
+                || p.user.to_lowercase().contains(&needle)
+                || p.pid.to_string().contains(&needle)
+        })
         .collect();
     let filter_tag = if st.filtering {
         format!("  Filter: /{}█", st.filter)
@@ -954,19 +973,28 @@ fn render_frame(
         String::new()
     };
     let proc_right = format!(
-        "Sort: {}  ({}/{} shown){}",
+        "Sort: {}  ({}/{} shown · {}t){}",
         st.sort.label(),
         procs.len(),
         snap.processes.total_processes,
+        snap.processes.total_threads,
         filter_tag
     );
-    g.draw_box(0, proc_y, w, proc_h, "4 PROCESSES", &proc_right, &pal);
+    g.draw_box(0, proc_y, w, proc_h, "4 ACTIVITY MONITOR · PROCESSES", &proc_right, &pal);
 
     let pw = w.saturating_sub(4);
-    let hdr = format!(
-        "{:<8} {:<24} {:>4} {:>8} {:>11} {:>12}   {}",
-        "PID", "NAME", "THR", "CPU %", "MEMORY", "DISK I/O", "ACTIVITY"
-    );
+    let wide = pw >= 96;
+    let hdr = if wide {
+        format!(
+            "{:<7} {:<20} {:<9} {:<3} {:>4} {:>7} {:>10} {:>7} {:>10}  {}",
+            "PID", "PROCESS", "USER", "ST", "THR", "CPU %", "SIZE", "TIME", "DISK I/O", "ACTIVITY"
+        )
+    } else {
+        format!(
+            "{:<7} {:<18} {:>4} {:>7} {:>10} {:>7} {:>10}",
+            "PID", "PROCESS", "THR", "CPU %", "SIZE", "TIME", "DISK I/O"
+        )
+    };
     g.put_str(2, proc_y + 1, &hdr, pal.muted, pal.panel_bg, true, pw);
 
     let max_rows = proc_h.saturating_sub(3);
@@ -977,17 +1005,50 @@ fn render_frame(
         if selected {
             g.fill_rect(1, ry, w.saturating_sub(2), 1, row_bg);
         }
-        let name: String = p.name.chars().take(23).collect();
         let disk_tot = p.disk_read_bytes_per_sec + p.disk_write_bytes_per_sec;
-        let line = format!(
-            "{:<8} {:<24} {:>4} {:>7.1}% {:>11} {:>12}",
-            p.pid,
-            name,
-            p.threads,
-            p.cpu_pct,
-            fmt_bytes(p.memory_bytes),
-            fmt_rate(disk_tot)
-        );
+        let st_code = match p.state.as_str() {
+            "Running" => "RUN",
+            "Sleeping" => "SLP",
+            "Waiting" => "WAI",
+            "Zombie" => "ZOM",
+            "Stopped" => "STP",
+            _ => "ACT",
+        };
+        let time_s = fmt_cpu_time(p.cpu_time_secs);
+        let (line, line_w) = if wide {
+            let name: String = p.name.chars().take(19).collect();
+            let user: String = if p.user.is_empty() { "sys".to_string() } else { p.user.chars().take(8).collect() };
+            (
+                format!(
+                    "{:<7} {:<20} {:<9} {:<3} {:>4} {:>6.1}% {:>10} {:>7} {:>10}",
+                    p.pid,
+                    name,
+                    user,
+                    st_code,
+                    p.threads,
+                    p.cpu_pct,
+                    fmt_bytes(p.memory_bytes),
+                    time_s,
+                    fmt_rate(disk_tot)
+                ),
+                85usize,
+            )
+        } else {
+            let name: String = p.name.chars().take(17).collect();
+            (
+                format!(
+                    "{:<7} {:<18} {:>4} {:>6.1}% {:>10} {:>7} {:>10}",
+                    p.pid,
+                    name,
+                    p.threads,
+                    p.cpu_pct,
+                    fmt_bytes(p.memory_bytes),
+                    time_s,
+                    fmt_rate(disk_tot)
+                ),
+                69usize,
+            )
+        };
         let col = if p.cpu_pct >= 50.0 {
             pal.sys
         } else if selected {
@@ -995,16 +1056,16 @@ fn render_frame(
         } else {
             pal.subtext
         };
-        g.put_str(2, ry, &line, col, row_bg, selected, pw.min(74));
-        if pw > 78 {
-            let bar_w = (pw - 77).min(28);
+        g.put_str(2, ry, &line, col, row_bg, selected, pw.min(line_w));
+        if pw > line_w + 4 {
+            let bar_w = (pw - (line_w + 3)).min(24);
             let frac = match st.sort {
                 ProcSort::Cpu => (p.cpu_pct / 100.0).clamp(0.0, 1.0),
                 ProcSort::Mem => (p.memory_bytes as f64 / snap.memory.total_bytes.max(1) as f64 * 4.0).clamp(0.0, 1.0),
                 ProcSort::Disk => (disk_tot / 50_000_000.0).clamp(0.0, 1.0),
                 ProcSort::Energy => ((p.cpu_pct + p.idle_wakeups_per_sec * 0.05) / 100.0).clamp(0.0, 1.0),
             };
-            g.draw_bar(77, ry, bar_w, frac, pal.user, pal.sys, pal.border, row_bg);
+            g.draw_bar(2 + line_w + 1, ry, bar_w, frac, pal.user, pal.sys, pal.border, row_bg);
         }
     }
 
@@ -1205,16 +1266,21 @@ fn render_frame(
         }
     } else if st.inspect_proc && w >= 60 && h >= 16 {
         if let Some(p) = procs.get(st.selected_proc) {
-            let ow = 58.min(w.saturating_sub(4));
-            let oh = 9;
+            let ow = 64.min(w.saturating_sub(4));
+            let oh = 11;
             let ox = (w - ow) / 2;
             let oy = (h - oh) / 2;
-            g.draw_box(ox, oy, ow, oh, "PROCESS INSPECTOR", "[Enter/Esc] Close", &pal);
-            g.put_str(ox + 2, oy + 1, &format!("Name    : {} (PID {})", p.name, p.pid), pal.text, pal.panel_bg, true, ow - 4);
-            g.put_str(ox + 2, oy + 2, &format!("CPU     : {:.1}%  ·  Threads: {}", p.cpu_pct, p.threads), pal.accent, pal.panel_bg, false, ow - 4);
-            g.put_str(ox + 2, oy + 3, &format!("Memory  : {}", fmt_bytes(p.memory_bytes)), pal.user, pal.panel_bg, false, ow - 4);
-            g.put_str(ox + 2, oy + 4, &format!("Disk IO : R {}  ·  W {}", fmt_rate(p.disk_read_bytes_per_sec), fmt_rate(p.disk_write_bytes_per_sec)), pal.good, pal.panel_bg, false, ow - 4);
-            g.put_str(ox + 2, oy + 5, &format!("Wakeups : {:.1} /s (Energy Impact)", p.idle_wakeups_per_sec), pal.warn, pal.panel_bg, false, ow - 4);
+            g.draw_box(ox, oy, ow, oh, "ACTIVITY MONITOR · PROCESS INSPECTOR", "[Enter/Esc] Close", &pal);
+            g.put_str(ox + 2, oy + 1, &format!("Process : {} (PID {} · PPID {})", p.name, p.pid, p.ppid), pal.text, pal.panel_bg, true, ow - 4);
+            let usr = if p.user.is_empty() { "system" } else { p.user.as_str() };
+            let arch = if p.arch.is_empty() { "native" } else { p.arch.as_str() };
+            g.put_str(ox + 2, oy + 2, &format!("User    : {}  ·  State: {}  ·  Kind: {}", usr, p.state, arch), pal.subtext, pal.panel_bg, false, ow - 4);
+            g.put_str(ox + 2, oy + 3, &format!("CPU     : {:.1}%  ·  CPU Time: {}  ·  Threads: {}", p.cpu_pct, fmt_cpu_time(p.cpu_time_secs), p.threads), pal.accent, pal.panel_bg, false, ow - 4);
+            let virt = if p.virtual_bytes > 0 { fmt_bytes(p.virtual_bytes) } else { "—".to_string() };
+            g.put_str(ox + 2, oy + 4, &format!("Memory  : {} Physical  ·  {} Virtual", fmt_bytes(p.memory_bytes), virt), pal.user, pal.panel_bg, false, ow - 4);
+            g.put_str(ox + 2, oy + 5, &format!("Disk IO : R {}  ·  W {}", fmt_rate(p.disk_read_bytes_per_sec), fmt_rate(p.disk_write_bytes_per_sec)), pal.good, pal.panel_bg, false, ow - 4);
+            g.put_str(ox + 2, oy + 6, &format!("Wakeups : {:.1} /s (Energy Impact)", p.idle_wakeups_per_sec), pal.warn, pal.panel_bg, false, ow - 4);
+            g.put_str(ox + 2, oy + 8, "Tip: [s] Sort CPU/SIZE/DISK/ENERGY · [/] Filter by name, user, or PID", pal.muted, pal.panel_bg, false, ow - 4);
         }
     }
 

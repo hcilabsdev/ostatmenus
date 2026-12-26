@@ -121,6 +121,17 @@ data class InsightRow(
     val detail: String,
 )
 
+data class ProcessRow(
+    val pid: Int,
+    val name: String,
+    val cpuPct: Double,
+    val memoryBytes: Long,
+    val virtualBytes: Long,
+    val threads: Int,
+    val cpuTimeSecs: Double,
+    val state: String,
+)
+
 data class MobileTelemetry(
     val cpuTotalPct: Double = 0.0,
     val cpuUserPct: Double = 0.0,
@@ -163,6 +174,9 @@ data class MobileTelemetry(
     val insights: List<InsightRow> = emptyList(),
     val cpuSeries: List<Pair<Double, Double>> = emptyList(),
     val netSeries: List<Pair<Double, Double>> = emptyList(),
+    val totalProcesses: Int = 0,
+    val totalThreads: Int = 0,
+    val processes: List<ProcessRow> = emptyList(),
     val rustEngineActive: Boolean = false,
 )
 
@@ -310,6 +324,9 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                 var hGrade = "Optimal"
                 var bottleneck = "Balanced"
                 var insList = emptyList<InsightRow>()
+                var totalProcs = 0
+                var totalThrs = 0
+                var procRows = emptyList<ProcessRow>()
                 val rawJson = OStatBridge.safeSampleJson()
                 if (rawJson != null) {
                     try {
@@ -327,6 +344,27 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                             if (arr != null) {
                                 cores = (0 until arr.length()).map {
                                     arr.getJSONObject(it).optDouble("total_pct", 0.0)
+                                }
+                            }
+                        }
+                        val procsObj = s?.optJSONObject("processes")
+                        if (procsObj != null) {
+                            totalProcs = procsObj.optInt("total_processes", 0)
+                            totalThrs = procsObj.optInt("total_threads", 0)
+                            val pArr = procsObj.optJSONArray("top_cpu")
+                            if (pArr != null) {
+                                procRows = (0 until pArr.length()).map { idx ->
+                                    val po = pArr.getJSONObject(idx)
+                                    ProcessRow(
+                                        pid = po.optInt("pid"),
+                                        name = po.optString("name"),
+                                        cpuPct = po.optDouble("cpu_pct"),
+                                        memoryBytes = po.optLong("memory_bytes"),
+                                        virtualBytes = po.optLong("virtual_bytes"),
+                                        threads = po.optInt("threads", 1),
+                                        cpuTimeSecs = po.optDouble("cpu_time_secs"),
+                                        state = po.optString("state", "Running"),
+                                    )
                                 }
                             }
                         }
@@ -403,6 +441,9 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     healthGrade = hGrade,
                     bottleneck = bottleneck,
                     insights = insList,
+                    totalProcesses = totalProcs,
+                    totalThreads = totalThrs,
+                    processes = procRows,
                     rustEngineActive = OStatBridge.isNativeLoaded,
                 )
             }
@@ -588,11 +629,12 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                             .padding(14.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Box(Modifier.weight(1.15f)) {
+                        Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             CpuGlassCard(telemetry, theme, timeframe, { timeframe = it })
-                        }
-                        Box(Modifier.weight(0.85f)) {
                             PerCoreGlassCard(telemetry, theme)
+                        }
+                        Box(Modifier.weight(0.9f)) {
+                            ActivityMonitorGlassCard(telemetry, theme)
                         }
                     }
                 } else {
@@ -602,6 +644,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     ) {
                         CpuGlassCard(telemetry, theme, timeframe, { timeframe = it })
                         PerCoreGlassCard(telemetry, theme)
+                        ActivityMonitorGlassCard(telemetry, theme)
                     }
                 }
             }

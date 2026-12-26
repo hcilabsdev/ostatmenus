@@ -1720,6 +1720,12 @@ impl ProcessCollector {
                                 disk_write_bytes_per_sec: w_bps,
                                 idle_wakeups_per_sec: cpu_pct * 3.5,
                                 threads: pe.cntThreads,
+                                user: String::new(),
+                                state: if cpu_pct >= 0.3 { "Running".into() } else { "Sleeping".into() },
+                                cpu_time_secs: cpu_100ns as f64 / 10_000_000.0,
+                                virtual_bytes: pmc.PagefileUsage as u64,
+                                arch: if cfg!(target_arch = "aarch64") { "ARM64".into() } else { "x64".into() },
+                                ppid: pe.th32ParentProcessID as i32,
                             });
                         }
                     }
