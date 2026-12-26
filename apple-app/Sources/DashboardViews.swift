@@ -62,6 +62,7 @@ struct LiveTickerStrip: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
         }
+        .clipShape(Capsule(style: .continuous))
         .background(
             Capsule(style: .continuous)
                 .fill(.ultraThinMaterial)
@@ -181,19 +182,20 @@ struct ModuleDetailView: View {
             cpuCard
             if let s = engine.snapshot {
                 GlassCard(theme: engine.theme, title: "Per-Core Activity", trailing: "\(s.cpu.logical_cores) Cores") {
-                    let cols = [GridItem(.adaptive(minimum: 48), spacing: 10)]
-                    LazyVGrid(columns: cols, spacing: 10) {
+                    let colCount = s.cpu.cores.count == 6 ? 3 : (s.cpu.cores.count <= 4 ? s.cpu.cores.count : 4)
+                    let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: max(1, colCount))
+                    LazyVGrid(columns: cols, spacing: 12) {
                         ForEach(s.cpu.cores) { c in
                             RingGauge(
                                 fraction: c.total_pct / 100.0,
-                                lineWidth: 4.5,
+                                lineWidth: 5,
                                 tint: c.is_efficiency ? engine.theme.accent : engine.theme.secondary,
                                 track: Color.white.opacity(0.10),
                                 valueText: String(format: "%.0f", c.total_pct),
                                 label: c.is_efficiency ? "E\(c.index)" : "P\(c.index)",
                                 textColor: engine.theme.primaryText
                             )
-                            .frame(width: 48, height: 48)
+                            .frame(width: 56, height: 56)
                         }
                     }
                     HStack {
@@ -233,11 +235,11 @@ struct ModuleDetailView: View {
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(engine.theme.isLight ? 0.06 : 0.28)))
 
             if let cpu = s?.cpu {
-                HStack {
+                HStack(spacing: 6) {
                     statDot("User", String(format: "%.1f%%", cpu.user_pct), engine.theme.accent)
-                    Spacer()
-                    statDot("System", String(format: "%.1f%%", cpu.system_pct), engine.theme.secondary)
-                    Spacer()
+                    Spacer(minLength: 4)
+                    statDot("Sys", String(format: "%.1f%%", cpu.system_pct), engine.theme.secondary)
+                    Spacer(minLength: 4)
                     statDot("Idle", String(format: "%.1f%%", cpu.idle_pct), Color.gray)
                 }
             }
@@ -611,10 +613,18 @@ struct ModuleDetailView: View {
     // MARK: Helper Views
 
     private func statDot(_ label: String, _ value: String, _ color: Color) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(label).font(.caption).foregroundStyle(engine.theme.secondaryText)
-            Text(value).font(.caption.monospaced().bold()).foregroundStyle(engine.theme.primaryText)
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6.5, height: 6.5)
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(engine.theme.secondaryText)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Text(value)
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(engine.theme.primaryText)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 

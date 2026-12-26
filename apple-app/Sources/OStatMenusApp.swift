@@ -70,36 +70,48 @@ struct RootShellView: View {
             ModuleDetailView(engine: engine, module: selectedModule)
 
             // Floating Glass Bottom Navigation Pill
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(OStatModule.allCases) { mod in
-                        let active = selectedModule == mod
-                        Button {
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                                selectedModule = mod
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: mod.symbol)
-                                    .font(.system(size: 12, weight: .semibold))
-                                if active {
-                                    Text(mod.rawValue)
-                                        .font(.system(size: 11, weight: .bold))
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(OStatModule.allCases) { mod in
+                            let active = selectedModule == mod
+                            Button {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                    selectedModule = mod
+                                    proxy.scrollTo(mod, anchor: .center)
                                 }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: mod.symbol)
+                                        .font(.system(size: 12, weight: .semibold))
+                                    if active {
+                                        Text(mod.rawValue)
+                                            .font(.system(size: 11, weight: .bold))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                }
+                                .foregroundStyle(active ? Color.white : engine.theme.secondaryText)
+                                .padding(.horizontal, active ? 12 : 10)
+                                .padding(.vertical, 8)
+                                .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.06)))
                             }
-                            .foregroundStyle(active ? Color.white : engine.theme.secondaryText)
-                            .padding(.horizontal, active ? 12 : 10)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.06)))
+                            .buttonStyle(.plain)
+                            .id(mod)
                         }
-                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                }
+                .onChange(of: selectedModule) { _, next in
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        proxy.scrollTo(next, anchor: .center)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
             }
+            .clipShape(Capsule(style: .continuous))
             .background(
-                Capsule()
+                Capsule(style: .continuous)
                     .fill(.ultraThinMaterial)
                     .overlay(Capsule().strokeBorder(engine.theme.cardBorder, lineWidth: 1))
             )
