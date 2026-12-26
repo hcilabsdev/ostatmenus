@@ -281,8 +281,8 @@ def build_android_icons(master: Image.Image, fg: Image.Image):
 
     # Pure vector transparent foreground centered in Android's 108dp adaptive canvas (72dp safe zone)
     fg_canvas = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
-    scaled = fg.convert("RGBA").resize((336, 336), Image.Resampling.LANCZOS)
-    fg_canvas.paste(scaled, (48, 48), scaled)
+    scaled = fg.convert("RGBA").resize((304, 304), Image.Resampling.LANCZOS)
+    fg_canvas.paste(scaled, (64, 64), scaled)
     fg_canvas.save(res / "drawable-nodpi" / "ic_launcher_foreground.png", format="PNG", optimize=True)
 
     densities = [
