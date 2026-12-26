@@ -18,11 +18,16 @@ OpenStatMenus brings real-time hardware telemetry, composable status bar widgets
 
 ### Desktop & Terminal
 
+<p align="center">
+  <strong>macOS Live Menu Bar Strip (Composable Retina Tokens · <code>⌘ + Drag</code> Reorderable)</strong><br/>
+  <img src="assets/screenshots/macos_menubar.png" alt="OpenStatMenus macOS Live Menu Bar Strip" />
+</p>
+
 <table>
   <tr>
     <td width="50%" align="center">
-      <strong>macOS — Menu Bar, CPU Popover &amp; 1h Hover Flyout</strong><br/>
-      <img src="assets/screenshots/macos_popover_flyout.jpg" alt="OpenStatMenus on macOS — CPU Popover and Hover Flyout" />
+      <strong>macOS — CPU &amp; Cores Hover Flyouts &amp; Detached Widget</strong><br/>
+      <img src="assets/screenshots/macos_popover_flyout.jpg" alt="OpenStatMenus on macOS — CPU Hover Flyouts and Detached Liquid Glass Widget" />
     </td>
     <td width="50%" align="center">
       <strong>macOS — 1:1 Synced Liquid Glass Studio</strong><br/>
