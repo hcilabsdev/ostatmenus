@@ -540,12 +540,17 @@ struct TuiState {
     spacemap_data: Option<ostat_core::storage_map::SpaceMapSnapshot>,
     show_net_analyzer: bool,
     net_info_data: Option<ostat_core::net_analyzer::NetworkAnalyzerInfo>,
-    net_sub_mode: usize, // 0=LAN, 1=Bonjour, 2=UPnP, 3=DNS+Ping, 4=IPCalc, 5=Speed
+    net_sub_mode: usize, // 0=Traffic Hosts Sankey (Default), 1=LAN, 2=Bonjour, 3=UPnP, 4=Ping/DNS, 5=Ports(65K), 6=Route+GeoIP, 7=IPCalc, 8=Speed
+    traffic_host_flows: Vec<ostat_core::inspector::SankeyFlow>,
+    ping_proto_idx: usize, // 0=ICMP, 1=TCP, 2=UDP
     lan_scan_data: Option<ostat_core::net_analyzer::LanScanResult>,
     bonjour_data: Option<ostat_core::net_analyzer::BonjourScanResult>,
     upnp_data: Option<ostat_core::net_analyzer::UpnpScanResult>,
     ping_data: Option<ostat_core::net_analyzer::PingToolResult>,
     dns_data: Option<ostat_core::net_analyzer::DnsLookupResult>,
+    port_scan_data: Option<ostat_core::net_analyzer::PortScanResult>,
+    route_data: Option<ostat_core::net_analyzer::TracerouteResult>,
+    public_ip_geo: Option<ostat_core::net_analyzer::IpGeoInfo>,
     ipcalc_data: Option<ostat_core::net_analyzer::IpCalcResult>,
     speed_data: Option<ostat_core::net_analyzer::SpeedTestResult>,
     inspect_proc: bool,
@@ -1300,7 +1305,7 @@ fn render_frame(
         let oh = (h * 82 / 100).clamp(16, 32).min(h.saturating_sub(3));
         let ox = (w - ow) / 2;
         let oy = (h - oh) / 2;
-        g.draw_box(ox, oy, ow, oh, "NETWORK ANALYZER (ON-DEMAND)", "[l]LAN [b]Bonjour [u]UPnP [d]Ping/DNS [c]IPCalc [x]Speed [Esc]", &pal);
+        g.draw_box(ox, oy, ow, oh, "NETWORK ANALYZER (ON-DEMAND)", "[h]Hosts [l]LAN [b]Bonjour [u]UPnP [d]Ping [a/A]Ports65K [g]RouteGeo [c]IP [x]Speed", &pal);
         if let Some(ni) = &st.net_info_data {
             let iw = ow.saturating_sub(4);
             let dns4 = if ni.connection.dns_servers_v4.is_empty() { "N/A".to_string() } else { ni.connection.dns_servers_v4.join(", ") };
@@ -1309,42 +1314,102 @@ fn render_frame(
             g.put_str(ox + 2, oy + 3, &format!("Since Boot  : RX {}  ·  TX {}  ·  IPv6: {}", fmt_bytes(ni.wifi.rx_since_boot_bytes), fmt_bytes(ni.wifi.tx_since_boot_bytes), ni.wifi.ipv6_addresses.first().map(|s| s.as_str()).unwrap_or("N/A")), pal.subtext, pal.panel_bg, false, iw);
             let max_h = oh.saturating_sub(8);
             match st.net_sub_mode {
-                0 => if let Some(lan) = &st.lan_scan_data {
+                0 => {
+                    g.put_str(ox + 2, oy + 5, "TRAFFIC FLOW SANKEY · APPS → REMOTE HOSTS (DEFAULT):", pal.good, pal.panel_bg, true, iw);
+                    let flows = &st.traffic_host_flows;
+                    if flows.is_empty() {
+                        g.put_str(ox + 2, oy + 6, "Press [r] to refresh live App → Remote Host connections, or [l/b/u/d/a/g/c/x] for tools.", pal.muted, pal.panel_bg, false, iw);
+                    } else {
+                        let max_w = flows.iter().map(|f| f.weight).max().unwrap_or(1).max(1);
+                        for (fi, f) in flows.iter().take(max_h).enumerate() {
+                            let bar_n = ((f.weight as usize * 12) / max_w as usize).clamp(1, 12);
+                            let ribbon = format!("{}▶", "═".repeat(bar_n));
+                            let col = match f.tag.as_str() {
+                                "HTTPS" => pal.good,
+                                "DNS" => pal.sys,
+                                "UDP" | "SSH" => pal.warn,
+                                _ => pal.accent,
+                            };
+                            let line = format!(" {:<16} {:<13} {:<20} [{:<5}] ({})", f.source.chars().take(16).collect::<String>(), ribbon, f.target.chars().take(20).collect::<String>(), f.tag, f.weight);
+                            g.put_str(ox + 2, oy + 6 + fi, &line, col, pal.panel_bg, false, iw);
+                        }
+                    }
+                }
+                1 => if let Some(lan) = &st.lan_scan_data {
                     g.put_str(ox + 2, oy + 5, &format!("LAN HOSTS ({} · {} found in {} ms):", lan.subnet_cidr, lan.hosts.len(), lan.scan_ms), pal.good, pal.panel_bg, true, iw);
                     for (hi, host) in lan.hosts.iter().take(max_h).enumerate() {
-                        let line = format!(" {:<15} {:<20} {:<17} {}", host.ip, host.hostname.as_deref().unwrap_or("—").chars().take(19).collect::<String>(), host.mac.as_deref().unwrap_or("—"), host.vendor.as_deref().unwrap_or(if host.is_gateway { "Gateway" } else { "" }));
+                        let mut badges = Vec::new();
+                        if host.is_gateway { badges.push("GW"); }
+                        if host.has_web { badges.push("W"); }
+                        if host.has_bonjour { badges.push("B"); }
+                        if !host.open_ports.is_empty() { badges.push("P"); }
+                        let bstr = if badges.is_empty() { String::new() } else { format!("[{}]", badges.join(" ")) };
+                        let line = format!(" {:<15} {:<18} {:<17} {:<12} {}", host.ip, host.hostname.as_deref().unwrap_or("—").chars().take(17).collect::<String>(), host.mac.as_deref().unwrap_or("—"), host.vendor.as_deref().unwrap_or("").chars().take(11).collect::<String>(), bstr);
                         g.put_str(ox + 2, oy + 6 + hi, &line, pal.text, pal.panel_bg, false, iw);
                     }
                 } else {
-                    g.put_str(ox + 2, oy + 5, "Press [l] LAN Scan · [b] Bonjour · [u] UPnP · [d] Ping+DNS · [c] IP Calc · [x] Speed Test", pal.muted, pal.panel_bg, false, iw);
+                    g.put_str(ox + 2, oy + 5, "Press [l] LAN Scan · [b] Bonjour · [u] UPnP · [d] Ping+DNS · [a/A] Ports 44/65K · [g] Route+GeoIP", pal.muted, pal.panel_bg, false, iw);
                 },
-                1 => if let Some(bj) = &st.bonjour_data {
-                    g.put_str(ox + 2, oy + 5, &format!("BONJOUR / mDNS SERVICES ({} types · {} ms):", bj.services.len(), bj.scan_ms), pal.good, pal.panel_bg, true, iw);
+                2 => if let Some(bj) = &st.bonjour_data {
+                    g.put_str(ox + 2, oy + 5, &format!("BONJOUR / mDNS SERVICES WITH REVERSE LOOKUP ({} types · {} ms):", bj.services.len(), bj.scan_ms), pal.good, pal.panel_bg, true, iw);
                     for (bi, s) in bj.services.iter().take(max_h).enumerate() {
-                        g.put_str(ox + 2, oy + 6 + bi, &format!(" {:<28} {} ({})", s.service_type, s.description, s.instances.len().max(s.host_ips.len())), pal.text, pal.panel_bg, false, iw);
+                        let first_host = s.hosts.first().map(|h| format!("{} ({})", h.hostname.as_deref().unwrap_or(&h.ip), h.vendor.as_deref().unwrap_or(&h.ip))).unwrap_or_else(|| s.description.clone());
+                        g.put_str(ox + 2, oy + 6 + bi, &format!(" {:<24} ({:>2}) {}", s.service_type.chars().take(24).collect::<String>(), s.hosts.len().max(s.instances.len()).max(s.host_ips.len()), first_host), pal.text, pal.panel_bg, false, iw);
                     }
                 },
-                2 => if let Some(up) = &st.upnp_data {
+                3 => if let Some(up) = &st.upnp_data {
                     g.put_str(ox + 2, oy + 5, &format!("UPnP / SSDP DEVICES ({} found · {} ms):", up.devices.len(), up.scan_ms), pal.good, pal.panel_bg, true, iw);
                     for (ui, d) in up.devices.iter().take(max_h).enumerate() {
                         g.put_str(ox + 2, oy + 6 + ui, &format!(" {:<15} {:<24} {}", d.ip, d.friendly_name.chars().take(23).collect::<String>(), d.model_name.as_deref().unwrap_or(d.manufacturer.as_deref().unwrap_or("UPnP"))), pal.text, pal.panel_bg, false, iw);
                     }
                 },
-                3 => {
-                    g.put_str(ox + 2, oy + 5, "PING (1.1.1.1) & DNS (cloudflare.com):", pal.good, pal.panel_bg, true, iw);
+                4 => {
+                    let proto_lbl = match st.ping_proto_idx { 1 => "TCP", 2 => "UDP", _ => "ICMP" };
+                    g.put_str(ox + 2, oy + 5, &format!("PING PRO ({proto_lbl} · [v] switch) & DNS (cloudflare.com):"), pal.good, pal.panel_bg, true, iw);
                     let mut row = oy + 6;
                     if let Some(p) = &st.ping_data {
-                        g.put_str(ox + 2, row, &format!(" Ping {} -> {}  {}/{} recv  Avg {:.1} ms  Jitter {:.1} ms", p.host, p.resolved_ip.as_deref().unwrap_or("—"), p.received, p.sent, p.avg_ms.unwrap_or(0.0), p.jitter_ms.unwrap_or(0.0)), pal.accent, pal.panel_bg, true, iw);
+                        g.put_str(ox + 2, row, &format!(" {} ({}) · Grade {} · {}/{} ({:.0}% loss) · TTL {}", p.host, p.protocol, p.quality_grade, p.received, p.sent, p.loss_pct, p.last_ttl.map(|t| t.to_string()).unwrap_or_else(|| "—".into())), pal.accent, pal.panel_bg, true, iw);
+                        row += 1;
+                        g.put_str(ox + 2, row, &format!(" Min {:.1} / p50 {:.1} / Avg {:.1} / p95 {:.1} / Max {:.1} ms · Jitter ±{:.1} ms", p.min_ms.unwrap_or(0.0), p.median_ms.unwrap_or(0.0), p.avg_ms.unwrap_or(0.0), p.p95_ms.unwrap_or(0.0), p.max_ms.unwrap_or(0.0), p.jitter_ms.unwrap_or(0.0)), pal.text, pal.panel_bg, false, iw);
                         row += 2;
                     }
                     if let Some(d) = &st.dns_data {
-                        for r in d.records.iter().take(max_h.saturating_sub(2)) {
+                        for r in d.records.iter().take(max_h.saturating_sub(3)) {
                             g.put_str(ox + 2, row, &format!(" {:<5} {:<36} TTL {}s", r.rtype, r.value, r.ttl), pal.text, pal.panel_bg, false, iw);
                             row += 1;
                         }
                     }
                 }
-                4 => if let Some(ic) = &st.ipcalc_data {
+                5 => if let Some(ps) = &st.port_scan_data {
+                    g.put_str(ox + 2, oy + 5, &format!("PORT SCANNER {} ({} ports scanned · {} open · {} ms) [a=44 / A=65K]:", ps.host, ps.scanned_count, ps.open_ports.len(), ps.scan_ms), pal.good, pal.panel_bg, true, iw);
+                    for (pi, sp) in ps.open_ports.iter().take(max_h).enumerate() {
+                        g.put_str(ox + 2, oy + 6 + pi, &format!(" :{:<5} {:<16} {:.1} ms", sp.port, sp.service, sp.latency_ms), pal.accent, pal.panel_bg, false, iw);
+                    }
+                } else {
+                    g.put_str(ox + 2, oy + 5, "Press [a] for Common 44-port scan or [A] for Full 65,535-port scan.", pal.muted, pal.panel_bg, false, iw);
+                },
+                6 => {
+                    g.put_str(ox + 2, oy + 5, "TRACEROUTE + GEOIP GPS & PUBLIC IP LOCATION:", pal.good, pal.panel_bg, true, iw);
+                    let mut row = oy + 6;
+                    if let Some(geo) = &st.public_ip_geo {
+                        let coords = match (geo.lat, geo.lon) { (Some(la), Some(lo)) => format!("({la:.3}°, {lo:.3}°)"), _ => String::new() };
+                        g.put_str(ox + 2, row, &format!(" Public IP: {} · {} · {}, {} {} · {}", geo.ip, geo.hostname.as_deref().unwrap_or("—"), geo.city.as_deref().unwrap_or(""), geo.country_code.as_deref().unwrap_or(""), coords, geo.isp.as_deref().unwrap_or("")), pal.accent, pal.panel_bg, true, iw);
+                        row += 2;
+                    }
+                    if let Some(tr) = &st.route_data {
+                        for hop in tr.hops.iter().take(max_h.saturating_sub(2)) {
+                            let ms = hop.latency_ms.map(|m| format!("{m:.1}ms")).unwrap_or_else(|| "*".into());
+                            let geo_s = match (&hop.city, hop.lat, hop.lon) {
+                                (Some(c), Some(la), Some(lo)) => format!("{c} ({la:.2},{lo:.2})"),
+                                (Some(c), _, _) => c.clone(),
+                                _ => String::new(),
+                            };
+                            g.put_str(ox + 2, row, &format!(" #{:<2} {:<20} {:>7}  {}", hop.hop, hop.hostname.as_deref().unwrap_or(&hop.ip).chars().take(20).collect::<String>(), ms, geo_s), pal.text, pal.panel_bg, false, iw);
+                            row += 1;
+                        }
+                    }
+                }
+                7 => if let Some(ic) = &st.ipcalc_data {
                     g.put_str(ox + 2, oy + 5, &format!("IP SUBNET CALCULATOR ({}):", ic.network_cidr), pal.good, pal.panel_bg, true, iw);
                     for (ri, line) in [
                         format!(" Mask: {}   Wildcard: {}   Broadcast: {}", ic.subnet_mask, ic.wildcard_mask, ic.broadcast),
@@ -1592,11 +1657,16 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
         show_net_analyzer: false,
         net_info_data: None,
         net_sub_mode: 0,
+        traffic_host_flows: Vec::new(),
+        ping_proto_idx: 0,
         lan_scan_data: None,
         bonjour_data: None,
         upnp_data: None,
         ping_data: None,
         dns_data: None,
+        port_scan_data: None,
+        route_data: None,
+        public_ip_geo: None,
         ipcalc_data: None,
         speed_data: None,
         inspect_proc: false,
@@ -1736,43 +1806,89 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                     st.show_inspector = false;
                     st.show_spacemap = false;
                     st.inspect_proc = false;
-                    if st.show_net_analyzer && st.net_info_data.is_none() {
-                        st.net_info_data = Some(ostat_core::net_analyzer::collect_network_info());
+                    if st.show_net_analyzer {
+                        if st.net_info_data.is_none() {
+                            st.net_info_data = Some(ostat_core::net_analyzer::collect_network_info());
+                        }
+                        if st.traffic_host_flows.is_empty() {
+                            st.traffic_host_flows = ostat_core::inspector::sample_traffic_host_flows();
+                        }
                     }
                     dirty = true;
                 }
-                b'l' | b'L' => {
+                b'h' | b'H' => {
                     if st.show_net_analyzer {
                         st.net_sub_mode = 0;
+                        st.traffic_host_flows = ostat_core::inspector::sample_traffic_host_flows();
+                        dirty = true;
+                    }
+                }
+                b'l' | b'L' => {
+                    if st.show_net_analyzer {
+                        st.net_sub_mode = 1;
                         st.lan_scan_data = Some(ostat_core::net_analyzer::scan_lan_devices(None));
                         dirty = true;
                     }
                 }
                 b'b' | b'B' => {
                     if st.show_net_analyzer {
-                        st.net_sub_mode = 1;
+                        st.net_sub_mode = 2;
                         st.bonjour_data = Some(ostat_core::net_analyzer::discover_bonjour_services(1300));
                         dirty = true;
                     }
                 }
                 b'u' | b'U' => {
                     if st.show_net_analyzer {
-                        st.net_sub_mode = 2;
+                        st.net_sub_mode = 3;
                         st.upnp_data = Some(ostat_core::net_analyzer::discover_upnp_devices(1400));
+                        dirty = true;
+                    }
+                }
+                b'v' | b'V' => {
+                    if st.show_net_analyzer {
+                        st.ping_proto_idx = (st.ping_proto_idx + 1) % 3;
                         dirty = true;
                     }
                 }
                 b'd' | b'D' => {
                     if st.show_net_analyzer {
-                        st.net_sub_mode = 3;
-                        st.ping_data = Some(ostat_core::net_analyzer::run_ping_tool("1.1.1.1", 4));
+                        st.net_sub_mode = 4;
+                        let proto = match st.ping_proto_idx { 1 => "TCP", 2 => "UDP", _ => "ICMP" };
+                        st.ping_data = Some(ostat_core::net_analyzer::run_ping_advanced("1.1.1.1", 6, proto, 250, 56, false, 443));
                         st.dns_data = Some(ostat_core::net_analyzer::run_dns_lookup("cloudflare.com", "ALL", None));
+                        dirty = true;
+                    }
+                }
+                b'a' => {
+                    if st.show_net_analyzer {
+                        st.net_sub_mode = 5;
+                        let gw = st.net_info_data.as_ref().and_then(|i| i.connection.default_gateway_v4.clone()).unwrap_or_else(|| "127.0.0.1".into());
+                        st.port_scan_data = Some(ostat_core::net_analyzer::run_port_scan_mode(&gw, "common"));
+                        dirty = true;
+                    }
+                }
+                b'A' => {
+                    if st.show_net_analyzer {
+                        st.net_sub_mode = 5;
+                        let gw = st.net_info_data.as_ref().and_then(|i| i.connection.default_gateway_v4.clone()).unwrap_or_else(|| "127.0.0.1".into());
+                        st.port_scan_data = Some(ostat_core::net_analyzer::run_port_scan_mode(&gw, "all"));
+                        dirty = true;
+                    }
+                }
+                b'g' | b'G' => {
+                    if st.show_net_analyzer {
+                        st.net_sub_mode = 6;
+                        st.route_data = Some(ostat_core::net_analyzer::run_traceroute("1.1.1.1"));
+                        let ext = ostat_core::net_analyzer::fetch_external_ips();
+                        if let Some(ip4) = ext.ipv4 {
+                            st.public_ip_geo = Some(ostat_core::net_analyzer::lookup_ip_geo(&ip4));
+                        }
                         dirty = true;
                     }
                 }
                 b'c' | b'C' => {
                     if st.show_net_analyzer {
-                        st.net_sub_mode = 4;
+                        st.net_sub_mode = 7;
                         let ip = st.net_info_data.as_ref().and_then(|i| i.wifi.ipv4.clone()).unwrap_or_else(|| "192.168.1.10".into());
                         st.ipcalc_data = Some(ostat_core::net_analyzer::calculate_ip(&format!("{ip}/24"), Some(25), None, None));
                         dirty = true;
@@ -1780,7 +1896,7 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                 }
                 b'x' | b'X' => {
                     if st.show_net_analyzer {
-                        st.net_sub_mode = 5;
+                        st.net_sub_mode = 8;
                         st.speed_data = Some(ostat_core::net_analyzer::run_speed_test());
                         dirty = true;
                     }
@@ -1800,6 +1916,7 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                         dirty = true;
                     } else if st.show_net_analyzer {
                         st.net_info_data = Some(ostat_core::net_analyzer::collect_network_info());
+                        st.traffic_host_flows = ostat_core::inspector::sample_traffic_host_flows();
                         dirty = true;
                     }
                 }
@@ -1845,4 +1962,83 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
 
     let _ = out.write_all(b"\x1b[0m\x1b[?25h\x1b[?1049l");
     let _ = out.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_all_tui_overlays_without_panics() {
+        let mut collector = TelemetryCollector::with_options(16, None, "1.1.1.1".into());
+        let snap = collector.sample();
+        let net_info = ostat_core::net_analyzer::collect_network_info();
+        let ins = ostat_core::inspector::sample_ports_and_files();
+        let host_flows = ostat_core::inspector::sample_traffic_host_flows();
+        let ipcalc = ostat_core::net_analyzer::calculate_ip("198.51.100.20/24", Some(25), None, None);
+
+        let mut st = TuiState {
+            theme_idx: 0,
+            range: HistoryRange::Live,
+            sort: ProcSort::Cpu,
+            fahrenheit: false,
+            paused: false,
+            selected_proc: 0,
+            show_insights: false,
+            show_inspector: false,
+            inspector_mode: 0,
+            inspector_data: Some(ins),
+            show_spacemap: false,
+            spacemap_data: None,
+            show_net_analyzer: false,
+            net_info_data: Some(net_info),
+            net_sub_mode: 0,
+            traffic_host_flows: host_flows,
+            ping_proto_idx: 0,
+            lan_scan_data: None,
+            bonjour_data: None,
+            upnp_data: None,
+            ping_data: None,
+            dns_data: None,
+            port_scan_data: None,
+            route_data: None,
+            public_ip_geo: None,
+            ipcalc_data: Some(ipcalc),
+            speed_data: None,
+            inspect_proc: false,
+            filtering: false,
+            filter: String::new(),
+        };
+
+        for (w, h) in [(66, 18), (120, 36)] {
+            // 1. Main btop dashboard
+            let g0 = render_frame(w, h, &snap, &collector.history, None, &st);
+            assert!(g0.to_ansi().contains("OpenStatMenus"));
+
+            // 2. Insights overlay
+            st.show_insights = true;
+            let _ = render_frame(w, h, &snap, &collector.history, None, &st);
+            st.show_insights = false;
+
+            // 3. Open Ports & File Locks Sankey overlays
+            st.show_inspector = true;
+            for mode in 0..=1 {
+                st.inspector_mode = mode;
+                let _ = render_frame(w, h, &snap, &collector.history, None, &st);
+            }
+            st.show_inspector = false;
+
+            // 4. NetAnalyzer all 9 sub-modes (defaulting to 0 = Traffic Hosts Sankey)
+            st.show_net_analyzer = true;
+            for sub in 0..=8 {
+                st.net_sub_mode = sub;
+                let g = render_frame(w, h, &snap, &collector.history, None, &st);
+                let ansi = g.to_ansi();
+                if sub == 0 {
+                    assert!(ansi.contains("APPS") || ansi.contains("HOSTS"));
+                }
+            }
+            st.show_net_analyzer = false;
+        }
+    }
 }

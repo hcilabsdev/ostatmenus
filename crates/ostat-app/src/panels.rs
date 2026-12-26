@@ -70,10 +70,24 @@ pub enum UiAction {
     SetFanPreset(&'static str),
     SelectSensorTab(usize),
     SelectNetworkTab(usize),
+    SelectTrafficSankeyMode(usize),
     SelectLanMode(usize),
+    SelectLanHost(Option<String>),
+    SelectBonjourService(Option<String>),
+    SelectUpnpDevice(Option<String>),
     SelectNetToolKind(usize),
     SelectNetToolTarget(usize),
+    SelectPingProto(usize),
+    SelectPingCount(usize),
+    SelectPortScanMode(usize),
     RunNetTool,
+    RunHostPortScan(String, String),
+    RunHostPing(String),
+    RunHostRoute(String),
+    CancelLanScan,
+    CancelPortScan,
+    CancelPing,
+    LookupPublicIpGeo(String),
     RefreshNetInfo,
     FetchExternalIps,
     ScanLan,
@@ -125,18 +139,27 @@ pub struct PanelUiState {
     pub calendar_month_offset: i32,
     pub sensor_tab: usize,
     pub network_tab: usize,
+    pub traffic_sankey_mode: usize, // 0=Hosts (default), 1=Ifaces, 2=Live
     pub disk_tab: usize,
     pub cpu_tab: usize,
     pub proc_sort: usize,
     pub inspector: Option<ostat_core::inspector::InspectorSnapshot>,
     pub net_info: Option<ostat_core::net_analyzer::NetworkAnalyzerInfo>,
+    pub public_ip_geo: Option<ostat_core::net_analyzer::IpGeoInfo>,
     pub lan_mode: usize,
     pub lan_scan: Option<ostat_core::net_analyzer::LanScanResult>,
     pub bonjour_scan: Option<ostat_core::net_analyzer::BonjourScanResult>,
     pub upnp_scan: Option<ostat_core::net_analyzer::UpnpScanResult>,
+    pub selected_lan_host: Option<String>,
+    pub selected_bonjour_svc: Option<String>,
+    pub selected_upnp_dev: Option<String>,
     pub speed_test: Option<ostat_core::net_analyzer::SpeedTestResult>,
     pub net_tool_kind: usize,   // 0=Ping, 1=DNS, 2=Ports, 3=Route, 4=Whois, 5=MAC, 6=IPCalc
     pub net_tool_target: usize, // 0=Gateway, 1=1.1.1.1, 2=cloudflare.com, 3=Local
+    pub custom_tool_host: Option<String>,
+    pub ping_proto: usize,      // 0=ICMP, 1=TCP, 2=UDP
+    pub ping_count: usize,      // 0=4x, 1=10x, 2=20x
+    pub port_scan_mode: usize,  // 0=Common(44), 1=Top1K, 2=All65K
     pub ping_tool: Option<ostat_core::net_analyzer::PingToolResult>,
     pub dns_tool: Option<ostat_core::net_analyzer::DnsLookupResult>,
     pub port_tool: Option<ostat_core::net_analyzer::PortScanResult>,
@@ -161,18 +184,27 @@ impl Default for PanelUiState {
             calendar_month_offset: 0,
             sensor_tab: 0,
             network_tab: 0,
+            traffic_sankey_mode: 0,
             disk_tab: 0,
             cpu_tab: 0,
             proc_sort: 0,
             inspector: None,
             net_info: None,
+            public_ip_geo: None,
             lan_mode: 0,
             lan_scan: None,
             bonjour_scan: None,
             upnp_scan: None,
+            selected_lan_host: None,
+            selected_bonjour_svc: None,
+            selected_upnp_dev: None,
             speed_test: None,
             net_tool_kind: 0,
             net_tool_target: 0,
+            custom_tool_host: None,
+            ping_proto: 0,
+            ping_count: 0,
+            port_scan_mode: 0,
             ping_tool: None,
             dns_tool: None,
             port_tool: None,
@@ -1786,7 +1818,7 @@ fn render_network_panel(
     }
 
     let wave_h = 138.0;
-    let sankey_h = 148.0;
+    let sankey_h = 172.0;
     let wifi_h = if snap.network.wifi.connected { 46.0 } else { 0.0 };
     let ip_h = 74.0;
     let has_sockets = snap.network.sockets.tcp_established > 0
@@ -1908,55 +1940,58 @@ fn render_network_panel(
     );
     y -= wave_h + 8.0;
 
-    // 1b. Traffic Flow Sankey Card (Defaults to Process -> Remote Hosts!)
+    // 1b. Traffic Flow Sankey Card (Defaults to Hosts; switchable Hosts | Ifaces | Live)
     c.draw_glass_card(10.0, y - sankey_h, w - 20.0, sankey_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    let mut traffic_flows: Vec<ostat_core::inspector::SankeyFlow> =
-        ostat_core::inspector::sample_traffic_host_flows();
-    let sankey_subtitle = if !traffic_flows.is_empty() {
-        "APPS → REMOTE HOSTS"
-    } else {
-        let src = snap
-            .network
-            .primary_interface
-            .clone()
-            .unwrap_or_else(|| "Active Link".into());
-        if let Some(ref pub_ip) = snap.network.public_ip {
-            traffic_flows.push(ostat_core::inspector::SankeyFlow {
-                source: src.clone(),
-                target: pub_ip.clone(),
-                weight: 4,
-                tag: "HTTPS".into(),
-            });
-        }
-        if !snap.network.ping.host.is_empty() {
-            traffic_flows.push(ostat_core::inspector::SankeyFlow {
-                source: src.clone(),
-                target: snap.network.ping.host.clone(),
-                weight: 3,
-                tag: "ESTABLISHED".into(),
-            });
-        }
-        if let Some(ref ni) = ui.net_info {
-            if let Some(ref gw) = ni.connection.default_gateway_v4 {
-                traffic_flows.push(ostat_core::inspector::SankeyFlow {
-                    source: src.clone(),
-                    target: format!("GW {gw}"),
-                    weight: 5,
-                    tag: "LAN".into(),
-                });
+    let mut traffic_flows: Vec<ostat_core::inspector::SankeyFlow> = Vec::new();
+    let sankey_subtitle = match ui.traffic_sankey_mode {
+        0 => {
+            traffic_flows = ostat_core::inspector::sample_traffic_host_flows();
+            if !traffic_flows.is_empty() {
+                "APPS → REMOTE HOSTS"
+            } else {
+                let src = snap
+                    .network
+                    .primary_interface
+                    .clone()
+                    .unwrap_or_else(|| "Active Link".into());
+                if let Some(ref pub_ip) = snap.network.public_ip {
+                    traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                        source: src.clone(),
+                        target: pub_ip.clone(),
+                        weight: 4,
+                        tag: "HTTPS".into(),
+                    });
+                }
+                if !snap.network.ping.host.is_empty() {
+                    traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                        source: src.clone(),
+                        target: snap.network.ping.host.clone(),
+                        weight: 3,
+                        tag: "ESTABLISHED".into(),
+                    });
+                }
+                if let Some(ref ni) = ui.net_info {
+                    if let Some(ref gw) = ni.connection.default_gateway_v4 {
+                        traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                            source: src.clone(),
+                            target: format!("GW {gw}"),
+                            weight: 5,
+                            tag: "LAN".into(),
+                        });
+                    }
+                    for dns in ni.connection.dns_servers_v4.iter().take(2) {
+                        traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                            source: src.clone(),
+                            target: format!("DNS {dns}"),
+                            weight: 3,
+                            tag: "DNS".into(),
+                        });
+                    }
+                }
+                "LINK → HOSTS"
             }
-            for dns in ni.connection.dns_servers_v4.iter().take(2) {
-                traffic_flows.push(ostat_core::inspector::SankeyFlow {
-                    source: src.clone(),
-                    target: format!("DNS {dns}"),
-                    weight: 3,
-                    tag: "DNS".into(),
-                });
-            }
         }
-        if !traffic_flows.is_empty() {
-            "LINK → HOSTS"
-        } else {
+        1 => {
             for iface in &snap.network.interfaces {
                 let rx_mb = (iface.total_rx_bytes / (1024 * 1024)).min(u32::MAX as u64) as u32;
                 let tx_mb = (iface.total_tx_bytes / (1024 * 1024)).min(u32::MAX as u64) as u32;
@@ -1979,12 +2014,48 @@ fn render_network_panel(
                     });
                 }
             }
-            "INTERFACES → RX/TX"
+            "BOOT VOLUME"
+        }
+        _ => {
+            for p in snap.network.top_processes.iter().take(6) {
+                if p.rx_bytes_per_sec >= 64.0 {
+                    traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                        source: p.name.clone(),
+                        target: "↓ Download".into(),
+                        weight: ((p.rx_bytes_per_sec / 64.0).round() as u32).max(1),
+                        tag: "RX".into(),
+                    });
+                }
+                if p.tx_bytes_per_sec >= 64.0 {
+                    traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                        source: p.name.clone(),
+                        target: "↑ Upload".into(),
+                        weight: ((p.tx_bytes_per_sec / 64.0).round() as u32).max(1),
+                        tag: "TX".into(),
+                    });
+                }
+            }
+            if traffic_flows.is_empty() {
+                let src = snap.network.primary_interface.clone().unwrap_or_else(|| "Active Link".into());
+                let rx = ((snap.network.total_rx_bytes_per_sec / 256.0).round() as u32).max(1);
+                let tx = ((snap.network.total_tx_bytes_per_sec / 256.0).round() as u32).max(1);
+                traffic_flows.push(ostat_core::inspector::SankeyFlow { source: src.clone(), target: "↓ Download".into(), weight: rx, tag: "RX".into() });
+                traffic_flows.push(ostat_core::inspector::SankeyFlow { source: src, target: "↑ Upload".into(), weight: tx, tag: "TX".into() });
+            }
+            "LIVE RATE"
         }
     };
     c.draw_text("TRAFFIC FLOW · HOSTS", 22.0, y - 18.0, 9.4, true, pal.text_muted);
-    c.draw_text_right(sankey_subtitle, w - 22.0, y - 18.0, 8.6, true, false, pal.text_secondary);
-    let srect = CGRect::new(18.0, y - sankey_h + 10.0, w - 36.0, sankey_h - 34.0);
+    c.draw_text_right(sankey_subtitle, w - 22.0, y - 18.0, 8.4, true, false, pal.text_secondary);
+    let sm_w = (w - 40.0 - 8.0) / 3.0;
+    for (i, (m, lbl)) in [(0, "Hosts"), (1, "Ifaces"), (2, "Live")].iter().enumerate() {
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(20.0 + i as f64 * (sm_w + 4.0), y - 42.0, sm_w, 17.5),
+            lbl, ui.traffic_sankey_mode == *m, UiAction::SelectTrafficSankeyMode(*m),
+        );
+    }
+    let srect = CGRect::new(18.0, y - sankey_h + 10.0, w - 36.0, sankey_h - 58.0);
     draw_sankey_diagram(&c, pal, srect, &traffic_flows, "Waiting for active host connections…");
     y -= sankey_h + 8.0;
 
@@ -2072,8 +2143,8 @@ fn render_network_panel(
     for (i, iface) in snap.network.interfaces.iter().take(iface_n).enumerate() {
         let iy = y - 35.0 - i as f64 * 20.0;
         c.fill_circle(25.0, iy + 3.5, 3.0, if iface.is_primary { pal.good } else { pal.text_muted });
-        c.draw_mono(&iface.name, 34.0, iy, 10.2, iface.is_primary, pal.text_primary);
-        c.draw_mono(iface.ipv4.as_deref().unwrap_or("—"), 84.0, iy, 9.4, false, pal.text_secondary);
+        c.draw_mono(&trunc_label(&iface.name, 10), 34.0, iy, 9.8, iface.is_primary, pal.text_primary);
+        c.draw_mono(iface.ipv4.as_deref().unwrap_or("—"), 106.0, iy, 9.2, false, pal.text_secondary);
         c.draw_text_right(
             &format!("↑{} ↓{}", format_rate(iface.tx_bytes_per_sec).replace("/s", ""), format_rate(iface.rx_bytes_per_sec).replace("/s", "")),
             w - 22.0,
@@ -2157,13 +2228,82 @@ pub fn resolve_net_tool_target(ui: &PanelUiState) -> (String, String) {
         .clone()
         .or_else(|| info.interfaces.first().and_then(|i| i.mac.clone()))
         .unwrap_or_else(|| "00:00:5e:00:53:01".into());
-    let host = match ui.net_tool_target {
-        0 => gw,
-        1 => "1.1.1.1".to_string(),
-        2 => "cloudflare.com".to_string(),
-        _ => local_ip,
+    let host = if let Some(ref custom) = ui.custom_tool_host {
+        if !custom.is_empty() {
+            return (custom.clone(), mac);
+        }
+        gw
+    } else {
+        match ui.net_tool_target {
+            0 => gw,
+            1 => "1.1.1.1".to_string(),
+            2 => "cloudflare.com".to_string(),
+            _ => local_ip,
+        }
     };
     (host, mac)
+}
+
+/// Renders an equirectangular GeoIP GPS World Map with stylized landmass blocks,
+/// lat/lon graticule, route polyline dots, and glowing GPS pins (macOS & Windows!).
+fn draw_geo_world_map(
+    c: &Canvas,
+    pal: &ThemePalette,
+    rect: CGRect,
+    pins: &[(f64, f64, String)], // (lat, lon, label)
+) {
+    c.fill_rounded_rect(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, 6.0, pal.well_bg);
+    // Subtle lat/lon graticule
+    for i in 1..4 {
+        let gy = rect.origin.y + rect.size.height * (i as f64 / 4.0);
+        c.fill_rounded_rect(rect.origin.x + 2.0, gy, rect.size.width - 4.0, 0.7, 0.0, pal.grid);
+    }
+    for i in 1..6 {
+        let gx = rect.origin.x + rect.size.width * (i as f64 / 6.0);
+        c.fill_rounded_rect(gx, rect.origin.y + 2.0, 0.7, rect.size.height - 4.0, 0.0, pal.grid);
+    }
+    let project = |lat: f64, lon: f64| -> (f64, f64) {
+        let x = rect.origin.x + ((lon.clamp(-180.0, 180.0) + 180.0) / 360.0) * rect.size.width;
+        let y = rect.origin.y + ((lat.clamp(-85.0, 85.0) + 85.0) / 170.0) * rect.size.height;
+        (x, y)
+    };
+    // Stylized continent silhouettes (lon_min, lat_min, lon_max, lat_max)
+    let land_col = pal.text_muted.with_alpha(0.22);
+    for &(lon0, lat0, lon1, lat1) in &[
+        (-130.0, 18.0, -62.0, 66.0),  // N. America
+        (-82.0, -52.0, -36.0, 12.0),  // S. America
+        (-10.0, 36.0, 42.0, 68.0),    // Europe
+        (-18.0, -34.0, 48.0, 34.0),   // Africa
+        (42.0, 8.0, 145.0, 68.0),     // Asia
+        (112.0, -40.0, 154.0, -12.0), // Australia
+    ] {
+        let (x0, y0) = project(lat0, lon0);
+        let (x1, y1) = project(lat1, lon1);
+        c.fill_rounded_rect(x0, y0, (x1 - x0).max(4.0), (y1 - y0).max(4.0), 4.0, land_col);
+    }
+
+    // Route arc dots between sequential pins
+    let pts: Vec<(f64, f64)> = pins.iter().map(|(la, lo, _)| project(*la, *lo)).collect();
+    for pair in pts.windows(2) {
+        let (x0, y0) = pair[0];
+        let (x1, y1) = pair[1];
+        let steps = 14;
+        for s in 1..steps {
+            let t = s as f64 / steps as f64;
+            let px = x0 + (x1 - x0) * t;
+            let py = y0 + (y1 - y0) * t + (t * (1.0 - t)) * 10.0;
+            c.fill_circle(px, py, 1.3, pal.accent.with_alpha(0.75));
+        }
+    }
+    // Glowing GPS pins
+    for (idx, ((px, py), (_, _, lbl))) in pts.iter().zip(pins.iter()).enumerate() {
+        let col = if idx + 1 == pins.len() { pal.good } else { pal.accent };
+        c.fill_circle(*px, *py, 5.0, col.with_alpha(0.28));
+        c.fill_circle(*px, *py, 2.7, col);
+        if idx == 0 || idx + 1 == pins.len() {
+            c.draw_mono(&trunc_label(lbl, 14), (*px + 5.0).min(rect.origin.x + rect.size.width - 72.0), *py - 3.0, 7.2, true, pal.text_primary);
+        }
+    }
 }
 
 fn render_network_tools_panel(
@@ -2173,7 +2313,7 @@ fn render_network_tools_panel(
     tab_bar_h: f64,
 ) -> Option<RenderedPanel> {
     let ctrl_h = 98.0;
-    let res_h = 374.0;
+    let res_h = 410.0;
     let h = 12.0 + tab_bar_h + 6.0 + ctrl_h + 8.0 + res_h + 12.0 + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
@@ -2198,7 +2338,7 @@ fn render_network_tools_panel(
         draw_pill_button(
             &c, &mut hits, ui, pal,
             CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 43.0, tgw, 18.0),
-            lbl, ui.net_tool_target == *ti, UiAction::SelectNetToolTarget(*ti),
+            lbl, ui.custom_tool_host.is_none() && ui.net_tool_target == *ti, UiAction::SelectNetToolTarget(*ti),
         );
     }
 
@@ -2237,30 +2377,78 @@ fn render_network_tools_panel(
 
     match ui.net_tool_kind {
         0 => {
-            c.draw_text("PING DIAGNOSTIC", 22.0, ry, 9.2, true, pal.text_muted);
+            c.draw_text("PING PRO (ICMP / TCP / UDP)", 22.0, ry, 9.0, true, pal.text_muted);
+            let live_prog = ostat_core::net_analyzer::get_ping_progress();
+            if live_prog.running {
+                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 72.0, ry - 4.0, 50.0, 16.0), "■ Stop", true, UiAction::CancelPing);
+            }
+            ry -= 22.0;
+            // Protocol + Count pills
+            let pw = (w - 40.0 - 20.0) / 6.0;
+            for (i, (pi, lbl)) in [(0, "ICMP"), (1, "TCP"), (2, "UDP")].iter().enumerate() {
+                draw_pill_button(
+                    &c, &mut hits, ui, pal,
+                    CGRect::new(20.0 + i as f64 * (pw + 4.0), ry - 2.0, pw, 16.5),
+                    lbl, ui.ping_proto == *pi, UiAction::SelectPingProto(*pi),
+                );
+            }
+            for (i, (ci, lbl)) in [(0, "4x"), (1, "10x"), (2, "20x")].iter().enumerate() {
+                draw_pill_button(
+                    &c, &mut hits, ui, pal,
+                    CGRect::new(20.0 + (3 + i) as f64 * (pw + 4.0), ry - 2.0, pw, 16.5),
+                    lbl, ui.ping_count == *ci, UiAction::SelectPingCount(*ci),
+                );
+            }
             ry -= 24.0;
-            if let Some(ref p) = ui.ping_tool {
-                draw_kv("Target / IP", &format!("{} ({})", p.host, p.resolved_ip.as_deref().unwrap_or("—")), ry); ry -= 19.0;
-                draw_kv("Packets", &format!("{}/{} ({:.0}% loss)", p.received, p.sent, p.loss_pct), ry); ry -= 19.0;
-                draw_kv("Method", &p.method, ry); ry -= 19.0;
+            let active_ping = if live_prog.running { Some(&live_prog) } else { ui.ping_tool.as_ref() };
+            if let Some(p) = active_ping {
+                let grade = if p.quality_grade.is_empty() { "—" } else { p.quality_grade.as_str() };
+                let gcol = match grade {
+                    "Excellent" | "Good" => pal.good,
+                    "Fair" => pal.warn,
+                    _ => pal.crit,
+                };
+                draw_kv("Target · IP", &format!("{} ({})", p.host, p.resolved_ip.as_deref().unwrap_or("—")), ry); ry -= 17.5;
+                c.draw_text("Quality · Packets", 22.0, ry, 9.0, false, pal.text_secondary);
+                c.draw_text_right(
+                    &format!("{grade} · {}/{} ({:.0}% loss)", p.received, p.sent, p.loss_pct),
+                    w - 22.0, ry, 8.8, true, true, gcol,
+                );
+                ry -= 17.5;
                 if let Some(avg) = p.avg_ms {
-                    draw_kv("Min / Avg / Max", &format!("{:.1} / {:.1} / {:.1} ms", p.min_ms.unwrap_or(avg), avg, p.max_ms.unwrap_or(avg)), ry); ry -= 19.0;
+                    draw_kv("Min / p50 / Avg / Max", &format!("{:.1}/{:.1}/{:.1}/{:.1}ms",
+                        p.min_ms.unwrap_or(avg), p.median_ms.unwrap_or(avg), avg, p.max_ms.unwrap_or(avg)), ry);
+                    ry -= 17.5;
                 }
-                if let Some(j) = p.jitter_ms {
-                    draw_kv("Jitter", &format!("{j:.2} ms"), ry); ry -= 24.0;
-                }
+                draw_kv("p95 · Jitter · TTL", &format!("{} · ±{} · {}",
+                    p.p95_ms.map(|v| format!("{v:.1}ms")).unwrap_or_else(|| "—".into()),
+                    p.jitter_ms.map(|v| format!("{v:.1}ms")).unwrap_or_else(|| "—".into()),
+                    p.last_ttl.map(|v| v.to_string()).unwrap_or_else(|| "—".into())), ry);
+                ry -= 20.0;
                 if !p.samples_ms.is_empty() {
+                    let chart_h = 66.0;
+                    let well = CGRect::new(20.0, ry - chart_h, w - 40.0, chart_h);
+                    c.fill_rounded_rect(well.origin.x, well.origin.y, well.size.width, well.size.height, 6.0, pal.well_bg);
                     let mx = p.samples_ms.iter().copied().fold(1.0_f64, f64::max);
-                    let bw = ((w - 48.0) / p.samples_ms.len().max(1) as f64) - 6.0;
-                    for (idx, &ms) in p.samples_ms.iter().enumerate() {
-                        let bx = 24.0 + idx as f64 * (bw + 6.0);
-                        let bh = ((ms / mx) * 72.0).max(8.0);
-                        c.fill_rounded_rect(bx, ry - 72.0, bw, bh, 4.0, pal.accent);
-                        c.draw_text_center(&format!("{ms:.0}ms"), bx + bw * 0.5, ry - 86.0, 8.0, true, false, pal.text_secondary);
+                    let show: Vec<f64> = p.samples_ms.iter().rev().take(24).copied().collect::<Vec<_>>().into_iter().rev().collect();
+                    let bw = (((well.size.width - 12.0) / show.len().max(1) as f64) - 3.0).max(4.0);
+                    for (idx, &ms) in show.iter().enumerate() {
+                        let bx = well.origin.x + 6.0 + idx as f64 * (bw + 3.0);
+                        let bh = ((ms / mx) * (chart_h - 14.0)).max(5.0);
+                        let col = if ms < 40.0 { pal.good } else if ms < 120.0 { pal.accent } else { pal.warn };
+                        c.fill_rounded_rect(bx, well.origin.y + 4.0, bw, bh, 2.5, col);
                     }
+                    ry -= chart_h + 14.0;
+                }
+                for pkt in p.packets.iter().rev().take(7) {
+                    let rtt = pkt.latency_ms.map(|m| format!("{m:.1} ms")).unwrap_or_else(|| pkt.status.clone());
+                    let ttl_s = pkt.ttl.map(|t| format!("TTL {t}")).unwrap_or_default();
+                    c.draw_mono(&format!("#{:02}  {}B  {}", pkt.seq, pkt.bytes, ttl_s), 22.0, ry, 8.0, false, pal.text_secondary);
+                    c.draw_text_right(&rtt, w - 22.0, ry, 8.0, true, true, if pkt.latency_ms.is_some() { pal.good } else { pal.crit });
+                    ry -= 15.5;
                 }
             } else {
-                c.draw_text("Click ▶ Run to ping selected target.", 22.0, ry, 9.4, false, pal.text_secondary);
+                c.draw_text("Select ICMP / TCP / UDP & count, then click ▶ Run.", 22.0, ry, 9.2, false, pal.text_secondary);
             }
         }
         1 => {
@@ -2269,7 +2457,7 @@ fn render_network_tools_panel(
             if let Some(ref d) = ui.dns_tool {
                 draw_kv("Query · Server", &format!("{} @ {}", d.host, d.server), ry); ry -= 18.0;
                 draw_kv("Latency", &format!("{} ms · {} records", d.query_ms, d.records.len()), ry); ry -= 22.0;
-                for rec in d.records.iter().take(13) {
+                for rec in d.records.iter().take(14) {
                     c.draw_mono(&format!("{:<5}", rec.rtype), 22.0, ry, 8.6, true, pal.accent);
                     c.draw_mono(&trunc_label(&rec.value, 28), 64.0, ry, 8.4, false, pal.text_primary);
                     c.draw_text_right(&format!("{}s", rec.ttl), w - 22.0, ry, 8.0, true, false, pal.text_muted);
@@ -2280,38 +2468,76 @@ fn render_network_tools_panel(
             }
         }
         2 => {
-            c.draw_text("TCP PORT SCANNER", 22.0, ry, 9.2, true, pal.text_muted);
-            ry -= 24.0;
+            c.draw_text("TCP PORT SCANNER (UP TO 65,535)", 22.0, ry, 9.0, true, pal.text_muted);
+            let pprog = ostat_core::net_analyzer::get_port_scan_progress();
+            if pprog.running {
+                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 72.0, ry - 4.0, 50.0, 16.0), "■ Stop", true, UiAction::CancelPortScan);
+            }
+            ry -= 22.0;
+            let mw = (w - 40.0 - 8.0) / 3.0;
+            for (i, (mi, lbl)) in [(0, "Common (44)"), (1, "Top 1K"), (2, "All 65K")].iter().enumerate() {
+                draw_pill_button(
+                    &c, &mut hits, ui, pal,
+                    CGRect::new(20.0 + i as f64 * (mw + 4.0), ry - 2.0, mw, 16.5),
+                    lbl, ui.port_scan_mode == *mi, UiAction::SelectPortScanMode(*mi),
+                );
+            }
+            ry -= 22.0;
+            if pprog.running && pprog.total > 0 {
+                let frac = (pprog.done as f64 / pprog.total as f64).clamp(0.0, 1.0);
+                c.fill_rounded_rect(20.0, ry - 4.0, w - 40.0, 6.0, 3.0, pal.well_bg);
+                c.fill_rounded_rect(20.0, ry - 4.0, ((w - 40.0) * frac).max(6.0), 6.0, 3.0, pal.accent);
+                ry -= 16.0;
+                draw_kv("Scanning", &format!("{}/{} ports · {} open", pprog.done, pprog.total, pprog.open_count), ry);
+                ry -= 18.0;
+            }
             if let Some(ref ps) = ui.port_tool {
-                draw_kv("Target", &format!("{} ({} ports · {} ms)", ps.host, ps.scanned_count, ps.scan_ms), ry); ry -= 22.0;
+                draw_kv("Target", &format!("{} ({} ports · {} ms)", ps.host, ps.scanned_count, ps.scan_ms), ry); ry -= 20.0;
                 if ps.open_ports.is_empty() {
-                    c.draw_text("No open common TCP ports detected.", 22.0, ry, 9.2, false, pal.text_secondary);
+                    c.draw_text("No open TCP ports detected in range.", 22.0, ry, 9.2, false, pal.text_secondary);
                 } else {
                     for sp in ps.open_ports.iter().take(13) {
                         c.draw_mono(&format!(":{}", sp.port), 22.0, ry, 9.0, true, pal.good);
                         c.draw_text(&sp.service, 78.0, ry, 9.0, false, pal.text_primary);
                         c.draw_text_right(&format!("{:.1} ms", sp.latency_ms), w - 22.0, ry, 8.4, true, false, pal.text_secondary);
-                        ry -= 20.0;
+                        ry -= 19.0;
                     }
                 }
             } else {
-                c.draw_text("Click ▶ Run to scan 44 well-known TCP service ports.", 22.0, ry, 9.4, false, pal.text_secondary);
+                c.draw_text("Pick Common, Top 1K, or All 65K, then click ▶ Run.", 22.0, ry, 9.2, false, pal.text_secondary);
             }
         }
         3 => {
-            c.draw_text("TRACEROUTE (HOP LATENCY)", 22.0, ry, 9.2, true, pal.text_muted);
-            ry -= 24.0;
+            c.draw_text("TRACEROUTE + GEOIP GPS MAP", 22.0, ry, 9.0, true, pal.text_muted);
+            ry -= 22.0;
             if let Some(ref tr) = ui.route_tool {
-                draw_kv("Target", &format!("{} ({} hops · {} ms)", tr.host, tr.hops.len(), tr.elapsed_ms), ry); ry -= 22.0;
-                for hop in tr.hops.iter().take(14) {
-                    c.draw_mono(&format!("#{:02}", hop.hop), 22.0, ry, 8.8, true, pal.accent);
-                    c.draw_mono(&trunc_label(&hop.ip, 24), 56.0, ry, 8.6, false, pal.text_primary);
-                    let ms = hop.latency_ms.map(|v| format!("{v:.1} ms")).unwrap_or_else(|| "*".into());
-                    c.draw_text_right(&ms, w - 22.0, ry, 8.4, true, false, pal.text_secondary);
-                    ry -= 19.0;
+                draw_kv("Target", &format!("{} ({} hops · {} ms)", tr.host, tr.hops.len(), tr.elapsed_ms), ry); ry -= 18.0;
+                let geo_pins: Vec<(f64, f64, String)> = tr.hops.iter().filter_map(|h| {
+                    let (lat, lon) = (h.lat?, h.lon?);
+                    let lbl = h.city.clone().or_else(|| h.country_code.clone()).unwrap_or_else(|| format!("#{}", h.hop));
+                    Some((lat, lon, lbl))
+                }).collect();
+                if !geo_pins.is_empty() {
+                    let map_h = 96.0;
+                    draw_geo_world_map(&c, pal, CGRect::new(20.0, ry - map_h, w - 40.0, map_h), &geo_pins);
+                    ry -= map_h + 14.0;
+                }
+                for hop in tr.hops.iter().take(10) {
+                    c.draw_mono(&format!("#{:02}", hop.hop), 22.0, ry, 8.4, true, pal.accent);
+                    let title = hop.hostname.as_deref().unwrap_or(&hop.ip);
+                    c.draw_mono(&trunc_label(title, 22), 50.0, ry, 8.2, false, pal.text_primary);
+                    let ms = hop.latency_ms.map(|v| format!("{v:.1}ms")).unwrap_or_else(|| "*".into());
+                    c.draw_text_right(&ms, w - 22.0, ry, 8.0, true, false, pal.text_secondary);
+                    if let Some(ref city) = hop.city {
+                        let loc = format!("{}, {}", city, hop.country_code.as_deref().unwrap_or(""));
+                        c.draw_text(&trunc_label(&loc, 32), 50.0, ry - 10.0, 7.2, false, pal.text_muted);
+                        ry -= 22.0;
+                    } else {
+                        ry -= 17.0;
+                    }
                 }
             } else {
-                c.draw_text("Click ▶ Run to trace route hops to selected target.", 22.0, ry, 9.4, false, pal.text_secondary);
+                c.draw_text("Click ▶ Run to trace hops with reverse DNS & GeoIP GPS.", 22.0, ry, 9.2, false, pal.text_secondary);
             }
         }
         4 => {
@@ -2409,10 +2635,11 @@ fn render_network_info_panel(
     };
 
     let conn_h = 136.0;
+    let geo_h = if ui.public_ip_geo.is_some() { 154.0 } else { 0.0 };
     let wifi_v6_extra = if !info.wifi.ipv6_addresses.is_empty() { 18.0 } else { 0.0 };
     let wifi_h = 148.0 + wifi_v6_extra;
     let speed_h = 74.0;
-    let h = 12.0 + tab_bar_h + 6.0 + conn_h + 8.0 + wifi_h + 8.0 + speed_h + 12.0 + 38.0;
+    let h = 12.0 + tab_bar_h + 6.0 + conn_h + 8.0 + if geo_h > 0.0 { geo_h + 8.0 } else { 0.0 } + wifi_h + 8.0 + speed_h + 12.0 + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
@@ -2469,9 +2696,43 @@ fn render_network_info_panel(
     for (i, (k, v)) in conn_rows.iter().enumerate() {
         let ry = y - 38.0 - i as f64 * 16.5;
         c.draw_text(k, 22.0, ry, 9.2, false, pal.text_secondary);
+        if i == 2 {
+            if let Some(ref ext4) = info.connection.external_ipv4 {
+                draw_pill_button(
+                    &c, &mut hits, ui, pal,
+                    CGRect::new(w - 134.0, ry - 4.0, 112.0, 15.5),
+                    &format!("📍 {}", trunc_label(ext4, 15)),
+                    true,
+                    UiAction::LookupPublicIpGeo(ext4.clone()),
+                );
+                continue;
+            }
+        }
         c.draw_text_right(&trunc_label(v, 24), w - 22.0, ry, 9.0, true, true, pal.text_primary);
     }
     y -= conn_h + 8.0;
+
+    // 1b. Clickable Public IP GeoIP & GPS Card
+    if let Some(ref geo) = ui.public_ip_geo {
+        c.draw_glass_card(10.0, y - geo_h, w - 20.0, geo_h, 10.0, pal.card_bg, pal.border, pal.specular);
+        c.draw_text("PUBLIC IP · GPS & rDNS", 22.0, y - 17.0, 9.2, true, pal.text_muted);
+        c.draw_text_right(&geo.ip, w - 22.0, y - 17.0, 8.8, true, true, pal.accent);
+        let mut gy = y - 32.0;
+        if let (Some(lat), Some(lon)) = (geo.lat, geo.lon) {
+            let lbl = geo.city.clone().unwrap_or_else(|| geo.ip.clone());
+            draw_geo_world_map(&c, pal, CGRect::new(20.0, gy - 72.0, w - 40.0, 72.0), &[(lat, lon, lbl)]);
+            gy -= 84.0;
+            c.draw_mono(&format!("{:.4}°, {:.4}°", lat, lon), 22.0, gy, 8.0, false, pal.text_secondary);
+            c.draw_text_right(
+                &trunc_label(&format!("{}, {}", geo.city.as_deref().unwrap_or(""), geo.country_code.as_deref().unwrap_or("")), 24),
+                w - 22.0, gy, 8.2, true, true, pal.text_primary,
+            );
+            gy -= 16.0;
+        }
+        c.draw_mono(&trunc_label(geo.hostname.as_deref().unwrap_or("—"), 26), 22.0, gy, 8.0, false, pal.text_primary);
+        c.draw_text_right(&trunc_label(geo.isp.as_deref().unwrap_or("—"), 22), w - 22.0, gy, 8.0, true, false, pal.text_secondary);
+        y -= geo_h + 8.0;
+    }
 
     // 2. Wi-Fi / Primary Interface Card
     c.draw_glass_card(10.0, y - wifi_h, w - 20.0, wifi_h, 10.0, pal.card_bg, pal.border, pal.specular);
@@ -2561,8 +2822,9 @@ fn render_network_lan_panel(
     w: f64,
     tab_bar_h: f64,
 ) -> Option<RenderedPanel> {
-    let hdr_h = 56.0;
-    let list_h = 398.0;
+    let lprog = ostat_core::net_analyzer::get_lan_scan_progress();
+    let hdr_h = if lprog.running { 76.0 } else { 56.0 };
+    let list_h = 424.0;
     let h = 12.0 + tab_bar_h + 6.0 + hdr_h + 8.0 + list_h + 12.0 + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
@@ -2574,15 +2836,19 @@ fn render_network_lan_panel(
     draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
-    // 1. Mode Switcher + On-Demand Scan Button
+    // 1. Mode Switcher + On-Demand Scan / Stop Button + Progress Bar
     c.draw_glass_card(10.0, y - hdr_h, w - 20.0, hdr_h, 10.0, pal.card_bg, pal.border, pal.specular);
     c.draw_text("LAN DISCOVERY · ON-DEMAND", 22.0, y - 17.0, 9.5, true, pal.text_muted);
-    let scan_meta = match ui.lan_mode {
-        0 => ui.lan_scan.as_ref().map(|r| format!("{} hosts · {} ms", r.hosts.len(), r.scan_ms)),
-        1 => ui.bonjour_scan.as_ref().map(|r| format!("{} types · {} ms", r.services.len(), r.scan_ms)),
-        _ => ui.upnp_scan.as_ref().map(|r| format!("{} devs · {} ms", r.devices.len(), r.scan_ms)),
-    }
-    .unwrap_or_else(|| "0% idle".into());
+    let scan_meta = if lprog.running {
+        format!("{}/{} · {} found", lprog.done, lprog.total.max(1), lprog.found)
+    } else {
+        match ui.lan_mode {
+            0 => ui.lan_scan.as_ref().map(|r| format!("{} hosts · {} ms", r.hosts.len(), r.scan_ms)),
+            1 => ui.bonjour_scan.as_ref().map(|r| format!("{} types · {} ms", r.services.len(), r.scan_ms)),
+            _ => ui.upnp_scan.as_ref().map(|r| format!("{} devs · {} ms", r.devices.len(), r.scan_ms)),
+        }
+        .unwrap_or_else(|| "0% idle".into())
+    };
     c.draw_text_right(&scan_meta, w - 22.0, y - 17.0, 8.8, true, false, pal.text_secondary);
 
     let mode_y = y - 47.0;
@@ -2600,25 +2866,58 @@ fn render_network_lan_panel(
             UiAction::SelectLanMode(*m),
         );
     }
-    draw_pill_button(
-        &c,
-        &mut hits,
-        ui,
-        pal,
-        CGRect::new(w - 78.0, mode_y, 58.0, 19.0),
-        "↻ Scan",
-        true,
-        UiAction::ScanLan,
-    );
+    if lprog.running {
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 78.0, mode_y, 58.0, 19.0), "■ Stop", true, UiAction::CancelLanScan);
+        let frac = (lprog.done as f64 / lprog.total.max(1) as f64).clamp(0.0, 1.0);
+        c.fill_rounded_rect(20.0, y - 64.0, w - 40.0, 6.0, 3.0, pal.well_bg);
+        c.fill_rounded_rect(20.0, y - 64.0, ((w - 40.0) * frac).max(6.0), 6.0, 3.0, pal.accent);
+    } else {
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 78.0, mode_y, 58.0, 19.0), "↻ Scan", true, UiAction::ScanLan);
+    }
     y -= hdr_h + 8.0;
 
-    // 2. Results Card
+    // 2. Results Card (with Interactive Drill-Downs for Hosts, Bonjour & UPnP!)
     c.draw_glass_card(10.0, y - list_h, w - 20.0, list_h, 10.0, pal.card_bg, pal.border, pal.specular);
     let mut ry = y - 22.0;
 
     if ui.lan_mode == 0 {
         if let Some(ref lan) = ui.lan_scan {
-            c.draw_text(&format!("SUBNET {}", lan.subnet_cidr), 22.0, ry, 9.0, true, pal.text_muted);
+            if let Some(ref sel_ip) = ui.selected_lan_host {
+                if let Some(host) = lan.hosts.iter().find(|h| &h.ip == sel_ip) {
+                    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, ry - 4.0, 56.0, 17.0), "← Back", false, UiAction::SelectLanHost(None));
+                    c.draw_text_right(&host.ip, w - 22.0, ry, 9.2, true, true, pal.accent);
+                    ry -= 26.0;
+                    for (k, v) in [
+                        ("Hostname", host.hostname.as_deref().unwrap_or("—")),
+                        ("MAC Address", host.mac.as_deref().unwrap_or("—")),
+                        ("Vendor (OUI)", host.vendor.as_deref().unwrap_or("—")),
+                        ("Latency", &host.latency_ms.map(|m| format!("{m:.1} ms")).unwrap_or_else(|| "—".into())),
+                    ] {
+                        c.draw_text(k, 22.0, ry, 9.0, false, pal.text_secondary);
+                        c.draw_text_right(&trunc_label(v, 24), w - 22.0, ry, 8.8, true, true, pal.text_primary);
+                        ry -= 19.0;
+                    }
+                    let bw = (w - 40.0 - 12.0) / 4.0;
+                    for (i, (lbl, act)) in [
+                        ("Ping", UiAction::RunHostPing(host.ip.clone())),
+                        ("44 Ports", UiAction::RunHostPortScan(host.ip.clone(), "common".into())),
+                        ("65K Ports", UiAction::RunHostPortScan(host.ip.clone(), "all".into())),
+                        ("Route", UiAction::RunHostRoute(host.ip.clone())),
+                    ].into_iter().enumerate() {
+                        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0 + i as f64 * (bw + 4.0), ry - 6.0, bw, 18.0), lbl, i == 2, act);
+                    }
+                    ry -= 28.0;
+                    if !host.open_ports.is_empty() {
+                        c.draw_text("DETECTED SERVICES", 22.0, ry, 8.6, true, pal.text_muted);
+                        ry -= 18.0;
+                        let ports_str = host.open_ports.iter().map(|p| format!(":{p}")).collect::<Vec<_>>().join("  ");
+                        c.draw_mono(&trunc_label(&ports_str, 42), 22.0, ry, 8.6, true, pal.good);
+                    }
+                    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+                    return Some(RenderedPanel { image: c.finish()?, hits, flyouts, width: w, height: h });
+                }
+            }
+            c.draw_text(&format!("SUBNET {} (CLICK HOST FOR DRILL-DOWN)", lan.subnet_cidr), 22.0, ry, 8.6, true, pal.text_muted);
             ry -= 24.0;
             for host in lan.hosts.iter().take(12) {
                 let row_rect = CGRect::new(16.0, ry - 10.0, w - 32.0, 28.0);
@@ -2627,12 +2926,7 @@ fn render_network_lan_panel(
                 }
                 hits.push(HitRegion {
                     rect: row_rect,
-                    action: UiAction::CopyText(format!(
-                        "{} {} {}",
-                        host.ip,
-                        host.mac.as_deref().unwrap_or(""),
-                        host.vendor.as_deref().unwrap_or("")
-                    )),
+                    action: UiAction::SelectLanHost(Some(host.ip.clone())),
                 });
                 let title = host.hostname.as_deref().unwrap_or(&host.ip);
                 c.draw_text(&trunc_label(title, 22), 22.0, ry + 3.0, 9.6, true, pal.text_primary);
@@ -2651,8 +2945,10 @@ fn render_network_lan_panel(
                 let mut tags = Vec::new();
                 if host.is_gateway { tags.push("GW"); }
                 if host.is_self { tags.push("ME"); }
-                if host.has_web { tags.push("WEB"); }
-                if host.has_bonjour { tags.push("mDNS"); }
+                if host.has_web || host.open_ports.contains(&80) || host.open_ports.contains(&443) { tags.push("W"); }
+                if host.open_ports.contains(&445) || host.open_ports.contains(&548) { tags.push("S"); }
+                if host.has_bonjour || host.open_ports.contains(&5353) { tags.push("B"); }
+                if !host.open_ports.is_empty() { tags.push("P"); }
                 if !tags.is_empty() {
                     c.draw_text_right(&tags.join(" "), w - 22.0, ry - 8.0, 7.6, true, true, pal.accent);
                 }
@@ -2664,11 +2960,33 @@ fn render_network_lan_panel(
         }
     } else if ui.lan_mode == 1 {
         if let Some(ref bj) = ui.bonjour_scan {
-            c.draw_text("BONJOUR / mDNS SERVICES", 22.0, ry, 9.0, true, pal.text_muted);
+            if let Some(ref sel_svc) = ui.selected_bonjour_svc {
+                if let Some(svc) = bj.services.iter().find(|s| &s.service_type == sel_svc) {
+                    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, ry - 4.0, 56.0, 17.0), "← Back", false, UiAction::SelectBonjourService(None));
+                    c.draw_text_right(&trunc_label(&svc.service_type, 24), w - 22.0, ry, 8.8, true, true, pal.accent);
+                    ry -= 24.0;
+                    c.draw_text(&trunc_label(&svc.description, 44), 22.0, ry, 8.4, false, pal.text_secondary);
+                    ry -= 22.0;
+                    for hd in svc.hosts.iter().take(9) {
+                        let name = hd.hostname.as_deref().unwrap_or(&hd.ip);
+                        c.draw_text(&trunc_label(name, 22), 22.0, ry, 9.0, true, pal.text_primary);
+                        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 114.0, ry - 3.0, 44.0, 16.0), "Ping", false, UiAction::RunHostPing(hd.ip.clone()));
+                        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 66.0, ry - 3.0, 44.0, 16.0), "Ports", true, UiAction::RunHostPortScan(hd.ip.clone(), "common".into()));
+                        let meta = format!("{} {} {}", hd.ip, hd.mac.as_deref().unwrap_or(""), hd.vendor.as_deref().unwrap_or(""));
+                        c.draw_mono(&trunc_label(&meta, 40), 22.0, ry - 11.0, 7.6, false, pal.text_muted);
+                        ry -= 30.0;
+                    }
+                    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+                    return Some(RenderedPanel { image: c.finish()?, hits, flyouts, width: w, height: h });
+                }
+            }
+            c.draw_text("BONJOUR / mDNS (CLICK FOR HOST DETAILS)", 22.0, ry, 8.6, true, pal.text_muted);
             ry -= 24.0;
             for svc in bj.services.iter().take(12) {
+                let row_rect = CGRect::new(16.0, ry - 10.0, w - 32.0, 28.0);
+                hits.push(HitRegion { rect: row_rect, action: UiAction::SelectBonjourService(Some(svc.service_type.clone())) });
                 c.draw_mono(&trunc_label(&svc.service_type, 28), 22.0, ry + 3.0, 9.2, true, pal.text_primary);
-                c.draw_text_right(&format!("{}", svc.instances.len().max(svc.host_ips.len())), w - 22.0, ry + 3.0, 8.8, true, true, pal.accent);
+                c.draw_text_right(&format!("{} ›", svc.hosts.len().max(svc.instances.len()).max(svc.host_ips.len())), w - 22.0, ry + 3.0, 8.8, true, true, pal.accent);
                 c.draw_text(&trunc_label(&svc.description, 44), 22.0, ry - 8.0, 8.0, false, pal.text_muted);
                 ry -= 30.0;
             }
@@ -2676,11 +2994,36 @@ fn render_network_lan_panel(
             c.draw_text("Click ↻ Scan to discover local Bonjour / mDNS services", 22.0, ry - 12.0, 9.5, false, pal.text_secondary);
         }
     } else if let Some(ref up) = ui.upnp_scan {
-        c.draw_text("UPnP / SSDP DEVICES", 22.0, ry, 9.0, true, pal.text_muted);
+        if let Some(ref sel_ip) = ui.selected_upnp_dev {
+            if let Some(dev) = up.devices.iter().find(|d| &d.ip == sel_ip) {
+                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, ry - 4.0, 56.0, 17.0), "← Back", false, UiAction::SelectUpnpDevice(None));
+                c.draw_text_right(&dev.ip, w - 22.0, ry, 9.0, true, true, pal.accent);
+                ry -= 26.0;
+                for (k, v) in [
+                    ("Device", dev.friendly_name.as_str()),
+                    ("Manufacturer", dev.manufacturer.as_deref().unwrap_or("—")),
+                    ("Model", dev.model_name.as_deref().unwrap_or("—")),
+                    ("Location", dev.location_url.as_str()),
+                ] {
+                    c.draw_text(k, 22.0, ry, 8.8, false, pal.text_secondary);
+                    c.draw_text_right(&trunc_label(v, 26), w - 22.0, ry, 8.4, true, true, pal.text_primary);
+                    ry -= 20.0;
+                }
+                let bw = (w - 40.0 - 8.0) / 3.0;
+                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, ry - 6.0, bw, 18.0), "Ping", false, UiAction::RunHostPing(dev.ip.clone()));
+                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0 + bw + 4.0, ry - 6.0, bw, 18.0), "44 Ports", false, UiAction::RunHostPortScan(dev.ip.clone(), "common".into()));
+                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0 + 2.0 * (bw + 4.0), ry - 6.0, bw, 18.0), "65K Ports", true, UiAction::RunHostPortScan(dev.ip.clone(), "all".into()));
+                draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+                return Some(RenderedPanel { image: c.finish()?, hits, flyouts, width: w, height: h });
+            }
+        }
+        c.draw_text("UPnP / SSDP DEVICES (CLICK FOR DETAILS)", 22.0, ry, 8.6, true, pal.text_muted);
         ry -= 24.0;
         for dev in up.devices.iter().take(10) {
-            c.draw_text(&trunc_label(&dev.friendly_name, 26), 22.0, ry + 3.0, 9.6, true, pal.text_primary);
-            c.draw_text_right(&dev.ip, w - 22.0, ry + 3.0, 8.4, true, false, pal.accent);
+            let row_rect = CGRect::new(16.0, ry - 10.0, w - 32.0, 30.0);
+            hits.push(HitRegion { rect: row_rect, action: UiAction::SelectUpnpDevice(Some(dev.ip.clone())) });
+            c.draw_text(&trunc_label(&dev.friendly_name, 24), 22.0, ry + 3.0, 9.6, true, pal.text_primary);
+            c.draw_text_right(&format!("{} ›", dev.ip), w - 22.0, ry + 3.0, 8.4, true, false, pal.accent);
             let sub = format!(
                 "{} · {}",
                 dev.manufacturer.as_deref().unwrap_or("UPnP"),
@@ -4509,5 +4852,134 @@ mod tests {
                 .is_some());
             }
         }
+    }
+
+    #[test]
+    fn renders_all_network_subtabs_drilldowns_and_geo_maps() {
+        let mut collector = TelemetryCollector::new(16);
+        let snap = collector.sample();
+        let cfg = AppConfig::default();
+
+        // Traffic tab defaults to Hosts Sankey (mode 0), plus Ifaces (1) and Live (2)
+        for sm in 0..=2 {
+            let mut ui = PanelUiState::default();
+            assert_eq!(ui.traffic_sankey_mode, 0);
+            ui.network_tab = 0;
+            ui.traffic_sankey_mode = sm;
+            let p = render_panel(PanelKind::Network, &snap, &collector.history, None, &cfg, &ui).expect("net traffic");
+            assert!(!p.hits.is_empty());
+        }
+
+        // Info tab + clickable Public IP GeoIP GPS map
+        let mut ui_info = PanelUiState::default();
+        ui_info.network_tab = 1;
+        ui_info.net_info = Some(ostat_core::net_analyzer::collect_network_info());
+        ui_info.public_ip_geo = Some(ostat_core::net_analyzer::IpGeoInfo {
+            ip: "1.1.1.1".into(),
+            hostname: Some("one.one.one.one".into()),
+            city: Some("Sydney".into()),
+            country_code: Some("AU".into()),
+            isp: Some("Cloudflare".into()),
+            lat: Some(-33.8688),
+            lon: Some(151.2093),
+            ..Default::default()
+        });
+        assert!(render_panel(PanelKind::Network, &snap, &collector.history, None, &cfg, &ui_info).is_some());
+
+        // LAN tab: Hosts, Host Drill-Down, Bonjour, Bonjour Drill-Down, UPnP, UPnP Drill-Down
+        let mut ui_lan = PanelUiState::default();
+        ui_lan.network_tab = 2;
+        ui_lan.lan_scan = Some(ostat_core::net_analyzer::LanScanResult {
+            subnet_cidr: "192.168.2.0/24".into(),
+            scan_ms: 420,
+            hosts: vec![ostat_core::net_analyzer::LanHost {
+                ip: "192.168.2.1".into(),
+                hostname: Some("router01".into()),
+                mac: Some("00:00:5e:00:53:01".into()),
+                vendor: Some("Ubiquiti Inc".into()),
+                latency_ms: Some(1.4),
+                open_ports: vec![53, 80, 443],
+                is_gateway: true,
+                is_self: false,
+                has_web: true,
+                has_bonjour: true,
+            }],
+        });
+        ui_lan.bonjour_scan = Some(ostat_core::net_analyzer::BonjourScanResult {
+            scan_ms: 350,
+            services: vec![ostat_core::net_analyzer::BonjourService {
+                service_type: "_airplay._tcp".into(),
+                description: "AirPlay".into(),
+                instances: vec!["LivingRoom".into()],
+                host_ips: vec!["192.168.2.21".into()],
+                hosts: vec![ostat_core::net_analyzer::BonjourHostDetail {
+                    ip: "192.168.2.21".into(),
+                    hostname: Some("ipadpro".into()),
+                    mac: Some("44:9e:8b:de:28:58".into()),
+                    vendor: Some("Apple, Inc.".into()),
+                    port: Some(7000),
+                }],
+            }],
+        });
+        ui_lan.upnp_scan = Some(ostat_core::net_analyzer::UpnpScanResult {
+            scan_ms: 300,
+            devices: vec![ostat_core::net_analyzer::UpnpDevice {
+                ip: "192.168.2.1".into(),
+                friendly_name: "UniFi Gateway".into(),
+                manufacturer: Some("Ubiquiti".into()),
+                model_name: Some("UXG".into()),
+                location_url: "http://192.168.2.1:49152/desc.xml".into(),
+                ..Default::default()
+            }],
+        });
+        for lm in 0..=2 {
+            ui_lan.lan_mode = lm;
+            assert!(render_panel(PanelKind::Network, &snap, &collector.history, None, &cfg, &ui_lan).is_some());
+        }
+        ui_lan.lan_mode = 0; ui_lan.selected_lan_host = Some("192.168.2.1".into());
+        assert!(render_panel(PanelKind::Network, &snap, &collector.history, None, &cfg, &ui_lan).is_some());
+        ui_lan.lan_mode = 1; ui_lan.selected_bonjour_svc = Some("_airplay._tcp".into());
+        assert!(render_panel(PanelKind::Network, &snap, &collector.history, None, &cfg, &ui_lan).is_some());
+        ui_lan.lan_mode = 2; ui_lan.selected_upnp_dev = Some("192.168.2.1".into());
+        assert!(render_panel(PanelKind::Network, &snap, &collector.history, None, &cfg, &ui_lan).is_some());
+
+        // Tools tab: Ping Pro, DNS, 65K Ports, GeoIP Traceroute, Whois, MAC, IPCalc
+        let mut ui_tools = PanelUiState::default();
+        ui_tools.network_tab = 3;
+        ui_tools.ping_tool = Some(ostat_core::net_analyzer::PingToolResult {
+            host: "1.1.1.1".into(),
+            resolved_ip: Some("1.1.1.1".into()),
+            sent: 4, received: 4, loss_pct: 0.0,
+            min_ms: Some(7.1), avg_ms: Some(8.4), max_ms: Some(9.9),
+            median_ms: Some(8.2), p95_ms: Some(9.7), jitter_ms: Some(0.9),
+            last_ttl: Some(56), protocol: "ICMP".into(), quality_grade: "Excellent".into(),
+            samples_ms: vec![7.1, 8.2, 8.4, 9.9],
+            packets: vec![ostat_core::net_analyzer::PingSample { seq: 1, latency_ms: Some(7.1), ttl: Some(56), bytes: 56, status: "ok".into() }],
+            ..Default::default()
+        });
+        ui_tools.route_tool = Some(ostat_core::net_analyzer::TracerouteResult {
+            host: "1.1.1.1".into(),
+            resolved_ip: Some("1.1.1.1".into()),
+            elapsed_ms: 920,
+            hops: vec![
+                ostat_core::net_analyzer::TraceHop { hop: 1, ip: "192.168.2.1".into(), latency_ms: Some(1.2), is_private: true, ..Default::default() },
+                ostat_core::net_analyzer::TraceHop { hop: 2, ip: "1.1.1.1".into(), hostname: Some("one.one.one.one".into()), latency_ms: Some(8.5), city: Some("Ashburn".into()), country_code: Some("US".into()), lat: Some(39.04), lon: Some(-77.49), ..Default::default() },
+            ],
+            note: None,
+        });
+        for tk in 0..=6 {
+            ui_tools.net_tool_kind = tk;
+            assert!(render_panel(PanelKind::Network, &snap, &collector.history, None, &cfg, &ui_tools).is_some());
+        }
+
+        // Open Ports Sankey (tab 4), Disk SpaceMap + File Locks, CPU Activity Monitor
+        let mut ui_ins = PanelUiState::default();
+        ui_ins.inspector = Some(ostat_core::inspector::sample_ports_and_files());
+        ui_ins.network_tab = 4;
+        assert!(render_panel(PanelKind::Network, &snap, &collector.history, None, &cfg, &ui_ins).is_some());
+        ui_ins.disk_tab = 2;
+        assert!(render_panel(PanelKind::Disks, &snap, &collector.history, None, &cfg, &ui_ins).is_some());
+        ui_ins.cpu_tab = 1;
+        assert!(render_panel(PanelKind::Cpu, &snap, &collector.history, None, &cfg, &ui_ins).is_some());
     }
 }

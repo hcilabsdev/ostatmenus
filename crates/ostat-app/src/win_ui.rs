@@ -1586,12 +1586,76 @@ impl WinAppState {
             }
             UiAction::SelectNetToolTarget(tgt) => {
                 if let Some(k) = detached_key {
-                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.net_tool_target = tgt; }
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.net_tool_target = tgt; dw.ui.custom_tool_host = None; }
                     self.render_detached_window(k, false);
                 } else {
                     self.pop_ui.net_tool_target = tgt;
+                    self.pop_ui.custom_tool_host = None;
                     self.render_popover(false);
                 }
+            }
+            UiAction::SelectTrafficSankeyMode(m) => {
+                if let Some(k) = detached_key { if let Some(dw) = self.detached.get_mut(&k) { dw.ui.traffic_sankey_mode = m; } self.render_detached_window(k, false); }
+                else { self.pop_ui.traffic_sankey_mode = m; self.render_popover(false); }
+            }
+            UiAction::SelectLanHost(ip) => {
+                if let Some(k) = detached_key { if let Some(dw) = self.detached.get_mut(&k) { dw.ui.selected_lan_host = ip; } self.render_detached_window(k, false); }
+                else { self.pop_ui.selected_lan_host = ip; self.render_popover(false); }
+            }
+            UiAction::SelectBonjourService(svc) => {
+                if let Some(k) = detached_key { if let Some(dw) = self.detached.get_mut(&k) { dw.ui.selected_bonjour_svc = svc; } self.render_detached_window(k, false); }
+                else { self.pop_ui.selected_bonjour_svc = svc; self.render_popover(false); }
+            }
+            UiAction::SelectUpnpDevice(dev) => {
+                if let Some(k) = detached_key { if let Some(dw) = self.detached.get_mut(&k) { dw.ui.selected_upnp_dev = dev; } self.render_detached_window(k, false); }
+                else { self.pop_ui.selected_upnp_dev = dev; self.render_popover(false); }
+            }
+            UiAction::SelectPingProto(p) => {
+                if let Some(k) = detached_key { if let Some(dw) = self.detached.get_mut(&k) { dw.ui.ping_proto = p; } self.render_detached_window(k, false); }
+                else { self.pop_ui.ping_proto = p; self.render_popover(false); }
+            }
+            UiAction::SelectPingCount(cnt) => {
+                if let Some(k) = detached_key { if let Some(dw) = self.detached.get_mut(&k) { dw.ui.ping_count = cnt; } self.render_detached_window(k, false); }
+                else { self.pop_ui.ping_count = cnt; self.render_popover(false); }
+            }
+            UiAction::SelectPortScanMode(pm) => {
+                if let Some(k) = detached_key { if let Some(dw) = self.detached.get_mut(&k) { dw.ui.port_scan_mode = pm; } self.render_detached_window(k, false); }
+                else { self.pop_ui.port_scan_mode = pm; self.render_popover(false); }
+            }
+            UiAction::CancelLanScan => {
+                ostat_core::net_analyzer::cancel_lan_scan();
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
+            UiAction::CancelPortScan => {
+                ostat_core::net_analyzer::cancel_port_scan();
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
+            UiAction::CancelPing => {
+                ostat_core::net_analyzer::cancel_ping_tool();
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
+            UiAction::LookupPublicIpGeo(ip) => {
+                let g = ostat_core::net_analyzer::lookup_ip_geo(&ip);
+                if let Some(k) = detached_key { if let Some(dw) = self.detached.get_mut(&k) { dw.ui.public_ip_geo = Some(g); } self.render_detached_window(k, false); }
+                else { self.pop_ui.public_ip_geo = Some(g); self.render_popover(false); }
+            }
+            UiAction::RunHostPing(ip) => {
+                let r = ostat_core::net_analyzer::run_ping_advanced(&ip, 4, "ICMP", 300, 56, false, 443);
+                let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|d| &mut d.ui) } else { Some(&mut self.pop_ui) };
+                if let Some(ui) = ui { ui.custom_tool_host = Some(ip); ui.network_tab = 3; ui.net_tool_kind = 0; ui.ping_tool = Some(r); }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
+            UiAction::RunHostPortScan(ip, mode) => {
+                let r = ostat_core::net_analyzer::run_port_scan_mode(&ip, &mode);
+                let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|d| &mut d.ui) } else { Some(&mut self.pop_ui) };
+                if let Some(ui) = ui { ui.custom_tool_host = Some(ip); ui.network_tab = 3; ui.net_tool_kind = 2; ui.port_tool = Some(r); }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
+            UiAction::RunHostRoute(ip) => {
+                let r = ostat_core::net_analyzer::run_traceroute(&ip);
+                let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|d| &mut d.ui) } else { Some(&mut self.pop_ui) };
+                if let Some(ui) = ui { ui.custom_tool_host = Some(ip); ui.network_tab = 3; ui.net_tool_kind = 3; ui.route_tool = Some(r); }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::RunNetTool => {
                 let ui = if let Some(k) = detached_key {
@@ -1602,9 +1666,16 @@ impl WinAppState {
                 if let Some(ui) = ui {
                     let (host, mac) = crate::panels::resolve_net_tool_target(ui);
                     match ui.net_tool_kind {
-                        0 => ui.ping_tool = Some(ostat_core::net_analyzer::run_ping_tool(&host, 4)),
+                        0 => {
+                            let proto = match ui.ping_proto { 1 => "TCP", 2 => "UDP", _ => "ICMP" };
+                            let count = match ui.ping_count { 1 => 10, 2 => 20, _ => 4 };
+                            ui.ping_tool = Some(ostat_core::net_analyzer::run_ping_advanced(&host, count, proto, 280, 56, false, 443));
+                        }
                         1 => ui.dns_tool = Some(ostat_core::net_analyzer::run_dns_lookup(&host, "ALL", None)),
-                        2 => ui.port_tool = Some(ostat_core::net_analyzer::run_port_scan(&host)),
+                        2 => {
+                            let mode_str = match ui.port_scan_mode { 1 => "top1000", 2 => "all", _ => "common" };
+                            ui.port_tool = Some(ostat_core::net_analyzer::run_port_scan_mode(&host, mode_str));
+                        }
                         3 => ui.route_tool = Some(ostat_core::net_analyzer::run_traceroute(&host)),
                         4 => ui.whois_tool = Some(ostat_core::net_analyzer::run_whois(&host)),
                         5 => ui.mac_tool = Some(ostat_core::net_analyzer::lookup_mac(&mac)),

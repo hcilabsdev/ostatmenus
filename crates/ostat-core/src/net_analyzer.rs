@@ -4755,7 +4755,7 @@ pub fn dispatch_net_analyzer_json(action: &str, arg1: &str, arg2: &str, arg3: &s
             let ms = arg1.trim().parse::<u64>().unwrap_or(1500);
             serde_json::to_string(&discover_upnp_devices(ms))
         }
-        "ping" => {
+        "ping" | "ping_adv" => {
             // Supports both legacy `arg2 = "5"` and pro `arg2 = "count|proto|interval_ms|payload|df|port"`
             let parts: Vec<&str> = arg2.split('|').collect();
             let cnt = parts.first().and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(5);
@@ -4851,5 +4851,50 @@ mod tests {
         let report = format_network_info_report(&info);
         assert!(report.contains("Connection"));
         assert!(report.contains("Wi-Fi Information"));
+    }
+
+    #[test]
+    fn ping_advanced_and_dispatcher_regression() {
+        let res = run_ping_advanced("127.0.0.1", 2, "ICMP", 120, 56, false, 443);
+        assert_eq!(res.host, "127.0.0.1");
+        assert!(res.sent >= 1);
+        assert!(!res.quality_grade.is_empty());
+        assert!(!res.packets.is_empty());
+
+        let raw_ping = dispatch_net_analyzer_json("ping", "127.0.0.1", "2|ICMP|120|56|0|443", "");
+        let v: serde_json::Value = serde_json::from_str(&raw_ping).expect("valid ping json");
+        assert_eq!(v["host"], "127.0.0.1");
+
+        let raw_alias = dispatch_net_analyzer_json("ping_adv", "127.0.0.1", "1|ICMP|120|56|0|443", "");
+        let va: serde_json::Value = serde_json::from_str(&raw_alias).expect("valid ping_adv json");
+        assert_eq!(va["host"], "127.0.0.1");
+
+        for act in ["lan_progress", "lan_cancel", "ping_progress", "ping_cancel", "info", "report"] {
+            let out = dispatch_net_analyzer_json(act, "", "", "");
+            let parsed: serde_json::Value = serde_json::from_str(&out).expect("valid action json");
+            assert!(parsed.get("error").is_none(), "action {act} returned error: {out}");
+        }
+
+        let geo_priv = lookup_ip_geo("192.168.1.1");
+        assert!(geo_priv.is_private);
+    }
+
+    #[test]
+    fn port_scanner_detects_local_ephemeral_listener_in_full_65k_mode() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+        let port = listener.local_addr().unwrap().port();
+        let res = run_port_scan_mode("127.0.0.1", "all");
+        assert_eq!(res.scanned_count, 65535);
+        assert!(
+            res.open_ports.iter().any(|p| p.port == port),
+            "expected ephemeral listener :{port} in open_ports {:?}",
+            res.open_ports.iter().map(|p| p.port).collect::<Vec<_>>()
+        );
+        drop(listener);
+        for act in ["port_progress", "port_cancel"] {
+            let out = dispatch_net_analyzer_json(act, "", "", "");
+            let parsed: serde_json::Value = serde_json::from_str(&out).expect("valid port action json");
+            assert!(parsed.get("error").is_none(), "action {act} returned error: {out}");
+        }
     }
 }

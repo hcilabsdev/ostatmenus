@@ -311,6 +311,7 @@ struct InspectorSnapshot: Decodable {
     let files: [LockedFileEntry]
     let port_flows: [SankeyFlow]
     let file_flows: [SankeyFlow]
+    let host_flows: [SankeyFlow]?
 }
 
 // MARK: - Gross Storage Breakdown & On-Demand Storage Treemap

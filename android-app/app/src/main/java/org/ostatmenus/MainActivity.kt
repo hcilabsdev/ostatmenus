@@ -1134,29 +1134,36 @@ fun WearOsWatchDashboard(
                         }
                         val conn = wearNetInfo?.optJSONObject("connection")
                         val wifi = wearNetInfo?.optJSONObject("wifi")
+                        fun cleanStr(o: JSONObject?, k: String): String =
+                            if (o == null || o.isNull(k)) "—" else o.optString(k, "").takeIf { it.isNotBlank() && it != "null" } ?: "—"
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
                         ) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("NET ANALYZER", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                Text("NET & HOSTS", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                                 Box(
                                     Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent)
                                         .clickable {
                                             wearPingMs = "…"
                                             scope.launch {
                                                 val p = withContext(Dispatchers.IO) {
-                                                    OStatBridge.safeNetAnalyzerJson("ping", "1.1.1.1", "3")?.let { runCatching { JSONObject(it) }.getOrNull() }
+                                                    OStatBridge.safeNetAnalyzerJson("ping", "1.1.1.1", "4|ICMP|300|56|0|443")?.let { runCatching { JSONObject(it) }.getOrNull() }
                                                 }
-                                                wearPingMs = p?.let { if (it.isNull("avg_ms")) "Err" else "${String.format("%.0f", it.optDouble("avg_ms"))}ms" } ?: "—"
+                                                wearPingMs = p?.let {
+                                                    if (it.isNull("avg_ms")) "Err" else {
+                                                        val gr = cleanStr(it, "quality_grade").takeIf { g -> g != "—" } ?: ""
+                                                        "${String.format("%.0f", it.optDouble("avg_ms"))}ms ${gr.take(4)}".trim()
+                                                    }
+                                                } ?: "—"
                                             }
                                         }.padding(horizontal = 7.dp, vertical = 2.dp)
                                 ) { Text(wearPingMs ?: "Ping", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
                             }
                             InfoRow("↓ / ↑", "${fmtRate(telemetry.netRxBps)} / ${fmtRate(telemetry.netTxBps)}", theme)
-                            InfoRow("GW", conn?.optString("default_gateway_v4", "").orEmpty().ifBlank { "—" }, theme)
-                            InfoRow("IP", wifi?.optString("ipv4", "").orEmpty().ifBlank { "—" }, theme)
+                            InfoRow("GW", cleanStr(conn, "default_gateway_v4"), theme)
+                            InfoRow("IP", cleanStr(wifi, "ipv4"), theme)
                             InfoRow("Boot RX", fmtBytes(wifi?.optLong("rx_since_boot_bytes") ?: 0L), theme)
                         }
                     }

@@ -1303,4 +1303,52 @@ mod tests {
             assert!(!snap.port_flows.is_empty());
         }
     }
+
+    #[test]
+    fn host_sankey_aggregates_remote_hosts_and_service_tags() {
+        let synthetic = vec![
+            OpenPortEntry {
+                pid: 101,
+                process: "Browser".into(),
+                protocol: "TCP".into(),
+                local_addr: "198.51.100.20:51000".into(),
+                port: 51000,
+                remote_addr: Some("198.51.100.10:443".into()),
+                state: "ESTABLISHED".into(),
+            },
+            OpenPortEntry {
+                pid: 101,
+                process: "Browser".into(),
+                protocol: "TCP".into(),
+                local_addr: "198.51.100.20:51001".into(),
+                port: 51001,
+                remote_addr: Some("198.51.100.10:443".into()),
+                state: "ESTABLISHED".into(),
+            },
+            OpenPortEntry {
+                pid: 102,
+                process: "Resolver".into(),
+                protocol: "UDP".into(),
+                local_addr: "198.51.100.20:51002".into(),
+                port: 51002,
+                remote_addr: Some("198.51.100.53:53".into()),
+                state: "ESTABLISHED".into(),
+            },
+            OpenPortEntry {
+                pid: 103,
+                process: "Server".into(),
+                protocol: "TCP".into(),
+                local_addr: "*:8080".into(),
+                port: 8080,
+                remote_addr: None,
+                state: "LISTEN".into(),
+            },
+        ];
+        let flows = build_host_sankey(&synthetic, 10);
+        assert_eq!(flows.len(), 2);
+        assert!(flows.iter().any(|f| f.source == "Browser" && f.weight == 2 && f.tag == "HTTPS"));
+        assert!(flows.iter().any(|f| f.source == "Resolver" && f.weight == 1 && f.tag == "DNS"));
+        assert_eq!(compact_host_label("router01.local."), "router01");
+        assert_eq!(compact_host_label("lga34s34-in-f14.1e100.net"), "1e100.net");
+    }
 }

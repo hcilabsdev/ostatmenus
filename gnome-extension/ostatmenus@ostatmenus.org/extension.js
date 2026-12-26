@@ -19,6 +19,7 @@ import {
     drawMultiSegmentRing,
     drawRingGauge,
     drawSankeyDiagram,
+    drawGeoRouteMap,
     drawSmoothAreaChart,
     drawStackedHistogram,
     drawStorageBreakdownBar,
@@ -269,18 +270,29 @@ export default class OStatMenusExtension extends Extension {
             this._refreshOpenPanelsIdle();
             return;
         }
+        if (msg.type === 'traffic_host_flows') {
+            this.state.trafficHostFlows = msg.flows || [];
+            this._refreshOpenPanelsIdle();
+            return;
+        }
         if (msg.type === 'net_analyzer') {
             if (msg.action === 'info') this.state.netInfo = msg.data || null;
             else if (msg.action === 'external_ip' && this.state.netInfo?.connection) {
                 if (msg.data?.ipv4) this.state.netInfo.connection.external_ipv4 = msg.data.ipv4;
                 if (msg.data?.ipv6) this.state.netInfo.connection.external_ipv6 = msg.data.ipv6;
-            } else if (msg.action === 'lan') this.state.lanScan = msg.data || null;
+            } else if (msg.action === 'geo') this.state.publicIpGeo = msg.data || null;
+            else if (msg.action === 'lan_progress') this.state.lanProgress = msg.data || null;
+            else if (msg.action === 'port_progress') this.state.portProgress = msg.data || null;
+            else if (msg.action === 'ping_progress') this.state.pingProgress = msg.data || null;
+            else if (msg.action === 'lan') { this.state.lanScan = msg.data || null; this.state.lanProgress = null; }
             else if (msg.action === 'bonjour') this.state.bonjourScan = msg.data || null;
             else if (msg.action === 'upnp') this.state.upnpScan = msg.data || null;
             else if (msg.action === 'speed') this.state.speedTest = msg.data || null;
             else {
-                this.state.netToolAction = msg.action;
+                this.state.netToolAction = msg.action === 'ping_adv' ? 'ping' : msg.action;
                 this.state.netToolOut = msg.data || null;
+                if (msg.action === 'ports') this.state.portProgress = null;
+                if (msg.action === 'ping' || msg.action === 'ping_adv') this.state.pingProgress = null;
             }
             this._refreshOpenPanelsIdle();
             return;
@@ -960,8 +972,36 @@ export default class OStatMenusExtension extends Extension {
                 if (ni) {
                     addRow(cc, 'Gateway IPv4', ni.connection?.default_gateway_v4 || 'N/A');
                     addRow(cc, 'DNS Server', (ni.connection?.dns_servers_v4 || []).join(', ') || 'N/A');
-                    addRow(cc, 'External IPv4', ni.connection?.external_ipv4 || 'Click Ext IP');
+                    if (ni.connection?.external_ipv4) {
+                        const extBtn = new St.Button({
+                            label: `📍 ${ni.connection.external_ipv4} (GPS & rDNS)`,
+                            style_class: 'ostat-pill ostat-pill-active',
+                        });
+                        extBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'geo', arg1: ni.connection.external_ipv4}));
+                        cc.add_child(extBtn);
+                    } else {
+                        addRow(cc, 'External IPv4', 'Click Ext IP');
+                    }
                     addRow(cc, 'HTTP Proxy', ni.connection?.http_proxy || 'N/A');
+                    if (this.state.publicIpGeo) {
+                        const g = this.state.publicIpGeo;
+                        const cg = mkCard();
+                        addHeader(cg, 'PUBLIC IP · GPS & rDNS', g.ip || '');
+                        if (g.lat != null && g.lon != null) {
+                            const gm = new St.DrawingArea({width: 296, height: 84});
+                            gm.connect('repaint', a => {
+                                const cr = a.get_context();
+                                const [w, h] = a.get_surface_size();
+                                drawGeoRouteMap(cr, w, h, [{lat: g.lat, lon: g.lon, label: g.city || g.ip}], pal);
+                                cr.$dispose();
+                            });
+                            cg.add_child(gm);
+                            addRow(cg, 'Coordinates', `${g.lat.toFixed(4)}°, ${g.lon.toFixed(4)}°`);
+                        }
+                        if (g.hostname) addRow(cg, 'rDNS', g.hostname.slice(0, 26));
+                        if (g.city || g.country_code) addRow(cg, 'Location', `${g.city || ''}, ${g.country_code || ''}`);
+                        if (g.isp) addRow(cg, 'ISP', g.isp.slice(0, 24));
+                    }
                     const cw = mkCard();
                     addHeader(cw, `INTERFACE · ${ni.wifi?.interface || 'eth0'}`, ni.wifi?.connected ? 'Connected' : 'Offline');
                     if (ni.wifi?.ssid) addRow(cw, 'SSID', ni.wifi.ssid);
@@ -979,31 +1019,98 @@ export default class OStatMenusExtension extends Extension {
                 }
             } else if (modId === 'network' && ntab === 2) {
                 const lmode = this.state.lanMode || 0;
+                const lprog = this.state.lanProgress;
                 const cl = mkCard();
-                addHeader(cl, 'LAN DISCOVERY · ON-DEMAND', '0% idle');
+                addHeader(cl, 'LAN DISCOVERY · ON-DEMAND', lprog?.running ? `${lprog.done}/${lprog.total} (${lprog.found})` : '0% idle');
                 const mRow = new St.BoxLayout({style_class: 'ostat-row'});
                 for (const [m, lbl, act] of [[0, 'Hosts', 'lan'], [1, 'Bonjour', 'bonjour'], [2, 'UPnP', 'upnp']]) {
                     const b = new St.Button({label: lbl, x_expand: true, style_class: `ostat-pill ${lmode === m ? 'ostat-pill-active' : ''}`});
                     b.connect('clicked', () => {
                         this.state.lanMode = m;
+                        this.state.selectedLanHost = null;
+                        this.state.selectedBonjour = null;
+                        this.state.selectedUpnp = null;
                         this.sendCommand({cmd: 'net_analyzer', action: act});
                         this._refreshOpenPanelsIdle();
                     });
                     mRow.add_child(b);
                 }
+                const stopBtn = new St.Button({label: '■', style_class: 'ostat-pill'});
+                stopBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'lan_cancel'}));
+                mRow.add_child(stopBtn);
                 cl.add_child(mRow);
                 if (lmode === 0 && this.state.lanScan) {
-                    addRow(cl, `Subnet ${this.state.lanScan.subnet_cidr}`, `${this.state.lanScan.hosts.length} hosts · ${this.state.lanScan.scan_ms} ms`);
-                    for (const h of this.state.lanScan.hosts.slice(0, 10)) {
-                        addRow(cl, `${(h.hostname || h.ip).slice(0, 18)}`, `${h.ip}${h.is_gateway ? ' [GW]' : ''}`);
+                    const selHost = this.state.selectedLanHost && this.state.lanScan.hosts.find(x => x.ip === this.state.selectedLanHost);
+                    if (selHost) {
+                        const back = new St.Button({label: `← Back · ${selHost.ip}`, style_class: 'ostat-pill'});
+                        back.connect('clicked', () => { this.state.selectedLanHost = null; this._refreshOpenPanelsIdle(); });
+                        cl.add_child(back);
+                        addRow(cl, 'Hostname', selHost.hostname || '—');
+                        addRow(cl, 'MAC / Vendor', `${selHost.mac || '—'} · ${(selHost.vendor || '—').slice(0, 14)}`);
+                        addRow(cl, 'Open Ports', (selHost.open_ports || []).map(p => `:${p}`).join(' ') || 'None');
+                        const aRow = new St.BoxLayout({style_class: 'ostat-row'});
+                        for (const [lbl, act, a2] of [['Ping', 'ping', '4|ICMP|300|56|0|443'], ['44 Ports', 'ports', 'common'], ['65K Ports', 'ports', 'all'], ['Route', 'route', '']]) {
+                            const ab = new St.Button({label: lbl, x_expand: true, style_class: 'ostat-pill ostat-pill-active'});
+                            ab.connect('clicked', () => {
+                                this.state.netTab = 3;
+                                this.sendCommand({cmd: 'net_analyzer', action: act, arg1: selHost.ip, arg2: a2});
+                                this._refreshOpenPanelsIdle();
+                            });
+                            aRow.add_child(ab);
+                        }
+                        cl.add_child(aRow);
+                    } else {
+                        addRow(cl, `Subnet ${this.state.lanScan.subnet_cidr}`, `${this.state.lanScan.hosts.length} hosts · ${this.state.lanScan.scan_ms} ms`);
+                        for (const h of this.state.lanScan.hosts.slice(0, 10)) {
+                            const badges = [h.is_gateway ? 'GW' : '', h.has_web ? 'W' : '', h.has_bonjour ? 'B' : '', (h.open_ports || []).length > 0 ? 'P' : ''].filter(Boolean).join(' ');
+                            const hb = new St.Button({
+                                label: `${(h.hostname || h.ip).slice(0, 18)}  ${h.ip} ${badges ? `[${badges}]` : ''} ›`,
+                                style_class: 'ostat-pill',
+                                x_expand: true,
+                            });
+                            hb.connect('clicked', () => { this.state.selectedLanHost = h.ip; this._refreshOpenPanelsIdle(); });
+                            cl.add_child(hb);
+                        }
                     }
                 } else if (lmode === 1 && this.state.bonjourScan) {
-                    for (const s of this.state.bonjourScan.services.slice(0, 10)) {
-                        addRow(cl, s.service_type.slice(0, 22), `${s.instances.length || s.host_ips.length}`);
+                    const selSvc = this.state.selectedBonjour && this.state.bonjourScan.services.find(x => x.service_type === this.state.selectedBonjour);
+                    if (selSvc) {
+                        const back = new St.Button({label: `← Back · ${selSvc.service_type.slice(0, 20)}`, style_class: 'ostat-pill'});
+                        back.connect('clicked', () => { this.state.selectedBonjour = null; this._refreshOpenPanelsIdle(); });
+                        cl.add_child(back);
+                        for (const hd of (selSvc.hosts || []).slice(0, 8)) {
+                            addRow(cl, (hd.hostname || hd.ip).slice(0, 18), `${hd.ip}${hd.vendor ? ` · ${hd.vendor.slice(0, 10)}` : ''}`);
+                        }
+                    } else {
+                        for (const s of this.state.bonjourScan.services.slice(0, 10)) {
+                            const sb = new St.Button({
+                                label: `${s.service_type.slice(0, 22)} (${(s.hosts || []).length || s.instances.length || s.host_ips.length}) ›`,
+                                style_class: 'ostat-pill',
+                                x_expand: true,
+                            });
+                            sb.connect('clicked', () => { this.state.selectedBonjour = s.service_type; this._refreshOpenPanelsIdle(); });
+                            cl.add_child(sb);
+                        }
                     }
                 } else if (lmode === 2 && this.state.upnpScan) {
-                    for (const d of this.state.upnpScan.devices.slice(0, 8)) {
-                        addRow(cl, d.friendly_name.slice(0, 20), d.ip);
+                    const selDev = this.state.selectedUpnp && this.state.upnpScan.devices.find(x => x.ip === this.state.selectedUpnp);
+                    if (selDev) {
+                        const back = new St.Button({label: `← Back · ${selDev.ip}`, style_class: 'ostat-pill'});
+                        back.connect('clicked', () => { this.state.selectedUpnp = null; this._refreshOpenPanelsIdle(); });
+                        cl.add_child(back);
+                        addRow(cl, 'Device', selDev.friendly_name.slice(0, 22));
+                        addRow(cl, 'Manufacturer', (selDev.manufacturer || '—').slice(0, 22));
+                        addRow(cl, 'Model', (selDev.model_name || '—').slice(0, 22));
+                    } else {
+                        for (const d of this.state.upnpScan.devices.slice(0, 8)) {
+                            const db = new St.Button({
+                                label: `${d.friendly_name.slice(0, 20)} · ${d.ip} ›`,
+                                style_class: 'ostat-pill',
+                                x_expand: true,
+                            });
+                            db.connect('clicked', () => { this.state.selectedUpnp = d.ip; this._refreshOpenPanelsIdle(); });
+                            cl.add_child(db);
+                        }
                     }
                 } else {
                     addRow(cl, 'Click Hosts / Bonjour / UPnP above', 'On-Demand');
@@ -1013,12 +1120,14 @@ export default class OStatMenusExtension extends Extension {
                 const gw = this.state.netInfo?.connection?.default_gateway_v4 || '1.1.1.1';
                 const ip = this.state.netInfo?.wifi?.ipv4 || (snap.network.interfaces[0]?.ipv4 || '192.168.1.1');
                 const mac = this.state.netInfo?.wifi?.bssid || this.state.netInfo?.interfaces?.[0]?.mac || '00:00:5e:00:53:01';
+                const pingProto = this.state.pingProto || 'ICMP';
+                const portMode = this.state.portMode || 'common';
                 addHeader(ct, 'NETWORK QUERY TOOLS', 'On-Demand');
                 const r1 = new St.BoxLayout({style_class: 'ostat-row'});
                 for (const [lbl, act, a1, a2] of [
-                    ['Ping', 'ping', '1.1.1.1', '4'],
+                    ['Ping', 'ping', '1.1.1.1', `6|${pingProto}|300|56|0|443`],
                     ['DNS', 'dns', 'cloudflare.com', 'A'],
-                    ['Ports', 'ports', gw, ''],
+                    ['Ports', 'ports', gw, portMode],
                     ['Route', 'route', '1.1.1.1', ''],
                 ]) {
                     const b = new St.Button({label: lbl, x_expand: true, style_class: `ostat-pill ${this.state.netToolAction === act ? 'ostat-pill-active' : ''}`});
@@ -1037,20 +1146,54 @@ export default class OStatMenusExtension extends Extension {
                     r2.add_child(b);
                 }
                 ct.add_child(r2);
+                const r3 = new St.BoxLayout({style_class: 'ostat-row'});
+                for (const p of ['ICMP', 'TCP', 'UDP']) {
+                    const pb = new St.Button({label: p, x_expand: true, style_class: `ostat-pill ${pingProto === p ? 'ostat-pill-active' : ''}`});
+                    pb.connect('clicked', () => { this.state.pingProto = p; this._refreshOpenPanelsIdle(); });
+                    r3.add_child(pb);
+                }
+                for (const [pm, plbl] of [['common', '44P'], ['top1000', '1KP'], ['all', '65KP']]) {
+                    const mb = new St.Button({label: plbl, x_expand: true, style_class: `ostat-pill ${portMode === pm ? 'ostat-pill-active' : ''}`});
+                    mb.connect('clicked', () => { this.state.portMode = pm; this._refreshOpenPanelsIdle(); });
+                    r3.add_child(mb);
+                }
+                const cBtn = new St.Button({label: '■', style_class: 'ostat-pill'});
+                cBtn.connect('clicked', () => {
+                    this.sendCommand({cmd: 'net_analyzer', action: 'ping_cancel'});
+                    this.sendCommand({cmd: 'net_analyzer', action: 'port_cancel'});
+                });
+                r3.add_child(cBtn);
+                ct.add_child(r3);
                 const out = this.state.netToolOut;
                 const act = this.state.netToolAction;
                 if (out) {
                     if (act === 'ping') {
-                        addRow(ct, `Ping ${out.host}`, `${out.received}/${out.sent} (${Math.round(out.loss_pct || 0)}% loss)`);
-                        if (out.avg_ms != null) addRow(ct, 'Avg / Jitter', `${out.avg_ms.toFixed(1)} ms / ±${(out.jitter_ms || 0).toFixed(1)} ms`);
+                        addRow(ct, `Ping ${out.host} (${out.protocol || pingProto})`, `${out.quality_grade || '—'} · ${out.received}/${out.sent} (${Math.round(out.loss_pct || 0)}% loss)`);
+                        if (out.avg_ms != null) addRow(ct, 'Min / p50 / Avg / p95', `${(out.min_ms || out.avg_ms).toFixed(1)}/${(out.median_ms || out.avg_ms).toFixed(1)}/${out.avg_ms.toFixed(1)}/${(out.p95_ms || out.max_ms || out.avg_ms).toFixed(1)} ms`);
+                        addRow(ct, 'Jitter · TTL', `±${(out.jitter_ms || 0).toFixed(1)} ms · TTL ${out.last_ttl ?? '—'}`);
                     } else if (act === 'dns') {
                         addRow(ct, `DNS ${out.host}`, `${out.server} · ${out.query_ms} ms`);
                         for (const rec of (out.records || []).slice(0, 6)) addRow(ct, `${rec.rtype} (${rec.ttl}s)`, rec.value.slice(0, 22));
                     } else if (act === 'ports') {
-                        addRow(ct, `Ports ${out.host}`, `${(out.open_ports || []).length}/${out.scanned_count} open`);
+                        addRow(ct, `Ports ${out.host}`, `${(out.open_ports || []).length}/${out.scanned_count} open (${out.scan_ms} ms)`);
                         for (const p of (out.open_ports || []).slice(0, 8)) addRow(ct, `:${p.port} ${p.service}`, `${p.latency_ms} ms`);
                     } else if (act === 'route') {
-                        for (const h of (out.hops || []).slice(0, 8)) addRow(ct, `#${h.hop} ${h.ip}`, h.latency_ms != null ? `${h.latency_ms.toFixed(1)} ms` : '*');
+                        const gPins = (out.hops || []).filter(h => h.lat != null && h.lon != null).map(h => ({lat: h.lat, lon: h.lon, label: h.city || `#${h.hop}`}));
+                        if (gPins.length > 0) {
+                            const gm = new St.DrawingArea({width: 296, height: 84});
+                            gm.connect('repaint', a => {
+                                const cr = a.get_context();
+                                const [w, h] = a.get_surface_size();
+                                drawGeoRouteMap(cr, w, h, gPins, pal);
+                                cr.$dispose();
+                            });
+                            ct.add_child(gm);
+                        }
+                        for (const h of (out.hops || []).slice(0, 8)) {
+                            const lbl = h.hostname ? h.hostname.slice(0, 18) : h.ip;
+                            const loc = h.city ? ` (${h.city})` : '';
+                            addRow(ct, `#${h.hop} ${lbl}${loc}`.slice(0, 26), h.latency_ms != null ? `${h.latency_ms.toFixed(1)} ms` : '*');
+                        }
                     } else if (act === 'whois') {
                         for (const ln of (out.lines || []).slice(0, 8)) addRow(ct, ln.slice(0, 34), '', false);
                     } else if (act === 'mac') {
@@ -1109,23 +1252,34 @@ export default class OStatMenusExtension extends Extension {
                 c1.add_child(canvas);
                 if (modId === 'network') {
                     const cSankey = mkCard();
-                    let tFlows = (this.state.inspector?.host_flows || []).slice(0, 14);
+                    const sMode = this.state.trafficSankeyMode || 0; // 0=Hosts (Default), 1=Ifaces, 2=Live
+                    let tFlows = [];
                     let modeLbl = 'Apps → Hosts';
-                    if (tFlows.length === 0) {
-                        const src = snap.network.primary_interface || 'Active Link';
-                        const conn = this.state.netInfo?.connection;
-                        if (conn?.default_gateway_v4) tFlows.push({source: src, target: `GW ${conn.default_gateway_v4}`, weight: 5, tag: 'LAN'});
-                        for (const dns of (conn?.dns_servers_v4 || []).slice(0, 2)) {
-                            tFlows.push({source: src, target: `DNS ${dns}`, weight: 3, tag: 'DNS'});
+                    if (sMode === 0) {
+                        tFlows = (this.state.trafficHostFlows?.length ? this.state.trafficHostFlows : (this.state.inspector?.host_flows || [])).slice(0, 14);
+                        if (tFlows.length === 0) {
+                            const src = snap.network.primary_interface || 'Active Link';
+                            const conn = this.state.netInfo?.connection;
+                            if (conn?.default_gateway_v4) tFlows.push({source: src, target: `GW ${conn.default_gateway_v4}`, weight: 5, tag: 'LAN'});
+                            for (const dns of (conn?.dns_servers_v4 || []).slice(0, 2)) {
+                                tFlows.push({source: src, target: `DNS ${dns}`, weight: 3, tag: 'DNS'});
+                            }
+                            if (snap.network.public_ip) tFlows.push({source: src, target: snap.network.public_ip, weight: 4, tag: 'HTTPS'});
+                            if (snap.network.ping?.host) tFlows.push({source: src, target: snap.network.ping.host, weight: 3, tag: 'ESTABLISHED'});
+                            for (const h of (this.state.lanScan?.hosts || []).slice(0, 4)) {
+                                tFlows.push({source: src, target: (h.hostname || h.ip).slice(0, 16), weight: Math.max(2, (h.open_ports || []).length + 1), tag: 'LAN'});
+                            }
+                            modeLbl = tFlows.length > 0 ? 'Link → Hosts' : 'Hosts';
                         }
-                        if (snap.network.public_ip) tFlows.push({source: src, target: snap.network.public_ip, weight: 4, tag: 'HTTPS'});
-                        if (snap.network.ping?.host) tFlows.push({source: src, target: snap.network.ping.host, weight: 3, tag: 'ESTABLISHED'});
-                        for (const h of (this.state.lanScan?.hosts || []).slice(0, 4)) {
-                            tFlows.push({source: src, target: (h.hostname || h.ip).slice(0, 16), weight: Math.max(2, (h.open_ports || []).length + 1), tag: 'LAN'});
+                    } else if (sMode === 2) {
+                        modeLbl = 'Live Rate';
+                        for (const p of (snap.network.top_processes || []).slice(0, 6)) {
+                            if (p.rx_bytes_per_sec >= 64) tFlows.push({source: p.name, target: '↓ Download', weight: Math.max(1, Math.round(p.rx_bytes_per_sec / 64)), tag: 'RX'});
+                            if (p.tx_bytes_per_sec >= 64) tFlows.push({source: p.name, target: '↑ Upload', weight: Math.max(1, Math.round(p.tx_bytes_per_sec / 64)), tag: 'TX'});
                         }
-                        modeLbl = tFlows.length > 0 ? 'Link → Hosts' : 'Interfaces';
                     }
-                    if (tFlows.length === 0) {
+                    if (sMode === 1 || (sMode === 2 && tFlows.length === 0)) {
+                        modeLbl = sMode === 1 ? 'Boot Volume' : 'Live Rate';
                         for (const iface of (snap.network.interfaces || [])) {
                             const rxW = iface.total_rx_bytes > 0 ? Math.max(1, Math.round(iface.total_rx_bytes / (1024 * 1024))) : 0;
                             const txW = iface.total_tx_bytes > 0 ? Math.max(1, Math.round(iface.total_tx_bytes / (1024 * 1024))) : 0;
@@ -1134,6 +1288,20 @@ export default class OStatMenusExtension extends Extension {
                         }
                     }
                     addHeader(cSankey, 'TRAFFIC FLOW · HOSTS', modeLbl);
+                    const smRow = new St.BoxLayout({style_class: 'ostat-row'});
+                    for (const [m, lbl] of [[0, 'Hosts'], [1, 'Ifaces'], [2, 'Live']]) {
+                        const mb = new St.Button({label: lbl, x_expand: true, style_class: `ostat-pill ${sMode === m ? 'ostat-pill-active' : ''}`});
+                        mb.connect('clicked', () => {
+                            this.state.trafficSankeyMode = m;
+                            if (m === 0) this.sendCommand({cmd: 'traffic_host_flows'});
+                            this._refreshOpenPanelsIdle();
+                        });
+                        smRow.add_child(mb);
+                    }
+                    const refH = new St.Button({label: '↻', style_class: 'ostat-pill'});
+                    refH.connect('clicked', () => this.sendCommand({cmd: 'traffic_host_flows'}));
+                    smRow.add_child(refH);
+                    cSankey.add_child(smRow);
                     const tsCanvas = new St.DrawingArea({width: 296, height: 136});
                     tsCanvas.connect('repaint', a => {
                         const cr = a.get_context();

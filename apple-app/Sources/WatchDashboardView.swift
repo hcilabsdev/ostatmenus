@@ -359,13 +359,13 @@ struct WatchDashboardView: View {
         let info = engine.netInfo
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("NET ANALYZER")
+                Text("NET & HOSTS")
                     .font(.system(size: 10.5, weight: .bold, design: .rounded))
                     .foregroundStyle(t.accent)
                 Spacer()
                 Button {
                     engine.refreshNetworkAnalyzerInfo()
-                    engine.runNetDiagnosticTool(kind: 0, host: "1.1.1.1")
+                    engine.runNetDiagnosticTool(kind: 0, host: "1.1.1.1", pingSpec: "4|ICMP|300|56|0|443")
                 } label: {
                     Text(engine.isRunningNetTool ? "…" : "Ping")
                         .font(.system(size: 10, weight: .bold))
@@ -380,7 +380,8 @@ struct WatchDashboardView: View {
             watchInfoRow("Wi-Fi IP", info?.wifi.ipv4 ?? "—")
             watchInfoRow("Boot RX", info.map { OStatFmt.bytes($0.wifi.rx_since_boot_bytes) } ?? "—")
             if let p = engine.pingTool, let avg = p.avg_ms {
-                watchInfoRow("1.1.1.1", String(format: "%.1f ms", avg))
+                let gr = (p.quality_grade ?? "").isEmpty ? "" : " · \(p.quality_grade ?? "")"
+                watchInfoRow("1.1.1.1", String(format: "%.1fms%@", avg, gr))
             }
         }
         .padding(.horizontal, 8)

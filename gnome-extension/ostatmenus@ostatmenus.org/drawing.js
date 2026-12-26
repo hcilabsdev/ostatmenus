@@ -871,3 +871,74 @@ export function drawSankeyDiagram(cr, w, h, flows, pal) {
         cr.showText(lbl);
     }
 }
+
+export function drawGeoRouteMap(cr, w, h, pins, pal) {
+    roundRect(cr, 0, 0, w, h, 6);
+    setColor(cr, pal.well);
+    cr.fill();
+
+    // Subtle lat/lon graticule
+    cr.setLineWidth(0.6);
+    setColor(cr, pal.grid || [1, 1, 1, 0.12]);
+    for (let i = 1; i < 4; i++) {
+        cr.moveTo(2, (h * i) / 4);
+        cr.lineTo(w - 2, (h * i) / 4);
+    }
+    for (let i = 1; i < 6; i++) {
+        cr.moveTo((w * i) / 6, 2);
+        cr.lineTo((w * i) / 6, h - 2);
+    }
+    cr.stroke();
+
+    const proj = (lat, lon) => [
+        ((Math.max(-180, Math.min(180, lon)) + 180) / 360) * w,
+        ((85 - Math.max(-85, Math.min(85, lat))) / 170) * h,
+    ];
+
+    // Stylized landmass silhouettes
+    const land = pal.textMuted ? [...pal.textMuted.slice(0, 3), 0.22] : [0.6, 0.65, 0.75, 0.22];
+    setColor(cr, land);
+    const continents = [
+        [-130, 18, -62, 66], [-82, -52, -36, 12], [-10, 36, 42, 68],
+        [-18, -34, 48, 34], [42, 8, 145, 68], [112, -40, 154, -12],
+    ];
+    for (const [lon0, lat0, lon1, lat1] of continents) {
+        const [x0, y1] = proj(lat0, lon0);
+        const [x1, y0] = proj(lat1, lon1);
+        roundRect(cr, x0, y0, Math.max(4, x1 - x0), Math.max(4, y1 - y0), 3);
+        cr.fill();
+    }
+
+    const pts = (pins || []).map(p => [...proj(p.lat, p.lon), p.label || '']);
+    if (pts.length > 1) {
+        setColor(cr, pal.accent || [0.4, 0.56, 1.0, 0.9]);
+        cr.setLineWidth(1.5);
+        for (let i = 0; i < pts.length - 1; i++) {
+            const [x0, y0] = pts[i];
+            const [x1, y1] = pts[i + 1];
+            const mx = (x0 + x1) * 0.5;
+            const my = (y0 + y1) * 0.5 - 10;
+            cr.moveTo(x0, y0);
+            cr.curveTo(mx, my, mx, my, x1, y1);
+            cr.stroke();
+        }
+    }
+
+    for (let i = 0; i < pts.length; i++) {
+        const [px, py, lbl] = pts[i];
+        const col = i === pts.length - 1 ? (pal.good || [0.28, 0.86, 0.56, 1]) : (pal.accent || [0.4, 0.56, 1.0, 1]);
+        cr.setSourceRGBA(col[0], col[1], col[2], 0.28);
+        cr.arc(px, py, 5.5, 0, Math.PI * 2);
+        cr.fill();
+        cr.setSourceRGBA(col[0], col[1], col[2], 1.0);
+        cr.arc(px, py, 2.8, 0, Math.PI * 2);
+        cr.fill();
+        if (i === 0 || i === pts.length - 1) {
+            cr.selectFontFace('Monospace', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
+            cr.setFontSize(8.0);
+            setColor(cr, pal.textPrimary || [1, 1, 1, 0.95]);
+            cr.moveTo(Math.min(px + 5, w - 74), Math.max(10, py + 3));
+            cr.showText(String(lbl).slice(0, 14));
+        }
+    }
+}

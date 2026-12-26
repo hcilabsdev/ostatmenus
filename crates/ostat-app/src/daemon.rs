@@ -94,6 +94,7 @@ enum DaemonCmd {
     ReloadConfig,
     InspectPortsFiles,
     InspectElevated,
+    TrafficHostFlows,
     StorageBreakdown,
     ScanSpaceMap {
         #[serde(default)]
@@ -197,6 +198,7 @@ pub fn run_daemon(override_interval: Option<u64>) {
         .and_then(|m| m.modified())
         .ok();
 
+    let stdout_mu = std::sync::Arc::new(std::sync::Mutex::new(()));
     let stdout = io::stdout();
     loop {
         let interval = Duration::from_secs(cfg.update_interval_secs.max(1));
@@ -368,6 +370,21 @@ pub fn run_daemon(override_interval: Option<u64>) {
                         return;
                     }
                 }
+                DaemonCmd::TrafficHostFlows => {
+                    let mu = stdout_mu.clone();
+                    thread::spawn(move || {
+                        let flows = ostat_core::inspector::sample_traffic_host_flows();
+                        let resp = serde_json::json!({
+                            "type": "traffic_host_flows",
+                            "flows": flows,
+                        });
+                        if let Ok(_g) = mu.lock() {
+                            let out = io::stdout();
+                            let mut lock = out.lock();
+                            let _ = emit_json(&mut lock, &resp);
+                        }
+                    });
+                }
                 DaemonCmd::StorageBreakdown => {
                     let data = ostat_core::storage_map::sample_storage_breakdown();
                     let resp = serde_json::json!({
@@ -391,16 +408,39 @@ pub fn run_daemon(override_interval: Option<u64>) {
                     }
                 }
                 DaemonCmd::NetAnalyzer { action, arg1, arg2, arg3 } => {
-                    let raw = ostat_core::net_analyzer::dispatch_net_analyzer_json(&action, &arg1, &arg2, &arg3);
-                    let data: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::json!({}));
-                    let resp = serde_json::json!({
-                        "type": "net_analyzer",
-                        "action": action,
-                        "data": data,
-                    });
-                    let mut lock = stdout.lock();
-                    if !emit_json(&mut lock, &resp) {
-                        return;
+                    let is_fast = matches!(
+                        action.as_str(),
+                        "lan_progress" | "lan_cancel" | "port_progress" | "port_cancel" | "ping_progress" | "ping_cancel" | "mac" | "ipcalc" | "info" | "report"
+                    );
+                    if is_fast {
+                        let raw = ostat_core::net_analyzer::dispatch_net_analyzer_json(&action, &arg1, &arg2, &arg3);
+                        let data: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::json!({}));
+                        let resp = serde_json::json!({
+                            "type": "net_analyzer",
+                            "action": action,
+                            "data": data,
+                        });
+                        let _g = stdout_mu.lock();
+                        let mut lock = stdout.lock();
+                        if !emit_json(&mut lock, &resp) {
+                            return;
+                        }
+                    } else {
+                        let mu = stdout_mu.clone();
+                        thread::spawn(move || {
+                            let raw = ostat_core::net_analyzer::dispatch_net_analyzer_json(&action, &arg1, &arg2, &arg3);
+                            let data: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::json!({}));
+                            let resp = serde_json::json!({
+                                "type": "net_analyzer",
+                                "action": action,
+                                "data": data,
+                            });
+                            if let Ok(_g) = mu.lock() {
+                                let out = io::stdout();
+                                let mut lock = out.lock();
+                                let _ = emit_json(&mut lock, &resp);
+                            }
+                        });
                     }
                 }
             }

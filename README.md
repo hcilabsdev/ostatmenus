@@ -286,9 +286,24 @@ ostatmenus/
 ├── gnome-extension/
 │   └── ostatmenus@ostatmenus.org/     # Native GNOME Shell 45–48 ESM extension + GTK4/Adwaita prefs
 └── scripts/
+    ├── system_regression_test.py      # Automated 8-gate cross-platform parity & system regression test suite
     ├── bundle_app.sh                  # macOS .app packager + icon generator
     ├── install_gnome.sh               # Linux + GNOME Shell installer
     └── build_windows_arm64.sh         # Windows 11 ARM64 cross-builder via Zig
+```
+
+---
+
+## Automated System Regression & Parity Test Suite
+
+To prevent cross-platform feature drift, Store-compliance regressions, or silent platform breaks, run the permanent 8-gate regression suite (also enforced automatically in GitHub Actions CI on macOS, Linux, and Windows):
+
+```bash
+# Full 8-gate suite (Parity Matrix, Store Compliance, Rust Core/TUI/Desktop, GNOME JS, Android APKs + aapt2 Audit, Apple iOS/tvOS/visionOS/watchOS, Live Device Health)
+python3 scripts/system_regression_test.py --verbose --json
+
+# Fast local check (~10s: Parity Matrix, Compliance, Rust Workspace, Daemon JSON-RPC, TUI, GNOME JS)
+python3 scripts/system_regression_test.py --fast --verbose
 ```
 
 ---

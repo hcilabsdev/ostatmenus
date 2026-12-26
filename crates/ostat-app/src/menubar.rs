@@ -1377,18 +1377,27 @@ fn detach_current_popover(offset: (f64, f64), order_front: bool) -> Option<u64> 
             calendar_month_offset: st.popover.ui.calendar_month_offset,
             sensor_tab: st.popover.ui.sensor_tab,
             network_tab: st.popover.ui.network_tab,
+            traffic_sankey_mode: st.popover.ui.traffic_sankey_mode,
             disk_tab: st.popover.ui.disk_tab,
             cpu_tab: st.popover.ui.cpu_tab,
             proc_sort: st.popover.ui.proc_sort,
             inspector: st.popover.ui.inspector.clone(),
             net_info: st.popover.ui.net_info.clone(),
+            public_ip_geo: st.popover.ui.public_ip_geo.clone(),
             lan_mode: st.popover.ui.lan_mode,
             lan_scan: st.popover.ui.lan_scan.clone(),
             bonjour_scan: st.popover.ui.bonjour_scan.clone(),
             upnp_scan: st.popover.ui.upnp_scan.clone(),
+            selected_lan_host: st.popover.ui.selected_lan_host.clone(),
+            selected_bonjour_svc: st.popover.ui.selected_bonjour_svc.clone(),
+            selected_upnp_dev: st.popover.ui.selected_upnp_dev.clone(),
             speed_test: st.popover.ui.speed_test.clone(),
             net_tool_kind: st.popover.ui.net_tool_kind,
             net_tool_target: st.popover.ui.net_tool_target,
+            custom_tool_host: st.popover.ui.custom_tool_host.clone(),
+            ping_proto: st.popover.ui.ping_proto,
+            ping_count: st.popover.ui.ping_count,
+            port_scan_mode: st.popover.ui.port_scan_mode,
             ping_tool: st.popover.ui.ping_tool.clone(),
             dns_tool: st.popover.ui.dns_tool.clone(),
             port_tool: st.popover.ui.port_tool.clone(),
@@ -2177,16 +2186,123 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
                     if let Some(id) = detached_id {
-                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.net_tool_target = t; }
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.net_tool_target = t; d.ui.custom_tool_host = None; }
                     } else {
                         st.popover.ui.net_tool_target = t;
+                        st.popover.ui.custom_tool_host = None;
                     }
                 }
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
+        UiAction::SelectTrafficSankeyMode(m) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.traffic_sankey_mode = m; } }
+                    else { st.popover.ui.traffic_sankey_mode = m; }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectLanHost(ip) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.selected_lan_host = ip; } }
+                    else { st.popover.ui.selected_lan_host = ip; }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectBonjourService(svc) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.selected_bonjour_svc = svc; } }
+                    else { st.popover.ui.selected_bonjour_svc = svc; }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectUpnpDevice(dev) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.selected_upnp_dev = dev; } }
+                    else { st.popover.ui.selected_upnp_dev = dev; }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectPingProto(p) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.ping_proto = p; } }
+                    else { st.popover.ui.ping_proto = p; }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectPingCount(cnt) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.ping_count = cnt; } }
+                    else { st.popover.ui.ping_count = cnt; }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectPortScanMode(pm) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.port_scan_mode = pm; } }
+                    else { st.popover.ui.port_scan_mode = pm; }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::CancelLanScan => { ostat_core::net_analyzer::cancel_lan_scan(); if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; } }
+        UiAction::CancelPortScan => { ostat_core::net_analyzer::cancel_port_scan(); if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; } }
+        UiAction::CancelPing => { ostat_core::net_analyzer::cancel_ping_tool(); if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; } }
+        UiAction::LookupPublicIpGeo(ip) => {
+            let g = ostat_core::net_analyzer::lookup_ip_geo(&ip);
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.public_ip_geo = Some(g); } }
+                    else { st.popover.ui.public_ip_geo = Some(g); }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::RunHostPing(ip) => {
+            let r = ostat_core::net_analyzer::run_ping_advanced(&ip, 4, "ICMP", 300, 56, false, 443);
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.custom_tool_host = Some(ip); ui.network_tab = 3; ui.net_tool_kind = 0; ui.ping_tool = Some(r); }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::RunHostPortScan(ip, mode) => {
+            let r = ostat_core::net_analyzer::run_port_scan_mode(&ip, &mode);
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.custom_tool_host = Some(ip); ui.network_tab = 3; ui.net_tool_kind = 2; ui.port_tool = Some(r); }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::RunHostRoute(ip) => {
+            let r = ostat_core::net_analyzer::run_traceroute(&ip);
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.custom_tool_host = Some(ip); ui.network_tab = 3; ui.net_tool_kind = 3; ui.route_tool = Some(r); }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
         UiAction::RunNetTool => {
-            let (kind, host, mac) = STATE.with(|cell| {
+            let (kind, host, mac, ping_proto, ping_cnt, port_mode) = STATE.with(|cell| {
                 cell.borrow().as_ref().map(|st| {
                     let ui = if let Some(id) = detached_id {
                         st.detached.iter().find(|d| d.id == id).map(|d| &d.ui).unwrap_or(&st.popover.ui)
@@ -2194,12 +2310,14 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                         &st.popover.ui
                     };
                     let (h, m) = crate::panels::resolve_net_tool_target(ui);
-                    (ui.net_tool_kind, h, m)
-                }).unwrap_or((0, "1.1.1.1".into(), "00:00:5e:00:53:01".into()))
+                    (ui.net_tool_kind, h, m, ui.ping_proto, ui.ping_count, ui.port_scan_mode)
+                }).unwrap_or((0, "1.1.1.1".into(), "00:00:5e:00:53:01".into(), 0, 0, 0))
             });
             match kind {
                 0 => {
-                    let r = ostat_core::net_analyzer::run_ping_tool(&host, 4);
+                    let proto = match ping_proto { 1 => "TCP", 2 => "UDP", _ => "ICMP" };
+                    let count = match ping_cnt { 1 => 10, 2 => 20, _ => 4 };
+                    let r = ostat_core::net_analyzer::run_ping_advanced(&host, count, proto, 280, 56, false, 443);
                     STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
                         if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.ping_tool = Some(r); } }
                         else { st.popover.ui.ping_tool = Some(r); }
@@ -2213,7 +2331,8 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     });
                 }
                 2 => {
-                    let r = ostat_core::net_analyzer::run_port_scan(&host);
+                    let mode_str = match port_mode { 1 => "top1000", 2 => "all", _ => "common" };
+                    let r = ostat_core::net_analyzer::run_port_scan_mode(&host, mode_str);
                     STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
                         if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.port_tool = Some(r); } }
                         else { st.popover.ui.port_tool = Some(r); }
