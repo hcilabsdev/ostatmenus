@@ -1555,62 +1555,65 @@ struct ModuleDetailView: View {
                             .buttonStyle(.plain)
                         }
 
-                        HStack(spacing: 8) {
-                            if sel.is_dir {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                if sel.is_dir {
+                                    Button {
+                                        let targetPath = sel.path
+                                        selectedTreemapRect = nil
+                                        engine.runOnDemandSpaceMap(rootPath: targetPath, pushNav: true)
+                                    } label: {
+                                        Label("Drill In", systemImage: "folder.fill")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 6)
+                                            .background(Capsule().fill(engine.theme.accent))
+                                            .foregroundStyle(.white)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
                                 Button {
-                                    let targetPath = sel.path
-                                    selectedTreemapRect = nil
-                                    engine.runOnDemandSpaceMap(rootPath: targetPath, pushNav: true)
+                                    openInFilesApp(path: sel.path, isDir: sel.is_dir)
                                 } label: {
-                                    Label("Drill In", systemImage: "folder.fill")
+                                    Label("Open Files", systemImage: "folder.badge.gearshape")
                                         .font(.system(size: 11, weight: .bold))
-                                        .padding(.horizontal, 11)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 10)
                                         .padding(.vertical, 6)
-                                        .background(Capsule().fill(engine.theme.accent))
-                                        .foregroundStyle(.white)
+                                        .background(Capsule().fill(Color(red: 0.28, green: 0.86, blue: 0.56).opacity(0.24)))
+                                        .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
                                 }
                                 .buttonStyle(.plain)
-                            }
-                            #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
-                            Button {
-                                openInFilesApp(path: sel.path, isDir: sel.is_dir)
-                            } label: {
-                                Label("Open Files", systemImage: "folder.badge.gearshape")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Capsule().fill(Color(red: 0.28, green: 0.86, blue: 0.56).opacity(0.24)))
-                                    .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
-                            }
-                            .buttonStyle(.plain)
-                            Button {
-                                UIPasteboard.general.string = sel.path
-                                copiedHint = "Copied path"
-                            } label: {
-                                Label("Copy", systemImage: "doc.on.doc")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Capsule().fill(Color.white.opacity(0.12)))
-                                    .foregroundStyle(engine.theme.primaryText)
-                            }
-                            .buttonStyle(.plain)
-                            if !sel.is_dir {
-                                ShareLink(item: URL(fileURLWithPath: sel.path)) {
-                                    Image(systemName: "square.and.arrow.up")
+                                Button {
+                                    UIPasteboard.general.string = sel.path
+                                    copiedHint = "Copied path"
+                                } label: {
+                                    Label("Copy", systemImage: "doc.on.doc")
                                         .font(.system(size: 11, weight: .semibold))
-                                        .padding(.horizontal, 9)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 10)
                                         .padding(.vertical, 6)
                                         .background(Capsule().fill(Color.white.opacity(0.12)))
                                         .foregroundStyle(engine.theme.primaryText)
                                 }
+                                .buttonStyle(.plain)
+                                if !sel.is_dir {
+                                    ShareLink(item: URL(fileURLWithPath: sel.path)) {
+                                        Image(systemName: "square.and.arrow.up")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 6)
+                                            .background(Capsule().fill(Color.white.opacity(0.12)))
+                                            .foregroundStyle(engine.theme.primaryText)
+                                    }
+                                }
+                                #endif
                             }
-                            #endif
-                            Spacer()
                         }
                     }
                     .padding(10)
@@ -1732,6 +1735,8 @@ struct ModuleDetailView: View {
                                 } label: {
                                     Label("Open in Files", systemImage: "folder.fill")
                                         .font(.system(size: 11.5, weight: .bold))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 6)
                                         .background(Capsule().fill(engine.theme.accent))
@@ -1744,6 +1749,8 @@ struct ModuleDetailView: View {
                                 } label: {
                                     Label("Copy Path", systemImage: "doc.on.doc")
                                         .font(.system(size: 11.5, weight: .semibold))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 6)
                                         .background(Capsule().fill(Color.white.opacity(0.12)))
@@ -3614,12 +3621,12 @@ struct ModuleDetailView: View {
             // 1. Unified Mode Switcher & Controls Card
             GlassCard(
                 theme: engine.theme,
-                title: isLan ? "Speed Test · LAN / iPerf3" : "Speed Test · Internet",
+                title: isLan ? "LAN / iPerf3" : "Internet Speed",
                 trailing: isRunning
                     ? (isLan
                         ? "\(Int(ipProg?.pct ?? 0))% \(ipProg?.phase.capitalized ?? "")"
                         : "\(Int(spProg?.pct ?? 0))% \(spProg?.phase.capitalized ?? "Testing")")
-                    : (isLan ? "\(iperfHost):\(iperfPort)" : (st?.server ?? "Cloudflare 4x TCP · 8s"))
+                    : (isLan ? "\(iperfHost):\(iperfPort)" : (st?.server ?? "Cloudflare 4x · 8s"))
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     // Segmented Switcher: Internet vs LAN / iPerf3
@@ -3726,7 +3733,9 @@ struct ModuleDetailView: View {
                                     Text(ml)
                                         .font(.system(size: 10.5, weight: .bold))
                                         .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
                                         .frame(maxWidth: .infinity)
+                                        .padding(.horizontal, 4)
                                         .padding(.vertical, 6)
                                         .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
                                         .foregroundStyle(active ? Color.white : engine.theme.primaryText)
@@ -3736,7 +3745,9 @@ struct ModuleDetailView: View {
                                 Button { iperfParallel = p } label: {
                                     Text("\(p)P")
                                         .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                        .padding(.horizontal, 8).padding(.vertical, 6)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 7).padding(.vertical, 6)
                                         .background(Capsule().fill(iperfParallel == p ? engine.theme.accent.opacity(0.8) : Color.white.opacity(0.08)))
                                         .foregroundStyle(iperfParallel == p ? Color.white : engine.theme.primaryText)
                                 }.buttonStyle(.plain)
@@ -3777,9 +3788,11 @@ struct ModuleDetailView: View {
                                     ? (isLan
                                         ? "Stop iPerf3 (\(Int(ipProg?.pct ?? 0))% · \(ipProg?.phase.capitalized ?? ""))"
                                         : "Stop Speed Test (\(Int(spProg?.pct ?? 0))% · \(spProg?.phase.capitalized ?? "Starting"))")
-                                    : (isLan ? "Start iPerf3 Speed Test" : "Start Internet Speed Test (4x TCP · 8s)")
+                                    : (isLan ? "Start iPerf3 Speed Test" : "Start Internet Speed Test")
                             )
                             .font(.system(size: 13, weight: .bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
