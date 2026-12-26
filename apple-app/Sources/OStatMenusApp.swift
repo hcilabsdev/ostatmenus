@@ -17,9 +17,14 @@ struct OStatMenusAppleApp: App {
 struct RootShellView: View {
     @ObservedObject var engine: OStatEngine
     @State private var selectedModule: OStatModule = .overview
+    #if !os(watchOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
 
     var body: some View {
+        #if os(watchOS)
+        WatchDashboardView(engine: engine)
+        #else
         ZStack {
             #if !os(visionOS)
             LinearGradient(
@@ -43,8 +48,10 @@ struct RootShellView: View {
             #endif
         }
         .preferredColorScheme(engine.theme.isLight ? .light : .dark)
+        #endif
     }
 
+    #if !os(watchOS)
     // MARK: iPhone Layout (Compact)
 
     private var iPhoneLayout: some View {
@@ -259,5 +266,6 @@ struct RootShellView: View {
             .glassBackgroundEffect()
         }
     }
+    #endif
     #endif
 }

@@ -20,6 +20,7 @@ mod panels;
 mod settings_ui;
 mod theme;
 mod tokens;
+mod tui;
 #[cfg(target_os = "windows")]
 mod win_ui;
 
@@ -54,6 +55,8 @@ fn print_help() {
          \n\
          USAGE:\n\
            ostatmenus                              Launch native macOS menu bar app (or GNOME daemon on Linux)\n\
+           ostatmenus tui | btop | top [--interval MS] [--once]\n\
+                                                   Launch interactive 24-bit TrueColor Braille console (btop-style)\n\
            ostatmenus daemon [--interval N]        Stream NDJSON telemetry + accept JSON commands (GNOME backend)\n\
            ostatmenus snapshot [--json]            Print a live telemetry snapshot\n\
            ostatmenus watch [--interval N] [--count N]\n\
@@ -294,6 +297,39 @@ fn main() {
         "gui" => win_ui::run_windows_app(false),
         #[cfg(target_os = "windows")]
         "test-panels" => win_ui::test_all_panels(),
+        "tui" | "btop" | "top" | "console" => {
+            let mut interval_ms = 1000u64;
+            let mut once = false;
+            let mut fixed_size: Option<(usize, usize)> = None;
+            let mut dump_ansi: Option<String> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--interval" if i + 1 < args.len() => {
+                        interval_ms = args[i + 1].parse().unwrap_or(1000);
+                        i += 2;
+                    }
+                    "--once" => {
+                        once = true;
+                        i += 1;
+                    }
+                    "--size" if i + 1 < args.len() => {
+                        if let Some((cw, ch)) = args[i + 1].split_once('x') {
+                            if let (Ok(w), Ok(h)) = (cw.parse(), ch.parse()) {
+                                fixed_size = Some((w, h));
+                            }
+                        }
+                        i += 2;
+                    }
+                    "--dump-ansi" if i + 1 < args.len() => {
+                        dump_ansi = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    _ => i += 1,
+                }
+            }
+            tui::run_tui(interval_ms, once, fixed_size, dump_ansi.as_deref());
+        }
         "daemon" => {
             let mut interval = None;
             let mut i = 1;

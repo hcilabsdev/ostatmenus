@@ -341,6 +341,30 @@ def build_apple_xcassets(master: Image.Image, fg: Image.Image):
         + "\n"
     )
 
+    # 4. watchOS Universal AppIcon (1024x1024 full-bleed circular-safe icon)
+    watch_set = xc / "WatchAppIcon.appiconset"
+    watch_set.mkdir()
+    master.convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS).save(
+        watch_set / "WatchIcon-1024.png", format="PNG", optimize=True
+    )
+    (watch_set / "Contents.json").write_text(
+        json.dumps(
+            {
+                "images": [
+                    {
+                        "filename": "WatchIcon-1024.png",
+                        "idiom": "universal",
+                        "platform": "watchos",
+                        "size": "1024x1024",
+                    }
+                ],
+                "info": {"author": "xcode", "version": 1},
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+
 
 def build_android_icons(master: Image.Image, fg: Image.Image):
     res = ROOT / "android-app" / "app" / "src" / "main" / "res"

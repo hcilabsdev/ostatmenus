@@ -148,7 +148,7 @@ struct StackedHistogramView: View {
                         ctx.stroke(line, with: .color(.white.opacity(0.65)), lineWidth: 1)
                     }
                 }
-                #if !os(tvOS)
+                #if !os(tvOS) && !os(watchOS)
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { val in

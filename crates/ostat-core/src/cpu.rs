@@ -44,7 +44,7 @@ pub struct CpuStats {
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use crate::linux::CpuCollector;
-#[cfg(any(target_os = "ios", target_os = "visionos", target_os = "tvos"))]
+#[cfg(any(target_os = "ios", target_os = "visionos", target_os = "tvos", target_os = "watchos"))]
 pub use crate::apple_mobile::CpuCollector;
 #[cfg(target_os = "windows")]
 pub use crate::windows::CpuCollector;

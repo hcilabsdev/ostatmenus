@@ -1,9 +1,13 @@
 import Combine
 import Foundation
+#if canImport(Metal)
 import Metal
+#endif
 import OStatMobile
 import SwiftUI
-#if canImport(UIKit)
+#if canImport(WatchKit)
+import WatchKit
+#elseif canImport(UIKit)
 import UIKit
 #endif
 
@@ -52,10 +56,17 @@ final class OStatEngine: ObservableObject {
     }
 
     private func setupNativeDeviceInfo() {
+        #if canImport(Metal)
         if let dev = MTLCreateSystemDefaultDevice() {
             metalGpuName = dev.name
         }
-        #if canImport(UIKit)
+        #else
+        metalGpuName = "Apple S-Series GPU"
+        #endif
+        #if os(watchOS)
+        WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
+        deviceName = WKInterfaceDevice.current().name
+        #elseif canImport(UIKit)
         #if !os(visionOS) && !os(tvOS)
         UIDevice.current.isBatteryMonitoringEnabled = true
         #endif
@@ -171,7 +182,26 @@ final class OStatEngine: ObservableObject {
             thermalLabel = "Nominal"
             thermalFraction = 0.25
         }
-        #if canImport(UIKit) && !os(visionOS) && !os(tvOS)
+        #if os(watchOS)
+        let lvl = WKInterfaceDevice.current().batteryLevel
+        if lvl >= 0 {
+            nativeBatteryPct = Double(lvl) * 100.0
+        }
+        switch WKInterfaceDevice.current().batteryState {
+        case .charging:
+            nativeBatteryState = "Charging"
+            nativeBatteryCharging = true
+        case .full:
+            nativeBatteryState = "Charged"
+            nativeBatteryCharging = true
+        case .unplugged:
+            nativeBatteryState = "On Battery"
+            nativeBatteryCharging = false
+        default:
+            nativeBatteryState = "Watch Battery"
+            nativeBatteryCharging = false
+        }
+        #elseif canImport(UIKit) && !os(visionOS) && !os(tvOS)
         let lvl = UIDevice.current.batteryLevel
         if lvl >= 0 {
             nativeBatteryPct = Double(lvl) * 100.0

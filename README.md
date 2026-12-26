@@ -8,7 +8,7 @@
   <strong>A multi-operating system, 100% pure-Rust, fully free and open-source Liquid Glass system monitor inspired by iStat Menus.</strong>
 </p>
 
-OStatMenus brings real-time hardware telemetry, composable status bar widgets, interactive translucent Liquid Glass dashboards, hover-over-charts expanded history flyouts, detachable floating desktop widgets, and 30-day SQLite telemetry recording to **macOS**, **Windows 11**, **Linux (GNOME Shell 45–48)**, **iOS**, **iPadOS**, **tvOS (Apple TV 4K)**, **visionOS (Apple Vision Pro)**, and **Android (Phones & Pixel Tablet)**—with zero Electron, zero webviews, and zero proprietary runtime dependencies.
+OStatMenus brings real-time hardware telemetry, composable status bar widgets, interactive translucent Liquid Glass dashboards, hover-over-charts expanded history flyouts, detachable floating desktop widgets, a zero-dependency `btop`-style 24-bit Braille terminal console, and 30-day SQLite telemetry recording to **macOS**, **Windows 11**, **Linux (GNOME Shell 45–48)**, **Terminal / SSH (`btop` TUI)**, **iOS**, **iPadOS**, **tvOS (Apple TV 4K)**, **visionOS (Apple Vision Pro)**, **watchOS (Apple Watch)**, **Android (Phones & Pixel Tablet)**, and **Wear OS (Pixel Watch)**—with zero Electron, zero webviews, and zero proprietary runtime dependencies.
 
 > **Disclaimer:** OStatMenus is an independent, clean-room, open-source project inspired by iStat Menus. It is not affiliated with, endorsed by, or associated with Bjango Pty Ltd.
 
@@ -16,14 +16,16 @@ OStatMenus brings real-time hardware telemetry, composable status bar widgets, i
 
 ## Highlights
 
-- **8 Platforms Supported**
+- **11 Platforms Supported**
   - **macOS (Apple Silicon & Intel):** Native `NSStatusItem` menu bar with `⌘ + Drag` icon reordering, true macOS Liquid Glass (`NSGlassEffectView` / `NSVisualEffectView`), CoreGraphics + CoreText 2× Retina rendering, IOKit / Mach / SMC / IOHID / IOReport telemetry.
   - **Windows 11 (ARM64 & x64):** Single self-contained pure-Rust `.exe` (~1.4–1.7 MB, zero external DLLs) using native Win32, GDI+, Windows 11 DWM Acrylic (`DWMWA_SYSTEMBACKDROP_TYPE`) + rounded corners, floating upper-right Liquid Glass strip, System Tray icon, `NtQuerySystemInformation` / `GlobalMemoryStatusEx` / `IOCTL_DISK_PERFORMANCE` / `GetIfTable2` / `winsqlite3.dll` telemetry.
   - **Linux (GNOME Shell 45 / 46 / 47 / 48):** Pure-Rust NDJSON daemon (`ostatmenus daemon`) paired with a native ESM GNOME Shell extension (`ostatmenus@ostatmenus.org`) + GTK4/Adwaita preferences window, Cairo top-bar tokens, `/proc` + `/sys` + `hwmon` + `drm` + `power_supply` telemetry.
-  - **iOS & iPadOS:** Native SwiftUI Liquid Glass app (`apple-app/`) linked to our pure-Rust 6-slice `OStatMobile.xcframework` (`ostat-core` + 30-day SQLite history), adaptive iPhone ticker + iPad `NavigationSplitView` Stage Manager layout, live interactive chart scrubbing, Metal GPU & `UIDevice` battery/thermal enrichments.
+  - **Terminal Console (`ostatmenus tui` / `btop`):** Zero-dependency pure-Rust 24-bit TrueColor TUI with 2×4 sub-pixel Unicode Braille stacked CPU & mirrored Network graphs, per-core gradient bars, sortable process table, live SQLite multi-range switching (`1`–`5`), and all 5 Liquid Glass themes (`t`) across macOS, Linux, Windows Terminal, and SSH.
+  - **iOS & iPadOS:** Native SwiftUI Liquid Glass app (`apple-app/`) linked to our pure-Rust 8-slice `OStatMobile.xcframework` (`ostat-core` + 30-day SQLite history), adaptive iPhone ticker + iPad `NavigationSplitView` Stage Manager layout, live interactive chart scrubbing, Metal GPU & `UIDevice` battery/thermal enrichments.
   - **tvOS (Apple TV 4K):** Native 10-foot living-room 4K Liquid Glass dashboard with Siri Remote Focus Engine navigation, 3-column telemetry grid, and layered 16:9 parallax `TVAppIcon.brandassets`.
   - **visionOS (Apple Vision Pro):** Native spatial `.glassBackgroundEffect()` window with a floating bottom `.ornament()` module switcher and 3D `VisionAppIcon.solidimagestack`.
-  - **Android (Phones & Pixel Tablet):** Native Kotlin + Jetpack Compose Material 3 Liquid Glass app (`android-app/`) linked via zero-crate JNI to `libostat_mobile.so` (`arm64-v8a` & `x86_64`), featuring an adaptive Pixel Tablet split-sidebar + 3-column layout, SELinux-safe DVFS per-core CPU rings, and native Android `BatteryManager`, `ActivityManager`, `PowerManager`, and `TrafficStats`.
+  - **watchOS (Apple Watch Ultra & Series):** Standalone native SwiftUI Watch app (`OStatMenusWatch`) with triple concentric telemetry rings (`CPU · MEM · BAT`), Digital Crown vertical paging across 6 live views, and pure-Rust telemetry.
+  - **Android (Phones, Pixel Tablet & Wear OS / Pixel Watch):** Universal native Kotlin + Jetpack Compose Material 3 Liquid Glass APK (`android-app/`) linked via zero-crate JNI to `libostat_mobile.so` (`arm64-v8a` & `x86_64`), automatically adapting between Phone, Pixel Tablet split-sidebar + 3-column grid, and circular Wear OS Pixel Watch triple-ring UI!
 - **10 Interactive Modules + Combined Mode**
   - **CPU & GPU:** Stacked User/System histograms, per-core circular rings (P-core / E-core aware on Apple Silicon), GPU utilization/VRAM/temp/FPS gauges, top CPU & GPU processes, load average, uptime.
   - **Memory:** Multi-segment pressure ring (App, Wired, Compressed, Cached), pressure timeline, Swap, page-ins/page-outs, top memory processes.
@@ -57,7 +59,9 @@ Grab the ready-to-run build for your OS from [**GitHub Releases**](https://githu
 | **iOS & iPadOS (iPhone & iPad)** | `OStatMenus-v0.2.0-ios-ipados.ipa` | Sideload with AltStore / SideStore / Sideloadly, or open `apple-app/OStatMenus.xcodeproj` in Xcode to run directly. |
 | **tvOS (Apple TV 4K)** | `OStatMenus-v0.2.0-tvos.ipa` | Install via Xcode / Apple Configurator, or open `apple-app/OStatMenus.xcodeproj` in Xcode (Apple TV target). |
 | **visionOS (Apple Vision Pro)** | `OStatMenus-v0.2.0-visionos.ipa` | Install via Xcode / Apple Configurator, or open `apple-app/OStatMenus.xcodeproj` in Xcode (Vision Pro target). |
-| **Android (Phones & Pixel Tablet)** | `OStatMenus-v0.2.0-android.apk` | Tap the `.apk` on Android phone or Pixel Tablet to install (bundles native `arm64-v8a` & `x86_64` Rust JNI `libostat_mobile.so`). |
+| **watchOS (Apple Watch)** | `OStatMenus-v0.2.0-watchos.ipa` | Install via Xcode (`OStatMenusWatch` standalone target) onto Apple Watch Ultra / Series. |
+| **Android (Phones, Pixel Tablet & Wear OS)** | `OStatMenus-v0.2.0-android.apk` | Universal APK—install on Android Phone, Pixel Tablet, or Pixel Watch (Wear OS) with native `arm64-v8a` & `x86_64` Rust JNI. |
+| **Terminal Console (`btop` TUI)** | Included in macOS, Linux & Windows binaries | Run `ostatmenus tui` (or `ostatmenus btop`) in any TrueColor terminal or SSH session (`t` theme, `1-5` range, `s` sort, `q` quit). |
 | **Linux (GNOME Shell 45–48)** | `OStatMenus-v0.2.0-linux-x64-gnome.tar.gz` / `linux-gnome-src.tar.gz` | Extract and run `./scripts/install_gnome.sh`, log out/in once on Wayland, then `gnome-extensions enable ostatmenus@ostatmenus.org`. |
 
 ---

@@ -5,18 +5,20 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/apple-app/Frameworks/OStatMobile.xcframework"
 HEADERS="$ROOT/crates/ostat-mobile/include"
 
-echo "==> Building pure-Rust libostat_mobile.a for iOS, iPadOS, tvOS, and visionOS..."
+echo "==> Building pure-Rust libostat_mobile.a for iOS, iPadOS, tvOS, visionOS, and watchOS..."
 for target in \
     aarch64-apple-ios \
     aarch64-apple-ios-sim \
     aarch64-apple-tvos \
     aarch64-apple-tvos-sim \
     aarch64-apple-visionos \
-    aarch64-apple-visionos-sim; do
+    aarch64-apple-visionos-sim \
+    aarch64-apple-watchos \
+    aarch64-apple-watchos-sim; do
     cargo build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile --target "$target"
 done
 
-echo "==> Creating universal OStatMobile.xcframework (6 slices)..."
+echo "==> Creating universal OStatMobile.xcframework (8 slices)..."
 rm -rf "$OUT"
 mkdir -p "$(dirname "$OUT")"
 
@@ -27,6 +29,8 @@ xcodebuild -create-xcframework \
     -library "$ROOT/target/aarch64-apple-tvos-sim/release/libostat_mobile.a" -headers "$HEADERS" \
     -library "$ROOT/target/aarch64-apple-visionos/release/libostat_mobile.a" -headers "$HEADERS" \
     -library "$ROOT/target/aarch64-apple-visionos-sim/release/libostat_mobile.a" -headers "$HEADERS" \
+    -library "$ROOT/target/aarch64-apple-watchos/release/libostat_mobile.a" -headers "$HEADERS" \
+    -library "$ROOT/target/aarch64-apple-watchos-sim/release/libostat_mobile.a" -headers "$HEADERS" \
     -output "$OUT"
 
 echo "Done! Created $OUT"

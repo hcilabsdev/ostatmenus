@@ -14,6 +14,13 @@
 		100000050000000000000001 /* OStatMenusApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000050000000000000001 /* OStatMenusApp.swift */; };
 		100000060000000000000001 /* OStatMobile.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 200000060000000000000001 /* OStatMobile.xcframework */; };
 		100000070000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000090000000000000001 /* Assets.xcassets */; };
+		100000110000000000000001 /* OStatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000001 /* OStatModels.swift */; };
+		100000120000000000000001 /* OStatEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000020000000000000001 /* OStatEngine.swift */; };
+		100000130000000000000001 /* LiquidGlassCharts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000030000000000000001 /* LiquidGlassCharts.swift */; };
+		100000140000000000000001 /* WatchDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000100000000000000001 /* WatchDashboardView.swift */; };
+		100000150000000000000001 /* OStatMenusApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000050000000000000001 /* OStatMenusApp.swift */; };
+		100000160000000000000001 /* OStatMobile.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 200000060000000000000001 /* OStatMobile.xcframework */; };
+		100000170000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000090000000000000001 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,6 +33,9 @@
 		200000070000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		200000080000000000000001 /* OStatMenus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OStatMenus.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		200000090000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		200000100000000000000001 /* WatchDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDashboardView.swift; sourceTree = "<group>"; };
+		200000110000000000000001 /* Info-watchOS.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info-watchOS.plist"; sourceTree = "<group>"; };
+		200000120000000000000001 /* OStatMenusWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OStatMenusWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -34,6 +44,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				100000060000000000000001 /* OStatMobile.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		300000020000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000160000000000000001 /* OStatMobile.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -47,6 +65,7 @@
 				400000030000000000000001 /* Frameworks */,
 				200000090000000000000001 /* Assets.xcassets */,
 				200000070000000000000001 /* Info.plist */,
+				200000110000000000000001 /* Info-watchOS.plist */,
 				400000040000000000000001 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -58,6 +77,7 @@
 				200000020000000000000001 /* OStatEngine.swift */,
 				200000030000000000000001 /* LiquidGlassCharts.swift */,
 				200000040000000000000001 /* DashboardViews.swift */,
+				200000100000000000000001 /* WatchDashboardView.swift */,
 				200000050000000000000001 /* OStatMenusApp.swift */,
 			);
 			path = Sources;
@@ -75,6 +95,7 @@
 			isa = PBXGroup;
 			children = (
 				200000080000000000000001 /* OStatMenus.app */,
+				200000120000000000000001 /* OStatMenusWatch.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -97,6 +118,23 @@
 			name = OStatMenus;
 			productName = OStatMenus;
 			productReference = 200000080000000000000001 /* OStatMenus.app */;
+			productType = "com.apple.product-type.application";
+		};
+		500000020000000000000001 /* OStatMenusWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 600000030000000000000001 /* Build configuration list for PBXNativeTarget "OStatMenusWatch" */;
+			buildPhases = (
+				700000020000000000000001 /* Sources */,
+				300000020000000000000001 /* Frameworks */,
+				750000020000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OStatMenusWatch;
+			productName = OStatMenusWatch;
+			productReference = 200000120000000000000001 /* OStatMenusWatch.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -123,6 +161,7 @@
 			projectRoot = "";
 			targets = (
 				500000010000000000000001 /* OStatMenus */,
+				500000020000000000000001 /* OStatMenusWatch */,
 			);
 		};
 /* End PBXProject section */
@@ -133,6 +172,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				100000070000000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		750000020000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000170000000000000001 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -151,6 +198,18 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		700000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000110000000000000001 /* OStatModels.swift in Sources */,
+				100000120000000000000001 /* OStatEngine.swift in Sources */,
+				100000130000000000000001 /* LiquidGlassCharts.swift in Sources */,
+				100000140000000000000001 /* WatchDashboardView.swift in Sources */,
+				100000150000000000000001 /* OStatMenusApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
@@ -162,6 +221,7 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				TVOS_DEPLOYMENT_TARGET = 17.0;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 				XROS_DEPLOYMENT_TARGET = 2.0;
 				SWIFT_VERSION = 5.0;
 			};
@@ -175,6 +235,7 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				TVOS_DEPLOYMENT_TARGET = 17.0;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 				XROS_DEPLOYMENT_TARGET = 2.0;
 				SWIFT_VERSION = 5.0;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -237,6 +298,58 @@
 			};
 			name = Release;
 		};
+		900000050000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = WatchAppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Info-watchOS.plist";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.ostatmenus.watch;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		900000060000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = WatchAppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Info-watchOS.plist";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.ostatmenus.watch;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -254,6 +367,15 @@
 			buildConfigurations = (
 				900000030000000000000001 /* Debug */,
 				900000040000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		600000030000000000000001 /* Build configuration list for PBXNativeTarget "OStatMenusWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				900000050000000000000001 /* Debug */,
+				900000060000000000000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

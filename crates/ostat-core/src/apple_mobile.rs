@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "ios", target_os = "visionos", target_os = "tvos"))]
+#![cfg(any(target_os = "ios", target_os = "visionos", target_os = "tvos", target_os = "watchos"))]
 #![allow(non_camel_case_types, dead_code)]
 
 use std::collections::HashMap;

@@ -25,6 +25,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -335,12 +337,29 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
         weather = withContext(Dispatchers.IO) { fetchAndroidWeather() }
     }
 
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val isTablet = screenWidthDp >= 700
+    val cfg = LocalConfiguration.current
+    val screenWidthDp = cfg.screenWidthDp
+    val isWatch = cfg.isScreenRound || screenWidthDp < 300
+    val isTablet = !isWatch && screenWidthDp >= 700
     val overviewCols = when {
         screenWidthDp >= 1120 -> 3
         isTablet -> 2
         else -> 1
+    }
+
+    if (isWatch) {
+        WearOsWatchDashboard(
+            telemetry = telemetry,
+            weather = weather,
+            theme = theme,
+            fahrenheit = fahrenheit,
+            onCycleTheme = {
+                val all = GlassTheme.entries
+                theme = all[(all.indexOf(theme) + 1) % all.size]
+            },
+            onToggleUnit = { fahrenheit = !fahrenheit }
+        )
+        return
     }
 
     val statusStrip: @Composable () -> Unit = {
@@ -689,6 +708,227 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Wear OS / Pixel Watch Circular Liquid Glass UI
+// ---------------------------------------------------------------------------
+
+@Composable
+fun WearOsWatchDashboard(
+    telemetry: MobileTelemetry,
+    weather: WeatherState,
+    theme: GlassTheme,
+    fahrenheit: Boolean,
+    onCycleTheme: () -> Unit,
+    onToggleUnit: () -> Unit,
+) {
+    val pagerState = rememberPagerState(pageCount = { 5 })
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.radialGradient(listOf(theme.bgBot, theme.bgTop, Color(0xFF05070E))))
+    ) {
+        VerticalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 22.dp, vertical = 18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                when (page) {
+                    // Page 0: Circular Hero Triple Concentric Telemetry Rings
+                    0 -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
+                                color = theme.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Box(modifier = Modifier.size(124.dp), contentAlignment = Alignment.Center) {
+                                Canvas(Modifier.fillMaxSize()) {
+                                    val w1 = 9.dp.toPx()
+                                    val w2 = 8.dp.toPx()
+                                    val w3 = 7.dp.toPx()
+                                    val track = Color.White.copy(alpha = 0.12f)
+                                    // Outer CPU Ring
+                                    drawArc(track, 0f, 360f, false, style = Stroke(w1, cap = StrokeCap.Round))
+                                    drawArc(
+                                        theme.accent, -90f,
+                                        (telemetry.cpuTotalPct.coerceIn(2.0, 100.0) / 100.0 * 360.0).toFloat(),
+                                        false, style = Stroke(w1, cap = StrokeCap.Round)
+                                    )
+                                    // Middle Memory Ring
+                                    val pad2 = 13.dp.toPx()
+                                    val sz2 = Size(size.width - pad2 * 2, size.height - pad2 * 2)
+                                    drawArc(track, 0f, 360f, false, Offset(pad2, pad2), sz2, style = Stroke(w2, cap = StrokeCap.Round))
+                                    drawArc(
+                                        theme.secondary, -90f,
+                                        (telemetry.memPct.coerceIn(2.0, 100.0) / 100.0 * 360.0).toFloat(),
+                                        false, Offset(pad2, pad2), sz2, style = Stroke(w2, cap = StrokeCap.Round)
+                                    )
+                                    // Inner Battery Ring
+                                    val pad3 = 25.dp.toPx()
+                                    val sz3 = Size(size.width - pad3 * 2, size.height - pad3 * 2)
+                                    drawArc(track, 0f, 360f, false, Offset(pad3, pad3), sz3, style = Stroke(w3, cap = StrokeCap.Round))
+                                    drawArc(
+                                        Color(0xFF47D6A3), -90f,
+                                        (telemetry.batteryPct.coerceIn(2.0, 100.0) / 100.0 * 360.0).toFloat(),
+                                        false, Offset(pad3, pad3), sz3, style = Stroke(w3, cap = StrokeCap.Round)
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        "${telemetry.cpuTotalPct.toInt()}%",
+                                        color = theme.textPrimary,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                    Text("CPU", color = theme.textSecondary, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("M ${telemetry.memPct.toInt()}%", color = theme.secondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                Text("·", color = theme.textSecondary, fontSize = 10.sp)
+                                Text("B ${telemetry.batteryPct.toInt()}%", color = Color(0xFF47D6A3), fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                            }
+                        }
+                    }
+                    // Page 1: Live CPU Stacked Histogram + Core Count
+                    1 -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("CPU · ${telemetry.cpuTotalPct.toInt()}%", color = theme.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(64.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.Black.copy(alpha = 0.35f))
+                                    .padding(5.dp)
+                            ) {
+                                val bars = 24
+                                val slot = size.width / bars
+                                val bw = max(2f, slot - 2f)
+                                val data = telemetry.cpuSeries.takeLast(bars)
+                                val off = max(0, bars - data.size)
+                                data.forEachIndexed { idx, (u, s) ->
+                                    val x = (off + idx) * slot
+                                    val uh = ((u.coerceIn(0.0, 100.0) / 100.0) * size.height).toFloat()
+                                    val sh = ((s.coerceIn(0.0, 100.0 - u) / 100.0) * size.height).toFloat()
+                                    if (uh > 1f) drawRoundRect(theme.accent, Offset(x, size.height - uh), Size(bw, uh), CornerRadius(2f, 2f))
+                                    if (sh > 1f) drawRoundRect(theme.secondary, Offset(x, size.height - uh - sh), Size(bw, sh), CornerRadius(2f, 2f))
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("U ${telemetry.cpuUserPct.toInt()}%", color = theme.accent, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                Text("S ${telemetry.cpuSysPct.toInt()}%", color = theme.secondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                Text("${telemetry.cpuCores}C", color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                            }
+                        }
+                    }
+                    // Page 2: Memory & Storage Rings
+                    2 -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("MEMORY & SSD", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                RingGaugeBox(telemetry.memPct / 100.0, "RAM", "${telemetry.memPct.toInt()}%", theme.accent, theme, 66)
+                                RingGaugeBox(telemetry.storagePct / 100.0, "SSD", "${telemetry.storagePct.toInt()}%", Color(0xFF47D6A3), theme, 66)
+                            }
+                            Text(
+                                "${fmtBytes(telemetry.memUsedBytes)} / ${fmtBytes(telemetry.memTotalBytes)}",
+                                color = theme.textSecondary,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                    // Page 3: Thermal, Power & Network
+                    3 -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                        ) {
+                            Text("POWER & NET", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            InfoRow("Battery", "${telemetry.batteryPct.toInt()}%", theme)
+                            InfoRow("Thermal", "${telemetry.thermalStatus} · ${fmtTemp(telemetry.batteryTempC, fahrenheit)}", theme)
+                            InfoRow("Net ↓", fmtRate(telemetry.netRxBps), theme)
+                            InfoRow("Net ↑", fmtRate(telemetry.netTxBps), theme)
+                        }
+                    }
+                    // Page 4: Weather, Moon & Quick Theme Toggle
+                    else -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(if (weather.available) weather.city else "WEATHER & SKY", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (weather.available) "${fmtTemp(weather.tempC, fahrenheit)} · ${weather.condition}" else telemetry.moonName,
+                                color = theme.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text("${telemetry.sunrise} / ${telemetry.sunset}", color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(theme.accent.copy(alpha = 0.25f))
+                                        .clickable(onClick = onCycleTheme)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Theme", color = theme.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .clickable(onClick = onToggleUnit)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(if (fahrenheit) "°F" else "°C", color = theme.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right-edge Wear OS circular page indicator dots
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            repeat(5) { idx ->
+                Box(
+                    Modifier
+                        .size(if (pagerState.currentPage == idx) 5.dp else 3.5.dp)
+                        .clip(CircleShape)
+                        .background(if (pagerState.currentPage == idx) theme.accent else Color.White.copy(alpha = 0.28f))
+                )
             }
         }
     }
