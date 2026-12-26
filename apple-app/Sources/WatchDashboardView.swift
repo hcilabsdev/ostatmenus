@@ -469,7 +469,7 @@ struct WatchDashboardView: View {
 
             if let a {
                 watchInfoRow("Moon", a.moon_phase_name)
-                watchInfoRow("Sun", "\(a.sunrise) / \(a.sunset)")
+                watchInfoRow("Sun", "\(a.sunrise ?? "--") / \(a.sunset ?? "--")")
             }
         }
         .padding(.horizontal, 8)

@@ -320,8 +320,9 @@ final class OStatEngine: ObservableObject {
                     ostat_mobile_free_string(pPtr)
                     if let d = s.data(using: .utf8),
                        let p = try? JSONDecoder().decode(DiskBenchProgress.self, from: d) {
+                        guard let engine = self else { break }
                         await MainActor.run {
-                            self?.diskBenchProgress = p
+                            engine.diskBenchProgress = p
                         }
                     }
                 }
@@ -379,8 +380,9 @@ final class OStatEngine: ObservableObject {
                 try? await Task.sleep(nanoseconds: 180_000_000)
                 if let data = Self.callNetAnalyzerRaw("iperf3_progress"),
                    let prog = try? JSONDecoder().decode(Iperf3Progress.self, from: data) {
+                    guard let engine = self else { break }
                     await MainActor.run {
-                        self?.iperf3Progress = prog
+                        engine.iperf3Progress = prog
                     }
                 }
             }
@@ -1144,7 +1146,7 @@ final class OStatEngine: ObservableObject {
         #if os(watchOS)
         return BonjourScanResult(scan_ms: 0, services: [])
         #else
-        final class Collector: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+        final class Collector: NSObject, NetServiceBrowserDelegate, NetServiceDelegate, @unchecked Sendable {
             var browsers: [NetServiceBrowser] = []
             var pendingServices: [NetService] = []
             var resolvedByType: [String: (instances: Set<String>, hosts: [String: BonjourHostDetail])] = [:]
