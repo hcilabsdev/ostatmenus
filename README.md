@@ -14,9 +14,101 @@ OpenStatMenus brings real-time hardware telemetry, composable status bar widgets
 
 ---
 
+## Screenshots Across All 12 Platforms
+
+### Desktop & Terminal
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>macOS — Menu Bar, CPU Popover &amp; 1h Hover Flyout</strong><br/>
+      <img src="assets/screenshots/macos_popover_flyout.jpg" alt="OpenStatMenus on macOS — CPU Popover and Hover Flyout" />
+    </td>
+    <td width="50%" align="center">
+      <strong>macOS — 1:1 Synced Liquid Glass Studio</strong><br/>
+      <img src="assets/screenshots/macos_studio.jpg" alt="OpenStatMenus on macOS — Liquid Glass Settings Studio" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Windows 11 — Upper-Right Bar, Acrylic Popover &amp; Flyout</strong><br/>
+      <img src="assets/screenshots/windows11_popover.jpg" alt="OpenStatMenus on Windows 11 — Floating Bar and Popover" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Windows 11 — Settings Studio &amp; Detached Widget</strong><br/>
+      <img src="assets/screenshots/windows11_studio.jpg" alt="OpenStatMenus on Windows 11 — Settings Studio and Detached Widget" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Linux (Ubuntu 24.04 · GNOME Shell 46) — Top Bar &amp; Studio</strong><br/>
+      <img src="assets/screenshots/linux_gnome.jpg" alt="OpenStatMenus on Ubuntu 24.04 GNOME Shell 46" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Terminal Console (<code>ostatmenus tui</code> · 24-Bit Braille)</strong><br/>
+      <img src="assets/screenshots/terminal_tui.png" alt="OpenStatMenus Terminal Console btop-style TUI" />
+    </td>
+  </tr>
+</table>
+
+### Spatial &amp; Living Room (visionOS &amp; tvOS)
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>visionOS — Apple Vision Pro Spatial Glass Window</strong><br/>
+      <img src="assets/screenshots/visionos.jpg" alt="OpenStatMenus Spatial on Apple Vision Pro" />
+    </td>
+    <td width="50%" align="center">
+      <strong>tvOS — Apple TV 4K Living-Room Dashboard</strong><br/>
+      <img src="assets/screenshots/tvos.jpg" alt="OpenStatMenus on Apple TV 4K" />
+    </td>
+  </tr>
+</table>
+
+### Tablets (iPadOS &amp; Pixel Tablet)
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>iPadOS — iPad Pro M5 Stage Manager Layout</strong><br/>
+      <img src="assets/screenshots/ipados.jpg" alt="OpenStatMenus on iPadOS" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Android Tablet — Pixel Tablet 3-Column Split Layout</strong><br/>
+      <img src="assets/screenshots/android_tablet.png" alt="OpenStatMenus on Pixel Tablet" />
+    </td>
+  </tr>
+</table>
+
+### Phones &amp; Smartwatches (iOS, Android, watchOS &amp; Wear OS)
+
+<table>
+  <tr>
+    <td width="28%" align="center">
+      <strong>iOS (iPhone)</strong><br/>
+      <img src="assets/screenshots/ios.jpg" alt="OpenStatMenus on iPhone" />
+    </td>
+    <td width="28%" align="center">
+      <strong>Android (Phone)</strong><br/>
+      <img src="assets/screenshots/android_phone.png" alt="OpenStatMenus on Android Phone" />
+    </td>
+    <td width="22%" align="center">
+      <strong>watchOS (Apple Watch Ultra)</strong><br/>
+      <img src="assets/screenshots/watchos.png" alt="OpenStatMenus on Apple Watch Ultra" />
+    </td>
+    <td width="22%" align="center">
+      <strong>Wear OS (Pixel Watch)</strong><br/>
+      <img src="assets/screenshots/wearos_watch.png" alt="OpenStatMenus on Wear OS Pixel Watch" />
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Highlights
 
-- **11 Platforms Supported**
+- **12 Platforms Supported**
   - **macOS (Apple Silicon & Intel):** Native `NSStatusItem` menu bar with `⌘ + Drag` icon reordering, true macOS Liquid Glass (`NSGlassEffectView` / `NSVisualEffectView`), CoreGraphics + CoreText 2× Retina rendering, IOKit / Mach / SMC / IOHID / IOReport telemetry.
   - **Windows 11 (ARM64 & x64):** Single self-contained pure-Rust `.exe` (~1.4–1.7 MB, zero external DLLs) using native Win32, GDI+, Windows 11 DWM Acrylic (`DWMWA_SYSTEMBACKDROP_TYPE`) + rounded corners, floating upper-right Liquid Glass strip, System Tray icon, `NtQuerySystemInformation` / `GlobalMemoryStatusEx` / `IOCTL_DISK_PERFORMANCE` / `GetIfTable2` / `winsqlite3.dll` telemetry.
   - **Linux (GNOME Shell 45 / 46 / 47 / 48):** Pure-Rust NDJSON daemon (`ostatmenus daemon`) paired with a native ESM GNOME Shell extension (`ostatmenus@ostatmenus.org`) + GTK4/Adwaita preferences window, Cairo top-bar tokens, `/proc` + `/sys` + `hwmon` + `drm` + `power_supply` telemetry.
