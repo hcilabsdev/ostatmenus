@@ -270,6 +270,16 @@ def check_parity_matrix() -> Tuple[str, str]:
             ["rust_core", "apple"],
             r"discoverAppleNativeBonjour|discoverAppleNativeUpnp|Unicast SSDP M-SEARCH",
         ),
+        (
+            "Non-Blocking Async Progress Bars & Cancel Across Desktop/Linux/Mobile",
+            ["rust_core", "desktop", "daemon", "gnome", "apple", "android"],
+            r"draw_progress_bar|drawProgressBar|CancelDiskBench|cancel_disk_bench|iperf3_cancel|disk_bench_progress|LinearProgressIndicator|ProgressView",
+        ),
+        (
+            "Foldable/Expandable Triage Accordion & Drill-Down Parity",
+            ["desktop", "gnome", "apple", "android"],
+            r"SelectTriageStep|ostat-fold-row|selectedTriageStep|expandedTriageStep|expandedStep",
+        ),
     ]
 
     cache = {}
@@ -286,8 +296,14 @@ def check_parity_matrix() -> Tuple[str, str]:
                 failures.append(f"MISSING [{feat}] on platform '{p}'")
 
     # Verify default Traffic Sankey mode is 0 (Hosts) on Desktop, Apple, Android, TUI, GNOME
+    # and non-blocking async progress pollers exist on macOS, Windows, and Linux GNOME
     defaults_checks = [
         ("crates/ostat-app/src/panels.rs", r"traffic_sankey_mode:\s*0"),
+        ("crates/ostat-app/src/menubar.rs", r"onProgressTick:"),
+        ("crates/ostat-app/src/win_ui.rs", r"TIMER_PROGRESS"),
+        ("crates/ostat-app/src/win_ui.rs", r"fn poll_async_progress"),
+        ("gnome-extension/ostatmenus@ostatmenus.org/extension.js", r"_ensureProgressTimer"),
+        ("gnome-extension/ostatmenus@ostatmenus.org/extension.js", r"ind\.rebuildPopup\(\)"),
         ("apple-app/Sources/DashboardViews.swift", r"var trafficSankeyMode:\s*Int\s*=\s*0"),
         ("android-app/app/src/main/java/org/ostatmenus/InspectorViews.kt", r"var trafficSankeyMode by remember \{ mutableIntStateOf\(0\) \}"),
         ("crates/ostat-app/src/tui.rs", r"net_sub_mode:\s*0"),

@@ -8,6 +8,8 @@ use std::mem;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ostat_core::alerts::{AlertEngine, AlertEvent};
 use ostat_core::{TelemetryCollector, TelemetrySnapshot};
@@ -141,6 +143,7 @@ const IDM_QUIT: usize = 1099;
 
 const TIMER_TICK: usize = 1;
 const TIMER_BAR_KEEPTOP: usize = 2;
+const TIMER_PROGRESS: usize = 3;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -772,6 +775,101 @@ struct DetachedPanelWin {
     drag_start_win: POINT,
 }
 
+enum WinAsyncPayload {
+    LanScan(ostat_core::net_analyzer::LanScanResult),
+    BonjourScan(ostat_core::net_analyzer::BonjourScanResult),
+    UpnpScan(ostat_core::net_analyzer::UpnpScanResult),
+    PingTool(ostat_core::net_analyzer::PingToolResult),
+    DnsTool(ostat_core::net_analyzer::DnsLookupResult),
+    PortTool(ostat_core::net_analyzer::PortScanResult),
+    RouteTool(ostat_core::net_analyzer::TracerouteResult),
+    WhoisTool(ostat_core::net_analyzer::WhoisResult),
+    MacTool(ostat_core::net_analyzer::MacLookupResult),
+    IpCalcTool(ostat_core::net_analyzer::IpCalcResult),
+    SpeedTest(ostat_core::net_analyzer::SpeedTestResult),
+    Iperf3(ostat_core::iperf3::Iperf3Result),
+    DiskBench(ostat_core::disk_bench::DiskBenchResult),
+    Triage(ostat_core::triage::FirstFiveMinutesReport),
+    SpaceMap {
+        result: ostat_core::storage_map::SpaceMapSnapshot,
+        push_target: Option<String>,
+        reset_stack: bool,
+    },
+    Inspector(ostat_core::inspector::InspectorSnapshot),
+    InspectorElevated(Result<ostat_core::inspector::InspectorSnapshot, String>),
+    NetInfo(ostat_core::net_analyzer::NetworkAnalyzerInfo),
+    ExternalIps(ostat_core::net_analyzer::ExternalIpResult),
+    PublicIpGeo(ostat_core::net_analyzer::IpGeoInfo),
+}
+
+struct WinAsyncEnvelope {
+    detached_key: Option<usize>,
+    payload: WinAsyncPayload,
+}
+
+fn win_ui_any_busy(ui: &PanelUiState) -> bool {
+    ui.busy_lan
+        || ui.busy_tool
+        || ui.busy_speed
+        || ui.busy_iperf3
+        || ui.busy_disk_bench
+        || ui.busy_triage
+        || ui.busy_spacemap
+        || ui.busy_inspector
+        || ui.busy_ext_ip
+}
+
+fn apply_win_async_payload(ui: &mut PanelUiState, payload: WinAsyncPayload) {
+    match payload {
+        WinAsyncPayload::LanScan(r) => { ui.lan_scan = Some(r); ui.busy_lan = false; }
+        WinAsyncPayload::BonjourScan(r) => { ui.bonjour_scan = Some(r); ui.busy_lan = false; }
+        WinAsyncPayload::UpnpScan(r) => { ui.upnp_scan = Some(r); ui.busy_lan = false; }
+        WinAsyncPayload::PingTool(r) => { ui.ping_tool = Some(r); ui.busy_tool = false; ui.busy_tool_label = None; }
+        WinAsyncPayload::DnsTool(r) => { ui.dns_tool = Some(r); ui.busy_tool = false; ui.busy_tool_label = None; }
+        WinAsyncPayload::PortTool(r) => { ui.port_tool = Some(r); ui.busy_tool = false; ui.busy_tool_label = None; }
+        WinAsyncPayload::RouteTool(r) => { ui.route_tool = Some(r); ui.busy_tool = false; ui.busy_tool_label = None; }
+        WinAsyncPayload::WhoisTool(r) => { ui.whois_tool = Some(r); ui.busy_tool = false; ui.busy_tool_label = None; }
+        WinAsyncPayload::MacTool(r) => { ui.mac_tool = Some(r); ui.busy_tool = false; ui.busy_tool_label = None; }
+        WinAsyncPayload::IpCalcTool(r) => { ui.ipcalc_tool = Some(r); ui.busy_tool = false; ui.busy_tool_label = None; }
+        WinAsyncPayload::SpeedTest(r) => { ui.speed_test = Some(r); ui.busy_speed = false; }
+        WinAsyncPayload::Iperf3(r) => { ui.iperf3_result = Some(r); ui.busy_iperf3 = false; }
+        WinAsyncPayload::DiskBench(r) => { ui.disk_bench_result = Some(r); ui.busy_disk_bench = false; }
+        WinAsyncPayload::Triage(r) => { ui.triage_report = Some(r); ui.busy_triage = false; }
+        WinAsyncPayload::SpaceMap { result, push_target, reset_stack } => {
+            if let Some(target) = push_target {
+                if let Some(cur) = ui.space_map.as_ref().map(|s| s.root_path.clone()) {
+                    if cur != target {
+                        ui.space_nav_stack.push(cur);
+                    }
+                }
+            } else if reset_stack {
+                ui.space_nav_stack.clear();
+            }
+            ui.space_map = Some(result);
+            ui.busy_spacemap = false;
+        }
+        WinAsyncPayload::Inspector(ins) => { ui.inspector = Some(ins); ui.busy_inspector = false; }
+        WinAsyncPayload::InspectorElevated(res) => {
+            ui.busy_inspector = false;
+            match res {
+                Ok(ins) => {
+                    ui.inspector = Some(ins);
+                    ui.copied_toast = Some("Elevated scan complete".into());
+                }
+                Err(e) => ui.copied_toast = Some(e),
+            }
+        }
+        WinAsyncPayload::NetInfo(ni) => { ui.net_info = Some(ni); }
+        WinAsyncPayload::ExternalIps(ext) => {
+            let info = ui.net_info.get_or_insert_with(ostat_core::net_analyzer::collect_network_info);
+            if ext.ipv4.is_some() { info.connection.external_ipv4 = ext.ipv4; }
+            if ext.ipv6.is_some() { info.connection.external_ipv6 = ext.ipv6; }
+            ui.busy_ext_ip = false;
+        }
+        WinAsyncPayload::PublicIpGeo(g) => { ui.public_ip_geo = Some(g); ui.busy_ext_ip = false; }
+    }
+}
+
 struct WinAppState {
     hinstance: HINSTANCE,
     collector: TelemetryCollector,
@@ -780,6 +878,9 @@ struct WinAppState {
     config: AppConfig,
     latest: Option<TelemetrySnapshot>,
     recent_alerts: Vec<AlertEvent>,
+    async_inbox: Arc<Mutex<Vec<WinAsyncEnvelope>>>,
+    async_dirty: Arc<AtomicBool>,
+    async_in_flight: Arc<AtomicUsize>,
 
     // Module ordering on the floating Windows 11 taskbar strip
     module_order: Vec<&'static str>,
@@ -872,6 +973,74 @@ fn is_module_enabled(cfg: &AppConfig, id: &str) -> bool {
 }
 
 impl WinAppState {
+    fn spawn_bg<F>(&self, detached_key: Option<usize>, work: F)
+    where
+        F: FnOnce() -> WinAsyncPayload + Send + 'static,
+    {
+        let inbox = Arc::clone(&self.async_inbox);
+        let dirty = Arc::clone(&self.async_dirty);
+        let in_flight = Arc::clone(&self.async_in_flight);
+        in_flight.fetch_add(1, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let payload = work();
+            if let Ok(mut q) = inbox.lock() {
+                q.push(WinAsyncEnvelope { detached_key, payload });
+                dirty.store(true, Ordering::Release);
+            }
+            in_flight.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+
+    fn poll_async_progress(&mut self) {
+        let in_flight = self.async_in_flight.load(Ordering::Acquire);
+        let dirty = self.async_dirty.swap(false, Ordering::AcqRel);
+        if in_flight == 0 && !dirty {
+            return;
+        }
+        let mut redraw_pop = false;
+        let mut redraw_dets: Vec<usize> = Vec::new();
+        if dirty {
+            let drained = self
+                .async_inbox
+                .lock()
+                .map(|mut q| std::mem::take(&mut *q))
+                .unwrap_or_default();
+            for env in drained {
+                if let Some(k) = env.detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        apply_win_async_payload(&mut dw.ui, env.payload);
+                        if !redraw_dets.contains(&k) {
+                            redraw_dets.push(k);
+                        }
+                    }
+                } else {
+                    apply_win_async_payload(&mut self.pop_ui, env.payload);
+                    redraw_pop = true;
+                }
+            }
+        }
+        if in_flight > 0 {
+            if self.pop_kind.is_some() && win_ui_any_busy(&self.pop_ui) {
+                self.pop_ui.anim_tick = self.pop_ui.anim_tick.wrapping_add(1);
+                redraw_pop = true;
+            }
+            for (&k, dw) in self.detached.iter_mut() {
+                if win_ui_any_busy(&dw.ui) {
+                    dw.ui.anim_tick = dw.ui.anim_tick.wrapping_add(1);
+                    if !redraw_dets.contains(&k) {
+                        redraw_dets.push(k);
+                    }
+                }
+            }
+        }
+        if redraw_pop && self.pop_kind.is_some() {
+            self.render_popover(false);
+        }
+        for k in redraw_dets {
+            self.render_detached_window(k, false);
+        }
+    }
+
     fn active_bar_modules(&self) -> Vec<&'static str> {
         if self.config.combined_mode {
             return vec!["combined"];
@@ -1555,25 +1724,33 @@ impl WinAppState {
                 }
             }
             UiAction::SelectNetworkTab(t) => {
-                if let Some(k) = detached_key {
-                    if let Some(dw) = self.detached.get_mut(&k) {
-                        dw.ui.network_tab = t;
-                        if t == 1 && dw.ui.net_info.is_none() {
-                            dw.ui.net_info = Some(ostat_core::net_analyzer::collect_network_info());
-                        } else if t == 4 && dw.ui.inspector.is_none() {
-                            dw.ui.inspector = Some(ostat_core::inspector::sample_ports_and_files());
-                        }
-                    }
-                    self.render_detached_window(k, false);
+                let mut need_info = false;
+                let mut need_ports = false;
+                let ui = if let Some(k) = detached_key {
+                    self.detached.get_mut(&k).map(|dw| &mut dw.ui)
                 } else {
-                    self.pop_ui.network_tab = t;
-                    if t == 1 && self.pop_ui.net_info.is_none() {
-                        self.pop_ui.net_info = Some(ostat_core::net_analyzer::collect_network_info());
-                    } else if t == 4 && self.pop_ui.inspector.is_none() {
-                        self.pop_ui.inspector = Some(ostat_core::inspector::sample_ports_and_files());
+                    Some(&mut self.pop_ui)
+                };
+                if let Some(ui) = ui {
+                    ui.network_tab = t;
+                    if t == 1 && ui.net_info.is_none() {
+                        need_info = true;
+                    } else if t == 4 && ui.inspector.is_none() && !ui.busy_inspector {
+                        ui.busy_inspector = true;
+                        need_ports = true;
                     }
-                    self.render_popover(false);
                 }
+                if need_info {
+                    self.spawn_bg(detached_key, || {
+                        WinAsyncPayload::NetInfo(ostat_core::net_analyzer::collect_network_info())
+                    });
+                }
+                if need_ports {
+                    self.spawn_bg(detached_key, || {
+                        WinAsyncPayload::Inspector(ostat_core::inspector::sample_ports_and_files())
+                    });
+                }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::SelectNetToolKind(kind) => {
                 if let Some(k) = detached_key {
@@ -1643,52 +1820,103 @@ impl WinAppState {
                 if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::LookupPublicIpGeo(ip) => {
-                let g = ostat_core::net_analyzer::lookup_ip_geo(&ip);
-                if let Some(k) = detached_key { if let Some(dw) = self.detached.get_mut(&k) { dw.ui.public_ip_geo = Some(g); } self.render_detached_window(k, false); }
-                else { self.pop_ui.public_ip_geo = Some(g); self.render_popover(false); }
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.busy_ext_ip = true; }
+                } else {
+                    self.pop_ui.busy_ext_ip = true;
+                }
+                self.spawn_bg(detached_key, move || {
+                    WinAsyncPayload::PublicIpGeo(ostat_core::net_analyzer::lookup_ip_geo(&ip))
+                });
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::RunHostPing(ip) => {
-                let r = ostat_core::net_analyzer::run_ping_advanced(&ip, 4, "ICMP", 300, 56, false, 443);
+                let ip_bg = ip.clone();
                 let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|d| &mut d.ui) } else { Some(&mut self.pop_ui) };
-                if let Some(ui) = ui { ui.custom_tool_host = Some(ip); ui.network_tab = 3; ui.net_tool_kind = 0; ui.ping_tool = Some(r); }
+                if let Some(ui) = ui {
+                    ui.custom_tool_host = Some(ip);
+                    ui.network_tab = 3;
+                    ui.net_tool_kind = 0;
+                    ui.busy_tool = true;
+                    ui.busy_tool_label = Some(format!("Pinging {ip_bg}…"));
+                }
+                self.spawn_bg(detached_key, move || {
+                    WinAsyncPayload::PingTool(ostat_core::net_analyzer::run_ping_advanced(&ip_bg, 4, "ICMP", 300, 56, false, 443))
+                });
                 if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::RunHostPortScan(ip, mode) => {
-                let r = ostat_core::net_analyzer::run_port_scan_mode(&ip, &mode);
+                let ip_bg = ip.clone();
+                let mode_bg = mode.clone();
                 let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|d| &mut d.ui) } else { Some(&mut self.pop_ui) };
-                if let Some(ui) = ui { ui.custom_tool_host = Some(ip); ui.network_tab = 3; ui.net_tool_kind = 2; ui.port_tool = Some(r); }
+                if let Some(ui) = ui {
+                    ui.custom_tool_host = Some(ip);
+                    ui.network_tab = 3;
+                    ui.net_tool_kind = 2;
+                    ui.port_scan_mode = match mode.as_str() { "top1000" => 1, "all" => 2, _ => 0 };
+                    ui.busy_tool = true;
+                    ui.busy_tool_label = Some(format!("Scanning ports on {ip_bg}…"));
+                }
+                self.spawn_bg(detached_key, move || {
+                    WinAsyncPayload::PortTool(ostat_core::net_analyzer::run_port_scan_mode(&ip_bg, &mode_bg))
+                });
                 if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::RunHostRoute(ip) => {
-                let r = ostat_core::net_analyzer::run_traceroute(&ip);
+                let ip_bg = ip.clone();
                 let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|d| &mut d.ui) } else { Some(&mut self.pop_ui) };
-                if let Some(ui) = ui { ui.custom_tool_host = Some(ip); ui.network_tab = 3; ui.net_tool_kind = 3; ui.route_tool = Some(r); }
+                if let Some(ui) = ui {
+                    ui.custom_tool_host = Some(ip);
+                    ui.network_tab = 3;
+                    ui.net_tool_kind = 3;
+                    ui.busy_tool = true;
+                    ui.busy_tool_label = Some(format!("Tracing route to {ip_bg}…"));
+                }
+                self.spawn_bg(detached_key, move || {
+                    WinAsyncPayload::RouteTool(ostat_core::net_analyzer::run_traceroute(&ip_bg))
+                });
                 if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::RunNetTool => {
-                let ui = if let Some(k) = detached_key {
-                    self.detached.get_mut(&k).map(|d| &mut d.ui)
-                } else {
-                    Some(&mut self.pop_ui)
+                let params = {
+                    let ui = if let Some(k) = detached_key {
+                        self.detached.get_mut(&k).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut self.pop_ui)
+                    };
+                    ui.map(|ui| {
+                        let (host, mac) = crate::panels::resolve_net_tool_target(ui);
+                        let lbl = match ui.net_tool_kind {
+                            0 => format!("Pinging {host}…"),
+                            1 => format!("Querying DNS for {host}…"),
+                            2 => format!("Scanning ports on {host}…"),
+                            3 => format!("Tracing hops to {host}…"),
+                            4 => format!("Querying WHOIS for {host}…"),
+                            5 => format!("Looking up MAC {mac}…"),
+                            _ => format!("Calculating subnet {host}…"),
+                        };
+                        ui.busy_tool = true;
+                        ui.busy_tool_label = Some(lbl);
+                        (ui.net_tool_kind, host, mac, ui.ping_proto, ui.ping_count, ui.port_scan_mode)
+                    })
                 };
-                if let Some(ui) = ui {
-                    let (host, mac) = crate::panels::resolve_net_tool_target(ui);
-                    match ui.net_tool_kind {
+                if let Some((kind, host, mac, ping_proto, ping_count, port_mode)) = params {
+                    self.spawn_bg(detached_key, move || match kind {
                         0 => {
-                            let proto = match ui.ping_proto { 1 => "TCP", 2 => "UDP", _ => "ICMP" };
-                            let count = match ui.ping_count { 1 => 10, 2 => 20, _ => 4 };
-                            ui.ping_tool = Some(ostat_core::net_analyzer::run_ping_advanced(&host, count, proto, 280, 56, false, 443));
+                            let proto = match ping_proto { 1 => "TCP", 2 => "UDP", _ => "ICMP" };
+                            let count = match ping_count { 1 => 10, 2 => 20, _ => 4 };
+                            WinAsyncPayload::PingTool(ostat_core::net_analyzer::run_ping_advanced(&host, count, proto, 280, 56, false, 443))
                         }
-                        1 => ui.dns_tool = Some(ostat_core::net_analyzer::run_dns_lookup(&host, "ALL", None)),
+                        1 => WinAsyncPayload::DnsTool(ostat_core::net_analyzer::run_dns_lookup(&host, "ALL", None)),
                         2 => {
-                            let mode_str = match ui.port_scan_mode { 1 => "top1000", 2 => "all", _ => "common" };
-                            ui.port_tool = Some(ostat_core::net_analyzer::run_port_scan_mode(&host, mode_str));
+                            let mode_str = match port_mode { 1 => "top1000", 2 => "all", _ => "common" };
+                            WinAsyncPayload::PortTool(ostat_core::net_analyzer::run_port_scan_mode(&host, mode_str))
                         }
-                        3 => ui.route_tool = Some(ostat_core::net_analyzer::run_traceroute(&host)),
-                        4 => ui.whois_tool = Some(ostat_core::net_analyzer::run_whois(&host)),
-                        5 => ui.mac_tool = Some(ostat_core::net_analyzer::lookup_mac(&mac)),
-                        _ => ui.ipcalc_tool = Some(ostat_core::net_analyzer::calculate_ip(&format!("{host}/24"), Some(25), None, None)),
-                    }
+                        3 => WinAsyncPayload::RouteTool(ostat_core::net_analyzer::run_traceroute(&host)),
+                        4 => WinAsyncPayload::WhoisTool(ostat_core::net_analyzer::run_whois(&host)),
+                        5 => WinAsyncPayload::MacTool(ostat_core::net_analyzer::lookup_mac(&mac)),
+                        _ => WinAsyncPayload::IpCalcTool(ostat_core::net_analyzer::calculate_ip(&format!("{host}/24"), Some(25), None, None)),
+                    });
                 }
                 if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
@@ -1702,72 +1930,44 @@ impl WinAppState {
                 }
             }
             UiAction::RefreshNetInfo => {
-                let ni = ostat_core::net_analyzer::collect_network_info();
-                if let Some(k) = detached_key {
-                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.net_info = Some(ni); }
-                    self.render_detached_window(k, false);
-                } else {
-                    self.pop_ui.net_info = Some(ni);
-                    self.render_popover(false);
-                }
+                self.spawn_bg(detached_key, || {
+                    WinAsyncPayload::NetInfo(ostat_core::net_analyzer::collect_network_info())
+                });
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::FetchExternalIps => {
-                let ext = ostat_core::net_analyzer::fetch_external_ips();
-                let ui = if let Some(k) = detached_key {
-                    self.detached.get_mut(&k).map(|d| &mut d.ui)
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.busy_ext_ip = true; }
                 } else {
-                    Some(&mut self.pop_ui)
-                };
-                if let Some(ui) = ui {
-                    let info = ui.net_info.get_or_insert_with(ostat_core::net_analyzer::collect_network_info);
-                    if ext.ipv4.is_some() { info.connection.external_ipv4 = ext.ipv4; }
-                    if ext.ipv6.is_some() { info.connection.external_ipv6 = ext.ipv6; }
+                    self.pop_ui.busy_ext_ip = true;
                 }
+                self.spawn_bg(detached_key, || {
+                    WinAsyncPayload::ExternalIps(ostat_core::net_analyzer::fetch_external_ips())
+                });
                 if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::ScanLan => {
-                let mode = if let Some(k) = detached_key {
-                    self.detached.get(&k).map(|d| d.ui.lan_mode).unwrap_or(0)
-                } else {
-                    self.pop_ui.lan_mode
+                let mode = {
+                    let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|d| &mut d.ui) } else { Some(&mut self.pop_ui) };
+                    if let Some(ui) = ui { ui.busy_lan = true; ui.lan_mode } else { 0 }
                 };
-                match mode {
-                    0 => {
-                        let r = ostat_core::net_analyzer::scan_lan_devices(None);
-                        if let Some(k) = detached_key {
-                            if let Some(dw) = self.detached.get_mut(&k) { dw.ui.lan_scan = Some(r); }
-                        } else {
-                            self.pop_ui.lan_scan = Some(r);
-                        }
-                    }
-                    1 => {
-                        let r = ostat_core::net_analyzer::discover_bonjour_services(1400);
-                        if let Some(k) = detached_key {
-                            if let Some(dw) = self.detached.get_mut(&k) { dw.ui.bonjour_scan = Some(r); }
-                        } else {
-                            self.pop_ui.bonjour_scan = Some(r);
-                        }
-                    }
-                    _ => {
-                        let r = ostat_core::net_analyzer::discover_upnp_devices(1500);
-                        if let Some(k) = detached_key {
-                            if let Some(dw) = self.detached.get_mut(&k) { dw.ui.upnp_scan = Some(r); }
-                        } else {
-                            self.pop_ui.upnp_scan = Some(r);
-                        }
-                    }
-                }
+                self.spawn_bg(detached_key, move || match mode {
+                    0 => WinAsyncPayload::LanScan(ostat_core::net_analyzer::scan_lan_devices(None)),
+                    1 => WinAsyncPayload::BonjourScan(ostat_core::net_analyzer::discover_bonjour_services(1400)),
+                    _ => WinAsyncPayload::UpnpScan(ostat_core::net_analyzer::discover_upnp_devices(1500)),
+                });
                 if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::RunSpeedTest => {
-                let r = ostat_core::net_analyzer::run_speed_test();
                 if let Some(k) = detached_key {
-                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.speed_test = Some(r); }
-                    self.render_detached_window(k, false);
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.busy_speed = true; }
                 } else {
-                    self.pop_ui.speed_test = Some(r);
-                    self.render_popover(false);
+                    self.pop_ui.busy_speed = true;
                 }
+                self.spawn_bg(detached_key, || {
+                    WinAsyncPayload::SpeedTest(ostat_core::net_analyzer::run_speed_test())
+                });
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::SelectSpeedTestMode(m) => {
                 if let Some(k) = detached_key {
@@ -1807,42 +2007,49 @@ impl WinAppState {
                 }
             }
             UiAction::RunIperf3 => {
-                let ui_ref = detached_key.and_then(|k| self.detached.get(&k).map(|dw| &dw.ui)).unwrap_or(&self.pop_ui);
-                let host = ui_ref.iperf3_host.clone().unwrap_or_else(|| {
-                    if ui_ref.iperf3_server_on {
-                        "127.0.0.1".to_string()
-                    } else {
-                        ui_ref.custom_tool_host.clone()
-                            .or_else(|| ui_ref.net_info.as_ref().and_then(|n| n.connection.default_gateway_v4.clone()))
-                            .unwrap_or_else(|| "127.0.0.1".into())
-                    }
-                });
-                if host == "127.0.0.1" && !ui_ref.iperf3_server_on {
-                    let _ = ostat_core::iperf3::start_iperf3_server(5201);
+                let params = {
+                    let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|dw| &mut dw.ui) } else { Some(&mut self.pop_ui) };
+                    ui.map(|ui| {
+                        let host = ui.iperf3_host.clone().unwrap_or_else(|| {
+                            if ui.iperf3_server_on {
+                                "127.0.0.1".to_string()
+                            } else {
+                                ui.custom_tool_host.clone()
+                                    .or_else(|| ui.net_info.as_ref().and_then(|n| n.connection.default_gateway_v4.clone()))
+                                    .unwrap_or_else(|| "127.0.0.1".into())
+                            }
+                        });
+                        let need_srv = host == "127.0.0.1" && !ui.iperf3_server_on;
+                        if need_srv { ui.iperf3_server_on = true; }
+                        ui.busy_iperf3 = true;
+                        (host, ui.iperf3_mode, ui.iperf3_streams.max(1), need_srv)
+                    })
+                };
+                if let Some((host, mode_idx, streams, need_srv)) = params {
+                    self.spawn_bg(detached_key, move || {
+                        if need_srv {
+                            let _ = ostat_core::iperf3::start_iperf3_server(5201);
+                        }
+                        let mode_str = match mode_idx { 1 => "download", 2 => "upload", _ => "both" };
+                        WinAsyncPayload::Iperf3(ostat_core::iperf3::run_iperf3_client(ostat_core::iperf3::Iperf3Config {
+                            host,
+                            port: 5201,
+                            duration_secs: 4,
+                            parallel: streams,
+                            reverse: mode_idx == 1,
+                            mode: mode_str.into(),
+                        }))
+                    });
                 }
-                let mode_str = match ui_ref.iperf3_mode { 1 => "download", 2 => "upload", _ => "both" };
-                let res = ostat_core::iperf3::run_iperf3_client(ostat_core::iperf3::Iperf3Config {
-                    host,
-                    port: 5201,
-                    duration_secs: 4,
-                    parallel: ui_ref.iperf3_streams.max(1),
-                    reverse: ui_ref.iperf3_mode == 1,
-                    mode: mode_str.into(),
-                });
-                if let Some(k) = detached_key {
-                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.iperf3_result = Some(res); }
-                    self.render_detached_window(k, false);
-                } else {
-                    self.pop_ui.iperf3_result = Some(res);
-                    self.render_popover(false);
-                }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::ToggleIperf3Reverse => {
                 if let Some(k) = detached_key {
-                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.iperf3_reverse = !dw.ui.iperf3_reverse; }
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.iperf3_mode = (dw.ui.iperf3_mode + 1) % 3; dw.ui.iperf3_reverse = dw.ui.iperf3_mode == 1; }
                     self.render_detached_window(k, false);
                 } else {
-                    self.pop_ui.iperf3_reverse = !self.pop_ui.iperf3_reverse;
+                    self.pop_ui.iperf3_mode = (self.pop_ui.iperf3_mode + 1) % 3;
+                    self.pop_ui.iperf3_reverse = self.pop_ui.iperf3_mode == 1;
                     self.render_popover(false);
                 }
             }
@@ -1858,31 +2065,35 @@ impl WinAppState {
                 }
             }
             UiAction::SelectCpuTab(t) => {
-                if let Some(k) = detached_key {
-                    if let Some(dw) = self.detached.get_mut(&k) {
-                        dw.ui.cpu_tab = t;
-                        if t == 2 && dw.ui.triage_report.is_none() {
-                            dw.ui.triage_report = Some(ostat_core::triage::run_first_five_minutes(&self.snapshot));
-                        }
+                let mut snap_clone = None;
+                let latest = self.latest.clone();
+                let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|dw| &mut dw.ui) } else { Some(&mut self.pop_ui) };
+                if let Some(ui) = ui {
+                    ui.cpu_tab = t;
+                    if t == 2 && ui.triage_report.is_none() && !ui.busy_triage {
+                        ui.busy_triage = true;
+                        snap_clone = latest;
                     }
-                    self.render_detached_window(k, false);
-                } else {
-                    self.pop_ui.cpu_tab = t;
-                    if t == 2 && self.pop_ui.triage_report.is_none() {
-                        self.pop_ui.triage_report = Some(ostat_core::triage::run_first_five_minutes(&self.snapshot));
-                    }
-                    self.render_popover(false);
                 }
+                if let Some(sp) = snap_clone {
+                    self.spawn_bg(detached_key, move || {
+                        WinAsyncPayload::Triage(ostat_core::triage::run_first_five_minutes(&sp))
+                    });
+                }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::RunTriage => {
-                let rep = ostat_core::triage::run_first_five_minutes(&self.snapshot);
-                if let Some(k) = detached_key {
-                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.triage_report = Some(rep); }
-                    self.render_detached_window(k, false);
-                } else {
-                    self.pop_ui.triage_report = Some(rep);
-                    self.render_popover(false);
+                if let Some(sp) = self.latest.clone() {
+                    if let Some(k) = detached_key {
+                        if let Some(dw) = self.detached.get_mut(&k) { dw.ui.busy_triage = true; }
+                    } else {
+                        self.pop_ui.busy_triage = true;
+                    }
+                    self.spawn_bg(detached_key, move || {
+                        WinAsyncPayload::Triage(ostat_core::triage::run_first_five_minutes(&sp))
+                    });
                 }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::SelectTriageStep(step) => {
                 if let Some(k) = detached_key {
@@ -1930,36 +2141,40 @@ impl WinAppState {
                 }
             }
             UiAction::RunDiskBench => {
-                let ui_ref = detached_key
-                    .and_then(|k| self.detached.get(&k).map(|dw| &dw.ui))
-                    .unwrap_or(&self.pop_ui);
-                let target_path = self.snapshot.disks.volumes.get(ui_ref.disk_bench_vol_idx)
-                    .map(|v| v.mount_point.clone())
-                    .unwrap_or_default();
-                let (mode, block_kb) = match ui_ref.disk_bench_mode {
-                    1 => ("random".to_string(), 4),
-                    2 => ("mixed".to_string(), 64),
-                    _ => ("sequential".to_string(), 1024),
+                let latest = self.latest.clone();
+                let bcfg = {
+                    let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|dw| &mut dw.ui) } else { Some(&mut self.pop_ui) };
+                    ui.map(|ui| {
+                        ui.busy_disk_bench = true;
+                        let target_path = latest.as_ref()
+                            .and_then(|sp| sp.disks.volumes.get(ui.disk_bench_vol_idx))
+                            .map(|v| v.mount_point.clone())
+                            .unwrap_or_default();
+                        let (mode, block_kb) = match ui.disk_bench_mode {
+                            1 => ("random".to_string(), 4),
+                            2 => ("mixed".to_string(), 64),
+                            _ => ("sequential".to_string(), 1024),
+                        };
+                        let size_mb = match ui.disk_bench_size_idx {
+                            0 => 64,
+                            2 => 1024,
+                            _ => 256,
+                        };
+                        ostat_core::disk_bench::DiskBenchConfig {
+                            target_path,
+                            mode,
+                            size_mb,
+                            block_kb,
+                            direct_io: ui.disk_bench_direct_io,
+                        }
+                    })
                 };
-                let size_mb = match ui_ref.disk_bench_size_idx {
-                    0 => 64,
-                    2 => 1024,
-                    _ => 256,
-                };
-                let res = ostat_core::disk_bench::run_disk_bench(ostat_core::disk_bench::DiskBenchConfig {
-                    target_path,
-                    mode,
-                    size_mb,
-                    block_kb,
-                    direct_io: ui_ref.disk_bench_direct_io,
-                });
-                if let Some(k) = detached_key {
-                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.disk_bench_result = Some(res); }
-                    self.render_detached_window(k, false);
-                } else {
-                    self.pop_ui.disk_bench_result = Some(res);
-                    self.render_popover(false);
+                if let Some(cfg) = bcfg {
+                    self.spawn_bg(detached_key, move || {
+                        WinAsyncPayload::DiskBench(ostat_core::disk_bench::run_disk_bench(cfg))
+                    });
                 }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::SelectProcSort(s) => {
                 if let Some(k) = detached_key {
@@ -1973,103 +2188,91 @@ impl WinAppState {
                 }
             }
             UiAction::SelectDiskTab(t) => {
-                if let Some(k) = detached_key {
-                    if let Some(dw) = self.detached.get_mut(&k) {
-                        dw.ui.disk_tab = t;
-                        if t == 1 && dw.ui.space_map.is_none() {
-                            dw.ui.space_map = Some(ostat_core::storage_map::scan_space_map(None));
-                        } else if t == 2 && dw.ui.inspector.is_none() {
-                            dw.ui.inspector = Some(ostat_core::inspector::sample_ports_and_files());
-                        }
+                let mut need_space = false;
+                let mut need_inspect = false;
+                let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|dw| &mut dw.ui) } else { Some(&mut self.pop_ui) };
+                if let Some(ui) = ui {
+                    ui.disk_tab = t;
+                    if t == 1 && ui.space_map.is_none() && !ui.busy_spacemap {
+                        ui.busy_spacemap = true;
+                        need_space = true;
+                    } else if t == 2 && ui.inspector.is_none() && !ui.busy_inspector {
+                        ui.busy_inspector = true;
+                        need_inspect = true;
                     }
-                    self.render_detached_window(k, false);
-                } else {
-                    self.pop_ui.disk_tab = t;
-                    if t == 1 && self.pop_ui.space_map.is_none() {
-                        self.pop_ui.space_map = Some(ostat_core::storage_map::scan_space_map(None));
-                    } else if t == 2 && self.pop_ui.inspector.is_none() {
-                        self.pop_ui.inspector = Some(ostat_core::inspector::sample_ports_and_files());
-                    }
-                    self.render_popover(false);
                 }
+                if need_space {
+                    self.spawn_bg(detached_key, || WinAsyncPayload::SpaceMap {
+                        result: ostat_core::storage_map::scan_space_map(None),
+                        push_target: None,
+                        reset_stack: false,
+                    });
+                }
+                if need_inspect {
+                    self.spawn_bg(detached_key, || {
+                        WinAsyncPayload::Inspector(ostat_core::inspector::sample_ports_and_files())
+                    });
+                }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::RefreshInspector => {
-                let ins = ostat_core::inspector::sample_ports_and_files();
                 if let Some(k) = detached_key {
-                    if let Some(dw) = self.detached.get_mut(&k) {
-                        dw.ui.inspector = Some(ins);
-                    }
-                    self.render_detached_window(k, false);
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.busy_inspector = true; }
                 } else {
-                    self.pop_ui.inspector = Some(ins);
-                    self.render_popover(false);
+                    self.pop_ui.busy_inspector = true;
                 }
+                self.spawn_bg(detached_key, || {
+                    WinAsyncPayload::Inspector(ostat_core::inspector::sample_ports_and_files())
+                });
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::RefreshInspectorElevated => {
-                let res = ostat_core::inspector::sample_ports_and_files_elevated();
-                let ui = if let Some(k) = detached_key {
-                    self.detached.get_mut(&k).map(|dw| &mut dw.ui)
-                } else {
-                    Some(&mut self.pop_ui)
-                };
-                if let Some(ui) = ui {
-                    match res {
-                        Ok(ins) => {
-                            ui.inspector = Some(ins);
-                            ui.copied_toast = Some("Elevated scan complete".into());
-                        }
-                        Err(e) => ui.copied_toast = Some(e),
-                    }
-                }
                 if let Some(k) = detached_key {
-                    self.render_detached_window(k, false);
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.busy_inspector = true; }
                 } else {
-                    self.render_popover(false);
+                    self.pop_ui.busy_inspector = true;
                 }
+                self.spawn_bg(detached_key, || {
+                    WinAsyncPayload::InspectorElevated(ostat_core::inspector::sample_ports_and_files_elevated())
+                });
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::RefreshSpaceMap(root_opt) => {
-                let sm = ostat_core::storage_map::scan_space_map(root_opt.as_deref());
-                let ui = if let Some(k) = detached_key {
-                    self.detached.get_mut(&k).map(|dw| &mut dw.ui)
-                } else {
-                    Some(&mut self.pop_ui)
-                };
-                if let Some(ui) = ui {
-                    if let Some(ref target) = root_opt {
-                        if let Some(cur) = ui.space_map.as_ref().map(|s| s.root_path.clone()) {
-                            if cur != *target {
-                                ui.space_nav_stack.push(cur);
-                            }
-                        }
-                    } else {
-                        ui.space_nav_stack.clear();
-                    }
-                    ui.space_map = Some(sm);
-                }
                 if let Some(k) = detached_key {
-                    self.render_detached_window(k, false);
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.busy_spacemap = true; }
                 } else {
-                    self.render_popover(false);
+                    self.pop_ui.busy_spacemap = true;
                 }
+                self.spawn_bg(detached_key, move || {
+                    let sm = ostat_core::storage_map::scan_space_map(root_opt.as_deref());
+                    let reset_stack = root_opt.is_none();
+                    WinAsyncPayload::SpaceMap {
+                        result: sm,
+                        push_target: root_opt,
+                        reset_stack,
+                    }
+                });
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::SpaceMapGoUp => {
-                let prev = if let Some(k) = detached_key {
-                    self.detached.get_mut(&k).and_then(|dw| dw.ui.space_nav_stack.pop())
-                } else {
-                    self.pop_ui.space_nav_stack.pop()
+                let prev = {
+                    let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|dw| &mut dw.ui) } else { Some(&mut self.pop_ui) };
+                    if let Some(ui) = ui {
+                        let p = ui.space_nav_stack.pop();
+                        if p.is_some() { ui.busy_spacemap = true; }
+                        p
+                    } else {
+                        None
+                    }
                 };
                 if let Some(p) = prev {
-                    let sm = ostat_core::storage_map::scan_space_map(Some(&p));
-                    if let Some(k) = detached_key {
-                        if let Some(dw) = self.detached.get_mut(&k) {
-                            dw.ui.space_map = Some(sm);
-                        }
-                        self.render_detached_window(k, false);
-                    } else {
-                        self.pop_ui.space_map = Some(sm);
-                        self.render_popover(false);
-                    }
+                    self.spawn_bg(detached_key, move || WinAsyncPayload::SpaceMap {
+                        result: ostat_core::storage_map::scan_space_map(Some(&p)),
+                        push_target: None,
+                        reset_stack: false,
+                    });
                 }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::DetachCurrentPanel => {
                 self.detach_current_popover();
@@ -2453,6 +2656,8 @@ unsafe extern "system" fn bar_wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LP
             let _ = with_app_mut(|app| {
                 if wp == TIMER_TICK {
                     app.tick();
+                } else if wp == TIMER_PROGRESS {
+                    app.poll_async_progress();
                 } else if wp == TIMER_BAR_KEEPTOP && app.bar_visible && !app.bar_dragging {
                     SetWindowPos(
                         app.bar_hwnd,
@@ -3332,6 +3537,9 @@ pub fn run_windows_app(open_settings_on_start: bool) {
         config,
         latest: None,
         recent_alerts: Vec::new(),
+        async_inbox: Arc::new(Mutex::new(Vec::new())),
+        async_dirty: Arc::new(AtomicBool::new(false)),
+        async_in_flight: Arc::new(AtomicUsize::new(0)),
         module_order: vec![
             "sensors",
             "network",
@@ -3399,6 +3607,7 @@ pub fn run_windows_app(open_settings_on_start: bool) {
 
     unsafe {
         SetTimer(bar_hwnd, TIMER_TICK, interval_ms, ptr::null());
+        SetTimer(bar_hwnd, TIMER_PROGRESS, 150, ptr::null());
         SetTimer(bar_hwnd, TIMER_BAR_KEEPTOP, 750, ptr::null());
 
         let mut msg = MSG::default();

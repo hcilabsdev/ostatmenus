@@ -3262,7 +3262,7 @@ pub fn run_ping_advanced(
             }
             _ => {
                 // ICMP: try native unprivileged Darwin SOCK_DGRAM ICMP or OS ping CLI, then TCP fallback
-                #[allow(unused_assignments)]
+                #[allow(unused_assignments, unused_mut)]
                 let mut icmp_hit: Option<(f64, Option<u8>, u16)> = None;
                 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos", target_os = "watchos"))]
                 if let IpAddr::V4(v4) = ip {
@@ -3963,7 +3963,9 @@ pub fn run_port_scan_mode(host: &str, mode: &str) -> PortScanResult {
     PORT_SCAN_RUNNING.store(true, Ordering::Relaxed);
 
     let is_lan = is_non_public_ip_str(&ip.to_string());
+    #[allow(unused_assignments)]
     let mut out: Vec<ScannedPort> = Vec::new();
+    #[allow(unused_assignments)]
     let mut scanned_count: usize = 0;
 
     #[cfg(unix)]

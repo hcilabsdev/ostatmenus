@@ -16,10 +16,15 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {
     drawCenteredWaveform,
     drawCoreBars,
+    drawDualAreaChart,
+    drawDualSpeedometers,
+    drawGeoRouteMap,
+    drawHealthScoreRing,
     drawMultiSegmentRing,
+    drawPingRttBars,
+    drawProgressBar,
     drawRingGauge,
     drawSankeyDiagram,
-    drawGeoRouteMap,
     drawSmoothAreaChart,
     drawStackedHistogram,
     drawStorageBreakdownBar,
@@ -90,7 +95,7 @@ class OStatIndicator extends PanelMenu.Button {
         const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
         this._shell = new St.BoxLayout({
             vertical: true,
-            width: 340,
+            width: 368,
             style_class: 'ostat-glass-shell',
         });
         item.add_child(this._shell);
@@ -159,9 +164,16 @@ export default class OStatMenusExtension extends Extension {
             history: null,
             config: null,
             sqlSeries: {},
+            animTick: 0,
+            iperf3Streams: 2,
+            iperf3Mode: 0, // 0=Both, 1=Down, 2=Up
+            iperf3Host: null,
+            spaceNavStack: [],
         };
         this._indicators = new Map();
         this._detached = [];
+        this._liveCanvases = new Set();
+        this._progressTimerId = 0;
         this._flyout = null;
         this._flyoutMeta = null;
         this._moduleOrder = MODULE_META.map(m => m.id);
@@ -173,6 +185,8 @@ export default class OStatMenusExtension extends Extension {
     }
 
     disable() {
+        this._stopProgressTimer();
+        this._liveCanvases.clear();
         this.hideFlyout(true);
         for (const w of this._detached) {
             try { w.actor.destroy(); } catch (_e) {}
@@ -256,6 +270,13 @@ export default class OStatMenusExtension extends Extension {
         }
         if (msg.type === 'inspector') {
             this.state.inspector = msg.data || null;
+            this.state.inspectorBusy = false;
+            this._refreshOpenPanelsIdle();
+            return;
+        }
+        if (msg.type === 'inspector_error') {
+            this.state.inspectorBusy = false;
+            this.state.inspectorError = msg.error || 'Elevation cancelled';
             this._refreshOpenPanelsIdle();
             return;
         }
@@ -266,6 +287,7 @@ export default class OStatMenusExtension extends Extension {
         }
         if (msg.type === 'space_map') {
             this.state.spaceMap = msg.data || null;
+            this.state.spaceMapBusy = false;
             if (msg.data?.breakdown) this.state.storageBreakdown = msg.data.breakdown;
             this._refreshOpenPanelsIdle();
             return;
@@ -284,36 +306,82 @@ export default class OStatMenusExtension extends Extension {
         if (msg.type === 'disk_bench') {
             this.state.diskBenchResult = msg.data || null;
             this.state.diskBenchRunning = false;
+            this.state.diskBenchProgress = null;
             this._refreshOpenPanelsIdle();
             return;
         }
         if (msg.type === 'disk_bench_progress') {
             this.state.diskBenchProgress = msg.data || null;
-            this._refreshOpenPanelsIdle();
+            this._repaintLiveCanvases();
             return;
         }
         if (msg.type === 'net_analyzer') {
-            if (msg.action === 'info') this.state.netInfo = msg.data || null;
-            else if (msg.action === 'external_ip' && this.state.netInfo?.connection) {
-                if (msg.data?.ipv4) this.state.netInfo.connection.external_ipv4 = msg.data.ipv4;
-                if (msg.data?.ipv6) this.state.netInfo.connection.external_ipv6 = msg.data.ipv6;
-            } else if (msg.action === 'geo') this.state.publicIpGeo = msg.data || null;
-            else if (msg.action === 'lan_progress') this.state.lanProgress = msg.data || null;
-            else if (msg.action === 'port_progress') this.state.portProgress = msg.data || null;
-            else if (msg.action === 'ping_progress') this.state.pingProgress = msg.data || null;
-            else if (msg.action === 'lan') { this.state.lanScan = msg.data || null; this.state.lanProgress = null; }
-            else if (msg.action === 'bonjour') this.state.bonjourScan = msg.data || null;
-            else if (msg.action === 'upnp') this.state.upnpScan = msg.data || null;
-            else if (msg.action === 'speed') this.state.speedTest = msg.data || null;
-            else if (msg.action === 'iperf3') this.state.iperf3Result = msg.data || null;
-            else if (msg.action === 'iperf3_server_start' || msg.action === 'iperf3_server_stop') this.state.iperf3Server = msg.data || null;
-            else {
+            if (msg.action === 'info') {
+                this.state.netInfo = msg.data || null;
+                this._refreshOpenPanelsIdle();
+            } else if (msg.action === 'external_ip') {
+                this.state.extIpBusy = false;
+                if (this.state.netInfo?.connection) {
+                    if (msg.data?.ipv4) this.state.netInfo.connection.external_ipv4 = msg.data.ipv4;
+                    if (msg.data?.ipv6) this.state.netInfo.connection.external_ipv6 = msg.data.ipv6;
+                }
+                this._refreshOpenPanelsIdle();
+            } else if (msg.action === 'geo') {
+                this.state.extIpBusy = false;
+                this.state.publicIpGeo = msg.data || null;
+                this._refreshOpenPanelsIdle();
+            } else if (msg.action === 'lan_progress') {
+                this.state.lanProgress = msg.data || null;
+                this._repaintLiveCanvases();
+            } else if (msg.action === 'port_progress') {
+                const prevOpen = this.state.portProgress?.open_count || 0;
+                this.state.portProgress = msg.data || null;
+                if ((msg.data?.open_count || 0) !== prevOpen) this._refreshOpenPanelsIdle();
+                else this._repaintLiveCanvases();
+            } else if (msg.action === 'ping_progress') {
+                const prevSent = this.state.pingProgress?.sent || 0;
+                this.state.pingProgress = msg.data || null;
+                if ((msg.data?.sent || 0) !== prevSent) this._refreshOpenPanelsIdle();
+                else this._repaintLiveCanvases();
+            } else if (msg.action === 'iperf3_progress') {
+                this.state.iperf3Progress = msg.data || null;
+                this._repaintLiveCanvases();
+            } else if (msg.action === 'lan') {
+                this.state.lanScan = msg.data || null;
+                this.state.lanProgress = null;
+                this.state.lanBusy = false;
+                this._refreshOpenPanelsIdle();
+            } else if (msg.action === 'bonjour') {
+                this.state.bonjourScan = msg.data || null;
+                this.state.lanBusy = false;
+                this._refreshOpenPanelsIdle();
+            } else if (msg.action === 'upnp') {
+                this.state.upnpScan = msg.data || null;
+                this.state.lanBusy = false;
+                this._refreshOpenPanelsIdle();
+            } else if (msg.action === 'speed') {
+                this.state.speedTest = msg.data || null;
+                this.state.speedBusy = false;
+                this._refreshOpenPanelsIdle();
+            } else if (msg.action === 'iperf3') {
+                this.state.iperf3Result = msg.data || null;
+                this.state.iperf3Progress = null;
+                this.state.iperf3Busy = false;
+                this._refreshOpenPanelsIdle();
+            } else if (msg.action === 'iperf3_server_start' || msg.action === 'iperf3_server_stop' || msg.action === 'iperf3_server_status') {
+                this.state.iperf3Server = msg.data || null;
+                this._refreshOpenPanelsIdle();
+            } else if (msg.action === 'lan_cancel' || msg.action === 'port_cancel' || msg.action === 'ping_cancel' || msg.action === 'iperf3_cancel') {
+                this._repaintLiveCanvases();
+            } else {
                 this.state.netToolAction = msg.action === 'ping_adv' ? 'ping' : msg.action;
                 this.state.netToolOut = msg.data || null;
+                this.state.toolBusy = false;
+                this.state.toolBusyLabel = null;
                 if (msg.action === 'ports') this.state.portProgress = null;
                 if (msg.action === 'ping' || msg.action === 'ping_adv') this.state.pingProgress = null;
+                this._refreshOpenPanelsIdle();
             }
-            this._refreshOpenPanelsIdle();
             return;
         }
         if (msg.type === 'snapshot') {
@@ -335,10 +403,56 @@ export default class OStatMenusExtension extends Extension {
         }
     }
 
+    _anyBusy() {
+        const s = this.state;
+        return !!(
+            s.diskBenchRunning || s.triageRunning || s.spaceMapBusy || s.inspectorBusy
+            || s.lanBusy || s.toolBusy || s.speedBusy || s.iperf3Busy || s.extIpBusy
+        );
+    }
+
+    _ensureProgressTimer() {
+        if (this._progressTimerId) return;
+        this._progressTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
+            if (!this._anyBusy()) {
+                this._progressTimerId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            this.state.animTick = (this.state.animTick + 1) & 0x7fff;
+            if (this.state.diskBenchRunning) this.sendCommand({cmd: 'disk_bench_progress'});
+            if (this.state.lanBusy && (this.state.lanMode || 0) === 0) this.sendCommand({cmd: 'net_analyzer', action: 'lan_progress'});
+            if (this.state.toolBusy && this.state.netToolAction === 'ports') this.sendCommand({cmd: 'net_analyzer', action: 'port_progress'});
+            if (this.state.toolBusy && this.state.netToolAction === 'ping') this.sendCommand({cmd: 'net_analyzer', action: 'ping_progress'});
+            if (this.state.iperf3Busy) this.sendCommand({cmd: 'net_analyzer', action: 'iperf3_progress'});
+            this._repaintLiveCanvases();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopProgressTimer() {
+        if (this._progressTimerId) {
+            GLib.source_remove(this._progressTimerId);
+            this._progressTimerId = 0;
+        }
+    }
+
+    _registerLiveCanvas(canvas) {
+        this._liveCanvases.add(canvas);
+        canvas.connect('destroy', () => this._liveCanvases.delete(canvas));
+        return canvas;
+    }
+
+    _repaintLiveCanvases() {
+        for (const c of this._liveCanvases) {
+            try { c.queue_repaint(); } catch (_e) {}
+        }
+    }
+
     _refreshOpenPanelsIdle() {
+        if (this._anyBusy()) this._ensureProgressTimer();
         GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
             for (const ind of this._indicators.values()) {
-                if (ind.menu && ind.menu.isOpen) ind.rebuildMenu();
+                if (ind.menu && ind.menu.isOpen) ind.rebuildPopup();
             }
             for (const det of this._detached) this._refreshDetached(det);
             return GLib.SOURCE_REMOVE;
@@ -742,11 +856,51 @@ export default class OStatMenusExtension extends Extension {
                 const tr = this.state.triageReport;
                 const ct = mkCard();
                 addHeader(ct, 'FIRST 5 MINUTES · NETFLIX PLAYBOOK', tr ? `${tr.health_score}/100` : (this.state.triageRunning ? 'Running…' : 'Idle'));
+                const topRow = new St.BoxLayout({style_class: 'ostat-row'});
+                const leftCol = new St.BoxLayout({vertical: true, x_expand: true});
+                if (tr) {
+                    leftCol.add_child(new St.Label({
+                        text: `${tr.overall_status} · ${tr.platform}`,
+                        style_class: 'ostat-value-mono',
+                    }));
+                    leftCol.add_child(new St.Label({
+                        text: `Bottleneck: ${(tr.primary_bottleneck || 'None').slice(0, 32)}`,
+                        style_class: 'ostat-label-secondary',
+                    }));
+                    if (tr.summary) {
+                        leftCol.add_child(new St.Label({
+                            text: tr.summary.slice(0, 44),
+                            style_class: 'ostat-label-secondary',
+                        }));
+                    }
+                } else {
+                    leftCol.add_child(new St.Label({
+                        text: `CPU ${Math.round(snap.cpu.total_pct)}% · RAM ${Math.round(snap.memory.used_pct)}%`,
+                        style_class: 'ostat-value-mono',
+                    }));
+                    leftCol.add_child(new St.Label({
+                        text: 'Audits uptime, dmesg, vmstat, mpstat, pidstat, iostat, free, sar & top.',
+                        style_class: 'ostat-label-secondary',
+                    }));
+                }
+                topRow.add_child(leftCol);
+                if (tr) {
+                    const ringArea = new St.DrawingArea({width: 60, height: 60});
+                    ringArea.connect('repaint', a => {
+                        const cr = a.get_context();
+                        const [w, h] = a.get_surface_size();
+                        drawHealthScoreRing(cr, w, h, tr.health_score, tr.overall_status, pal);
+                        cr.$dispose();
+                    });
+                    topRow.add_child(ringArea);
+                }
+                ct.add_child(topRow);
+
                 const rRow = new St.BoxLayout({style_class: 'ostat-row'});
                 const runBtn = new St.Button({
-                    label: this.state.triageRunning ? '⏳ Running 10-Step Playbook…' : '▶ Run 5-Min Triage Playbook',
+                    label: this.state.triageRunning ? 'Running Playbook…' : '▶ Run Playbook',
                     x_expand: true,
-                    style_class: 'ostat-pill ostat-pill-active',
+                    style_class: `ostat-pill ${this.state.triageRunning ? '' : 'ostat-pill-active'}`,
                 });
                 runBtn.connect('clicked', () => {
                     this.state.triageRunning = true;
@@ -754,36 +908,81 @@ export default class OStatMenusExtension extends Extension {
                     this._refreshOpenPanelsIdle();
                 });
                 rRow.add_child(runBtn);
-                ct.add_child(rRow);
                 if (tr) {
-                    addRow(ct, `Verdict (${tr.platform})`, `${tr.overall_status} · ${tr.health_score}/100`);
-                    addRow(ct, 'Primary Bottleneck', (tr.primary_bottleneck || 'None').slice(0, 28));
+                    const allOpen = this.state.triageStep === 'ALL';
+                    const foldAllBtn = new St.Button({
+                        label: allOpen ? 'Fold All' : 'Unfold All',
+                        style_class: 'ostat-pill',
+                    });
+                    foldAllBtn.connect('clicked', () => {
+                        this.state.triageStep = allOpen ? null : 'ALL';
+                        this._refreshOpenPanelsIdle();
+                    });
+                    rRow.add_child(foldAllBtn);
+                }
+                ct.add_child(rRow);
+                if (this.state.triageRunning) {
+                    const pBar = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 28}));
+                    pBar.connect('repaint', a => {
+                        const cr = a.get_context();
+                        const [w, h] = a.get_surface_size();
+                        drawProgressBar(cr, w, h, null, pal.accent, 'Running 10-step USE diagnostics…', 'Live', this.state.animTick, pal);
+                        cr.$dispose();
+                    });
+                    ct.add_child(pBar);
+                }
+                if (tr) {
                     const cs = mkCard();
-                    addHeader(cs, '10-STEP PLAY-BY-PLAY', `${tr.elapsed_ms || 0} ms`);
+                    addHeader(cs, '10-STEP PLAY-BY-PLAY (FOLD/UNFOLD)', `${tr.elapsed_ms || 0} ms`);
+                    const scroll = new St.ScrollView({
+                        style_class: 'ostat-scroll-box',
+                        hscrollbar_policy: St.PolicyType.NEVER,
+                        vscrollbar_policy: St.PolicyType.AUTOMATIC,
+                        overlay_scrollbars: true,
+                    });
+                    const listBox = new St.BoxLayout({vertical: true, x_expand: true});
                     for (const chk of (tr.checks || [])) {
-                        const isOpen = this.state.triageStep === chk.step;
+                        const isOpen = this.state.triageStep === 'ALL' || this.state.triageStep === chk.step;
+                        const badgeCls = chk.status === 'CRIT'
+                            ? 'ostat-badge-crit'
+                            : (chk.status === 'WARN' ? 'ostat-badge-warn' : (chk.status === 'LIMITED' ? 'ostat-badge-muted' : 'ostat-badge-ok'));
                         const rowBtn = new St.Button({
-                            label: `[${chk.status}] ${chk.step}. ${chk.command} · ${(chk.headline || '').slice(0, 28)}`,
                             x_expand: true,
-                            style_class: `ostat-pill ${isOpen ? 'ostat-pill-active' : ''}`,
+                            style_class: `ostat-fold-row ${isOpen ? 'ostat-fold-row-open' : ''}`,
                         });
+                        const inner = new St.BoxLayout({style_class: 'ostat-row', x_expand: true});
+                        inner.add_child(new St.Label({text: chk.status, y_align: Clutter.ActorAlign.CENTER, style_class: `ostat-badge ${badgeCls}`}));
+                        const textCol = new St.BoxLayout({vertical: true, x_expand: true});
+                        textCol.add_child(new St.Label({text: `${chk.step}. ${chk.command}`, style_class: 'ostat-value-mono'}));
+                        textCol.add_child(new St.Label({text: (chk.headline || '').slice(0, 38), style_class: 'ostat-label-secondary'}));
+                        inner.add_child(textCol);
+                        inner.add_child(new St.Label({text: isOpen ? '▾' : '▸', y_align: Clutter.ActorAlign.CENTER, style_class: 'ostat-label-secondary'}));
+                        rowBtn.set_child(inner);
                         rowBtn.connect('clicked', () => {
-                            this.state.triageStep = isOpen ? null : chk.step;
+                            this.state.triageStep = (this.state.triageStep === chk.step) ? null : chk.step;
                             this._refreshOpenPanelsIdle();
                         });
-                        cs.add_child(rowBtn);
+                        listBox.add_child(rowBtn);
                         if (isOpen) {
-                            for (const met of (chk.metrics || []).slice(0, 5)) {
-                                addRow(cs, `  ${met.key}`, met.value);
+                            const body = new St.BoxLayout({vertical: true, style_class: 'ostat-fold-body'});
+                            for (const met of (chk.metrics || []).slice(0, 6)) {
+                                addRow(body, met.key, String(met.value).slice(0, 28));
                             }
-                            if (chk.insight) addRow(cs, chk.insight.slice(0, 48), '', false);
+                            if (chk.insight) {
+                                body.add_child(new St.Label({text: chk.insight.slice(0, 56), style_class: 'ostat-section-title'}));
+                            }
+                            listBox.add_child(body);
                         }
                     }
+                    if (typeof scroll.set_child === 'function') scroll.set_child(listBox);
+                    else if (typeof scroll.add_child === 'function') scroll.add_child(listBox);
+                    else scroll.add_actor(listBox);
+                    cs.add_child(scroll);
                 }
             } else {
             const c1 = mkCard('cpu');
             addHeader(c1, `CPU  ${formatTemp(snap.sensors.cpu_temp_c, cfg.fahrenheit)}`, null, true);
-            const canvas = new St.DrawingArea({width: 296, height: 48});
+            const canvas = new St.DrawingArea({width: 324, height: 48});
             canvas.connect('repaint', a => {
                 const cr = a.get_context();
                 const [w, h] = a.get_surface_size();
@@ -795,7 +994,7 @@ export default class OStatMenusExtension extends Extension {
 
             if (modId === 'cpu' && cpuTab === 0) {
                 const c2 = mkCard('cores');
-                const rings = new St.DrawingArea({width: 296, height: 24});
+                const rings = new St.DrawingArea({width: 324, height: 24});
                 rings.connect('repaint', a => {
                     const cr = a.get_context();
                     const [w, h] = a.get_surface_size();
@@ -854,7 +1053,7 @@ export default class OStatMenusExtension extends Extension {
             const m = snap.memory;
             const c1 = mkCard('memory');
             addHeader(c1, 'MEMORY', `${Math.round(m.used_pct)}%`);
-            const rings = new St.DrawingArea({width: 296, height: 86});
+            const rings = new St.DrawingArea({width: 324, height: 86});
             rings.connect('repaint', a => {
                 const cr = a.get_context();
                 const [w, h] = a.get_surface_size();
@@ -892,9 +1091,11 @@ export default class OStatMenusExtension extends Extension {
                     this.state.diskTab = idx;
                     if (idx === 0 && !this.state.storageBreakdown) {
                         this.sendCommand({cmd: 'storage_breakdown'});
-                    } else if (idx === 1 && !this.state.spaceMap) {
+                    } else if (idx === 1 && !this.state.spaceMap && !this.state.spaceMapBusy) {
+                        this.state.spaceMapBusy = true;
                         this.sendCommand({cmd: 'scan_space_map', root_path: null});
-                    } else if (idx === 2 && !this.state.inspector) {
+                    } else if (idx === 2 && !this.state.inspector && !this.state.inspectorBusy) {
+                        this.state.inspectorBusy = true;
                         this.sendCommand({cmd: 'inspect_ports_files'});
                     }
                     this._refreshOpenPanelsIdle();
@@ -916,7 +1117,7 @@ export default class OStatMenusExtension extends Extension {
                     const br = this.state.storageBreakdown;
                     const cb = mkCard();
                     addHeader(cb, 'STORAGE BREAKDOWN', `${formatBytes(br.used_bytes)} used`);
-                    const bar = new St.DrawingArea({width: 296, height: 14});
+                    const bar = new St.DrawingArea({width: 324, height: 14});
                     bar.connect('repaint', a => {
                         const cr = a.get_context();
                         const [w, h] = a.get_surface_size();
@@ -931,7 +1132,7 @@ export default class OStatMenusExtension extends Extension {
                 const c2 = mkCard('disk');
                 addHeader(c2, 'ACTIVITY', null, true);
                 addRow(c2, `● Read ${formatRate(snap.disks.activity.read_bytes_per_sec)}`, `● Write ${formatRate(snap.disks.activity.write_bytes_per_sec)}`);
-                const canvas = new St.DrawingArea({width: 296, height: 50});
+                const canvas = new St.DrawingArea({width: 324, height: 50});
                 canvas.connect('repaint', a => {
                     const cr = a.get_context();
                     const [w, h] = a.get_surface_size();
@@ -962,10 +1163,29 @@ export default class OStatMenusExtension extends Extension {
             } else if (tab === 1) {
                 const sm = this.state.spaceMap;
                 const cs = mkCard();
-                addHeader(cs, 'SPACE MAP · ON-DEMAND', sm ? `${sm.scan_ms} ms · 0% idle` : 'Idle');
+                addHeader(cs, 'SPACE MAP · ON-DEMAND', this.state.spaceMapBusy ? 'Scanning…' : (sm ? `${sm.scan_ms} ms · 0% idle` : 'Idle'));
                 const btnRow = new St.BoxLayout({style_class: 'ostat-row'});
-                const scanBtn = new St.Button({label: '↻ Scan Home', style_class: 'ostat-pill ostat-pill-active'});
-                scanBtn.connect('clicked', () => this.sendCommand({cmd: 'scan_space_map', root_path: null}));
+                if ((this.state.spaceNavStack || []).length > 0) {
+                    const upBtn = new St.Button({label: '↑ Up', style_class: 'ostat-pill'});
+                    upBtn.connect('clicked', () => {
+                        const prev = this.state.spaceNavStack.pop();
+                        if (prev) {
+                            this.state.spaceMapBusy = true;
+                            this.sendCommand({cmd: 'scan_space_map', root_path: prev});
+                            this._refreshOpenPanelsIdle();
+                        }
+                    });
+                    btnRow.add_child(upBtn);
+                }
+                const scanBtn = new St.Button({
+                    label: this.state.spaceMapBusy ? 'Scanning…' : '↻ Scan',
+                    style_class: `ostat-pill ${this.state.spaceMapBusy ? '' : 'ostat-pill-active'}`,
+                });
+                scanBtn.connect('clicked', () => {
+                    this.state.spaceMapBusy = true;
+                    this.sendCommand({cmd: 'scan_space_map', root_path: sm?.root_path || null});
+                    this._refreshOpenPanelsIdle();
+                });
                 btnRow.add_child(scanBtn);
                 if (sm) {
                     btnRow.add_child(new St.Label({
@@ -974,7 +1194,17 @@ export default class OStatMenusExtension extends Extension {
                     }));
                 }
                 cs.add_child(btnRow);
-                const tCanvas = new St.DrawingArea({width: 296, height: 170});
+                if (this.state.spaceMapBusy) {
+                    const pBar = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 28}));
+                    pBar.connect('repaint', a => {
+                        const cr = a.get_context();
+                        const [w, h] = a.get_surface_size();
+                        drawProgressBar(cr, w, h, null, pal.accent, 'Scanning directory tree & treemap…', 'Live', this.state.animTick, pal);
+                        cr.$dispose();
+                    });
+                    cs.add_child(pBar);
+                }
+                const tCanvas = new St.DrawingArea({width: 324, height: 176});
                 tCanvas.connect('repaint', a => {
                     const cr = a.get_context();
                     const [w, h] = a.get_surface_size();
@@ -984,9 +1214,24 @@ export default class OStatMenusExtension extends Extension {
                 cs.add_child(tCanvas);
                 if (sm && sm.largest_items) {
                     const cl = mkCard();
-                    addHeader(cl, 'LARGEST FOLDERS & FILES');
+                    addHeader(cl, 'LARGEST FOLDERS & FILES (CLICK TO DRILL IN)');
                     for (const it of sm.largest_items.slice(0, 7)) {
-                        addRow(cl, `${it.is_dir ? '▸ ' : ''}${it.name.slice(0, 22)}`, formatBytes(it.bytes));
+                        if (it.is_dir && it.path) {
+                            const db = new St.Button({x_expand: true, style_class: 'ostat-fold-row'});
+                            const r = new St.BoxLayout({style_class: 'ostat-row', x_expand: true});
+                            r.add_child(new St.Label({text: `▸ ${it.name.slice(0, 24)}`, style_class: 'ostat-label-secondary', x_expand: true}));
+                            r.add_child(new St.Label({text: formatBytes(it.bytes), style_class: 'ostat-value-mono'}));
+                            db.set_child(r);
+                            db.connect('clicked', () => {
+                                if (sm.root_path && sm.root_path !== it.path) this.state.spaceNavStack.push(sm.root_path);
+                                this.state.spaceMapBusy = true;
+                                this.sendCommand({cmd: 'scan_space_map', root_path: it.path});
+                                this._refreshOpenPanelsIdle();
+                            });
+                            cl.add_child(db);
+                        } else {
+                            addRow(cl, it.name.slice(0, 26), formatBytes(it.bytes));
+                        }
                     }
                 }
             } else if (tab === 3) {
@@ -995,14 +1240,15 @@ export default class OStatMenusExtension extends Extension {
                 const bSize = this.state.diskBenchSize || 256;
                 const bDirect = this.state.diskBenchDirect !== false;
                 const res = this.state.diskBenchResult;
+                const running = !!this.state.diskBenchRunning;
                 const cb = mkCard();
-                addHeader(cb, 'DISK SPEED TEST · BLACKMAGIC STYLE', this.state.diskBenchRunning ? 'Testing…' : (res ? `Grade ${res.grade}` : 'Idle'));
+                addHeader(cb, 'DISK SPEED TEST · BLACKMAGIC STYLE', running ? 'LIVE' : (res ? `Grade ${res.grade}` : 'Idle'));
                 const vols = (snap.disks.volumes || []).slice(0, 3);
                 if (vols.length > 0) {
                     const vRow = new St.BoxLayout({style_class: 'ostat-row'});
                     vols.forEach((v, idx) => {
                         const vb = new St.Button({
-                            label: (v.name || v.mount_point).slice(0, 12),
+                            label: (v.name || v.mount_point).slice(0, 14),
                             x_expand: true,
                             style_class: `ostat-pill ${bVolIdx === idx ? 'ostat-pill-active' : ''}`,
                         });
@@ -1012,7 +1258,7 @@ export default class OStatMenusExtension extends Extension {
                     cb.add_child(vRow);
                 }
                 const mRow = new St.BoxLayout({style_class: 'ostat-row'});
-                for (const [mk, ml] of [['sequential', 'Seq 1MB'], ['random', 'Rand 4K'], ['mixed', 'Mixed 70/30']]) {
+                for (const [mk, ml] of [['sequential', 'Sequential 1M'], ['random', 'Random 4K'], ['mixed', 'Mixed 70/30']]) {
                     const mb = new St.Button({
                         label: ml,
                         x_expand: true,
@@ -1040,50 +1286,123 @@ export default class OStatMenusExtension extends Extension {
                 db.connect('clicked', () => { this.state.diskBenchDirect = !bDirect; this._refreshOpenPanelsIdle(); });
                 sRow.add_child(db);
                 cb.add_child(sRow);
-                const goBtn = new St.Button({
-                    label: this.state.diskBenchRunning ? '⏳ Running Benchmark…' : '▶ Start Disk Speed Test',
-                    x_expand: true,
-                    style_class: 'ostat-pill ostat-pill-active',
-                });
-                goBtn.connect('clicked', () => {
-                    this.state.diskBenchRunning = true;
-                    const v = vols[bVolIdx];
-                    this.sendCommand({
-                        cmd: 'run_disk_bench',
-                        target_path: v ? v.mount_point : '',
-                        mode: bMode,
-                        size_mb: bSize,
-                        block_kb: bMode === 'random' ? 4 : (bMode === 'mixed' ? 64 : 1024),
-                        direct_io: bDirect,
+
+                if (running) {
+                    const stopBtn = new St.Button({
+                        label: '■ Stop Disk Speed Test',
+                        x_expand: true,
+                        style_class: 'ostat-pill ostat-pill-danger',
                     });
-                    this._refreshOpenPanelsIdle();
+                    stopBtn.connect('clicked', () => {
+                        this.sendCommand({cmd: 'cancel_disk_bench'});
+                    });
+                    cb.add_child(stopBtn);
+                } else {
+                    const goBtn = new St.Button({
+                        label: '▶ Start Disk Speed Test',
+                        x_expand: true,
+                        style_class: 'ostat-pill ostat-pill-active',
+                    });
+                    goBtn.connect('clicked', () => {
+                        this.state.diskBenchRunning = true;
+                        this.state.diskBenchProgress = {running: true, phase: 'writing', pct: 0, current_write_mb_s: 0, current_read_mb_s: 0};
+                        const v = vols[bVolIdx];
+                        this.sendCommand({
+                            cmd: 'run_disk_bench',
+                            target_path: v ? v.mount_point : '',
+                            mode: bMode,
+                            size_mb: bSize,
+                            block_kb: bMode === 'random' ? 4 : (bMode === 'mixed' ? 64 : 1024),
+                            direct_io: bDirect,
+                        });
+                        this._refreshOpenPanelsIdle();
+                    });
+                    cb.add_child(goBtn);
+                }
+
+                // Live Dual Speedometer Gauges + Progress Bar Card
+                const cg = mkCard();
+                const gCanvas = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 96}));
+                gCanvas.connect('repaint', a => {
+                    const cr = a.get_context();
+                    const [w, h] = a.get_surface_size();
+                    const dp = this.state.diskBenchProgress;
+                    const isRun = !!this.state.diskBenchRunning;
+                    const wMbs = isRun ? (dp?.current_write_mb_s || 0) : (this.state.diskBenchResult?.write_mb_s || 0);
+                    const rMbs = isRun ? (dp?.current_read_mb_s || 0) : (this.state.diskBenchResult?.read_mb_s || 0);
+                    const grade = isRun ? 'LIVE' : (this.state.diskBenchResult?.grade || '—');
+                    const maxScale = Math.max(bMode === 'random' ? 450 : 5500, Math.max(wMbs, rMbs) * 1.15);
+                    const bCol = isRun ? pal.diskWrite : (grade === 'S+' || grade === 'A+' || grade === 'A' ? pal.good : (grade === '—' ? pal.textMuted : pal.accent));
+                    drawDualSpeedometers(
+                        cr, w, h,
+                        {title: 'WRITE', value: `${Math.round(wMbs)}`, unit: 'MB/s', frac: wMbs / maxScale, col: pal.diskWrite},
+                        {title: 'READ', value: `${Math.round(rMbs)}`, unit: 'MB/s', frac: rMbs / maxScale, col: pal.diskRead},
+                        grade, bCol, pal,
+                    );
+                    cr.$dispose();
                 });
-                cb.add_child(goBtn);
-                if (res) {
-                    const cg = mkCard();
-                    addHeader(cg, 'THROUGHPUT & LATENCY', `Grade ${res.grade}`);
-                    addRow(cg, '● WRITE Speed', `${(res.write_mb_s || 0).toFixed(1)} MB/s · ${Math.round(res.write_iops || 0)} IOPS`);
-                    addRow(cg, '● READ Speed', `${(res.read_mb_s || 0).toFixed(1)} MB/s · ${Math.round(res.read_iops || 0)} IOPS`);
-                    addRow(cg, 'Latency (avg / p95)', `${(res.read_latency_ms || 0).toFixed(2)} ms / ${(res.p95_latency_ms || 0).toFixed(2)} ms`);
+                cg.add_child(gCanvas);
+                if (running) {
+                    const pBar = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 28}));
+                    pBar.connect('repaint', a => {
+                        const cr = a.get_context();
+                        const [w, h] = a.get_surface_size();
+                        const dp = this.state.diskBenchProgress;
+                        const ph = dp?.phase || 'writing';
+                        const lbl = ph === 'reading' ? 'Reading test blocks (NoCache)…' : (ph === 'writing' ? 'Writing test blocks (NoCache)…' : 'Preparing benchmark…');
+                        const pct = dp?.pct || 0;
+                        const spd = ph === 'reading' ? (dp?.current_read_mb_s || 0) : (dp?.current_write_mb_s || 0);
+                        const right = spd > 0.5 ? `${Math.round(pct)}% · ${Math.round(spd)} MB/s` : `${Math.round(pct)}%`;
+                        const pCol = ph === 'reading' ? pal.diskRead : pal.diskWrite;
+                        drawProgressBar(cr, w, h, pct > 0 ? pct / 100 : null, pCol, lbl, right, this.state.animTick, pal);
+                        cr.$dispose();
+                    });
+                    cg.add_child(pBar);
+                } else if (res) {
+                    addRow(cg, `IOPS W:${Math.round(res.write_iops || 0)} · R:${Math.round(res.read_iops || 0)}`, `p95 ${(res.p95_latency_ms || 0).toFixed(2)} ms`);
+                }
+                if (res && res.formats) {
                     const cf = mkCard();
-                    addHeader(cf, 'WILL IT WORK? · VIDEO FORMATS', 'W / R');
-                    for (const fmt of (res.formats || []).slice(0, 6)) {
-                        addRow(cf, fmt.label, `${fmt.write_ok ? '✓' : '✕'} / ${fmt.read_ok ? '✓' : '✕'}`);
+                    addHeader(cf, 'WILL IT WORK? · PRO VIDEO READINESS', 'WRITE / READ');
+                    for (const fmt of res.formats.slice(0, 6)) {
+                        const row = new St.BoxLayout({style_class: 'ostat-row'});
+                        row.add_child(new St.Label({text: fmt.label, style_class: 'ostat-label-secondary', x_expand: true}));
+                        row.add_child(new St.Label({text: fmt.write_ok ? '✓ PASS' : '✕ SLOW', y_align: Clutter.ActorAlign.CENTER, style_class: `ostat-badge ${fmt.write_ok ? 'ostat-badge-ok' : 'ostat-badge-crit'}`}));
+                        row.add_child(new St.Label({text: fmt.read_ok ? '✓ PASS' : '✕ SLOW', y_align: Clutter.ActorAlign.CENTER, style_class: `ostat-badge ${fmt.read_ok ? 'ostat-badge-ok' : 'ostat-badge-crit'}`}));
+                        cf.add_child(row);
                     }
                 }
             } else {
                 const ins = this.state.inspector;
                 const cf = mkCard();
-                addHeader(cf, 'FILE LOCKS · SANKEY (ON-DEMAND)', ins ? `${ins.scan_ms} ms` : 'Idle');
+                addHeader(cf, 'FILE LOCKS · SANKEY (ON-DEMAND)', this.state.inspectorBusy ? 'Scanning…' : (ins ? `${ins.scan_ms} ms` : 'Idle'));
                 const bRow = new St.BoxLayout({style_class: 'ostat-row'});
-                const rBtn = new St.Button({label: '↻ Scan', style_class: 'ostat-pill ostat-pill-active'});
-                rBtn.connect('clicked', () => this.sendCommand({cmd: 'inspect_ports_files'}));
+                const rBtn = new St.Button({label: this.state.inspectorBusy ? 'Scanning…' : '↻ Scan', style_class: 'ostat-pill ostat-pill-active'});
+                rBtn.connect('clicked', () => {
+                    this.state.inspectorBusy = true;
+                    this.sendCommand({cmd: 'inspect_ports_files'});
+                    this._refreshOpenPanelsIdle();
+                });
                 const aBtn = new St.Button({label: '🔓 Admin Scan', style_class: 'ostat-pill'});
-                aBtn.connect('clicked', () => this.sendCommand({cmd: 'inspect_elevated'}));
+                aBtn.connect('clicked', () => {
+                    this.state.inspectorBusy = true;
+                    this.sendCommand({cmd: 'inspect_elevated'});
+                    this._refreshOpenPanelsIdle();
+                });
                 bRow.add_child(rBtn);
                 bRow.add_child(aBtn);
                 cf.add_child(bRow);
-                const sCanvas = new St.DrawingArea({width: 296, height: 170});
+                if (this.state.inspectorBusy) {
+                    const pBar = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 28}));
+                    pBar.connect('repaint', a => {
+                        const cr = a.get_context();
+                        const [w, h] = a.get_surface_size();
+                        drawProgressBar(cr, w, h, null, pal.accent, 'Inspecting process file locks & FDs…', 'Live', this.state.animTick, pal);
+                        cr.$dispose();
+                    });
+                    cf.add_child(pBar);
+                }
+                const sCanvas = new St.DrawingArea({width: 324, height: 174});
                 sCanvas.connect('repaint', a => {
                     const cr = a.get_context();
                     const [w, h] = a.get_surface_size();
@@ -1095,7 +1414,7 @@ export default class OStatMenusExtension extends Extension {
                     const cl = mkCard();
                     addHeader(cl, `LOCKED (${ins.total_locked_files}) · FDS (${ins.total_open_write_files})`);
                     for (const f of ins.files.slice(0, 7)) {
-                        addRow(cl, `${f.process.slice(0, 12)} · ${f.short_name.slice(0, 16)}`, f.is_locked ? 'LOCK' : f.access);
+                        addRow(cl, `${f.process.slice(0, 14)} · ${f.short_name.slice(0, 18)}`, f.is_locked ? 'LOCK' : f.access);
                     }
                 }
             }
@@ -1116,7 +1435,8 @@ export default class OStatMenusExtension extends Extension {
                         this.state.netTab = idx;
                         if (idx === 1 && !this.state.netInfo) {
                             this.sendCommand({cmd: 'net_analyzer', action: 'info'});
-                        } else if (idx === 4 && !this.state.inspector) {
+                        } else if (idx === 4 && !this.state.inspector && !this.state.inspectorBusy) {
+                            this.state.inspectorBusy = true;
                             this.sendCommand({cmd: 'inspect_ports_files'});
                         }
                         this._refreshOpenPanelsIdle();
@@ -1140,12 +1460,24 @@ export default class OStatMenusExtension extends Extension {
                 const bRow = new St.BoxLayout({style_class: 'ostat-row'});
                 const rBtn = new St.Button({label: '↻ Refresh', style_class: 'ostat-pill ostat-pill-active'});
                 rBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'info'}));
-                const eBtn = new St.Button({label: 'Ext IP', style_class: 'ostat-pill'});
-                eBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'external_ip'}));
-                const sBtn = new St.Button({label: '▶ Speed', style_class: 'ostat-pill'});
-                sBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'speed'}));
-                bRow.add_child(rBtn); bRow.add_child(eBtn); bRow.add_child(sBtn);
+                const eBtn = new St.Button({label: this.state.extIpBusy ? 'Loading…' : 'Ext IP', style_class: 'ostat-pill'});
+                eBtn.connect('clicked', () => {
+                    this.state.extIpBusy = true;
+                    this.sendCommand({cmd: 'net_analyzer', action: 'external_ip'});
+                    this._refreshOpenPanelsIdle();
+                });
+                bRow.add_child(rBtn); bRow.add_child(eBtn);
                 cc.add_child(bRow);
+                if (this.state.extIpBusy) {
+                    const epBar = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 28}));
+                    epBar.connect('repaint', a => {
+                        const cr = a.get_context();
+                        const [w, h] = a.get_surface_size();
+                        drawProgressBar(cr, w, h, null, pal.accent, 'Resolving Public IP & GeoIP…', 'Live', this.state.animTick, pal);
+                        cr.$dispose();
+                    });
+                    cc.add_child(epBar);
+                }
                 if (ni) {
                     addRow(cc, 'Gateway IPv4', ni.connection?.default_gateway_v4 || 'N/A');
                     addRow(cc, 'DNS Server', (ni.connection?.dns_servers_v4 || []).join(', ') || 'N/A');
@@ -1154,7 +1486,11 @@ export default class OStatMenusExtension extends Extension {
                             label: `📍 ${ni.connection.external_ipv4} (GPS & rDNS)`,
                             style_class: 'ostat-pill ostat-pill-active',
                         });
-                        extBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'geo', arg1: ni.connection.external_ipv4}));
+                        extBtn.connect('clicked', () => {
+                            this.state.extIpBusy = true;
+                            this.sendCommand({cmd: 'net_analyzer', action: 'geo', arg1: ni.connection.external_ipv4});
+                            this._refreshOpenPanelsIdle();
+                        });
                         cc.add_child(extBtn);
                     } else {
                         addRow(cc, 'External IPv4', 'Click Ext IP');
@@ -1165,7 +1501,7 @@ export default class OStatMenusExtension extends Extension {
                         const cg = mkCard();
                         addHeader(cg, 'PUBLIC IP · GPS & rDNS', g.ip || '');
                         if (g.lat != null && g.lon != null) {
-                            const gm = new St.DrawingArea({width: 296, height: 84});
+                            const gm = new St.DrawingArea({width: 324, height: 84});
                             gm.connect('repaint', a => {
                                 const cr = a.get_context();
                                 const [w, h] = a.get_surface_size();
@@ -1175,9 +1511,9 @@ export default class OStatMenusExtension extends Extension {
                             cg.add_child(gm);
                             addRow(cg, 'Coordinates', `${g.lat.toFixed(4)}°, ${g.lon.toFixed(4)}°`);
                         }
-                        if (g.hostname) addRow(cg, 'rDNS', g.hostname.slice(0, 26));
+                        if (g.hostname) addRow(cg, 'rDNS', g.hostname.slice(0, 28));
                         if (g.city || g.country_code) addRow(cg, 'Location', `${g.city || ''}, ${g.country_code || ''}`);
-                        if (g.isp) addRow(cg, 'ISP', g.isp.slice(0, 24));
+                        if (g.isp) addRow(cg, 'ISP', g.isp.slice(0, 26));
                     }
                     const cw = mkCard();
                     addHeader(cw, `INTERFACE · ${ni.wifi?.interface || 'eth0'}`, ni.wifi?.connected ? 'Connected' : 'Offline');
@@ -1187,86 +1523,219 @@ export default class OStatMenusExtension extends Extension {
                     addRow(cw, 'IPv4 / Mask', `${ni.wifi?.ipv4 || 'N/A'} / ${ni.wifi?.subnet_mask || '—'}`);
                     addRow(cw, 'Boot RX / TX', `${formatBytes(ni.wifi?.rx_since_boot_bytes || 0)} / ${formatBytes(ni.wifi?.tx_since_boot_bytes || 0)}`);
                 }
-                // Unified Visual Speed Test Studio (Internet | LAN / iPerf3)
+                // Unified Visual Speed Test Studio (Internet | LAN iPerf3) with Live Gauges, Progress & Dual Area Chart
                 const spMode = this.state.speedTestMode || 0;
                 const isLanSp = spMode === 1;
                 const srvOn = !!this.state.iperf3Server?.running;
+                const spRunning = isLanSp ? !!this.state.iperf3Busy : !!this.state.speedBusy;
                 const cs = mkCard();
-                addHeader(cs, isLanSp ? 'SPEED TEST · LAN / IPERF3' : 'SPEED TEST · INTERNET', isLanSp ? (srvOn ? 'Server :5201' : 'Port 5201') : 'Cloudflare');
+                addHeader(cs, isLanSp ? 'SPEED TEST STUDIO · LAN IPERF3' : 'SPEED TEST STUDIO · INTERNET', spRunning ? 'LIVE' : (isLanSp ? (srvOn ? '● :5201' : 'Port 5201') : 'Cloudflare'));
                 const mRow = new St.BoxLayout({style_class: 'ostat-row'});
-                for (const [mi, ml] of [[0, '🌐 Internet'], [1, '⚡ LAN / iPerf3']]) {
+                for (const [mi, ml] of [[0, '🌐 Internet'], [1, '⚡ LAN iPerf3']]) {
                     const mb = new St.Button({label: ml, x_expand: true, style_class: `ostat-pill ${spMode === mi ? 'ostat-pill-active' : ''}`});
                     mb.connect('clicked', () => { this.state.speedTestMode = mi; this._refreshOpenPanelsIdle(); });
                     mRow.add_child(mb);
                 }
                 cs.add_child(mRow);
-                const actRow = new St.BoxLayout({style_class: 'ostat-row'});
-                const runSpBtn = new St.Button({label: isLanSp ? '⚡ Start iPerf3 (Both ↓↑)' : '▶ Start Internet Test', x_expand: true, style_class: 'ostat-pill ostat-pill-active'});
-                runSpBtn.connect('clicked', () => {
-                    if (isLanSp) {
-                        const host = srvOn ? '127.0.0.1' : (this.state.netInfo?.connection?.default_gateway_v4 || '127.0.0.1');
-                        this.sendCommand({cmd: 'net_analyzer', action: 'iperf3', arg1: host, arg2: '4|2|both', arg3: '5201'});
-                    } else {
-                        this.sendCommand({cmd: 'net_analyzer', action: 'speed'});
-                    }
-                });
-                actRow.add_child(runSpBtn);
+
                 if (isLanSp) {
-                    const srvBtn = new St.Button({label: srvOn ? '● Srv ON' : 'Host :5201', style_class: `ostat-pill ${srvOn ? 'ostat-pill-active' : ''}`});
+                    const selHost = this.state.iperf3Host || (srvOn ? '127.0.0.1' : (ni?.connection?.default_gateway_v4 || '127.0.0.1'));
+                    const peers = [['Self-Test', '127.0.0.1']];
+                    if (ni?.connection?.default_gateway_v4) peers.push([`GW ${ni.connection.default_gateway_v4}`, ni.connection.default_gateway_v4]);
+                    const lanHost = (this.state.lanScan?.hosts || []).find(h => !h.is_self && !h.is_gateway);
+                    if (lanHost) peers.push([(lanHost.hostname || lanHost.ip).slice(0, 12), lanHost.ip]);
+                    const pRow = new St.BoxLayout({style_class: 'ostat-row'});
+                    for (const [pl, pip] of peers.slice(0, 3)) {
+                        const pb = new St.Button({label: pl, x_expand: true, style_class: `ostat-pill ${selHost === pip ? 'ostat-pill-active' : ''}`});
+                        pb.connect('clicked', () => { this.state.iperf3Host = pip; this._refreshOpenPanelsIdle(); });
+                        pRow.add_child(pb);
+                    }
+                    cs.add_child(pRow);
+
+                    const actRow = new St.BoxLayout({style_class: 'ostat-row'});
+                    const ipMode = this.state.iperf3Mode || 0;
+                    const modeLbl = ipMode === 1 ? '↓ Down' : (ipMode === 2 ? '↑ Up' : 'Both ↓↑');
+                    const dBtn = new St.Button({label: modeLbl, style_class: 'ostat-pill ostat-pill-active'});
+                    dBtn.connect('clicked', () => { this.state.iperf3Mode = (ipMode + 1) % 3; this._refreshOpenPanelsIdle(); });
+                    const stCount = this.state.iperf3Streams || 2;
+                    const stBtn = new St.Button({label: `${stCount}P`, style_class: 'ostat-pill'});
+                    stBtn.connect('clicked', () => { this.state.iperf3Streams = stCount === 1 ? 2 : (stCount === 2 ? 4 : 1); this._refreshOpenPanelsIdle(); });
+                    const srvBtn = new St.Button({label: srvOn ? '● Srv' : 'Host :5201', style_class: `ostat-pill ${srvOn ? 'ostat-pill-active' : ''}`});
                     srvBtn.connect('clicked', () => {
                         this.sendCommand({cmd: 'net_analyzer', action: srvOn ? 'iperf3_server_stop' : 'iperf3_server_start', arg1: '5201'});
                     });
-                    actRow.add_child(srvBtn);
+                    actRow.add_child(dBtn); actRow.add_child(stBtn); actRow.add_child(srvBtn);
+                    if (spRunning) {
+                        const stopBtn = new St.Button({label: '■ Stop', x_expand: true, style_class: 'ostat-pill ostat-pill-danger'});
+                        stopBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'iperf3_cancel'}));
+                        actRow.add_child(stopBtn);
+                    } else {
+                        const runBtn = new St.Button({label: '⚡ Run iPerf3', x_expand: true, style_class: 'ostat-pill ostat-pill-active'});
+                        runBtn.connect('clicked', () => {
+                            if (selHost === '127.0.0.1' && !srvOn) {
+                                this.sendCommand({cmd: 'net_analyzer', action: 'iperf3_server_start', arg1: '5201'});
+                                this.state.iperf3Server = {running: true, port: 5201};
+                            }
+                            this.state.iperf3Busy = true;
+                            this.state.iperf3Progress = {running: true, phase: 'connecting', pct: 0, host: selHost, current_mbps: 0, download_samples_mbps: [], upload_samples_mbps: []};
+                            const modeStr = ipMode === 1 ? 'download' : (ipMode === 2 ? 'upload' : 'both');
+                            this.sendCommand({cmd: 'net_analyzer', action: 'iperf3', arg1: selHost, arg2: `4|${stCount}|${modeStr}`, arg3: '5201'});
+                            this._refreshOpenPanelsIdle();
+                        });
+                        actRow.add_child(runBtn);
+                    }
+                    cs.add_child(actRow);
+                } else {
+                    const actRow = new St.BoxLayout({style_class: 'ostat-row'});
+                    const runSpBtn = new St.Button({
+                        label: spRunning ? 'Testing Cloudflare Edge…' : '▶ Run Internet Speed Test',
+                        x_expand: true,
+                        style_class: `ostat-pill ${spRunning ? '' : 'ostat-pill-active'}`,
+                    });
+                    runSpBtn.connect('clicked', () => {
+                        this.state.speedBusy = true;
+                        this.sendCommand({cmd: 'net_analyzer', action: 'speed'});
+                        this._refreshOpenPanelsIdle();
+                    });
+                    actRow.add_child(runSpBtn);
+                    cs.add_child(actRow);
                 }
-                cs.add_child(actRow);
-                const activeObj = isLanSp ? this.state.iperf3Result : this.state.speedTest;
-                const dlM = activeObj?.download_mbps || 0;
-                const ulM = activeObj?.upload_mbps || 0;
-                const samples = (activeObj?.download_samples_mbps?.length ? activeObj.download_samples_mbps : activeObj?.upload_samples_mbps) || [];
-                const spCanvas = new St.DrawingArea({width: 296, height: 64});
+
+                // Live Dual Speedometers
+                const gCanvas = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 92}));
+                gCanvas.connect('repaint', a => {
+                    const cr = a.get_context();
+                    const [w, h] = a.get_surface_size();
+                    const ip = this.state.iperf3Progress;
+                    const isRun = isLanSp ? !!this.state.iperf3Busy : !!this.state.speedBusy;
+                    const obj = isLanSp ? this.state.iperf3Result : this.state.speedTest;
+                    const dlM = isLanSp && isRun
+                        ? (ip?.download_mbps ?? (ip?.phase === 'download' ? (ip?.current_mbps || 0) : 0))
+                        : (obj?.download_mbps || 0);
+                    const ulM = isLanSp && isRun
+                        ? (ip?.upload_mbps ?? (ip?.phase === 'upload' ? (ip?.current_mbps || 0) : 0))
+                        : (obj?.upload_mbps || 0);
+                    const fmtSp = v => v >= 1000 ? [(v / 1000).toFixed(1), 'Gbps'] : [`${Math.round(v)}`, 'Mbps'];
+                    const [dlV, dlU] = fmtSp(dlM);
+                    const [ulV, ulU] = fmtSp(ulM);
+                    const grade = isRun ? 'LIVE' : (isLanSp ? (obj?.grade || '—') : (dlM >= 500 ? 'S+' : dlM >= 200 ? 'A+' : dlM >= 80 ? 'A' : dlM >= 25 ? 'B' : dlM > 0 ? 'C' : '—'));
+                    const scale = Math.max(isLanSp ? 1000 : 500, Math.max(dlM, ulM) * 1.15);
+                    const bCol = isRun ? pal.accent : (grade === 'S+' || grade === 'A+' || grade === 'A' ? pal.good : (grade === '—' ? pal.textMuted : pal.warn));
+                    drawDualSpeedometers(
+                        cr, w, h,
+                        {title: 'DOWN', value: dlV, unit: dlU, frac: dlM / scale, col: pal.good},
+                        {title: 'UP', value: ulV, unit: ulU, frac: ulM / scale, col: pal.cpuSys},
+                        grade, bCol, pal,
+                    );
+                    cr.$dispose();
+                });
+                cs.add_child(gCanvas);
+
+                if (spRunning) {
+                    const pBar = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 28}));
+                    pBar.connect('repaint', a => {
+                        const cr = a.get_context();
+                        const [w, h] = a.get_surface_size();
+                        if (isLanSp) {
+                            const ip = this.state.iperf3Progress;
+                            const ph = ip?.phase || 'connecting';
+                            const lbl = ph === 'download' ? `Downloading from ${ip?.host || 'peer'}…`
+                                : (ph === 'upload' ? `Uploading to ${ip?.host || 'peer'}…` : `Connecting to ${ip?.host || 'peer'}:5201…`);
+                            const pct = ip?.pct || 0;
+                            const cur = ip?.current_mbps || 0;
+                            const right = cur > 0.5 ? `${Math.round(pct)}% · ${Math.round(cur)} Mbps` : `${Math.round(pct)}%`;
+                            const pCol = ph === 'upload' ? pal.cpuSys : pal.good;
+                            drawProgressBar(cr, w, h, pct > 0 ? pct / 100 : null, pCol, lbl, right, this.state.animTick, pal);
+                        } else {
+                            drawProgressBar(cr, w, h, null, pal.good, 'Measuring Cloudflare Edge ↓/↑…', 'Live', this.state.animTick, pal);
+                        }
+                        cr.$dispose();
+                    });
+                    cs.add_child(pBar);
+                }
+
+                // Live Smooth Dual-Series Gradient Area Chart
+                const spCanvas = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 64}));
                 spCanvas.connect('repaint', a => {
                     const cr = a.get_context();
                     const [w, h] = a.get_surface_size();
-                    const scale = Math.max(isLanSp ? 1000 : 500, Math.max(dlM, ulM) * 1.15);
-                    drawRingGauge(cr, 40, h / 2, 22, 4.5, Math.max(0.05, Math.min(1, dlM / scale)), pal.well, pal.netDown);
-                    drawRingGauge(cr, 102, h / 2, 22, 4.5, Math.max(0.05, Math.min(1, ulM / scale)), pal.well, pal.netUp);
-                    if (samples.length >= 2) {
-                        cr.save();
-                        cr.translate(142, 6);
-                        drawSmoothAreaChart(cr, w - 148, h - 12, samples, Math.max(10, Math.max(...samples) * 1.15), pal.netDown, pal);
-                        cr.restore();
-                    }
+                    const isRun = isLanSp ? !!this.state.iperf3Busy : !!this.state.speedBusy;
+                    const src = isLanSp ? (isRun ? this.state.iperf3Progress : this.state.iperf3Result) : this.state.speedTest;
+                    const dlS = src?.download_samples_mbps || [];
+                    const ulS = src?.upload_samples_mbps || [];
+                    const empty = src?.error
+                        ? src.error.slice(0, 44)
+                        : (isLanSp ? 'Pick Self-Test or LAN peer, then click Run iPerf3' : 'Click Run Internet Speed Test to stream throughput');
+                    drawDualAreaChart(cr, w, h, dlS, pal.good, ulS, pal.cpuSys, pal, empty);
                     cr.$dispose();
                 });
                 cs.add_child(spCanvas);
-                if (activeObj?.error) {
-                    addRow(cs, 'Status', activeObj.error.slice(0, 36));
-                } else if (activeObj) {
-                    addRow(cs, `↓ Down ${dlM.toFixed(1)} Mbps`, `↑ Up ${ulM.toFixed(1)} Mbps`);
-                    if (activeObj.latency_ms) addRow(cs, 'Latency', `${activeObj.latency_ms.toFixed(1)} ms`);
+
+                const activeObj = isLanSp ? this.state.iperf3Result : this.state.speedTest;
+                if (activeObj && !activeObj.error) {
+                    const rtt = activeObj.latency_ms != null ? `RTT ${activeObj.latency_ms.toFixed(1)}ms` : 'RTT —';
+                    const xfer = activeObj.bytes_transferred > 0 ? `Xfer ${formatBytes(activeObj.bytes_transferred)}` : (isLanSp ? `${this.state.iperf3Streams || 2}P TCP` : 'Cloudflare Edge');
+                    addRow(cs, '● Down  ● Up', `${rtt} · ${xfer}`);
                 }
             } else if (modId === 'network' && ntab === 2) {
                 const lmode = this.state.lanMode || 0;
                 const lprog = this.state.lanProgress;
+                const scanning = !!this.state.lanBusy || !!lprog?.running;
                 const cl = mkCard();
-                addHeader(cl, 'LAN DISCOVERY · ON-DEMAND', lprog?.running ? `${lprog.done}/${lprog.total} (${lprog.found})` : '0% idle');
+                addHeader(cl, 'LAN DISCOVERY · ON-DEMAND', scanning ? 'Scanning…' : (
+                    lmode === 0 && this.state.lanScan ? `${this.state.lanScan.hosts.length} hosts · ${this.state.lanScan.scan_ms} ms`
+                        : (lmode === 1 && this.state.bonjourScan ? `${this.state.bonjourScan.services.length} types`
+                            : (lmode === 2 && this.state.upnpScan ? `${this.state.upnpScan.devices.length} devs` : '0% idle'))
+                ));
                 const mRow = new St.BoxLayout({style_class: 'ostat-row'});
-                for (const [m, lbl, act] of [[0, 'Hosts', 'lan'], [1, 'Bonjour', 'bonjour'], [2, 'UPnP', 'upnp']]) {
+                for (const [m, lbl] of [[0, 'Hosts'], [1, 'Bonjour'], [2, 'UPnP']]) {
                     const b = new St.Button({label: lbl, x_expand: true, style_class: `ostat-pill ${lmode === m ? 'ostat-pill-active' : ''}`});
                     b.connect('clicked', () => {
                         this.state.lanMode = m;
                         this.state.selectedLanHost = null;
                         this.state.selectedBonjour = null;
                         this.state.selectedUpnp = null;
-                        this.sendCommand({cmd: 'net_analyzer', action: act});
                         this._refreshOpenPanelsIdle();
                     });
                     mRow.add_child(b);
                 }
-                const stopBtn = new St.Button({label: '■', style_class: 'ostat-pill'});
-                stopBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'lan_cancel'}));
-                mRow.add_child(stopBtn);
+                if (scanning && lmode === 0) {
+                    const stopBtn = new St.Button({label: '■ Stop', style_class: 'ostat-pill ostat-pill-danger'});
+                    stopBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'lan_cancel'}));
+                    mRow.add_child(stopBtn);
+                } else {
+                    const scanBtn = new St.Button({
+                        label: scanning ? 'Scanning' : '↻ Scan',
+                        style_class: `ostat-pill ${scanning ? '' : 'ostat-pill-active'}`,
+                    });
+                    scanBtn.connect('clicked', () => {
+                        const act = lmode === 1 ? 'bonjour' : (lmode === 2 ? 'upnp' : 'lan');
+                        this.state.lanBusy = true;
+                        this.sendCommand({cmd: 'net_analyzer', action: act});
+                        this._refreshOpenPanelsIdle();
+                    });
+                    mRow.add_child(scanBtn);
+                }
                 cl.add_child(mRow);
+                if (scanning) {
+                    const lpBar = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 28}));
+                    lpBar.connect('repaint', a => {
+                        const cr = a.get_context();
+                        const [w, h] = a.get_surface_size();
+                        const lp = this.state.lanProgress;
+                        if (lmode === 0 && lp?.running && lp.total > 0) {
+                            const frac = lp.done / lp.total;
+                            const left = lp.current_ip ? `Probing ${lp.current_ip} (${lp.found} found)` : 'Sweeping local /24 subnet…';
+                            const right = `${Math.round(frac * 100)}% · ${lp.done}/${lp.total}`;
+                            drawProgressBar(cr, w, h, frac, pal.accent, left, right, this.state.animTick, pal);
+                        } else {
+                            const lbl = lmode === 1 ? 'Listening for Bonjour / mDNS services…' : (lmode === 2 ? 'Discovering UPnP / SSDP devices…' : 'Sweeping local subnet & MAC/OUI…');
+                            drawProgressBar(cr, w, h, null, pal.accent, lbl, 'Live', this.state.animTick, pal);
+                        }
+                        cr.$dispose();
+                    });
+                    cl.add_child(lpBar);
+                }
                 if (lmode === 0 && this.state.lanScan) {
                     const selHost = this.state.selectedLanHost && this.state.lanScan.hosts.find(x => x.ip === this.state.selectedLanHost);
                     if (selHost) {
@@ -1274,13 +1743,17 @@ export default class OStatMenusExtension extends Extension {
                         back.connect('clicked', () => { this.state.selectedLanHost = null; this._refreshOpenPanelsIdle(); });
                         cl.add_child(back);
                         addRow(cl, 'Hostname', selHost.hostname || '—');
-                        addRow(cl, 'MAC / Vendor', `${selHost.mac || '—'} · ${(selHost.vendor || '—').slice(0, 14)}`);
+                        addRow(cl, 'MAC / Vendor', `${selHost.mac || '—'} · ${(selHost.vendor || '—').slice(0, 16)}`);
                         addRow(cl, 'Open Ports', (selHost.open_ports || []).map(p => `:${p}`).join(' ') || 'None');
                         const aRow = new St.BoxLayout({style_class: 'ostat-row'});
                         for (const [lbl, act, a2] of [['Ping', 'ping', '4|ICMP|300|56|0|443'], ['44 Ports', 'ports', 'common'], ['65K Ports', 'ports', 'all'], ['Route', 'route', '']]) {
                             const ab = new St.Button({label: lbl, x_expand: true, style_class: 'ostat-pill ostat-pill-active'});
                             ab.connect('clicked', () => {
                                 this.state.netTab = 3;
+                                this.state.netToolAction = act;
+                                this.state.netToolCustomHost = selHost.ip;
+                                this.state.toolBusy = true;
+                                this.state.toolBusyLabel = `${lbl} ${selHost.ip}…`;
                                 this.sendCommand({cmd: 'net_analyzer', action: act, arg1: selHost.ip, arg2: a2});
                                 this._refreshOpenPanelsIdle();
                             });
@@ -1289,13 +1762,21 @@ export default class OStatMenusExtension extends Extension {
                         cl.add_child(aRow);
                     } else {
                         addRow(cl, `Subnet ${this.state.lanScan.subnet_cidr}`, `${this.state.lanScan.hosts.length} hosts · ${this.state.lanScan.scan_ms} ms`);
-                        for (const h of this.state.lanScan.hosts.slice(0, 10)) {
-                            const badges = [h.is_gateway ? 'GW' : '', h.has_web ? 'W' : '', h.has_bonjour ? 'B' : '', (h.open_ports || []).length > 0 ? 'P' : ''].filter(Boolean).join(' ');
-                            const hb = new St.Button({
-                                label: `${(h.hostname || h.ip).slice(0, 18)}  ${h.ip} ${badges ? `[${badges}]` : ''} ›`,
-                                style_class: 'ostat-pill',
-                                x_expand: true,
-                            });
+                        for (const h of this.state.lanScan.hosts.slice(0, 11)) {
+                            const hb = new St.Button({x_expand: true, style_class: 'ostat-fold-row'});
+                            const row = new St.BoxLayout({style_class: 'ostat-row', x_expand: true});
+                            const col = new St.BoxLayout({vertical: true, x_expand: true});
+                            col.add_child(new St.Label({text: (h.hostname || h.ip).slice(0, 22), style_class: 'ostat-value-mono'}));
+                            col.add_child(new St.Label({text: `${h.ip}${h.vendor ? ` · ${h.vendor.slice(0, 14)}` : ''}`, style_class: 'ostat-label-secondary'}));
+                            row.add_child(col);
+                            if (h.is_gateway) row.add_child(new St.Label({text: 'GW', y_align: Clutter.ActorAlign.CENTER, style_class: 'ostat-badge ostat-badge-warn'}));
+                            if (h.is_self) row.add_child(new St.Label({text: 'ME', y_align: Clutter.ActorAlign.CENTER, style_class: 'ostat-badge ostat-badge-ok'}));
+                            if (h.has_web || (h.open_ports || []).some(p => p === 80 || p === 443)) row.add_child(new St.Label({text: 'W', y_align: Clutter.ActorAlign.CENTER, style_class: 'ostat-badge ostat-badge-info'}));
+                            if ((h.open_ports || []).some(p => p === 445 || p === 548)) row.add_child(new St.Label({text: 'S', y_align: Clutter.ActorAlign.CENTER, style_class: 'ostat-badge ostat-badge-ok'}));
+                            if (h.has_bonjour || (h.open_ports || []).includes(5353)) row.add_child(new St.Label({text: 'B', y_align: Clutter.ActorAlign.CENTER, style_class: 'ostat-badge ostat-badge-purple'}));
+                            if ((h.open_ports || []).length > 0) row.add_child(new St.Label({text: 'P', y_align: Clutter.ActorAlign.CENTER, style_class: 'ostat-badge ostat-badge-crit'}));
+                            row.add_child(new St.Label({text: '›', y_align: Clutter.ActorAlign.CENTER, style_class: 'ostat-label-secondary'}));
+                            hb.set_child(row);
                             hb.connect('clicked', () => { this.state.selectedLanHost = h.ip; this._refreshOpenPanelsIdle(); });
                             cl.add_child(hb);
                         }
@@ -1303,17 +1784,17 @@ export default class OStatMenusExtension extends Extension {
                 } else if (lmode === 1 && this.state.bonjourScan) {
                     const selSvc = this.state.selectedBonjour && this.state.bonjourScan.services.find(x => x.service_type === this.state.selectedBonjour);
                     if (selSvc) {
-                        const back = new St.Button({label: `← Back · ${selSvc.service_type.slice(0, 20)}`, style_class: 'ostat-pill'});
+                        const back = new St.Button({label: `← Back · ${selSvc.service_type.slice(0, 22)}`, style_class: 'ostat-pill'});
                         back.connect('clicked', () => { this.state.selectedBonjour = null; this._refreshOpenPanelsIdle(); });
                         cl.add_child(back);
                         for (const hd of (selSvc.hosts || []).slice(0, 8)) {
-                            addRow(cl, (hd.hostname || hd.ip).slice(0, 18), `${hd.ip}${hd.vendor ? ` · ${hd.vendor.slice(0, 10)}` : ''}`);
+                            addRow(cl, (hd.hostname || hd.ip).slice(0, 20), `${hd.ip}${hd.vendor ? ` · ${hd.vendor.slice(0, 12)}` : ''}`);
                         }
                     } else {
                         for (const s of this.state.bonjourScan.services.slice(0, 10)) {
                             const sb = new St.Button({
-                                label: `${s.service_type.slice(0, 22)} (${(s.hosts || []).length || s.instances.length || s.host_ips.length}) ›`,
-                                style_class: 'ostat-pill',
+                                label: `${s.service_type.slice(0, 24)} (${(s.hosts || []).length || s.instances.length || s.host_ips.length}) ›`,
+                                style_class: 'ostat-fold-row',
                                 x_expand: true,
                             });
                             sb.connect('clicked', () => { this.state.selectedBonjour = s.service_type; this._refreshOpenPanelsIdle(); });
@@ -1326,54 +1807,87 @@ export default class OStatMenusExtension extends Extension {
                         const back = new St.Button({label: `← Back · ${selDev.ip}`, style_class: 'ostat-pill'});
                         back.connect('clicked', () => { this.state.selectedUpnp = null; this._refreshOpenPanelsIdle(); });
                         cl.add_child(back);
-                        addRow(cl, 'Device', selDev.friendly_name.slice(0, 22));
-                        addRow(cl, 'Manufacturer', (selDev.manufacturer || '—').slice(0, 22));
-                        addRow(cl, 'Model', (selDev.model_name || '—').slice(0, 22));
+                        addRow(cl, 'Device', selDev.friendly_name.slice(0, 24));
+                        addRow(cl, 'Manufacturer', (selDev.manufacturer || '—').slice(0, 24));
+                        addRow(cl, 'Model', (selDev.model_name || '—').slice(0, 24));
                     } else {
                         for (const d of this.state.upnpScan.devices.slice(0, 8)) {
                             const db = new St.Button({
-                                label: `${d.friendly_name.slice(0, 20)} · ${d.ip} ›`,
-                                style_class: 'ostat-pill',
+                                label: `${d.friendly_name.slice(0, 22)} · ${d.ip} ›`,
+                                style_class: 'ostat-fold-row',
                                 x_expand: true,
                             });
                             db.connect('clicked', () => { this.state.selectedUpnp = d.ip; this._refreshOpenPanelsIdle(); });
                             cl.add_child(db);
                         }
                     }
-                } else {
-                    addRow(cl, 'Click Hosts / Bonjour / UPnP above', 'On-Demand');
+                } else if (!scanning) {
+                    addRow(cl, 'Select Hosts / Bonjour / UPnP, then click ↻ Scan', 'On-Demand');
                 }
             } else if (modId === 'network' && ntab === 3) {
                 const ct = mkCard();
                 const gw = this.state.netInfo?.connection?.default_gateway_v4 || '1.1.1.1';
                 const ip = this.state.netInfo?.wifi?.ipv4 || (snap.network.interfaces[0]?.ipv4 || '192.168.1.1');
                 const mac = this.state.netInfo?.wifi?.bssid || this.state.netInfo?.interfaces?.[0]?.mac || '00:00:5e:00:53:01';
+                const tgtIdx = this.state.netToolTarget || 0;
+                const targetHost = this.state.netToolCustomHost || (tgtIdx === 0 ? gw : (tgtIdx === 1 ? '1.1.1.1' : (tgtIdx === 2 ? 'cloudflare.com' : ip)));
                 const pingProto = this.state.pingProto || 'ICMP';
+                const pingCount = this.state.pingCount || 6;
                 const portMode = this.state.portMode || 'common';
-                addHeader(ct, 'NETWORK QUERY TOOLS', 'On-Demand');
+                const act = this.state.netToolAction || 'ping';
+                const isBusy = !!this.state.toolBusy;
+                addHeader(ct, 'NETWORK QUERY TOOLS', targetHost);
+
+                // Target quick-pick pills
+                const tRow = new St.BoxLayout({style_class: 'ostat-row'});
+                for (const [ti, tl] of [[0, 'Gateway'], [1, '1.1.1.1'], [2, 'Cloudflare'], [3, 'Local IP']]) {
+                    const tb = new St.Button({label: tl, x_expand: true, style_class: `ostat-pill ${!this.state.netToolCustomHost && tgtIdx === ti ? 'ostat-pill-active' : ''}`});
+                    tb.connect('clicked', () => { this.state.netToolTarget = ti; this.state.netToolCustomHost = null; this._refreshOpenPanelsIdle(); });
+                    tRow.add_child(tb);
+                }
+                ct.add_child(tRow);
+
+                const runTool = selectedAct => {
+                    this.state.netToolAction = selectedAct;
+                    this.state.toolBusy = true;
+                    this.state.toolBusyLabel = `Running ${selectedAct.toUpperCase()} on ${targetHost}…`;
+                    let a1 = targetHost;
+                    let a2 = '';
+                    if (selectedAct === 'ping') a2 = `${pingCount}|${pingProto}|300|56|0|443`;
+                    else if (selectedAct === 'dns') a2 = 'A';
+                    else if (selectedAct === 'ports') a2 = portMode;
+                    else if (selectedAct === 'mac') a1 = mac;
+                    else if (selectedAct === 'ipcalc') { a1 = `${targetHost}/24`; a2 = '25'; }
+                    this.sendCommand({cmd: 'net_analyzer', action: selectedAct, arg1: a1, arg2: a2});
+                    this._refreshOpenPanelsIdle();
+                };
+
                 const r1 = new St.BoxLayout({style_class: 'ostat-row'});
-                for (const [lbl, act, a1, a2] of [
-                    ['Ping', 'ping', '1.1.1.1', `6|${pingProto}|300|56|0|443`],
-                    ['DNS', 'dns', 'cloudflare.com', 'A'],
-                    ['Ports', 'ports', gw, portMode],
-                    ['Route', 'route', '1.1.1.1', ''],
-                ]) {
-                    const b = new St.Button({label: lbl, x_expand: true, style_class: `ostat-pill ${this.state.netToolAction === act ? 'ostat-pill-active' : ''}`});
-                    b.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: act, arg1: a1, arg2: a2}));
+                for (const [lbl, k] of [['Ping', 'ping'], ['DNS', 'dns'], ['Ports', 'ports'], ['Route', 'route']]) {
+                    const b = new St.Button({label: lbl, x_expand: true, style_class: `ostat-pill ${act === k ? 'ostat-pill-active' : ''}`});
+                    b.connect('clicked', () => runTool(k));
                     r1.add_child(b);
                 }
                 ct.add_child(r1);
                 const r2 = new St.BoxLayout({style_class: 'ostat-row'});
-                for (const [lbl, act, a1, a2] of [
-                    ['Whois', 'whois', 'cloudflare.com', ''],
-                    ['MAC', 'mac', mac, ''],
-                    ['IP Calc', 'ipcalc', `${ip}/24`, '25'],
-                ]) {
-                    const b = new St.Button({label: lbl, x_expand: true, style_class: `ostat-pill ${this.state.netToolAction === act ? 'ostat-pill-active' : ''}`});
-                    b.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: act, arg1: a1, arg2: a2}));
+                for (const [lbl, k] of [['Whois', 'whois'], ['MAC', 'mac'], ['IP Calc', 'ipcalc']]) {
+                    const b = new St.Button({label: lbl, x_expand: true, style_class: `ostat-pill ${act === k ? 'ostat-pill-active' : ''}`});
+                    b.connect('clicked', () => runTool(k));
                     r2.add_child(b);
                 }
+                if (isBusy && (act === 'ping' || act === 'ports')) {
+                    const cBtn = new St.Button({label: '■ Stop', x_expand: true, style_class: 'ostat-pill ostat-pill-danger'});
+                    cBtn.connect('clicked', () => {
+                        this.sendCommand({cmd: 'net_analyzer', action: act === 'ping' ? 'ping_cancel' : 'port_cancel'});
+                    });
+                    r2.add_child(cBtn);
+                } else {
+                    const runBtn = new St.Button({label: isBusy ? 'Running…' : '▶ Run', x_expand: true, style_class: 'ostat-pill ostat-pill-active'});
+                    runBtn.connect('clicked', () => runTool(act));
+                    r2.add_child(runBtn);
+                }
                 ct.add_child(r2);
+
                 const r3 = new St.BoxLayout({style_class: 'ostat-row'});
                 for (const p of ['ICMP', 'TCP', 'UDP']) {
                     const pb = new St.Button({label: p, x_expand: true, style_class: `ostat-pill ${pingProto === p ? 'ostat-pill-active' : ''}`});
@@ -1385,30 +1899,65 @@ export default class OStatMenusExtension extends Extension {
                     mb.connect('clicked', () => { this.state.portMode = pm; this._refreshOpenPanelsIdle(); });
                     r3.add_child(mb);
                 }
-                const cBtn = new St.Button({label: '■', style_class: 'ostat-pill'});
-                cBtn.connect('clicked', () => {
-                    this.sendCommand({cmd: 'net_analyzer', action: 'ping_cancel'});
-                    this.sendCommand({cmd: 'net_analyzer', action: 'port_cancel'});
-                });
-                r3.add_child(cBtn);
                 ct.add_child(r3);
-                const out = this.state.netToolOut;
-                const act = this.state.netToolAction;
-                if (out) {
+
+                if (isBusy) {
+                    const tpBar = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 28}));
+                    tpBar.connect('repaint', a => {
+                        const cr = a.get_context();
+                        const [w, h] = a.get_surface_size();
+                        if (act === 'ports' && this.state.portProgress?.total > 0) {
+                            const pp = this.state.portProgress;
+                            const frac = pp.done / pp.total;
+                            const left = pp.current_port ? `Scanning :${pp.current_port} · ${pp.open_count} open` : `Scanning ${targetHost}…`;
+                            const right = `${Math.round(frac * 100)}% (${pp.done}/${pp.total})`;
+                            drawProgressBar(cr, w, h, frac, pal.accent, left, right, this.state.animTick, pal);
+                        } else if (act === 'ping' && this.state.pingProgress?.running) {
+                            const pg = this.state.pingProgress;
+                            const frac = Math.min(1, (pg.sent || 0) / Math.max(1, pingCount));
+                            drawProgressBar(cr, w, h, frac, pal.good, `Pinging ${targetHost}…`, `${pg.sent}/${pingCount} pkts`, this.state.animTick, pal);
+                        } else {
+                            drawProgressBar(cr, w, h, null, pal.accent, this.state.toolBusyLabel || 'Running network query…', 'Live', this.state.animTick, pal);
+                        }
+                        cr.$dispose();
+                    });
+                    ct.add_child(tpBar);
+                }
+
+                const out = (act === 'ping' && this.state.pingProgress?.running)
+                    ? this.state.pingProgress
+                    : this.state.netToolOut;
+                if (act === 'ports' && isBusy && this.state.portProgress?.open_ports?.length) {
+                    addRow(ct, `Live Open Ports (${this.state.portProgress.host})`, `${this.state.portProgress.open_count} open`);
+                    for (const p of this.state.portProgress.open_ports.slice(0, 10)) {
+                        addRow(ct, `:${p.port} ${p.service}`, `${p.latency_ms} ms`);
+                    }
+                } else if (out) {
                     if (act === 'ping') {
                         addRow(ct, `Ping ${out.host} (${out.protocol || pingProto})`, `${out.quality_grade || '—'} · ${out.received}/${out.sent} (${Math.round(out.loss_pct || 0)}% loss)`);
                         if (out.avg_ms != null) addRow(ct, 'Min / p50 / Avg / p95', `${(out.min_ms || out.avg_ms).toFixed(1)}/${(out.median_ms || out.avg_ms).toFixed(1)}/${out.avg_ms.toFixed(1)}/${(out.p95_ms || out.max_ms || out.avg_ms).toFixed(1)} ms`);
                         addRow(ct, 'Jitter · TTL', `±${(out.jitter_ms || 0).toFixed(1)} ms · TTL ${out.last_ttl ?? '—'}`);
+                        if (out.samples_ms && out.samples_ms.length > 0) {
+                            const rttCanvas = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 54}));
+                            rttCanvas.connect('repaint', a => {
+                                const cr = a.get_context();
+                                const [w, h] = a.get_surface_size();
+                                const cur = this.state.pingProgress?.running ? this.state.pingProgress.samples_ms : out.samples_ms;
+                                drawPingRttBars(cr, w, h, cur || [], pal);
+                                cr.$dispose();
+                            });
+                            ct.add_child(rttCanvas);
+                        }
                     } else if (act === 'dns') {
                         addRow(ct, `DNS ${out.host}`, `${out.server} · ${out.query_ms} ms`);
-                        for (const rec of (out.records || []).slice(0, 6)) addRow(ct, `${rec.rtype} (${rec.ttl}s)`, rec.value.slice(0, 22));
+                        for (const rec of (out.records || []).slice(0, 8)) addRow(ct, `${rec.rtype} (${rec.ttl}s)`, rec.value.slice(0, 24));
                     } else if (act === 'ports') {
                         addRow(ct, `Ports ${out.host}`, `${(out.open_ports || []).length}/${out.scanned_count} open (${out.scan_ms} ms)`);
-                        for (const p of (out.open_ports || []).slice(0, 8)) addRow(ct, `:${p.port} ${p.service}`, `${p.latency_ms} ms`);
+                        for (const p of (out.open_ports || []).slice(0, 10)) addRow(ct, `:${p.port} ${p.service}`, `${p.latency_ms} ms`);
                     } else if (act === 'route') {
                         const gPins = (out.hops || []).filter(h => h.lat != null && h.lon != null).map(h => ({lat: h.lat, lon: h.lon, label: h.city || `#${h.hop}`}));
                         if (gPins.length > 0) {
-                            const gm = new St.DrawingArea({width: 296, height: 84});
+                            const gm = new St.DrawingArea({width: 324, height: 88});
                             gm.connect('repaint', a => {
                                 const cr = a.get_context();
                                 const [w, h] = a.get_surface_size();
@@ -1417,17 +1966,17 @@ export default class OStatMenusExtension extends Extension {
                             });
                             ct.add_child(gm);
                         }
-                        for (const h of (out.hops || []).slice(0, 8)) {
-                            const lbl = h.hostname ? h.hostname.slice(0, 18) : h.ip;
+                        for (const h of (out.hops || []).slice(0, 9)) {
+                            const lbl = h.hostname ? h.hostname.slice(0, 20) : h.ip;
                             const loc = h.city ? ` (${h.city})` : '';
-                            addRow(ct, `#${h.hop} ${lbl}${loc}`.slice(0, 26), h.latency_ms != null ? `${h.latency_ms.toFixed(1)} ms` : '*');
+                            addRow(ct, `#${h.hop} ${lbl}${loc}`.slice(0, 28), h.latency_ms != null ? `${h.latency_ms.toFixed(1)} ms` : '*');
                         }
                     } else if (act === 'whois') {
-                        for (const ln of (out.lines || []).slice(0, 8)) addRow(ct, ln.slice(0, 34), '', false);
+                        for (const ln of (out.lines || []).slice(0, 10)) addRow(ct, ln.slice(0, 38), '', false);
                     } else if (act === 'mac') {
-                        addRow(ct, 'Vendor', (out.vendor || 'Unknown').slice(0, 22));
+                        addRow(ct, 'Vendor', (out.vendor || 'Unknown').slice(0, 24));
                         addRow(ct, 'Type · Admin', `${out.mac_type} · ${out.is_locally_administered ? 'LAA' : 'UAA'}`);
-                        addRow(ct, 'IPv6 Link-Local', (out.ipv6_link_local || 'N/A').slice(0, 24));
+                        addRow(ct, 'IPv6 Link-Local', (out.ipv6_link_local || 'N/A').slice(0, 26));
                     } else if (act === 'ipcalc') {
                         addRow(ct, 'Network', out.network_cidr || '—');
                         addRow(ct, 'Mask / Wildcard', `${out.subnet_mask || '—'}`);
@@ -1435,22 +1984,40 @@ export default class OStatMenusExtension extends Extension {
                         addRow(ct, 'Usable / Class', `${out.usable_hosts} · Class ${out.ip_class}`);
                         addRow(ct, 'Hex / rDNS', `${out.hexadecimal}`);
                     }
-                } else {
-                    addRow(ct, 'Click any tool above to run on demand', '0% idle');
+                } else if (!isBusy) {
+                    addRow(ct, 'Pick target & click any tool above', '0% idle');
                 }
             } else if (modId === 'network' && ntab === 4) {
                 const ins = this.state.inspector;
                 const cp = mkCard();
-                addHeader(cp, 'OPEN PORTS · SANKEY (ON-DEMAND)', ins ? `${ins.scan_ms} ms` : 'Idle');
+                addHeader(cp, 'OPEN PORTS · SANKEY (ON-DEMAND)', this.state.inspectorBusy ? 'Scanning…' : (ins ? `${ins.scan_ms} ms` : 'Idle'));
                 const bRow = new St.BoxLayout({style_class: 'ostat-row'});
-                const rBtn = new St.Button({label: '↻ Scan', style_class: 'ostat-pill ostat-pill-active'});
-                rBtn.connect('clicked', () => this.sendCommand({cmd: 'inspect_ports_files'}));
+                const rBtn = new St.Button({label: this.state.inspectorBusy ? 'Scanning…' : '↻ Scan', style_class: 'ostat-pill ostat-pill-active'});
+                rBtn.connect('clicked', () => {
+                    this.state.inspectorBusy = true;
+                    this.sendCommand({cmd: 'inspect_ports_files'});
+                    this._refreshOpenPanelsIdle();
+                });
                 const aBtn = new St.Button({label: '🔓 Admin Scan', style_class: 'ostat-pill'});
-                aBtn.connect('clicked', () => this.sendCommand({cmd: 'inspect_elevated'}));
+                aBtn.connect('clicked', () => {
+                    this.state.inspectorBusy = true;
+                    this.sendCommand({cmd: 'inspect_elevated'});
+                    this._refreshOpenPanelsIdle();
+                });
                 bRow.add_child(rBtn);
                 bRow.add_child(aBtn);
                 cp.add_child(bRow);
-                const sCanvas = new St.DrawingArea({width: 296, height: 170});
+                if (this.state.inspectorBusy) {
+                    const pBar = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 28}));
+                    pBar.connect('repaint', a => {
+                        const cr = a.get_context();
+                        const [w, h] = a.get_surface_size();
+                        drawProgressBar(cr, w, h, null, pal.accent, 'Inspecting open TCP/UDP sockets…', 'Live', this.state.animTick, pal);
+                        cr.$dispose();
+                    });
+                    cp.add_child(pBar);
+                }
+                const sCanvas = new St.DrawingArea({width: 324, height: 174});
                 sCanvas.connect('repaint', a => {
                     const cr = a.get_context();
                     const [w, h] = a.get_surface_size();
@@ -1462,14 +2029,14 @@ export default class OStatMenusExtension extends Extension {
                     const cl = mkCard();
                     addHeader(cl, `LISTEN (${ins.total_listening_ports}) · ACTIVE (${ins.total_active_ports})`);
                     for (const p of ins.ports.slice(0, 8)) {
-                        addRow(cl, `:${p.port} ${p.protocol} · ${p.process.slice(0, 14)}`, p.state === 'ESTABLISHED' ? 'EST' : p.state);
+                        addRow(cl, `:${p.port} ${p.protocol} · ${p.process.slice(0, 16)}`, p.state === 'ESTABLISHED' ? 'EST' : p.state);
                     }
                 }
             } else {
                 const c1 = mkCard('network');
                 addHeader(c1, `NETWORK · ${snap.network.primary_interface || 'Auto'}`, null, modId === 'network');
                 addRow(c1, `↑ ${formatRate(snap.network.total_tx_bytes_per_sec)}`, `↓ ${formatRate(snap.network.total_rx_bytes_per_sec)}`);
-                const canvas = new St.DrawingArea({width: 296, height: 50});
+                const canvas = new St.DrawingArea({width: 324, height: 50});
                 canvas.connect('repaint', a => {
                     const cr = a.get_context();
                     const [w, h] = a.get_surface_size();
@@ -1530,7 +2097,7 @@ export default class OStatMenusExtension extends Extension {
                     refH.connect('clicked', () => this.sendCommand({cmd: 'traffic_host_flows'}));
                     smRow.add_child(refH);
                     cSankey.add_child(smRow);
-                    const tsCanvas = new St.DrawingArea({width: 296, height: 136});
+                    const tsCanvas = new St.DrawingArea({width: 324, height: 136});
                     tsCanvas.connect('repaint', a => {
                         const cr = a.get_context();
                         const [w, h] = a.get_surface_size();

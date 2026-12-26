@@ -261,6 +261,7 @@ pub fn run_daemon(override_interval: Option<u64>) {
                         "range": range,
                         "series": val,
                     });
+                    let _g = stdout_mu.lock();
                     let mut lock = stdout.lock();
                     if !emit_json(&mut lock, &resp) {
                         return;
@@ -365,25 +366,33 @@ pub fn run_daemon(override_interval: Option<u64>) {
                     force_emit = true;
                 }
                 DaemonCmd::InspectPortsFiles => {
-                    let data = ostat_core::inspector::sample_ports_and_files();
-                    let resp = serde_json::json!({
-                        "type": "inspector",
-                        "data": data,
+                    let mu = stdout_mu.clone();
+                    thread::spawn(move || {
+                        let data = ostat_core::inspector::sample_ports_and_files();
+                        let resp = serde_json::json!({
+                            "type": "inspector",
+                            "data": data,
+                        });
+                        if let Ok(_g) = mu.lock() {
+                            let out = io::stdout();
+                            let mut lock = out.lock();
+                            let _ = emit_json(&mut lock, &resp);
+                        }
                     });
-                    let mut lock = stdout.lock();
-                    if !emit_json(&mut lock, &resp) {
-                        return;
-                    }
                 }
                 DaemonCmd::InspectElevated => {
-                    let resp = match ostat_core::inspector::sample_ports_and_files_elevated() {
-                        Ok(data) => serde_json::json!({ "type": "inspector", "data": data }),
-                        Err(err) => serde_json::json!({ "type": "inspector_error", "error": err }),
-                    };
-                    let mut lock = stdout.lock();
-                    if !emit_json(&mut lock, &resp) {
-                        return;
-                    }
+                    let mu = stdout_mu.clone();
+                    thread::spawn(move || {
+                        let resp = match ostat_core::inspector::sample_ports_and_files_elevated() {
+                            Ok(data) => serde_json::json!({ "type": "inspector", "data": data }),
+                            Err(err) => serde_json::json!({ "type": "inspector_error", "error": err }),
+                        };
+                        if let Ok(_g) = mu.lock() {
+                            let out = io::stdout();
+                            let mut lock = out.lock();
+                            let _ = emit_json(&mut lock, &resp);
+                        }
+                    });
                 }
                 DaemonCmd::TrafficHostFlows => {
                     let mu = stdout_mu.clone();
@@ -419,26 +428,34 @@ pub fn run_daemon(override_interval: Option<u64>) {
                     });
                 }
                 DaemonCmd::StorageBreakdown => {
-                    let data = ostat_core::storage_map::sample_storage_breakdown();
-                    let resp = serde_json::json!({
-                        "type": "storage_breakdown",
-                        "data": data,
+                    let mu = stdout_mu.clone();
+                    thread::spawn(move || {
+                        let data = ostat_core::storage_map::sample_storage_breakdown();
+                        let resp = serde_json::json!({
+                            "type": "storage_breakdown",
+                            "data": data,
+                        });
+                        if let Ok(_g) = mu.lock() {
+                            let out = io::stdout();
+                            let mut lock = out.lock();
+                            let _ = emit_json(&mut lock, &resp);
+                        }
                     });
-                    let mut lock = stdout.lock();
-                    if !emit_json(&mut lock, &resp) {
-                        return;
-                    }
                 }
                 DaemonCmd::ScanSpaceMap { root_path } => {
-                    let data = ostat_core::storage_map::scan_space_map(root_path.as_deref());
-                    let resp = serde_json::json!({
-                        "type": "space_map",
-                        "data": data,
+                    let mu = stdout_mu.clone();
+                    thread::spawn(move || {
+                        let data = ostat_core::storage_map::scan_space_map(root_path.as_deref());
+                        let resp = serde_json::json!({
+                            "type": "space_map",
+                            "data": data,
+                        });
+                        if let Ok(_g) = mu.lock() {
+                            let out = io::stdout();
+                            let mut lock = out.lock();
+                            let _ = emit_json(&mut lock, &resp);
+                        }
                     });
-                    let mut lock = stdout.lock();
-                    if !emit_json(&mut lock, &resp) {
-                        return;
-                    }
                 }
                 DaemonCmd::NetAnalyzer { action, arg1, arg2, arg3 } => {
                     let is_fast = matches!(
@@ -560,6 +577,7 @@ pub fn run_daemon(override_interval: Option<u64>) {
                         }
                     }
                 }
+                let _g = stdout_mu.lock();
                 let mut lock = stdout.lock();
                 if !emit_json(&mut lock, &pkt) {
                     return;

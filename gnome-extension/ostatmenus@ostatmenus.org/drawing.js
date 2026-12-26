@@ -135,7 +135,13 @@ export const PALETTES = {
 };
 
 export function getPalette(themeId) {
-    return PALETTES[themeId] || PALETTES.LiquidGlassDark;
+    const p = PALETTES[themeId] || PALETTES.LiquidGlassDark;
+    return {
+        ...p,
+        textPrimary: p.text,
+        textMuted: p.muted,
+        border: p.outline,
+    };
 }
 
 export function formatBytes(bytes) {
@@ -172,6 +178,7 @@ export function formatUptime(secs) {
 }
 
 function setColor(cr, rgba, alphaMul = 1.0) {
+    if (!rgba || rgba.length < 4) return;
     cr.setSourceRGBA(rgba[0], rgba[1], rgba[2], rgba[3] * alphaMul);
 }
 
@@ -183,6 +190,11 @@ export function roundedRect(cr, x, y, w, h, r) {
     cr.arc(x + rad, y + h - rad, rad, Math.PI / 2, Math.PI);
     cr.arc(x + rad, y + rad, rad, Math.PI, (3 * Math.PI) / 2);
     cr.closePath();
+}
+const roundRect = roundedRect;
+
+function xBearingOf(ext) {
+    return ext.xBearing ?? ext.x_bearing ?? 0;
 }
 
 export function drawRingGauge(cr, cx, cy, r, lw, frac, trackCol, fillCol) {
@@ -940,5 +952,259 @@ export function drawGeoRouteMap(cr, w, h, pins, pal) {
             cr.moveTo(Math.min(px + 5, w - 74), Math.max(10, py + 3));
             cr.showText(String(lbl).slice(0, 14));
         }
+    }
+}
+
+export function drawProgressBar(cr, w, h, frac, accent, leftLabel, rightLabel, animTick, pal) {
+    const col = accent || pal.accent || [0.40, 0.56, 1.0, 1.0];
+    // Crisp vector rotating arc spinner (zero Unicode font dependency!)
+    const ang = ((animTick || 0) % 16) * (Math.PI * 2 / 16);
+    cr.save();
+    cr.setLineWidth(1.6);
+    cr.setLineCap(Cairo.LineCap.ROUND);
+    setColor(cr, pal.well || [0.08, 0.10, 0.16, 0.72]);
+    cr.arc(6.5, 7.5, 4.2, 0, Math.PI * 2);
+    cr.stroke();
+    setColor(cr, col);
+    cr.arc(6.5, 7.5, 4.2, ang, ang + Math.PI * 1.35);
+    cr.stroke();
+    cr.restore();
+
+    cr.selectFontFace('Sans', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
+    cr.setFontSize(8.6);
+    setColor(cr, pal.text || pal.textPrimary);
+    cr.moveTo(15, 11);
+    cr.showText(String(leftLabel || 'Working...').slice(0, 38));
+
+    if (rightLabel) {
+        cr.selectFontFace('Monospace', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
+        cr.setFontSize(8.3);
+        const ext = cr.textExtents(String(rightLabel));
+        setColor(cr, col);
+        cr.moveTo(Math.max(15, w - ext.width - 2), 11);
+        cr.showText(String(rightLabel));
+    }
+
+    const barH = 7;
+    const barY = Math.max(17, h - barH - 2);
+    const r = barH * 0.5;
+    roundRect(cr, 0, barY, w, barH, r);
+    setColor(cr, pal.well || [0.08, 0.10, 0.16, 0.72]);
+    cr.fill();
+    roundRect(cr, 0.4, barY + 0.4, w - 0.8, barH - 0.8, r);
+    setColor(cr, pal.outline || [1, 1, 1, 0.18]);
+    cr.setLineWidth(0.6);
+    cr.stroke();
+
+    if (frac != null && Number.isFinite(frac)) {
+        const clamped = Math.max(0.0, Math.min(1.0, frac));
+        const fillW = Math.max(barH, w * clamped);
+        const grad = new Cairo.LinearGradient(0, barY, fillW, barY);
+        grad.addColorStopRGBA(0, col[0], col[1], col[2], 0.72);
+        grad.addColorStopRGBA(1, col[0], col[1], col[2], 1.0);
+        roundRect(cr, 0, barY, fillW, barH, r);
+        cr.setSource(grad);
+        cr.fill();
+        if (fillW > 12) {
+            cr.setSourceRGBA(1, 1, 1, 0.75);
+            cr.arc(fillW - r, barY + r, 2.0, 0, Math.PI * 2);
+            cr.fill();
+        }
+    } else {
+        const segW = Math.max(30, w * 0.32);
+        const phase = ((animTick || 0) % 24) / 12.0;
+        const norm = phase <= 1.0 ? phase : 2.0 - phase;
+        const eased = 0.5 - 0.5 * Math.cos(norm * Math.PI);
+        const sx = eased * (w - segW);
+        const grad = new Cairo.LinearGradient(sx, barY, sx + segW, barY);
+        grad.addColorStopRGBA(0, col[0], col[1], col[2], 0.32);
+        grad.addColorStopRGBA(0.6, col[0], col[1], col[2], 0.95);
+        grad.addColorStopRGBA(1, col[0], col[1], col[2], 0.45);
+        roundRect(cr, sx, barY, segW, barH, r);
+        cr.setSource(grad);
+        cr.fill();
+    }
+}
+
+export function drawHealthScoreRing(cr, w, h, score, status, pal) {
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const r = Math.min(w, h) * 0.41;
+    const col = status === 'Critical'
+        ? (pal.crit || [0.96, 0.34, 0.46, 1])
+        : (status === 'Elevated' ? (pal.warn || [0.98, 0.70, 0.26, 1]) : (pal.good || [0.28, 0.86, 0.56, 1]));
+    drawRingGauge(cr, cx, cy, r, 5.2, Math.max(0.04, Math.min(1, (score || 0) / 100)), pal.well, col);
+    cr.selectFontFace('Monospace', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
+    cr.setFontSize(13.0);
+    const sText = `${Math.round(score || 0)}`;
+    const se = cr.textExtents(sText);
+    setColor(cr, pal.text);
+    cr.moveTo(cx - se.width * 0.5 - xBearingOf(se), cy + 3);
+    cr.showText(sText);
+
+    cr.setFontSize(7.4);
+    const sub = '/100';
+    const sube = cr.textExtents(sub);
+    setColor(cr, pal.muted);
+    cr.moveTo(cx - sube.width * 0.5 - xBearingOf(sube), cy + 13);
+    cr.showText(sub);
+}
+
+export function drawDualSpeedometers(cr, w, h, left, right, centerBadge, badgeCol, pal) {
+    const cy = h * 0.5;
+    const r = Math.min(36, h * 0.40);
+    const cxL = w * 0.24;
+    const cxR = w * 0.76;
+
+    const drawOne = (cx, cfg) => {
+        drawRingGauge(cr, cx, cy, r, 6.2, Math.max(0.03, Math.min(1, cfg.frac || 0)), pal.well, cfg.col);
+        cr.selectFontFace('Sans', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
+        cr.setFontSize(8.0);
+        const te = cr.textExtents(cfg.title);
+        setColor(cr, cfg.col);
+        cr.moveTo(cx - te.width * 0.5 - xBearingOf(te), cy - 11);
+        cr.showText(cfg.title);
+
+        cr.selectFontFace('Monospace', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
+        cr.setFontSize(14.0);
+        const ve = cr.textExtents(cfg.value);
+        setColor(cr, pal.text);
+        cr.moveTo(cx - ve.width * 0.5 - xBearingOf(ve), cy + 5);
+        cr.showText(cfg.value);
+
+        cr.selectFontFace('Sans', Cairo.FontSlant.NORMAL, Cairo.FontWeight.NORMAL);
+        cr.setFontSize(7.8);
+        const ue = cr.textExtents(cfg.unit);
+        setColor(cr, pal.muted);
+        cr.moveTo(cx - ue.width * 0.5 - xBearingOf(ue), cy + 17);
+        cr.showText(cfg.unit);
+    };
+
+    drawOne(cxL, left);
+    drawOne(cxR, right);
+
+    if (centerBadge) {
+        const bcol = badgeCol || pal.accent;
+        const bw = 48;
+        const bh = 22;
+        const bx = w * 0.5 - bw * 0.5;
+        const by = cy - bh * 0.5;
+        roundRect(cr, bx, by, bw, bh, bh * 0.5);
+        cr.setSourceRGBA(bcol[0], bcol[1], bcol[2], 0.20);
+        cr.fill();
+        roundRect(cr, bx, by, bw, bh, bh * 0.5);
+        cr.setSourceRGBA(bcol[0], bcol[1], bcol[2], 0.65);
+        cr.setLineWidth(0.9);
+        cr.stroke();
+        cr.selectFontFace('Monospace', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
+        cr.setFontSize(9.5);
+        const be = cr.textExtents(centerBadge);
+        setColor(cr, bcol);
+        cr.moveTo(w * 0.5 - be.width * 0.5 - xBearingOf(be), cy + 3.5);
+        cr.showText(centerBadge);
+    }
+}
+
+export function drawDualAreaChart(cr, w, h, seriesA, colA, seriesB, colB, pal, emptyText) {
+    roundRect(cr, 0, 0, w, h, 7);
+    setColor(cr, pal.well);
+    cr.fill();
+    roundRect(cr, 0.4, 0.4, w - 0.8, h - 0.8, 7);
+    setColor(cr, pal.border || [1, 1, 1, 0.14]);
+    cr.setLineWidth(0.6);
+    cr.stroke();
+
+    const a = seriesA || [];
+    const b = seriesB || [];
+    if (a.length === 0 && b.length === 0) {
+        cr.selectFontFace('Sans', Cairo.FontSlant.NORMAL, Cairo.FontWeight.NORMAL);
+        cr.setFontSize(8.4);
+        const msg = emptyText || 'Click Start to plot live throughput';
+        const me = cr.textExtents(msg);
+        setColor(cr, pal.textMuted);
+        cr.moveTo(Math.max(8, (w - me.width) * 0.5), h * 0.54);
+        cr.showText(msg);
+        return;
+    }
+
+    const pmax = Math.max(10, ...a, ...b) * 1.15;
+    const plotSeries = (vals, col, alphaTop) => {
+        if (vals.length === 0) return;
+        const pts = vals.length === 1
+            ? [[2, h - 2 - (vals[0] / pmax) * (h - 6)], [w - 2, h - 2 - (vals[0] / pmax) * (h - 6)]]
+            : vals.map((v, i) => [
+                2 + (i / (vals.length - 1)) * (w - 4),
+                h - 2 - Math.max(0.02, Math.min(1, v / pmax)) * (h - 6),
+            ]);
+        cr.save();
+        roundRect(cr, 1, 1, w - 2, h - 2, 6);
+        cr.clip();
+        cr.newPath();
+        cr.moveTo(pts[0][0], h);
+        cr.lineTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) {
+            const mx = (pts[i - 1][0] + pts[i][0]) * 0.5;
+            const my = (pts[i - 1][1] + pts[i][1]) * 0.5;
+            cr.curveTo(pts[i - 1][0], pts[i - 1][1], mx, my, mx, my);
+        }
+        const last = pts[pts.length - 1];
+        cr.lineTo(last[0], last[1]);
+        cr.lineTo(last[0], h);
+        cr.closePath();
+        const grad = new Cairo.LinearGradient(0, 0, 0, h);
+        grad.addColorStopRGBA(0, col[0], col[1], col[2], alphaTop);
+        grad.addColorStopRGBA(1, col[0], col[1], col[2], 0.03);
+        cr.setSource(grad);
+        cr.fill();
+
+        cr.newPath();
+        cr.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) {
+            const mx = (pts[i - 1][0] + pts[i][0]) * 0.5;
+            const my = (pts[i - 1][1] + pts[i][1]) * 0.5;
+            cr.curveTo(pts[i - 1][0], pts[i - 1][1], mx, my, mx, my);
+        }
+        cr.lineTo(last[0], last[1]);
+        cr.setSourceRGBA(col[0], col[1], col[2], 0.96);
+        cr.setLineWidth(1.8);
+        cr.stroke();
+        cr.restore();
+    };
+
+    plotSeries(a, colA, 0.34);
+    plotSeries(b, colB, 0.26);
+
+    const peakLbl = pmax >= 1000 ? `Peak ${(pmax / 1000).toFixed(1)} Gbps` : `Peak ${Math.round(pmax)} Mbps`;
+    cr.selectFontFace('Monospace', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
+    cr.setFontSize(7.8);
+    const pe = cr.textExtents(peakLbl);
+    const bw = pe.width + 10;
+    const bh = 14;
+    const bx = w - bw - 5;
+    const by = h - bh - 5;
+    roundRect(cr, bx, by, bw, bh, 4);
+    cr.setSourceRGBA(0.05, 0.07, 0.12, 0.78);
+    cr.fill();
+    setColor(cr, pal.textPrimary);
+    cr.moveTo(bx + 5, by + 10.2);
+    cr.showText(peakLbl);
+}
+
+export function drawPingRttBars(cr, w, h, samples, pal) {
+    roundRect(cr, 0, 0, w, h, 6);
+    setColor(cr, pal.well);
+    cr.fill();
+    if (!samples || samples.length === 0) return;
+    const show = samples.slice(-24);
+    const mx = Math.max(1.0, ...show);
+    const bw = Math.max(4, ((w - 12) / Math.max(1, show.length)) - 3);
+    for (let i = 0; i < show.length; i++) {
+        const ms = show[i];
+        const bx = 6 + i * (bw + 3);
+        const bh = Math.max(4, (ms / mx) * (h - 12));
+        const col = ms < 40 ? pal.good : (ms < 120 ? pal.accent : pal.warn);
+        roundRect(cr, bx, h - 4 - bh, bw, bh, 2.5);
+        setColor(cr, col);
+        cr.fill();
     }
 }

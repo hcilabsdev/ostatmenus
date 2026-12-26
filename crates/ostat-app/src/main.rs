@@ -26,12 +26,9 @@ mod win_ui;
 
 #[cfg(target_os = "macos")]
 use std::path::PathBuf;
-#[cfg(target_os = "macos")]
 use std::thread;
-#[cfg(target_os = "macos")]
 use std::time::Duration;
 
-#[cfg(target_os = "macos")]
 use ostat_core::TelemetryCollector;
 #[cfg(target_os = "macos")]
 use ostat_history::HistoryStore;
