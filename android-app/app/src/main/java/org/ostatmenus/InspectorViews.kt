@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -579,6 +580,13 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var lanJson by remember { mutableStateOf<JSONObject?>(null) }
     var bonjourJson by remember { mutableStateOf<JSONObject?>(null) }
     var upnpJson by remember { mutableStateOf<JSONObject?>(null) }
+    var lanScanning by remember { mutableStateOf(false) }
+    var lanDone by remember { mutableIntStateOf(0) }
+    var lanTotal by remember { mutableIntStateOf(254) }
+    var lanFound by remember { mutableIntStateOf(0) }
+    var lanCurrentIp by remember { mutableStateOf("") }
+    var lanStage by remember { mutableStateOf("") }
+    var lanElapsedMs by remember { mutableLongStateOf(0L) }
     var toolKind by remember { mutableIntStateOf(0) } // 0 Ping, 1 Route, 2 Ports, 3 Whois, 4 DNS, 5 MAC, 6 IPCalc
     var toolInput by remember { mutableStateOf("1.1.1.1") }
     var dnsType by remember { mutableStateOf("ALL") }
@@ -700,9 +708,57 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
         }
     }
 
+    fun stopLan() {
+        scope.launch(Dispatchers.IO) {
+            OStatBridge.safeNetAnalyzerJson("lan_cancel")
+        }
+    }
+
     fun runLan() {
+        if (lanScanning) {
+            stopLan()
+            return
+        }
         if (busy) return
         busy = true
+        lanScanning = true
+        lanDone = 0
+        lanTotal = if (lanMode == 0) 254 else 100
+        lanFound = 0
+        lanCurrentIp = ""
+        lanStage = when (lanMode) {
+            0 -> "Sweeping local /24 subnet…"
+            1 -> "Listening for Bonjour / mDNS replies…"
+            else -> "Discovering UPnP / SSDP & XML metadata…"
+        }
+        val tStart = System.currentTimeMillis()
+        lanElapsedMs = 0L
+
+        val pollJob = scope.launch {
+            while (lanScanning) {
+                lanElapsedMs = System.currentTimeMillis() - tStart
+                if (lanMode == 0) {
+                    val prog = withContext(Dispatchers.IO) {
+                        OStatBridge.safeNetAnalyzerJson("lan_progress")?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    }
+                    if (prog != null) {
+                        lanDone = prog.optInt("done", lanDone)
+                        lanTotal = max(1, prog.optInt("total", 254))
+                        lanFound = prog.optInt("found", lanFound)
+                        val cur = prog.optClean("current_ip")
+                        if (cur.isNotBlank()) lanCurrentIp = cur
+                        val stg = prog.optClean("stage")
+                        if (stg.isNotBlank()) lanStage = stg
+                    }
+                } else {
+                    val estTotal = if (lanMode == 1) 1600L else 1900L
+                    lanTotal = 100
+                    lanDone = ((lanElapsedMs * 95L) / estTotal).toInt().coerceIn(5, 95)
+                }
+                delay(140)
+            }
+        }
+
         scope.launch {
             val action = when (lanMode) { 0 -> "lan"; 1 -> "bonjour"; else -> "upnp" }
             val obj = withContext(Dispatchers.IO) {
@@ -726,6 +782,9 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                 1 -> bonjourJson = obj
                 else -> upnpJson = obj
             }
+            lanDone = lanTotal
+            lanScanning = false
+            pollJob.cancel()
             busy = false
         }
     }
@@ -858,21 +917,90 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                 }
             }
             2 -> {
-                GlassCardBox("LAN DISCOVERY · ON-DEMAND", if (busy) "Scanning…" else "0% idle", theme) {
+                val pct = if (lanTotal > 0) ((lanDone * 100) / lanTotal).coerceIn(0, 100) else 0
+                GlassCardBox(
+                    "LAN DISCOVERY · ON-DEMAND",
+                    if (lanScanning) "$pct% · ${"%.1f".format(lanElapsedMs / 1000.0)}s" else "0% idle",
+                    theme
+                ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         listOf(0 to "Hosts", 1 to "Bonjour", 2 to "UPnP").forEach { (m, l) ->
                             val act = lanMode == m
                             Box(
                                 Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
                                     .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
-                                    .clickable { lanMode = m }.padding(vertical = 7.dp),
+                                    .clickable { if (!lanScanning) lanMode = m }.padding(vertical = 7.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         }
                         Box(
-                            Modifier.clip(RoundedCornerShape(99.dp)).background(Color(0xFF38C77A))
+                            Modifier.clip(RoundedCornerShape(99.dp))
+                                .background(if (lanScanning) Color(0xFFE55365) else Color(0xFF38C77A))
                                 .clickable { runLan() }.padding(horizontal = 12.dp, vertical = 7.dp)
-                        ) { Text(if (busy) "…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                        ) {
+                            Text(
+                                if (lanScanning) "■ Stop" else "↻ Scan",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    // Live Visual Progress Bar & Current IP / Left Counter while scanning
+                    if (lanScanning) {
+                        val frac = (lanDone.toFloat() / max(1, lanTotal).toFloat()).coerceIn(0.03f, 1f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.07f))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(frac)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Brush.horizontalGradient(listOf(theme.accent, Color(0xFF38C77A))))
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    if (lanMode == 0 && lanCurrentIp.isNotBlank()) "Current IP: $lanCurrentIp" else lanStage,
+                                    color = theme.textPrimary,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    if (lanMode == 0) "${max(0, lanTotal - lanDone)} left · $lanFound up" else "$pct%",
+                                    color = theme.accent,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                     when (lanMode) {
                         0 -> {

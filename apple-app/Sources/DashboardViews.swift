@@ -1787,7 +1787,7 @@ struct ModuleDetailView: View {
                         }
                     }
 
-                    // Row 2: Dedicated full-width Scan action pill (never wraps!)
+                    // Row 2: Dedicated full-width Scan / Stop action pill
                     Button {
                         engine.runLanDiscovery(mode: lanSubMode)
                     } label: {
@@ -1799,17 +1799,50 @@ struct ModuleDetailView: View {
                                     .font(.system(size: 12.5, weight: .bold))
                             }
                             let modeLabel = lanSubMode == 0 ? "Scan LAN Hosts" : (lanSubMode == 1 ? "Scan Bonjour Services" : "Scan UPnP Devices")
-                            Text(engine.isScanningLan ? "Scanning Network…" : modeLabel)
+                            Text(engine.isScanningLan ? "Stop Scan" : modeLabel)
                                 .font(.system(size: 13, weight: .bold))
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
-                        .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48)))
+                        .background(Capsule().fill(engine.isScanningLan ? Color(red: 0.90, green: 0.33, blue: 0.40) : Color(red: 0.22, green: 0.78, blue: 0.48)))
                         .foregroundStyle(.white)
                     }
                     .buttonStyle(.plain)
+
+                    // Row 3: Live Progress Bar & Current IP / Remaining Counter while scanning
+                    if engine.isScanningLan {
+                        let total = max(1, engine.lanProgressTotal)
+                        let frac = min(1.0, max(0.03, Double(engine.lanProgressDone) / Double(total)))
+                        VStack(alignment: .leading, spacing: 6) {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.white.opacity(0.12))
+                                    Capsule()
+                                        .fill(LinearGradient(colors: [engine.theme.accent, Color(red: 0.22, green: 0.78, blue: 0.48)], startPoint: .leading, endPoint: .trailing))
+                                        .frame(width: max(8, geo.size.width * frac))
+                                        .animation(.easeOut(duration: 0.14), value: frac)
+                                }
+                            }
+                            .frame(height: 6)
+
+                            HStack {
+                                Text(lanSubMode == 0 && !engine.lanProgressIp.isEmpty ? "Current IP: \(engine.lanProgressIp)" : engine.lanProgressStage)
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(engine.theme.primaryText)
+                                    .lineLimit(1)
+                                Spacer(minLength: 6)
+                                let pct = Int(frac * 100.0)
+                                Text(lanSubMode == 0 ? "\(max(0, total - engine.lanProgressDone)) left · \(engine.lanProgressFound) up" : "\(pct)%")
+                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(engine.theme.accent)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
+                    }
                 }
             }
 

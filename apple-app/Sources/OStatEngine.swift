@@ -66,6 +66,11 @@ final class OStatEngine: ObservableObject {
     @Published var bonjourScan: BonjourScanResult? = nil
     @Published var upnpScan: UpnpScanResult? = nil
     @Published var isScanningLan: Bool = false
+    @Published var lanProgressDone: Int = 0
+    @Published var lanProgressTotal: Int = 254
+    @Published var lanProgressFound: Int = 0
+    @Published var lanProgressIp: String = ""
+    @Published var lanProgressStage: String = ""
     @Published var pingTool: PingToolResult? = nil
     @Published var dnsLookup: DnsLookupResult? = nil
     @Published var portScan: PortScanResult? = nil
@@ -412,16 +417,62 @@ final class OStatEngine: ObservableObject {
         }
     }
 
+    func cancelLanDiscovery() {
+        Task.detached(priority: .userInitiated) {
+            _ = Self.callNetAnalyzerRaw("lan_cancel")
+        }
+    }
+
     func runLanDiscovery(mode: Int) {
-        guard !isScanningLan else { return }
+        if isScanningLan {
+            cancelLanDiscovery()
+            return
+        }
         isScanningLan = true
+        lanProgressDone = 0
+        lanProgressTotal = mode == 0 ? 254 : 100
+        lanProgressFound = 0
+        lanProgressIp = ""
+        lanProgressStage = mode == 0 ? "Sweeping local /24 subnet…" : (mode == 1 ? "Listening for Bonjour / mDNS…" : "Discovering UPnP / SSDP & XML…")
+
+        let startAt = Date()
+        let pollTask = Task {
+            struct ProgDTO: Decodable {
+                let done: Int?
+                let total: Int?
+                let found: Int?
+                let current_ip: String?
+                let stage: String?
+            }
+            while !Task.isCancelled && self.isScanningLan {
+                if mode == 0 {
+                    if let raw = Self.callNetAnalyzerRaw("lan_progress"),
+                       let p = try? JSONDecoder().decode(ProgDTO.self, from: raw) {
+                        self.lanProgressDone = p.done ?? self.lanProgressDone
+                        self.lanProgressTotal = max(1, p.total ?? 254)
+                        self.lanProgressFound = p.found ?? self.lanProgressFound
+                        if let ip = p.current_ip, !ip.isEmpty { self.lanProgressIp = ip }
+                        if let st = p.stage, !st.isEmpty { self.lanProgressStage = st }
+                    }
+                } else {
+                    let est = mode == 1 ? 1.6 : 1.9
+                    let frac = min(0.95, max(0.05, Date().timeIntervalSince(startAt) / est))
+                    self.lanProgressTotal = 100
+                    self.lanProgressDone = Int(frac * 100.0)
+                }
+                try? await Task.sleep(nanoseconds: 140_000_000)
+            }
+        }
+
         Task.detached(priority: .userInitiated) {
             if mode == 0 {
                 let res: LanScanResult? = Self.callNetAnalyzerRaw("lan").flatMap {
                     try? JSONDecoder().decode(LanScanResult.self, from: $0)
                 }
                 await MainActor.run {
+                    pollTask.cancel()
                     self.lanScan = res
+                    self.lanProgressDone = self.lanProgressTotal
                     self.isScanningLan = false
                 }
             } else if mode == 1 {
@@ -429,7 +480,9 @@ final class OStatEngine: ObservableObject {
                     try? JSONDecoder().decode(BonjourScanResult.self, from: $0)
                 }
                 await MainActor.run {
+                    pollTask.cancel()
                     self.bonjourScan = res
+                    self.lanProgressDone = self.lanProgressTotal
                     self.isScanningLan = false
                 }
             } else {
@@ -437,7 +490,9 @@ final class OStatEngine: ObservableObject {
                     try? JSONDecoder().decode(UpnpScanResult.self, from: $0)
                 }
                 await MainActor.run {
+                    pollTask.cancel()
                     self.upnpScan = res
+                    self.lanProgressDone = self.lanProgressTotal
                     self.isScanningLan = false
                 }
             }

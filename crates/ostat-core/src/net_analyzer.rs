@@ -12,9 +12,70 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LanScanProgress {
+    pub running: bool,
+    pub done: u32,
+    pub total: u32,
+    pub found: u32,
+    pub current_ip: String,
+    pub stage: String,
+    pub cancelled: bool,
+}
+
+static LAN_SCAN_RUNNING: AtomicBool = AtomicBool::new(false);
+static LAN_SCAN_CANCEL: AtomicBool = AtomicBool::new(false);
+static LAN_SCAN_DONE: AtomicU32 = AtomicU32::new(0);
+static LAN_SCAN_TOTAL: AtomicU32 = AtomicU32::new(0);
+static LAN_SCAN_FOUND: AtomicU32 = AtomicU32::new(0);
+static LAN_SCAN_CURRENT_IP: OnceLock<Mutex<String>> = OnceLock::new();
+static LAN_SCAN_STAGE: OnceLock<Mutex<String>> = OnceLock::new();
+
+fn set_lan_progress_text(stage: Option<&str>, ip: Option<&str>) {
+    if let Some(s) = stage {
+        if let Ok(mut g) = LAN_SCAN_STAGE.get_or_init(|| Mutex::new(String::new())).lock() {
+            g.clear();
+            g.push_str(s);
+        }
+    }
+    if let Some(ip_s) = ip {
+        if let Ok(mut g) = LAN_SCAN_CURRENT_IP.get_or_init(|| Mutex::new(String::new())).lock() {
+            g.clear();
+            g.push_str(ip_s);
+        }
+    }
+}
+
+pub fn get_lan_scan_progress() -> LanScanProgress {
+    let current_ip = LAN_SCAN_CURRENT_IP
+        .get_or_init(|| Mutex::new(String::new()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let stage = LAN_SCAN_STAGE
+        .get_or_init(|| Mutex::new(String::new()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    LanScanProgress {
+        running: LAN_SCAN_RUNNING.load(Ordering::Relaxed),
+        done: LAN_SCAN_DONE.load(Ordering::Relaxed),
+        total: LAN_SCAN_TOTAL.load(Ordering::Relaxed),
+        found: LAN_SCAN_FOUND.load(Ordering::Relaxed),
+        current_ip,
+        stage,
+        cancelled: LAN_SCAN_CANCEL.load(Ordering::Relaxed),
+    }
+}
+
+pub fn cancel_lan_scan() {
+    LAN_SCAN_CANCEL.store(true, Ordering::Relaxed);
+}
 
 // ============================================================================
 // 1. Deep Network & Interface Information
@@ -1877,14 +1938,25 @@ pub fn scan_lan_devices(subnet_override: Option<&str>) -> LanScanResult {
         ([192, 168, 1], "192.168.1.0/24".to_string())
     };
 
+    // Initialize live atomic progress state
+    LAN_SCAN_CANCEL.store(false, Ordering::Relaxed);
+    LAN_SCAN_DONE.store(0, Ordering::Relaxed);
+    LAN_SCAN_TOTAL.store(254, Ordering::Relaxed);
+    LAN_SCAN_FOUND.store(0, Ordering::Relaxed);
+    LAN_SCAN_RUNNING.store(true, Ordering::Relaxed);
+    set_lan_progress_text(Some(&format!("Sweeping {prefix_cidr}")), Some(""));
+
     // Read OS ARP table before & after probe
     let mut arp_map = read_arp_table();
 
-    // Concurrent TCP sweep across .1..=.254 on common LAN ports (non-blocking 140ms)
-    let probe_ports: &[u16] = &[80, 443, 22, 53, 445, 548, 62078, 8008, 8009, 9100];
+    // Fast 2-phase concurrent TCP sweep across .1..=.254 (32 worker threads):
+    // Phase 1 probes 3 core ports (80, 443, 62078) at 110ms -> ~2.6s worst-case full /24!
+    // Phase 2 fingerprints service ports only on hosts that responded (Open or RST).
+    let fast_ports: &[u16] = &[80, 443, 62078];
+    let extra_ports: &[u16] = &[22, 53, 445, 548, 8008, 8009, 9100];
     let found: Arc<Mutex<HashMap<Ipv4Addr, (f64, Vec<u16>)>>> = Arc::new(Mutex::new(HashMap::new()));
     let mut handles = Vec::new();
-    let chunk_size = 16usize;
+    let chunk_size = 8usize;
     let all_hosts: Vec<u8> = (1..=254u8).collect();
     for chunk in all_hosts.chunks(chunk_size) {
         let ips: Vec<Ipv4Addr> = chunk
@@ -1893,38 +1965,57 @@ pub fn scan_lan_devices(subnet_override: Option<&str>) -> LanScanResult {
             .collect();
         let found_cl = Arc::clone(&found);
         handles.push(thread::spawn(move || {
-            let timeout = Duration::from_millis(130);
+            let fast_to = Duration::from_millis(110);
+            let extra_to = Duration::from_millis(85);
             for ip in ips {
+                if LAN_SCAN_CANCEL.load(Ordering::Relaxed) {
+                    break;
+                }
+                set_lan_progress_text(None, Some(&ip.to_string()));
                 let mut open = Vec::new();
                 let mut best_ms: Option<f64> = None;
-                let mut refused_alive = false;
-                for &port in probe_ports {
+                let mut alive = false;
+                for &port in fast_ports {
+                    if LAN_SCAN_CANCEL.load(Ordering::Relaxed) {
+                        break;
+                    }
                     let start = Instant::now();
-                    match TcpStream::connect_timeout(&SocketAddr::new(IpAddr::V4(ip), port), timeout) {
+                    match TcpStream::connect_timeout(&SocketAddr::new(IpAddr::V4(ip), port), fast_to) {
                         Ok(_) => {
                             let ms = start.elapsed().as_secs_f64() * 1000.0;
                             best_ms = Some(best_ms.map_or(ms, |b| b.min(ms)));
                             open.push(port);
+                            alive = true;
                         }
                         Err(e) => {
                             // ECONNREFUSED means the host is actively UP and sent TCP RST!
                             if e.kind() == std::io::ErrorKind::ConnectionRefused {
                                 let ms = start.elapsed().as_secs_f64() * 1000.0;
                                 best_ms = Some(best_ms.map_or(ms, |b| b.min(ms)));
-                                refused_alive = true;
+                                alive = true;
+                                break;
                             }
                         }
                     }
-                    // Stop early if already refused/alive and we scanned core ports
-                    if open.len() >= 3 {
-                        break;
-                    }
                 }
-                if !open.is_empty() || refused_alive {
+                if alive && !LAN_SCAN_CANCEL.load(Ordering::Relaxed) {
+                    for &port in extra_ports {
+                        if open.len() >= 4 || LAN_SCAN_CANCEL.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let start = Instant::now();
+                        if TcpStream::connect_timeout(&SocketAddr::new(IpAddr::V4(ip), port), extra_to).is_ok() {
+                            let ms = start.elapsed().as_secs_f64() * 1000.0;
+                            best_ms = Some(best_ms.map_or(ms, |b| b.min(ms)));
+                            open.push(port);
+                        }
+                    }
                     if let Ok(mut g) = found_cl.lock() {
                         g.insert(ip, (best_ms.unwrap_or(1.0), open));
                     }
+                    LAN_SCAN_FOUND.fetch_add(1, Ordering::Relaxed);
                 }
+                LAN_SCAN_DONE.fetch_add(1, Ordering::Relaxed);
             }
         }));
     }
@@ -1933,6 +2024,7 @@ pub fn scan_lan_devices(subnet_override: Option<&str>) -> LanScanResult {
     }
 
     // Refresh ARP table after probes (kernel populates neighbor cache!)
+    set_lan_progress_text(Some("Resolving hostnames & vendors…"), None);
     for (k, v) in read_arp_table() {
         arp_map.entry(k).or_insert(v);
     }
@@ -1963,6 +2055,33 @@ pub fn scan_lan_devices(subnet_override: Option<&str>) -> LanScanResult {
 
     let mut sorted_ips: Vec<Ipv4Addr> = host_ips.into_iter().collect();
     sorted_ips.sort();
+    LAN_SCAN_FOUND.store(sorted_ips.len() as u32, Ordering::Relaxed);
+
+    // Parallel reverse DNS lookup so dead PTRs never stall sequentially
+    let dns_map: Arc<Mutex<HashMap<Ipv4Addr, Option<String>>>> = Arc::new(Mutex::new(HashMap::new()));
+    if !LAN_SCAN_CANCEL.load(Ordering::Relaxed) && !sorted_ips.is_empty() {
+        let mut rdns_handles = Vec::new();
+        let rdns_chunk = (sorted_ips.len() / 12).max(1);
+        for ch in sorted_ips.chunks(rdns_chunk) {
+            let batch = ch.to_vec();
+            let dm = Arc::clone(&dns_map);
+            rdns_handles.push(thread::spawn(move || {
+                for ip in batch {
+                    if LAN_SCAN_CANCEL.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let h = reverse_dns_lookup(IpAddr::V4(ip));
+                    if let Ok(mut g) = dm.lock() {
+                        g.insert(ip, h);
+                    }
+                }
+            }));
+        }
+        for h in rdns_handles {
+            let _ = h.join();
+        }
+    }
+    let resolved_names = dns_map.lock().map(|g| g.clone()).unwrap_or_default();
 
     let mut hosts = Vec::with_capacity(sorted_ips.len());
     for ip in sorted_ips {
@@ -1984,7 +2103,7 @@ pub fn scan_lan_devices(subnet_override: Option<&str>) -> LanScanResult {
             .get(&ip)
             .map(|(ms, p)| (Some((*ms * 10.0).round() / 10.0), p.clone()))
             .unwrap_or((if is_self { Some(0.1) } else { None }, Vec::new()));
-        let hostname = reverse_dns_lookup(IpAddr::V4(ip));
+        let hostname = resolved_names.get(&ip).cloned().flatten();
 
         let has_web = open_ports.iter().any(|&p| matches!(p, 80 | 443 | 8080 | 8443 | 5000));
         let has_bonjour = open_ports.iter().any(|&p| matches!(p, 548 | 5353 | 7000 | 62078))
@@ -2003,6 +2122,9 @@ pub fn scan_lan_devices(subnet_override: Option<&str>) -> LanScanResult {
             has_bonjour,
         });
     }
+
+    LAN_SCAN_DONE.store(254, Ordering::Relaxed);
+    LAN_SCAN_RUNNING.store(false, Ordering::Relaxed);
 
     LanScanResult {
         subnet_cidr: prefix_cidr,
@@ -3287,6 +3409,11 @@ pub fn dispatch_net_analyzer_json(action: &str, arg1: &str, arg2: &str, arg3: &s
         "lan" => {
             let ov = if arg1.trim().is_empty() { None } else { Some(arg1.trim()) };
             serde_json::to_string(&scan_lan_devices(ov))
+        }
+        "lan_progress" => serde_json::to_string(&get_lan_scan_progress()),
+        "lan_cancel" => {
+            cancel_lan_scan();
+            serde_json::to_string(&serde_json::json!({ "cancelled": true }))
         }
         "bonjour" | "mdns" => {
             let ms = arg1.trim().parse::<u64>().unwrap_or(1400);
