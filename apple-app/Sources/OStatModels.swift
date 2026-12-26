@@ -554,9 +554,19 @@ struct UpnpScanResult: Decodable {
     let devices: [UpnpDevice]
 }
 
+struct PingSample: Decodable, Identifiable {
+    var id: UInt32 { seq }
+    let seq: UInt32
+    let latency_ms: Double?
+    let ttl: UInt8?
+    let bytes: UInt16?
+    let status: String?
+}
+
 struct PingToolResult: Decodable {
     let host: String
     let resolved_ip: String?
+    let hostname: String?
     let sent: Int
     let received: Int
     let loss_pct: Double
@@ -564,8 +574,26 @@ struct PingToolResult: Decodable {
     let avg_ms: Double?
     let max_ms: Double?
     let jitter_ms: Double?
+    let median_ms: Double?
+    let p95_ms: Double?
+    let stddev_ms: Double?
+    let last_ttl: UInt8?
+    let protocolName: String?
+    let payload_bytes: UInt16?
+    let dont_fragment: Bool?
+    let quality_grade: String?
     let samples_ms: [Double]
+    let packets: [PingSample]?
     let method: String
+    let running: Bool?
+    let cancelled: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case host, resolved_ip, hostname, sent, received, loss_pct, min_ms, avg_ms, max_ms, jitter_ms
+        case median_ms, p95_ms, stddev_ms, last_ttl, payload_bytes, dont_fragment, quality_grade
+        case samples_ms, packets, method, running, cancelled
+        case protocolName = "protocol"
+    }
 }
 
 struct DnsRecord: Decodable, Identifiable {

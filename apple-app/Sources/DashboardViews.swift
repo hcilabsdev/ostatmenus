@@ -222,6 +222,12 @@ struct ModuleDetailView: View {
     @State private var lanSubMode: Int = 0 // 0 = Hosts, 1 = Bonjour, 2 = UPnP
     @State private var netToolKind: Int = 0 // 0 = Ping, 1 = Route, 2 = Ports, 3 = Whois, 4 = DNS
     @State private var portScanMode: String = "common" // "common" or "all"
+    @State private var pingProtocol: String = "ICMP"
+    @State private var pingCount: Int = 10 // 0 = continuous
+    @State private var pingIntervalMs: Int = 500
+    @State private var pingPayload: Int = 56
+    @State private var pingDf: Bool = false
+    @State private var pingPort: Int = 443
     @State private var netToolHost: String = "1.1.1.1"
     @State private var dnsRecordType: String = "ALL"
     @State private var dnsServerInput: String = ""
@@ -2286,10 +2292,12 @@ struct ModuleDetailView: View {
                             .font(.system(size: 14, design: .monospaced))
                             .submitLabel(.go)
                             .onSubmit {
-                                engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode)
+                                let pSpec = "\(pingCount)|\(pingProtocol)|\(pingIntervalMs)|\(pingPayload)|\(pingDf ? 1 : 0)|\(pingPort)"
+                                engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode, pingSpec: pSpec)
                             }
                         Button {
-                            engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode)
+                            let pSpec = "\(pingCount)|\(pingProtocol)|\(pingIntervalMs)|\(pingPayload)|\(pingDf ? 1 : 0)|\(pingPort)"
+                            engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode, pingSpec: pSpec)
                         } label: {
                             Text(engine.isRunningNetTool ? "…" : "Start")
                                 .font(.system(size: 12.5, weight: .bold))
@@ -2322,6 +2330,94 @@ struct ModuleDetailView: View {
                                     .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                             }
                             .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Pro Ping Controls when Ping tool selected
+                    if netToolKind == 0 {
+                        VStack(spacing: 7) {
+                            HStack(spacing: 6) {
+                                ForEach(["ICMP", "TCP", "UDP"], id: \.self) { pr in
+                                    let act = pingProtocol == pr
+                                    Button {
+                                        if !engine.isRunningPing { pingProtocol = pr }
+                                    } label: {
+                                        Text(pr)
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 6)
+                                            .background(Capsule().fill(act ? engine.theme.accent : Color.white.opacity(0.08)))
+                                            .foregroundStyle(act ? .white : engine.theme.primaryText)
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 5) {
+                                    ForEach([(4, "4x"), (10, "10x"), (20, "20x"), (0, "∞ Live")], id: \.0) { c, l in
+                                        let act = pingCount == c
+                                        Button { if !engine.isRunningPing { pingCount = c } } label: {
+                                            Text(l)
+                                                .font(.system(size: 10.5, weight: .bold))
+                                                .padding(.horizontal, 9).padding(.vertical, 4)
+                                                .background(Capsule().fill(act ? Color(red: 0.22, green: 0.78, blue: 0.48) : Color.white.opacity(0.08)))
+                                                .foregroundStyle(act ? .white : engine.theme.secondaryText)
+                                        }.buttonStyle(.plain)
+                                    }
+                                    ForEach([(200, "0.2s"), (500, "0.5s"), (1000, "1s")], id: \.0) { ms, l in
+                                        let act = pingIntervalMs == ms
+                                        Button { if !engine.isRunningPing { pingIntervalMs = ms } } label: {
+                                            Text(l)
+                                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                                .background(Capsule().fill(act ? engine.theme.accent.opacity(0.26) : Color.white.opacity(0.06)))
+                                                .foregroundStyle(act ? engine.theme.accent : engine.theme.secondaryText)
+                                        }.buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 5) {
+                                    if pingProtocol == "ICMP" {
+                                        ForEach([(56, "56B"), (512, "512B"), (1472, "1472B MTU")], id: \.0) { sz, l in
+                                            let act = pingPayload == sz
+                                            Button { if !engine.isRunningPing { pingPayload = sz } } label: {
+                                                Text(l)
+                                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                                    .background(Capsule().fill(act ? engine.theme.accent.opacity(0.26) : Color.white.opacity(0.06)))
+                                                    .foregroundStyle(act ? engine.theme.accent : engine.theme.secondaryText)
+                                            }.buttonStyle(.plain)
+                                        }
+                                        Button { if !engine.isRunningPing { pingDf.toggle() } } label: {
+                                            Text(pingDf ? "DF: ON" : "DF: OFF")
+                                                .font(.system(size: 10.5, weight: .bold))
+                                                .padding(.horizontal, 9).padding(.vertical, 4)
+                                                .background(Capsule().fill(pingDf ? Color.orange.opacity(0.28) : Color.white.opacity(0.06)))
+                                                .foregroundStyle(pingDf ? .orange : engine.theme.secondaryText)
+                                        }.buttonStyle(.plain)
+                                    } else {
+                                        ForEach([443, 80, 53, 22, 8080], id: \.self) { pt in
+                                            let act = pingPort == pt
+                                            Button { if !engine.isRunningPing { pingPort = pt } } label: {
+                                                Text(":\(pt)")
+                                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                                    .padding(.horizontal, 9).padding(.vertical, 4)
+                                                    .background(Capsule().fill(act ? engine.theme.accent.opacity(0.26) : Color.white.opacity(0.06)))
+                                                    .foregroundStyle(act ? engine.theme.accent : engine.theme.secondaryText)
+                                            }.buttonStyle(.plain)
+                                        }
+                                    }
+                                    if engine.isRunningPing {
+                                        Button { engine.cancelPing() } label: {
+                                            Text("Stop")
+                                                .font(.system(size: 10.5, weight: .bold))
+                                                .padding(.horizontal, 10).padding(.vertical, 4)
+                                                .background(Capsule().fill(Color.red.opacity(0.85)))
+                                                .foregroundStyle(.white)
+                                        }.buttonStyle(.plain)
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -2464,31 +2560,82 @@ struct ModuleDetailView: View {
 
             // Results card per tool
             if netToolKind == 0, let p = engine.pingTool {
-                GlassCard(theme: engine.theme, title: "Ping · \(p.host)", trailing: p.method) {
-                    infoRow("Resolved IP", p.resolved_ip ?? "Unresolved")
-                    infoRow("Packets", "\(p.received)/\(p.sent) received (\(String(format: "%.0f%%", p.loss_pct)) loss)")
-                    if let avg = p.avg_ms {
-                        infoRow("Min / Avg / Max", String(format: "%.1f / %.1f / %.1f ms", p.min_ms ?? avg, avg, p.max_ms ?? avg))
+                let grade = p.quality_grade ?? "Ready"
+                let gradeCol: Color = grade == "Excellent" ? Color(red: 0.28, green: 0.86, blue: 0.56) : (grade == "Good" ? .cyan : (grade == "Fair" ? .orange : .red))
+                GlassCard(theme: engine.theme, title: "Ping · \(p.host)", trailing: engine.isRunningPing ? "LIVE · \(p.method)" : "\(grade) · \(p.method)") {
+                    HStack(spacing: 6) {
+                        Text([p.resolved_ip, p.hostname].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption.monospaced().bold())
+                            .foregroundStyle(engine.theme.primaryText)
+                            .lineLimit(1)
+                        Spacer()
+                        if let ttl = p.last_ttl { lanBadge("TTL \(ttl)", color: engine.theme.accent) }
+                        lanBadge(engine.isRunningPing ? "LIVE" : grade, color: engine.isRunningPing ? Color(red: 0.22, green: 0.78, blue: 0.48) : gradeCol)
                     }
-                    if let j = p.jitter_ms {
-                        infoRow("Jitter", String(format: "%.2f ms", j))
-                    }
-                    if !p.samples_ms.isEmpty {
-                        let mx = max(1.0, p.samples_ms.max() ?? 1.0)
-                        HStack(alignment: .bottom, spacing: 6) {
-                            ForEach(Array(p.samples_ms.enumerated()), id: \.offset) { idx, ms in
-                                VStack(spacing: 3) {
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .fill(engine.theme.accent)
-                                        .frame(height: max(8, CGFloat(ms / mx) * 52))
-                                    Text(String(format: "%.0f", ms))
-                                        .font(.system(size: 9, design: .monospaced))
-                                        .foregroundStyle(engine.theme.secondaryText)
+                    let pkts = p.packets ?? []
+                    if !pkts.isEmpty {
+                        let visible = Array(pkts.suffix(32))
+                        let peak = max(10.0, (visible.compactMap(\.latency_ms).max() ?? 10.0) * 1.15)
+                        Canvas { ctx, sz in
+                            let n = max(8, visible.count)
+                            let slot = sz.width / CGFloat(n)
+                            let bw = max(3, slot * 0.56)
+                            let off = n - visible.count
+                            if let avg = p.avg_ms {
+                                let avgY = sz.height - CGFloat(min(1.0, avg / peak)) * sz.height
+                                var gl = Path()
+                                gl.move(to: CGPoint(x: 0, y: avgY))
+                                gl.addLine(to: CGPoint(x: sz.width, y: avgY))
+                                ctx.stroke(gl, with: .color(Color.white.opacity(0.24)), lineWidth: 1)
+                            }
+                            var lp = Path()
+                            var started = false
+                            for (idx, pk) in visible.enumerated() {
+                                let cx = CGFloat(off + idx) * slot + slot * 0.5
+                                if let ms = pk.latency_ms {
+                                    let bh = max(4, CGFloat(min(1.0, ms / peak)) * sz.height)
+                                    let col: Color = ms < 30 ? Color(red: 0.28, green: 0.86, blue: 0.56) : (ms < 80 ? .cyan : (ms < 150 ? .orange : .red))
+                                    ctx.fill(Path(roundedRect: CGRect(x: cx - bw * 0.5, y: sz.height - bh, width: bw, height: bh), cornerRadius: 3), with: .color(col.opacity(0.58)))
+                                    let py = sz.height - bh
+                                    if !started { lp.move(to: CGPoint(x: cx, y: py)); started = true } else { lp.addLine(to: CGPoint(x: cx, y: py)) }
+                                    ctx.fill(Path(ellipseIn: CGRect(x: cx - 2, y: py - 2, width: 4, height: 4)), with: .color(.white))
+                                } else {
+                                    ctx.fill(Path(roundedRect: CGRect(x: cx - bw * 0.35, y: sz.height - 12, width: bw * 0.7, height: 12), cornerRadius: 2), with: .color(.red.opacity(0.85)))
+                                    started = false
                                 }
-                                .frame(maxWidth: .infinity)
+                            }
+                            if visible.count > 1 {
+                                ctx.stroke(lp, with: .color(engine.theme.accent), lineWidth: 1.8)
                             }
                         }
-                        .padding(.top, 6)
+                        .frame(height: 86)
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.28)))
+                    }
+                    infoRow("Packets", "\(p.received)/\(p.sent) received (\(String(format: "%.1f%%", p.loss_pct)) loss)")
+                    if let avg = p.avg_ms {
+                        infoRow("Avg / Median (p50)", String(format: "%.2f / %.2f ms", avg, p.median_ms ?? avg))
+                        infoRow("Min / Max / p95", String(format: "%.1f / %.1f / %.1f ms", p.min_ms ?? avg, p.max_ms ?? avg, p.p95_ms ?? p.max_ms ?? avg))
+                    }
+                    if let j = p.jitter_ms {
+                        infoRow("Jitter / StdDev (σ)", String(format: "±%.2f / %.2f ms", j, p.stddev_ms ?? 0))
+                    }
+                    if !pkts.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Packet Log (Latest)").font(.caption2.bold()).foregroundStyle(engine.theme.accent)
+                            ForEach(Array(pkts.suffix(10).reversed())) { pk in
+                                HStack {
+                                    let meta = ["#\(pk.seq)", pk.bytes.flatMap { $0 > 0 ? "\($0)B" : nil }, pk.ttl.map { "ttl=\($0)" }].compactMap { $0 }.joined(separator: " · ")
+                                    Text(meta).font(.system(size: 10, design: .monospaced)).foregroundStyle(engine.theme.secondaryText)
+                                    Spacer()
+                                    if let ms = pk.latency_ms {
+                                        Text(String(format: "%.2f ms", ms)).font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                                    } else {
+                                        Text(pk.status ?? "Timeout").font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(.red)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             } else if netToolKind == 1, let tr = engine.tracerouteResult {

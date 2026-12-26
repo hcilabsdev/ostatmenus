@@ -2674,9 +2674,23 @@ pub fn discover_upnp_devices(timeout_ms: u64) -> UpnpScanResult {
 // ============================================================================
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PingSample {
+    pub seq: u32,
+    pub latency_ms: Option<f64>,
+    #[serde(default)]
+    pub ttl: Option<u8>,
+    #[serde(default)]
+    pub bytes: u16,
+    #[serde(default)]
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PingToolResult {
     pub host: String,
     pub resolved_ip: Option<String>,
+    #[serde(default)]
+    pub hostname: Option<String>,
     pub sent: usize,
     pub received: usize,
     pub loss_pct: f64,
@@ -2684,68 +2698,219 @@ pub struct PingToolResult {
     pub avg_ms: Option<f64>,
     pub max_ms: Option<f64>,
     pub jitter_ms: Option<f64>,
+    #[serde(default)]
+    pub median_ms: Option<f64>,
+    #[serde(default)]
+    pub p95_ms: Option<f64>,
+    #[serde(default)]
+    pub stddev_ms: Option<f64>,
+    #[serde(default)]
+    pub last_ttl: Option<u8>,
+    #[serde(default)]
+    pub protocol: String,
+    #[serde(default)]
+    pub payload_bytes: u16,
+    #[serde(default)]
+    pub dont_fragment: bool,
+    #[serde(default)]
+    pub quality_grade: String,
     pub samples_ms: Vec<f64>,
+    #[serde(default)]
+    pub packets: Vec<PingSample>,
     pub method: String,
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub cancelled: bool,
 }
 
-pub fn run_ping_tool(host: &str, count: usize) -> PingToolResult {
-    let target = host.trim().to_string();
-    let n = count.clamp(1, 10);
-    if target.is_empty() {
-        return PingToolResult { host: target, ..Default::default() };
-    }
-    let resolved = (target.as_str(), 443u16)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut it| it.next())
-        .map(|s| s.ip());
-    let Some(ip) = resolved else {
-        return PingToolResult {
-            host: target,
-            sent: n,
-            received: 0,
-            loss_pct: 100.0,
-            method: "DNS failed".to_string(),
-            ..Default::default()
-        };
-    };
+static PING_RUNNING: AtomicBool = AtomicBool::new(false);
+static PING_CANCEL: AtomicBool = AtomicBool::new(false);
+static PING_LIVE_STATE: OnceLock<Mutex<PingToolResult>> = OnceLock::new();
 
-    let mut samples = Vec::with_capacity(n);
-    // Try TCP RTT on 443 -> 80 -> 53 -> 22 (works inside iOS/Android/macOS/Windows/Linux sandboxes!)
-    let ports = [443u16, 80, 53, 22];
-    let mut chosen_port = 443u16;
-    for &p in &ports {
-        match TcpStream::connect_timeout(&SocketAddr::new(ip, p), Duration::from_millis(900)) {
-            Ok(_) => {
-                chosen_port = p;
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
-                chosen_port = p;
-                break;
-            }
-            _ => continue,
+pub fn get_ping_progress() -> PingToolResult {
+    PING_LIVE_STATE
+        .get_or_init(|| Mutex::new(PingToolResult::default()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+pub fn cancel_ping_tool() {
+    PING_CANCEL.store(true, Ordering::Relaxed);
+}
+
+#[allow(dead_code)]
+fn icmp_checksum(data: &[u8]) -> u16 {
+    let mut sum: u32 = 0;
+    let mut i = 0;
+    while i + 1 < data.len() {
+        sum += u16::from_be_bytes([data[i], data[i + 1]]) as u32;
+        i += 2;
+    }
+    if i < data.len() {
+        sum += (data[i] as u32) << 8;
+    }
+    while (sum >> 16) != 0 {
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
+/// Unprivileged SOCK_DGRAM ICMP Echo on Apple Darwin (iOS/iPadOS/tvOS/visionOS/macOS).
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_os = "visionos", target_os = "watchos"))]
+fn probe_icmp_dgram_darwin(ip: Ipv4Addr, seq: u16, payload_bytes: u16, df: bool) -> Option<(f64, Option<u8>, u16)> {
+    unsafe {
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, libc::IPPROTO_ICMP);
+        if fd < 0 {
+            return None;
+        }
+        let tv = libc::timeval { tv_sec: 1, tv_usec: 200_000 };
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_RCVTIMEO,
+            (&tv as *const libc::timeval).cast(),
+            std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+        );
+        if df {
+            let one: libc::c_int = 1;
+            const IP_DONTFRAG: libc::c_int = 28;
+            libc::setsockopt(
+                fd,
+                libc::IPPROTO_IP,
+                IP_DONTFRAG,
+                (&one as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+        }
+        let plen = (payload_bytes as usize).clamp(8, 1472);
+        let mut pkt = vec![0u8; 8 + plen];
+        pkt[0] = 8; // Echo Request
+        pkt[1] = 0;
+        let ident = (std::process::id() as u16) ^ 0x5A3C;
+        pkt[4..6].copy_from_slice(&ident.to_be_bytes());
+        pkt[6..8].copy_from_slice(&seq.to_be_bytes());
+        for (idx, b) in pkt[8..].iter_mut().enumerate() {
+            *b = (idx & 0xFF) as u8;
+        }
+        let csum = icmp_checksum(&pkt);
+        pkt[2..4].copy_from_slice(&csum.to_be_bytes());
+
+        let mut sa: libc::sockaddr_in = std::mem::zeroed();
+        sa.sin_len = std::mem::size_of::<libc::sockaddr_in>() as u8;
+        sa.sin_family = libc::AF_INET as _;
+        sa.sin_addr = libc::in_addr { s_addr: u32::from_ne_bytes(ip.octets()) };
+
+        let t0 = Instant::now();
+        let sent = libc::sendto(
+            fd,
+            pkt.as_ptr().cast(),
+            pkt.len(),
+            0,
+            (&sa as *const libc::sockaddr_in).cast(),
+            std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+        );
+        if sent < 0 {
+            libc::close(fd);
+            return None;
+        }
+        let mut rbuf = [0u8; 2048];
+        let mut from: libc::sockaddr_in = std::mem::zeroed();
+        let mut from_len = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+        let n = libc::recvfrom(
+            fd,
+            rbuf.as_mut_ptr().cast(),
+            rbuf.len(),
+            0,
+            (&mut from as *mut libc::sockaddr_in).cast(),
+            &mut from_len,
+        );
+        let ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+        libc::close(fd);
+        if n >= 8 {
+            // Darwin SOCK_DGRAM ICMP includes the 20-byte IP header in recvfrom
+            let ttl = if n >= 28 && (rbuf[0] >> 4) == 4 { Some(rbuf[8]) } else { None };
+            let ihl = if n >= 20 && (rbuf[0] >> 4) == 4 { ((rbuf[0] & 0x0F) as usize) * 4 } else { 0 };
+            let rx_bytes = (n as usize).saturating_sub(ihl).min(65535) as u16;
+            Some((ms, ttl, rx_bytes.max(8)))
+        } else {
+            None
         }
     }
+}
 
-    for i in 0..n {
-        let start = Instant::now();
-        let res = TcpStream::connect_timeout(&SocketAddr::new(ip, chosen_port), Duration::from_millis(1500));
-        let alive = match res {
-            Ok(_) => true,
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => true,
-            _ => false,
-        };
-        if alive {
-            let ms = (start.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
-            samples.push(ms);
+#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+fn probe_icmp_cli(ip_s: &str, payload_bytes: u16, df: bool) -> Option<(f64, Option<u8>, u16)> {
+    let bin = if cfg!(target_os = "android") { "/system/bin/ping" } else { "ping" };
+    let sz = payload_bytes.clamp(8, 1472).to_string();
+    let mut cmd = std::process::Command::new(bin);
+    cmd.args(["-n", "-c", "1", "-s", &sz]);
+    if cfg!(target_os = "macos") {
+        cmd.args(["-W", "1200"]);
+        if df {
+            cmd.arg("-D");
         }
-        if i + 1 < n {
-            thread::sleep(Duration::from_millis(120));
+    } else {
+        cmd.args(["-W", "1"]);
+        if df {
+            cmd.args(["-M", "do"]);
         }
     }
+    cmd.arg(ip_s);
+    let t0 = Instant::now();
+    let out = cmd.output().ok()?;
+    let elapsed = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+    let txt = String::from_utf8_lossy(&out.stdout);
+    for line in txt.lines() {
+        let low = line.to_ascii_lowercase();
+        if low.contains("bytes from ") {
+            let bytes = line
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u16>().ok())
+                .unwrap_or(payload_bytes + 8);
+            let ttl = low.find("ttl=").and_then(|i| {
+                line[i + 4..]
+                    .split_whitespace()
+                    .next()
+                    .and_then(|s| s.parse::<u8>().ok())
+            });
+            let ms = low
+                .find("time=")
+                .and_then(|i| {
+                    line[i + 5..]
+                        .split_whitespace()
+                        .next()
+                        .and_then(|s| s.parse::<f64>().ok())
+                })
+                .unwrap_or(elapsed);
+            return Some(((ms * 100.0).round() / 100.0, ttl, bytes));
+        }
+    }
+    None
+}
 
+fn compute_ping_stats(
+    host: String,
+    resolved_ip: Option<String>,
+    hostname: Option<String>,
+    protocol: String,
+    payload_bytes: u16,
+    dont_fragment: bool,
+    method: String,
+    packets: &[PingSample],
+    running: bool,
+    cancelled: bool,
+) -> PingToolResult {
+    let sent = packets.len();
+    let samples: Vec<f64> = packets.iter().filter_map(|p| p.latency_ms).collect();
     let recv = samples.len();
+    let loss_pct = if sent > 0 {
+        ((sent - recv) as f64 / sent as f64 * 1000.0).round() / 10.0
+    } else {
+        0.0
+    };
     let min_ms = samples.iter().copied().reduce(f64::min);
     let max_ms = samples.iter().copied().reduce(f64::max);
     let avg_ms = if recv > 0 {
@@ -2755,19 +2920,312 @@ pub fn run_ping_tool(host: &str, count: usize) -> PingToolResult {
     };
     let jitter_ms = crate::network::compute_jitter_ms(&samples).map(|j| (j * 100.0).round() / 100.0);
 
+    let (median_ms, p95_ms, stddev_ms) = if recv > 0 {
+        let mut sorted = samples.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let med = if recv % 2 == 1 {
+            sorted[recv / 2]
+        } else {
+            ((sorted[recv / 2 - 1] + sorted[recv / 2]) * 50.0).round() / 100.0
+        };
+        let p95_idx = ((recv as f64 * 0.95).ceil() as usize).saturating_sub(1).min(recv - 1);
+        let p95 = sorted[p95_idx];
+        let mean = samples.iter().sum::<f64>() / recv as f64;
+        let var = samples.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / recv as f64;
+        let sd = (var.sqrt() * 100.0).round() / 100.0;
+        (Some(med), Some(p95), Some(sd))
+    } else {
+        (None, None, None)
+    };
+
+    let last_ttl = packets.iter().rev().find_map(|p| p.ttl);
+    let quality_grade = if recv == 0 {
+        "Loss".to_string()
+    } else if loss_pct >= 10.0 || avg_ms.unwrap_or(999.0) >= 180.0 {
+        "Degraded".to_string()
+    } else if loss_pct >= 2.0 || avg_ms.unwrap_or(999.0) >= 90.0 || jitter_ms.unwrap_or(0.0) >= 25.0 {
+        "Fair".to_string()
+    } else if avg_ms.unwrap_or(999.0) >= 35.0 || jitter_ms.unwrap_or(0.0) >= 10.0 {
+        "Good".to_string()
+    } else {
+        "Excellent".to_string()
+    };
+
     PingToolResult {
-        host: target,
-        resolved_ip: Some(ip.to_string()),
-        sent: n,
+        host,
+        resolved_ip,
+        hostname,
+        sent,
         received: recv,
-        loss_pct: ((n - recv) as f64 / n as f64 * 100.0).round(),
+        loss_pct,
         min_ms,
         avg_ms,
         max_ms,
         jitter_ms,
+        median_ms,
+        p95_ms,
+        stddev_ms,
+        last_ttl,
+        protocol,
+        payload_bytes,
+        dont_fragment,
+        quality_grade,
         samples_ms: samples,
-        method: format!("TCP:{chosen_port}"),
+        packets: packets.to_vec(),
+        method,
+        running,
+        cancelled,
     }
+}
+
+pub fn run_ping_tool(host: &str, count: usize) -> PingToolResult {
+    run_ping_advanced(host, count, "ICMP", 350, 56, false, 443)
+}
+
+/// Pro-grade streaming Ping supporting ICMP, TCP (custom port), and UDP,
+/// configurable interval, payload size, Don't Fragment (DF), and continuous mode (`count == 0`).
+pub fn run_ping_advanced(
+    host: &str,
+    count: usize,
+    protocol: &str,
+    interval_ms: u64,
+    payload_bytes: u16,
+    dont_fragment: bool,
+    tcp_port: u16,
+) -> PingToolResult {
+    let target = host.trim().to_string();
+    let proto = match protocol.trim().to_ascii_uppercase().as_str() {
+        "TCP" => "TCP".to_string(),
+        "UDP" => "UDP".to_string(),
+        _ => "ICMP".to_string(),
+    };
+    let max_pkts: usize = if count == 0 { 240 } else { count.clamp(1, 100) };
+    let delay_ms = interval_ms.clamp(120, 3000);
+    let payload = payload_bytes.clamp(8, 1472);
+
+    PING_CANCEL.store(false, Ordering::Relaxed);
+    PING_RUNNING.store(true, Ordering::Relaxed);
+
+    if target.is_empty() {
+        PING_RUNNING.store(false, Ordering::Relaxed);
+        return PingToolResult { host: target, ..Default::default() };
+    }
+
+    let resolved = if let Ok(ip) = target.parse::<IpAddr>() {
+        Some(ip)
+    } else {
+        (target.as_str(), 443u16)
+            .to_socket_addrs()
+            .ok()
+            .and_then(|it| {
+                let all: Vec<SocketAddr> = it.collect();
+                all.iter()
+                    .find(|a| a.is_ipv4())
+                    .or_else(|| all.first())
+                    .map(|s| s.ip())
+            })
+    };
+    let Some(ip) = resolved else {
+        let res = PingToolResult {
+            host: target,
+            sent: 1,
+            received: 0,
+            loss_pct: 100.0,
+            protocol: proto,
+            payload_bytes: payload,
+            dont_fragment,
+            quality_grade: "Loss".to_string(),
+            method: "DNS failed".to_string(),
+            ..Default::default()
+        };
+        if let Ok(mut g) = PING_LIVE_STATE.get_or_init(|| Mutex::new(PingToolResult::default())).lock() {
+            *g = res.clone();
+        }
+        PING_RUNNING.store(false, Ordering::Relaxed);
+        return res;
+    };
+
+    let ip_s = ip.to_string();
+    let rdns_host = reverse_dns_lookup(ip);
+
+    // Choose TCP probe port cleanly when TCP mode is selected (or fallback)
+    let mut chosen_tcp_port = if tcp_port > 0 { tcp_port } else { 443 };
+    if proto == "TCP" && tcp_port == 0 {
+        for &p in &[443u16, 80, 53, 22] {
+            match TcpStream::connect_timeout(&SocketAddr::new(ip, p), Duration::from_millis(600)) {
+                Ok(_) => { chosen_tcp_port = p; break; }
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => { chosen_tcp_port = p; break; }
+                _ => continue,
+            }
+        }
+    }
+
+    let method_label = match proto.as_str() {
+        "TCP" => format!("TCP:{chosen_tcp_port}"),
+        "UDP" => format!("UDP:{}", if tcp_port > 0 { tcp_port } else { 53 }),
+        _ => if dont_fragment { format!("ICMP ({payload}B DF)") } else { format!("ICMP ({payload}B)") },
+    };
+
+    let mut packets: Vec<PingSample> = Vec::with_capacity(max_pkts.min(64));
+
+    // Publish initial empty state immediately so UI shows resolved IP + hostname right away
+    let init_snap = compute_ping_stats(
+        target.clone(),
+        Some(ip_s.clone()),
+        rdns_host.clone(),
+        proto.clone(),
+        payload,
+        dont_fragment,
+        method_label.clone(),
+        &packets,
+        true,
+        false,
+    );
+    if let Ok(mut g) = PING_LIVE_STATE.get_or_init(|| Mutex::new(PingToolResult::default())).lock() {
+        *g = init_snap;
+    }
+
+    for i in 0..max_pkts {
+        if PING_CANCEL.load(Ordering::Relaxed) {
+            break;
+        }
+        let seq = (i + 1) as u32;
+        let sample = match proto.as_str() {
+            "TCP" => {
+                let t0 = Instant::now();
+                let res = TcpStream::connect_timeout(&SocketAddr::new(ip, chosen_tcp_port), Duration::from_millis(1400));
+                let alive = match res {
+                    Ok(_) => true,
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => true,
+                    _ => false,
+                };
+                if alive {
+                    let ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+                    PingSample { seq, latency_ms: Some(ms), ttl: None, bytes: 0, status: "OK".into() }
+                } else {
+                    PingSample { seq, latency_ms: None, ttl: None, bytes: 0, status: "Timeout".into() }
+                }
+            }
+            "UDP" => {
+                let uport = if tcp_port > 0 { tcp_port } else { 53 };
+                let t0 = Instant::now();
+                let mut hit: Option<(f64, u16)> = None;
+                if let Ok(sock) = UdpSocket::bind(if ip.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" }) {
+                    let _ = sock.set_read_timeout(Some(Duration::from_millis(1100)));
+                    let dest = SocketAddr::new(ip, uport);
+                    if sock.connect(dest).is_ok() {
+                        let data = if uport == 53 {
+                            build_dns_query(0x5100 + (seq as u16), "example.com", 1, true)
+                        } else {
+                            vec![0x50u8; payload as usize]
+                        };
+                        if sock.send(&data).is_ok() {
+                            let mut rb = [0u8; 1500];
+                            match sock.recv(&mut rb) {
+                                Ok(n) => {
+                                    let ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+                                    hit = Some((ms, n.min(65535) as u16));
+                                }
+                                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                                    // ICMP Port Unreachable confirms host responded!
+                                    let ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+                                    hit = Some((ms, 0));
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                if let Some((ms, b)) = hit {
+                    PingSample { seq, latency_ms: Some(ms), ttl: None, bytes: b, status: "OK".into() }
+                } else {
+                    PingSample { seq, latency_ms: None, ttl: None, bytes: 0, status: "Timeout".into() }
+                }
+            }
+            _ => {
+                // ICMP: try native unprivileged Darwin SOCK_DGRAM ICMP or OS ping CLI, then TCP fallback
+                #[allow(unused_assignments)]
+                let mut icmp_hit: Option<(f64, Option<u8>, u16)> = None;
+                #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos", target_os = "watchos"))]
+                if let IpAddr::V4(v4) = ip {
+                    icmp_hit = probe_icmp_dgram_darwin(v4, seq as u16, payload, dont_fragment);
+                }
+                #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+                {
+                    icmp_hit = probe_icmp_cli(&ip_s, payload, dont_fragment);
+                }
+                #[cfg(target_os = "macos")]
+                if icmp_hit.is_none() {
+                    if let IpAddr::V4(v4) = ip {
+                        icmp_hit = probe_icmp_dgram_darwin(v4, seq as u16, payload, dont_fragment);
+                    }
+                }
+                if let Some((ms, ttl, b)) = icmp_hit {
+                    PingSample { seq, latency_ms: Some(ms), ttl, bytes: b, status: "OK".into() }
+                } else if !dont_fragment {
+                    // Fallback to TCP:443 if ICMP blocked (never mask DF fragmentation test failures)
+                    let t0 = Instant::now();
+                    let res = TcpStream::connect_timeout(&SocketAddr::new(ip, 443), Duration::from_millis(900));
+                    let alive = matches!(res, Ok(_))
+                        || matches!(res, Err(ref e) if e.kind() == std::io::ErrorKind::ConnectionRefused);
+                    if alive {
+                        let ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+                        PingSample { seq, latency_ms: Some(ms), ttl: None, bytes: 0, status: "TCP".into() }
+                    } else {
+                        PingSample { seq, latency_ms: None, ttl: None, bytes: 0, status: "Timeout".into() }
+                    }
+                } else {
+                    PingSample { seq, latency_ms: None, ttl: None, bytes: 0, status: "DF/Timeout".into() }
+                }
+            }
+        };
+
+        packets.push(sample);
+        let live_snap = compute_ping_stats(
+            target.clone(),
+            Some(ip_s.clone()),
+            rdns_host.clone(),
+            proto.clone(),
+            payload,
+            dont_fragment,
+            method_label.clone(),
+            &packets,
+            true,
+            PING_CANCEL.load(Ordering::Relaxed),
+        );
+        if let Ok(mut g) = PING_LIVE_STATE.get_or_init(|| Mutex::new(PingToolResult::default())).lock() {
+            *g = live_snap;
+        }
+
+        if i + 1 < max_pkts {
+            // Interruptible sleep in 40ms increments for instant Stop response
+            let mut slept = 0u64;
+            while slept < delay_ms && !PING_CANCEL.load(Ordering::Relaxed) {
+                let step = (delay_ms - slept).min(40);
+                thread::sleep(Duration::from_millis(step));
+                slept += step;
+            }
+        }
+    }
+
+    let cancelled = PING_CANCEL.load(Ordering::Relaxed);
+    PING_RUNNING.store(false, Ordering::Relaxed);
+    let final_snap = compute_ping_stats(
+        target,
+        Some(ip_s),
+        rdns_host,
+        proto,
+        payload,
+        dont_fragment,
+        method_label,
+        &packets,
+        false,
+        cancelled,
+    );
+    if let Ok(mut g) = PING_LIVE_STATE.get_or_init(|| Mutex::new(PingToolResult::default())).lock() {
+        *g = final_snap.clone();
+    }
+    final_snap
 }
 
 // --- Pure-Rust Wire-Protocol DNS Lookup ---
@@ -4298,8 +4756,25 @@ pub fn dispatch_net_analyzer_json(action: &str, arg1: &str, arg2: &str, arg3: &s
             serde_json::to_string(&discover_upnp_devices(ms))
         }
         "ping" => {
-            let cnt = arg2.trim().parse::<usize>().unwrap_or(4);
-            serde_json::to_string(&run_ping_tool(arg1, cnt))
+            // Supports both legacy `arg2 = "5"` and pro `arg2 = "count|proto|interval_ms|payload|df|port"`
+            let parts: Vec<&str> = arg2.split('|').collect();
+            let cnt = parts.first().and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(5);
+            let proto = parts
+                .get(1)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .or_else(|| if !arg3.trim().is_empty() { Some(arg3.trim()) } else { None })
+                .unwrap_or("ICMP");
+            let interval = parts.get(2).and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(400);
+            let payload = parts.get(3).and_then(|s| s.trim().parse::<u16>().ok()).unwrap_or(56);
+            let df = parts.get(4).map(|s| s.trim() == "1" || s.trim().eq_ignore_ascii_case("true")).unwrap_or(false);
+            let port = parts.get(5).and_then(|s| s.trim().parse::<u16>().ok()).unwrap_or(443);
+            serde_json::to_string(&run_ping_advanced(arg1, cnt, proto, interval, payload, df, port))
+        }
+        "ping_progress" => serde_json::to_string(&get_ping_progress()),
+        "ping_cancel" => {
+            cancel_ping_tool();
+            serde_json::to_string(&serde_json::json!({ "cancelled": true }))
         }
         "dns" => {
             let rt = if arg2.trim().is_empty() { "ALL" } else { arg2.trim() };

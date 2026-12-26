@@ -79,6 +79,7 @@ final class OStatEngine: ObservableObject {
     @Published var whoisResult: WhoisResult? = nil
     @Published var tracerouteResult: TracerouteResult? = nil
     @Published var isRunningNetTool: Bool = false
+    @Published var isRunningPing: Bool = false
     @Published var isScanningPorts: Bool = false
     @Published var portScanDone: Int = 0
     @Published var portScanTotal: Int = 44
@@ -528,14 +529,31 @@ final class OStatEngine: ObservableObject {
         if netToolHistory.count > 12 { netToolHistory.removeLast() }
     }
 
+    func cancelPing() {
+        Task.detached(priority: .userInitiated) {
+            _ = Self.callNetAnalyzerRaw("ping_cancel")
+        }
+    }
+
     func cancelPortScan() {
         Task.detached(priority: .userInitiated) {
             _ = Self.callNetAnalyzerRaw("port_cancel")
         }
     }
 
-    func runNetDiagnosticTool(kind: Int, host: String, dnsType: String = "ALL", dnsServer: String = "", portMode: String = "common") {
+    func runNetDiagnosticTool(
+        kind: Int,
+        host: String,
+        dnsType: String = "ALL",
+        dnsServer: String = "",
+        portMode: String = "common",
+        pingSpec: String = "10|ICMP|500|56|0|443"
+    ) {
         let target = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == 0 && isRunningPing {
+            cancelPing()
+            return
+        }
         if kind == 2 && isScanningPorts {
             cancelPortScan()
             return
@@ -543,6 +561,32 @@ final class OStatEngine: ObservableObject {
         guard !target.isEmpty, !isRunningNetTool else { return }
         recordNetTarget(target)
         isRunningNetTool = true
+
+        if kind == 0 {
+            isRunningPing = true
+            let pollTask = Task {
+                while !Task.isCancelled && self.isRunningPing {
+                    if let raw = Self.callNetAnalyzerRaw("ping_progress"),
+                       let p = try? JSONDecoder().decode(PingToolResult.self, from: raw),
+                       !p.host.isEmpty {
+                        self.pingTool = p
+                    }
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                }
+            }
+            Task.detached(priority: .userInitiated) {
+                let r: PingToolResult? = Self.callNetAnalyzerRaw("ping", target, pingSpec).flatMap {
+                    try? JSONDecoder().decode(PingToolResult.self, from: $0)
+                }
+                await MainActor.run {
+                    pollTask.cancel()
+                    if let r { self.pingTool = r }
+                    self.isRunningPing = false
+                    self.isRunningNetTool = false
+                }
+            }
+            return
+        }
 
         if kind == 2 {
             isScanningPorts = true

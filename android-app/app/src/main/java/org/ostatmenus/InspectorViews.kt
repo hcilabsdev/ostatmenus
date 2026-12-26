@@ -727,6 +727,14 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var toolInput by remember { mutableStateOf("1.1.1.1") }
     var dnsType by remember { mutableStateOf("ALL") }
     var toolOutJson by remember { mutableStateOf<JSONObject?>(null) }
+    var pingRunning by remember { mutableStateOf(false) }
+    var pingProto by remember { mutableStateOf("ICMP") }
+    var pingCount by remember { mutableIntStateOf(10) } // 0 = continuous
+    var pingIntervalMs by remember { mutableIntStateOf(500) }
+    var pingPayload by remember { mutableIntStateOf(56) }
+    var pingDf by remember { mutableStateOf(false) }
+    var pingPort by remember { mutableIntStateOf(443) }
+    var pingLiveJson by remember { mutableStateOf<JSONObject?>(null) }
     var speedJson by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -994,7 +1002,53 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
         }
     }
 
+    fun stopPing() {
+        scope.launch(Dispatchers.IO) {
+            OStatBridge.safeNetAnalyzerJson("ping_cancel")
+        }
+    }
+
+    fun runProPing(target: String) {
+        if (pingRunning) {
+            stopPing()
+            return
+        }
+        val clean = target.trim()
+        if (clean.isEmpty()) return
+        pingRunning = true
+        val spec = "$pingCount|$pingProto|$pingIntervalMs|$pingPayload|${if (pingDf) 1 else 0}|$pingPort"
+
+        val pollJob = scope.launch {
+            while (pingRunning) {
+                val prog = withContext(Dispatchers.IO) {
+                    OStatBridge.safeNetAnalyzerJson("ping_progress")?.let { runCatching { JSONObject(it) }.getOrNull() }
+                }
+                if (prog != null && prog.optClean("host").isNotBlank()) {
+                    pingLiveJson = prog
+                    toolOutJson = prog
+                }
+                delay(150)
+            }
+        }
+
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                OStatBridge.safeNetAnalyzerJson("ping", clean, spec)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            }
+            pollJob.cancel()
+            if (res != null) {
+                pingLiveJson = res
+                toolOutJson = res
+            }
+            pingRunning = false
+        }
+    }
+
     fun runTool() {
+        if (toolKind == 0) {
+            runProPing(toolInput)
+            return
+        }
         if (toolKind == 2) {
             if (toolInput.isBlank()) return
             runFullHostPortScan(toolInput.trim(), portScanMode, alsoUpdateTools = true)
@@ -1005,7 +1059,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
         scope.launch {
             val obj = withContext(Dispatchers.IO) {
                 val raw = when (toolKind) {
-                    0 -> OStatBridge.safeNetAnalyzerJson("ping", toolInput, "4")
+                    0 -> OStatBridge.safeNetAnalyzerJson("ping", toolInput, "$pingCount|$pingProto|$pingIntervalMs|$pingPayload|${if (pingDf) 1 else 0}|$pingPort")
                     1 -> OStatBridge.safeNetAnalyzerJson("route", toolInput)
                     2 -> OStatBridge.safeNetAnalyzerJson("ports", toolInput, portScanMode)
                     3 -> OStatBridge.safeNetAnalyzerJson("whois", toolInput)
@@ -2035,19 +2089,86 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                             modifier = Modifier.weight(1f),
                             textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                         )
+                        val isStoppable = (toolKind == 0 && pingRunning) || (toolKind == 2 && hostScanningIp != null)
                         Box(
                             Modifier.clip(RoundedCornerShape(99.dp))
-                                .background(if (toolKind == 2 && hostScanningIp != null) Color(0xFFE55365) else theme.accent)
+                                .background(if (isStoppable) Color(0xFFE55365) else theme.accent)
                                 .clickable { runTool() }.padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Text(
-                                if (toolKind == 2 && hostScanningIp != null) "■ Stop" else if (busy) "…" else "Run",
+                                if (isStoppable) "■ Stop" else if (busy) "…" else "Run",
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 softWrap = false
                             )
+                        }
+                    }
+                    // Pro Ping Controls (Protocol, Count/Continuous, Interval, Payload/DF or Port)
+                    if (toolKind == 0) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                listOf("ICMP", "TCP", "UDP").forEach { pr ->
+                                    val act = pingProto == pr
+                                    Box(
+                                        Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
+                                            .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
+                                            .clickable { if (!pingRunning) pingProto = pr }
+                                            .padding(vertical = 5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) { Text(pr, color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                listOf(4 to "4x", 10 to "10x", 20 to "20x", 0 to "∞ Live").forEach { (c, l) ->
+                                    val act = pingCount == c
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(99.dp))
+                                            .background(if (act) Color(0xFF38C77A) else Color.White.copy(alpha = 0.08f))
+                                            .clickable { if (!pingRunning) pingCount = c }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    ) { Text(l, color = if (act) Color.White else theme.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                }
+                                listOf(200 to "0.2s", 500 to "0.5s", 1000 to "1s").forEach { (ms, l) ->
+                                    val act = pingIntervalMs == ms
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(99.dp))
+                                            .background(if (act) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
+                                            .clickable { if (!pingRunning) pingIntervalMs = ms }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) { Text(l, color = if (act) theme.accent else theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (pingProto == "ICMP") {
+                                    listOf(56 to "56B", 512 to "512B", 1472 to "1472B MTU").forEach { (sz, l) ->
+                                        val act = pingPayload == sz
+                                        Box(
+                                            Modifier.clip(RoundedCornerShape(99.dp))
+                                                .background(if (act) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
+                                                .clickable { if (!pingRunning) pingPayload = sz }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) { Text(l, color = if (act) theme.accent else theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                    }
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(99.dp))
+                                            .background(if (pingDf) Color(0xFFFAAD42).copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
+                                            .clickable { if (!pingRunning) pingDf = !pingDf }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    ) { Text(if (pingDf) "DF: ON" else "DF: OFF", color = if (pingDf) Color(0xFFFAAD42) else theme.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                } else {
+                                    listOf(443, 80, 53, 22, 8080).forEach { pt ->
+                                        val act = pingPort == pt
+                                        Box(
+                                            Modifier.clip(RoundedCornerShape(99.dp))
+                                                .background(if (act) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
+                                                .clickable { if (!pingRunning) pingPort = pt }
+                                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        ) { Text(":$pt", color = if (act) theme.accent else theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                    }
+                                }
+                            }
                         }
                     }
                     if (toolKind == 2) {
@@ -2090,9 +2211,150 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     toolOutJson?.let { res ->
                         when (toolKind) {
                             0 -> {
-                                InfoRow("Resolved IP", res.optString("resolved_ip", "—"), theme)
-                                InfoRow("Received", "${res.optInt("received")}/${res.optInt("sent")} (${res.optDouble("loss_pct").toInt()}% loss)", theme)
-                                InfoRow("Avg / Jitter", "${String.format("%.1f", res.optDouble("avg_ms"))} ms · ±${String.format("%.1f", res.optDouble("jitter_ms"))} ms", theme)
+                                val pRes = pingLiveJson ?: res
+                                val pIp = pRes.optClean("resolved_ip").ifBlank { "—" }
+                                val pHost = pRes.optClean("hostname")
+                                val pGrade = pRes.optClean("quality_grade").ifBlank { "Ready" }
+                                val pMethod = pRes.optClean("method").ifBlank { pingProto }
+                                val pSent = pRes.optInt("sent")
+                                val pRecv = pRes.optInt("received")
+                                val pLoss = pRes.optDouble("loss_pct", 0.0)
+                                val pAvg = if (!pRes.isNull("avg_ms")) pRes.optDouble("avg_ms") else null
+                                val pMin = if (!pRes.isNull("min_ms")) pRes.optDouble("min_ms") else null
+                                val pMax = if (!pRes.isNull("max_ms")) pRes.optDouble("max_ms") else null
+                                val pJit = if (!pRes.isNull("jitter_ms")) pRes.optDouble("jitter_ms") else null
+                                val pMed = if (!pRes.isNull("median_ms")) pRes.optDouble("median_ms") else null
+                                val pP95 = if (!pRes.isNull("p95_ms")) pRes.optDouble("p95_ms") else null
+                                val pStd = if (!pRes.isNull("stddev_ms")) pRes.optDouble("stddev_ms") else null
+                                val pTtl = if (!pRes.isNull("last_ttl")) pRes.optInt("last_ttl", -1).takeIf { it >= 0 } else null
+                                val gradeCol = when (pGrade) {
+                                    "Excellent" -> Color(0xFF47DB8F)
+                                    "Good" -> Color(0xFF28B5D9)
+                                    "Fair" -> Color(0xFFFAAD42)
+                                    else -> Color(0xFFE55365)
+                                }
+
+                                // Resolved IP + Reverse DNS + Quality Grade + TTL Header
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            if (pHost.isNotBlank() && pHost != pIp) "$pIp · $pHost" else pIp,
+                                            color = theme.textPrimary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            "$pMethod · $pRecv/$pSent pkts (${"%.1f".format(pLoss)}% loss)",
+                                            color = theme.textSecondary,
+                                            fontSize = 10.sp,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                    if (pTtl != null) LanCapBadge("TTL $pTtl", Color(0xFF668FFF))
+                                    LanCapBadge(if (pingRunning) "LIVE" else pGrade, if (pingRunning) Color(0xFF38C77A) else gradeCol)
+                                }
+
+                                // Live Streaming Latency Waveform + Color-Coded Bar Chart
+                                val pktsArr = pRes.optJSONArray("packets")
+                                val pktList = (0 until (pktsArr?.length() ?: 0)).map { pktsArr!!.getJSONObject(it) }
+                                if (pktList.isNotEmpty()) {
+                                    val visible = pktList.takeLast(32)
+                                    val peakMs = max(10.0, visible.mapNotNull { if (!it.isNull("latency_ms")) it.optDouble("latency_ms") else null }.maxOrNull() ?: 10.0) * 1.15
+                                    Canvas(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(92.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color.Black.copy(alpha = if (theme.isLight) 0.06f else 0.30f))
+                                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                                    ) {
+                                        val w = size.width
+                                        val h = size.height
+                                        val n = max(1, visible.size)
+                                        val slot = w / max(8, n)
+                                        val bw = max(3f, slot * 0.56f)
+                                        val off = max(0, max(8, n) - n)
+
+                                        // Average RTT horizontal guide line
+                                        if (pAvg != null) {
+                                            val avgY = h - ((pAvg / peakMs).coerceIn(0.0, 1.0).toFloat() * h)
+                                            drawLine(
+                                                color = Color.White.copy(alpha = 0.25f),
+                                                start = Offset(0f, avgY),
+                                                end = Offset(w, avgY),
+                                                strokeWidth = 1.2f
+                                            )
+                                        }
+
+                                        val linePath = Path()
+                                        var started = false
+                                        visible.forEachIndexed { idx, pk ->
+                                            val cx = (off + idx) * slot + slot * 0.5f
+                                            if (!pk.isNull("latency_ms")) {
+                                                val ms = pk.optDouble("latency_ms")
+                                                val bh = max(4f, ((ms / peakMs).coerceIn(0.0, 1.0).toFloat() * h))
+                                                val col = when {
+                                                    ms < 30.0 -> Color(0xFF47DB8F)
+                                                    ms < 80.0 -> Color(0xFF28B5D9)
+                                                    ms < 150.0 -> Color(0xFFFAAD42)
+                                                    else -> Color(0xFFE55365)
+                                                }
+                                                drawRoundRect(
+                                                    color = col.copy(alpha = 0.55f),
+                                                    topLeft = Offset(cx - bw * 0.5f, h - bh),
+                                                    size = Size(bw, bh),
+                                                    cornerRadius = CornerRadius(3f, 3f)
+                                                )
+                                                val py = h - bh
+                                                if (!started) { linePath.moveTo(cx, py); started = true } else linePath.lineTo(cx, py)
+                                                drawCircle(Color.White, radius = 2.4f, center = Offset(cx, py))
+                                            } else {
+                                                // Packet loss red marker bar
+                                                drawRoundRect(
+                                                    color = Color(0xFFE55365).copy(alpha = 0.85f),
+                                                    topLeft = Offset(cx - bw * 0.35f, h - 14f),
+                                                    size = Size(bw * 0.7f, 14f),
+                                                    cornerRadius = CornerRadius(2f, 2f)
+                                                )
+                                                started = false
+                                            }
+                                        }
+                                        if (visible.size > 1) {
+                                            drawPath(linePath, color = theme.accent, style = Stroke(width = 2f))
+                                        }
+                                    }
+                                }
+
+                                // Pro Statistical Breakdown
+                                InfoRow("Avg / Median (p50)", "${pAvg?.let { "%.2f".format(it) } ?: "—"} / ${pMed?.let { "%.2f".format(it) } ?: "—"} ms", theme)
+                                InfoRow("Min / Max / p95", "${pMin?.let { "%.1f".format(it) } ?: "—"} / ${pMax?.let { "%.1f".format(it) } ?: "—"} / ${pP95?.let { "%.1f".format(it) } ?: "—"} ms", theme)
+                                InfoRow("Jitter / StdDev (σ)", "±${pJit?.let { "%.2f".format(it) } ?: "—"} / ${pStd?.let { "%.2f".format(it) } ?: "—"} ms", theme)
+
+                                // Live Per-Packet Log (newest first)
+                                if (pktList.isNotEmpty()) {
+                                    Text("PACKET LOG (LATEST)", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                    pktList.asReversed().take(10).forEach { pk ->
+                                        val seq = pk.optInt("seq")
+                                        val ttl = if (!pk.isNull("ttl")) "ttl=${pk.optInt("ttl")}" else ""
+                                        val bts = pk.optInt("bytes").takeIf { it > 0 }?.let { "${it}B" } ?: ""
+                                        val st = pk.optClean("status")
+                                        val left = listOf("#$seq", bts, ttl).filter { it.isNotBlank() }.joinToString(" · ")
+                                        val right = if (!pk.isNull("latency_ms")) "${"%.2f".format(pk.optDouble("latency_ms"))} ms" else st.ifBlank { "Timeout" }
+                                        Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(left, color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                                            Text(
+                                                right,
+                                                color = if (pk.isNull("latency_ms")) Color(0xFFE55365) else Color(0xFF47DB8F),
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = FontFamily.Monospace
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             1 -> {
                                 val hops = res.optJSONArray("hops")
