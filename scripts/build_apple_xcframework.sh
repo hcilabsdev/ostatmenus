@@ -25,7 +25,20 @@ for target in \
     cargo build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"} --target "$target"
 done
 
-echo "==> Creating universal OStatMobile.xcframework (8 slices)..."
+# Apple Watch Ultra (Gen 1) & Series 4–8 / SE use arm64_32 (ILP32); fat-lipo arm64 + arm64_32 for universal watchOS support!
+WATCH_LIB="$ROOT/target/aarch64-apple-watchos/release/libostat_mobile.a"
+if rustup toolchain list 2>/dev/null | grep -q '^nightly'; then
+    echo "==> Building arm64_32-apple-watchos (Apple Watch Ultra Gen 1 / Series 4–8 / SE)..."
+    cargo +nightly build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"} -Z build-std=std,panic_abort --target arm64_32-apple-watchos
+    mkdir -p "$ROOT/target/watchos-universal"
+    lipo -create \
+        "$ROOT/target/aarch64-apple-watchos/release/libostat_mobile.a" \
+        "$ROOT/target/arm64_32-apple-watchos/release/libostat_mobile.a" \
+        -output "$ROOT/target/watchos-universal/libostat_mobile.a"
+    WATCH_LIB="$ROOT/target/watchos-universal/libostat_mobile.a"
+fi
+
+echo "==> Creating universal OStatMobile.xcframework (8 slices, universal arm64+arm64_32 watchOS)..."
 rm -rf "$OUT"
 mkdir -p "$(dirname "$OUT")"
 
@@ -36,7 +49,7 @@ xcodebuild -create-xcframework \
     -library "$ROOT/target/aarch64-apple-tvos-sim/release/libostat_mobile.a" -headers "$HEADERS" \
     -library "$ROOT/target/aarch64-apple-visionos/release/libostat_mobile.a" -headers "$HEADERS" \
     -library "$ROOT/target/aarch64-apple-visionos-sim/release/libostat_mobile.a" -headers "$HEADERS" \
-    -library "$ROOT/target/aarch64-apple-watchos/release/libostat_mobile.a" -headers "$HEADERS" \
+    -library "$WATCH_LIB" -headers "$HEADERS" \
     -library "$ROOT/target/aarch64-apple-watchos-sim/release/libostat_mobile.a" -headers "$HEADERS" \
     -output "$OUT"
 
