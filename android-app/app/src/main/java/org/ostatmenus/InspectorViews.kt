@@ -573,6 +573,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var inspector by remember { mutableStateOf<InspectorData?>(null) }
     var portsSource by remember { mutableStateOf("App Sandbox") }
     var portsEscMsg by remember { mutableStateOf<String?>(null) }
+    val privGen by PowerPrivilegeBridge.privilegeGen
     var netInfoJson by remember { mutableStateOf<JSONObject?>(null) }
     var lanMode by remember { mutableIntStateOf(0) }
     var lanJson by remember { mutableStateOf<JSONObject?>(null) }
@@ -665,6 +666,12 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
             portsSource = res.sourceLabel
             if (res.elevated) portsEscMsg = "Elevated via ${res.sourceLabel}"
             busy = false
+        }
+    }
+
+    LaunchedEffect(privGen) {
+        if (privGen > 0 && subTab == 5 && PowerPrivilegeBridge.activeBackend() != EscalationBackend.NONE) {
+            runInspect(elevated = false)
         }
     }
 
@@ -1127,6 +1134,7 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
     var inspector by remember { mutableStateOf<InspectorData?>(null) }
     var locksSource by remember { mutableStateOf("App Sandbox") }
     var locksEscMsg by remember { mutableStateOf<String?>(null) }
+    val privGen by PowerPrivilegeBridge.privilegeGen
     var scanning by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -1189,6 +1197,12 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
             locksSource = res.sourceLabel
             if (res.elevated) locksEscMsg = "Elevated via ${res.sourceLabel}"
             scanning = false
+        }
+    }
+
+    LaunchedEffect(privGen) {
+        if (privGen > 0 && subTab == 2 && PowerPrivilegeBridge.activeBackend() != EscalationBackend.NONE) {
+            scanLocks(elevated = false)
         }
     }
 
@@ -1650,5 +1664,82 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
                 fontSize = 9.5.sp
             )
         }
+    }
+}
+
+@Composable
+fun PowerPrivilegesCard(theme: GlassTheme) {
+    val ctx = LocalContext.current
+    val gen by PowerPrivilegeBridge.privilegeGen
+    var refreshTick by remember { mutableIntStateOf(0) }
+    val backend = remember(gen, refreshTick) { PowerPrivilegeBridge.activeBackend() }
+    val shizukuRunning = remember(gen, refreshTick) { PowerPrivilegeBridge.isShizukuRunning() }
+    val usageGranted = remember(gen, refreshTick) { AndroidPowerTelemetry.hasUsageAccess(ctx) }
+    val allFilesGranted = remember(gen, refreshTick) { AndroidPowerTelemetry.hasAllFilesAccess() }
+    var statusMsg by remember { mutableStateOf<String?>(null) }
+
+    @Composable
+    fun PrivRow(title: String, subtitle: String, granted: Boolean, actionLabel: String, onAction: () -> Unit) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = theme.textSecondary, fontSize = 9.5.sp, maxLines = 2)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(if (granted) Color(0xFF38C77A).copy(alpha = 0.20f) else theme.accent.copy(alpha = 0.22f))
+                    .clickable {
+                        onAction()
+                        refreshTick++
+                    }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    if (granted) "Active ✓" else actionLabel,
+                    color = if (granted) Color(0xFF47DB8F) else theme.accent,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+
+    GlassCardBox("POWER PRIVILEGES", backend.label, theme) {
+        PrivRow(
+            title = "Shizuku / Root (ADB Shell)",
+            subtitle = "Unlocks all-PID processes, /proc/net open ports & lsof file locks without root.",
+            granted = backend != EscalationBackend.NONE,
+            actionLabel = if (shizukuRunning) "Authorize →" else "Setup →"
+        ) {
+            val (_, msg) = PowerPrivilegeBridge.requestEscalation(ctx)
+            statusMsg = msg
+            if (!shizukuRunning && !PowerPrivilegeBridge.isRootPresent()) {
+                PowerPrivilegeBridge.openShizukuPage(ctx)
+            }
+        }
+        PrivRow(
+            title = "Usage Access",
+            subtitle = "Lists all active/recent apps & real per-app storage sizes.",
+            granted = usageGranted,
+            actionLabel = "Enable →"
+        ) {
+            AndroidPowerTelemetry.openUsageAccessSettings(ctx)
+        }
+        PrivRow(
+            title = "All Files Access (/sdcard)",
+            subtitle = "Unlocks full internal storage treemap & shared-storage lock scan.",
+            granted = allFilesGranted,
+            actionLabel = "Enable →"
+        ) {
+            AndroidPowerTelemetry.openAllFilesSettings(ctx)
+        }
+        statusMsg?.let { Text(it, color = Color(0xFFFAAD42), fontSize = 10.sp) }
     }
 }

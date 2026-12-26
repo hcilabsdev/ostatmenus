@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.mutableIntStateOf
 import rikka.shizuku.Shizuku
 import java.io.File
 
@@ -15,6 +18,44 @@ enum class EscalationBackend(val label: String) {
 
 object PowerPrivilegeBridge {
     private const val SHIZUKU_REQ_CODE = 4207
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Reactive counter bumped whenever Shizuku connects, disconnects, or grants permission. */
+    val privilegeGen = mutableIntStateOf(0)
+
+    @Volatile private var listenersRegistered = false
+
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+        mainHandler.post { privilegeGen.intValue++ }
+    }
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        mainHandler.post { privilegeGen.intValue++ }
+    }
+    private val permResultListener = Shizuku.OnRequestPermissionResultListener { requestCode, _ ->
+        if (requestCode == SHIZUKU_REQ_CODE) {
+            mainHandler.post { privilegeGen.intValue++ }
+        }
+    }
+
+    fun registerListeners() {
+        if (listenersRegistered) return
+        listenersRegistered = true
+        runCatching {
+            Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+            Shizuku.addBinderDeadListener(binderDeadListener)
+            Shizuku.addRequestPermissionResultListener(permResultListener)
+        }
+    }
+
+    fun unregisterListeners() {
+        if (!listenersRegistered) return
+        listenersRegistered = false
+        runCatching {
+            Shizuku.removeBinderReceivedListener(binderReceivedListener)
+            Shizuku.removeBinderDeadListener(binderDeadListener)
+            Shizuku.removeRequestPermissionResultListener(permResultListener)
+        }
+    }
 
     private val rootBinaryPresent: Boolean by lazy {
         listOf("/system/xbin/su", "/system/bin/su", "/sbin/su", "/su/bin/su", "/data/local/su")
@@ -37,12 +78,6 @@ object PowerPrivilegeBridge {
         else -> EscalationBackend.NONE
     }
 
-    /**
-     * Attempts to elevate interactively:
-     * - If rooted (`su`), returns ready immediately.
-     * - If Shizuku binder is running, requests Shizuku permission via native Android dialog.
-     * - Otherwise opens Shizuku app if installed, or returns a clear guidance message.
-     */
     fun requestEscalation(ctx: Context): Pair<Boolean, String> {
         if (rootBinaryPresent) {
             return true to "Root (su) ready — running kernel-wide scan."
@@ -53,12 +88,11 @@ object PowerPrivilegeBridge {
             }
             return runCatching {
                 Shizuku.requestPermission(SHIZUKU_REQ_CODE)
-                false to "Approve the Shizuku prompt, then tap Escalate again."
+                false to "Approve the Shizuku dialog — OpenStatMenus will auto-refresh immediately."
             }.getOrElse {
                 false to "Could not open Shizuku permission prompt: ${it.message}"
             }
         }
-        // Check if Shizuku app is installed (not yet started)
         val shizukuLaunch = runCatching {
             ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
         }.getOrNull()
@@ -67,12 +101,16 @@ object PowerPrivilegeBridge {
                 shizukuLaunch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ctx.startActivity(shizukuLaunch)
             }
-            return false to "Start Shizuku via Wireless Debugging, then return & tap Escalate."
+            return false to "Start Shizuku via Wireless Debugging, then return — auto-detects live."
         }
-        return false to "Needs Root (su) or Shizuku (non-root Wireless Debugging) for kernel-wide lsof & /proc/net."
+        return false to "Install & start Shizuku (Wireless Debugging, no root) or Root for kernel-wide lsof, /proc/net & all PIDs."
     }
 
     fun openShizukuPage(ctx: Context) {
+        if (isShizukuRunning() && !isShizukuGranted()) {
+            requestEscalation(ctx)
+            return
+        }
         runCatching {
             val launch = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
             if (launch != null) {
@@ -86,10 +124,6 @@ object PowerPrivilegeBridge {
         }
     }
 
-    /**
-     * Executes a shell command under Root (`su`) or authorized Shizuku (ADB shell `uid=2000`).
-     * Returns stdout lines or null if no elevated backend is active.
-     */
     fun execElevated(cmd: String): List<String>? {
         if (rootBinaryPresent) {
             return runCatching {

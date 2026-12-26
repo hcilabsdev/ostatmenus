@@ -219,9 +219,15 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         OStatBridge.safeInit(filesDir.absolutePath + "/history.sqlite")
+        PowerPrivilegeBridge.registerListeners()
         setContent {
             OStatMenusAndroidApp(this)
         }
+    }
+
+    override fun onDestroy() {
+        PowerPrivilegeBridge.unregisterListeners()
+        super.onDestroy()
     }
 }
 
@@ -571,7 +577,10 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                                 }
                             }
                         }
-                        Box(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (BuildConfig.IS_POWER_EDITION) {
+                                PowerPrivilegesCard(theme)
+                            }
                             GlassCardBox("PREFERENCES", "Apache-2.0", theme) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -593,6 +602,9 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                         modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        if (BuildConfig.IS_POWER_EDITION) {
+                            PowerPrivilegesCard(theme)
+                        }
                         GlassCardBox("LIQUID GLASS THEME", theme.label, theme) {
                             GlassTheme.entries.forEach { th ->
                                 Row(
