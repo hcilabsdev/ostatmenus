@@ -378,6 +378,15 @@ extern "system" {
     ) -> BOOL;
     fn DestroyMenu(hMenu: HMENU) -> BOOL;
     fn CreateIconIndirect(piconinfo: *const ICONINFO) -> HICON;
+    fn CreateIconFromResourceEx(
+        presbits: *const u8,
+        dwResSize: DWORD,
+        fIcon: BOOL,
+        dwVer: DWORD,
+        cxDesired: i32,
+        cyDesired: i32,
+        Flags: UINT,
+    ) -> HICON;
     fn DestroyIcon(hIcon: HICON) -> BOOL;
     fn OpenClipboard(hWndNewOwner: HWND) -> BOOL;
     fn EmptyClipboard() -> BOOL;
@@ -572,6 +581,60 @@ fn paint_dib(hdc: HDC, img: &OwnedCgImage) {
         }
         DeleteDC(mem_dc);
     }
+}
+
+static EMBEDDED_ICO: &[u8] = include_bytes!("../../../assets/OStatMenus.ico");
+
+fn create_embedded_app_icon(desired_px: i32) -> HICON {
+    // Parse standard Windows .ico header & directory to select best PNG/DIB frame
+    if EMBEDDED_ICO.len() >= 22 {
+        let count = u16::from_le_bytes([EMBEDDED_ICO[4], EMBEDDED_ICO[5]]) as usize;
+        let mut best: Option<(i32, usize, usize)> = None;
+        for i in 0..count {
+            let off = 6 + i * 16;
+            if off + 16 > EMBEDDED_ICO.len() {
+                break;
+            }
+            let w_raw = EMBEDDED_ICO[off] as i32;
+            let w = if w_raw == 0 { 256 } else { w_raw };
+            let size = u32::from_le_bytes([
+                EMBEDDED_ICO[off + 8],
+                EMBEDDED_ICO[off + 9],
+                EMBEDDED_ICO[off + 10],
+                EMBEDDED_ICO[off + 11],
+            ]) as usize;
+            let img_off = u32::from_le_bytes([
+                EMBEDDED_ICO[off + 12],
+                EMBEDDED_ICO[off + 13],
+                EMBEDDED_ICO[off + 14],
+                EMBEDDED_ICO[off + 15],
+            ]) as usize;
+            if img_off + size <= EMBEDDED_ICO.len() {
+                let diff = (w - desired_px).abs();
+                if best.map_or(true, |(bd, _, _)| diff < bd) {
+                    best = Some((diff, img_off, size));
+                }
+            }
+        }
+        if let Some((_, img_off, size)) = best {
+            let slice = &EMBEDDED_ICO[img_off..img_off + size];
+            let icon = unsafe {
+                CreateIconFromResourceEx(
+                    slice.as_ptr(),
+                    slice.len() as DWORD,
+                    1,
+                    0x0003_0000,
+                    desired_px,
+                    desired_px,
+                    0,
+                )
+            };
+            if !icon.is_null() {
+                return icon;
+            }
+        }
+    }
+    create_procedural_tray_icon()
 }
 
 fn create_procedural_tray_icon() -> HICON {
@@ -2539,7 +2602,7 @@ unsafe extern "system" fn settings_wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, l
     }
 }
 
-fn register_class(hinstance: HINSTANCE, name: &str, proc: WNDPROC) {
+fn register_class(hinstance: HINSTANCE, name: &str, proc: WNDPROC, h_icon: HICON, h_icon_sm: HICON) {
     let wname = to_wide(name);
     let wc = WNDCLASSEXW {
         cbSize: mem::size_of::<WNDCLASSEXW>() as UINT,
@@ -2548,12 +2611,12 @@ fn register_class(hinstance: HINSTANCE, name: &str, proc: WNDPROC) {
         cbClsExtra: 0,
         cbWndExtra: 0,
         hInstance: hinstance,
-        hIcon: ptr::null_mut(),
+        hIcon: h_icon,
         hCursor: unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) },
         hbrBackground: ptr::null_mut(),
         lpszMenuName: ptr::null(),
         lpszClassName: wname.as_ptr(),
-        hIconSm: ptr::null_mut(),
+        hIconSm: h_icon_sm,
     };
     unsafe { RegisterClassExW(&wc) };
 }
@@ -2636,11 +2699,13 @@ pub fn run_windows_app(open_settings_on_start: bool) {
     crate::cg::ensure_gdiplus();
     let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
 
-    register_class(hinstance, "OStatBarClass", bar_wnd_proc);
-    register_class(hinstance, "OStatPopoverClass", pop_wnd_proc);
-    register_class(hinstance, "OStatFlyoutClass", fly_wnd_proc);
-    register_class(hinstance, "OStatDetachedClass", detached_wnd_proc);
-    register_class(hinstance, "OStatSettingsClass", settings_wnd_proc);
+    let app_icon_lg = create_embedded_app_icon(64);
+    let app_icon_sm = create_embedded_app_icon(32);
+    register_class(hinstance, "OStatBarClass", bar_wnd_proc, app_icon_lg, app_icon_sm);
+    register_class(hinstance, "OStatPopoverClass", pop_wnd_proc, app_icon_lg, app_icon_sm);
+    register_class(hinstance, "OStatFlyoutClass", fly_wnd_proc, app_icon_lg, app_icon_sm);
+    register_class(hinstance, "OStatDetachedClass", detached_wnd_proc, app_icon_lg, app_icon_sm);
+    register_class(hinstance, "OStatSettingsClass", settings_wnd_proc, app_icon_lg, app_icon_sm);
 
     let bar_cls = to_wide("OStatBarClass");
     let pop_cls = to_wide("OStatPopoverClass");
@@ -2716,8 +2781,8 @@ pub fn run_windows_app(open_settings_on_start: bool) {
         )
     };
 
-    // Add system tray icon
-    let tray_icon = create_procedural_tray_icon();
+    // Add system tray icon (using embedded Liquid Glass multi-res .ico)
+    let tray_icon = create_embedded_app_icon(32);
     unsafe {
         let mut nid: NOTIFYICONDATAW = mem::zeroed();
         nid.cbSize = mem::size_of::<NOTIFYICONDATAW>() as DWORD;

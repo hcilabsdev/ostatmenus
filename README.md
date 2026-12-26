@@ -1,6 +1,12 @@
-# OStatMenus
+<p align="center">
+  <img src="assets/logo.png" width="136" height="136" alt="OStatMenus Liquid Glass Logo" />
+</p>
 
-**A multi-operating system, 100% pure-Rust, fully free and open-source Liquid Glass system monitor inspired by iStat Menus.**
+<h1 align="center">OStatMenus</h1>
+
+<p align="center">
+  <strong>A multi-operating system, 100% pure-Rust, fully free and open-source Liquid Glass system monitor inspired by iStat Menus.</strong>
+</p>
 
 OStatMenus brings real-time hardware telemetry, composable status bar widgets, interactive translucent Liquid Glass dashboards, hover-over-charts expanded history flyouts, detachable floating desktop widgets, and 30-day SQLite telemetry recording to **macOS**, **Windows 11**, **Linux (GNOME Shell 45–48)**, **iOS**, **iPadOS**, **visionOS (Apple Vision Pro)**, and **Android**—with zero Electron, zero webviews, and zero proprietary runtime dependencies.
 

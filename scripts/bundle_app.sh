@@ -9,11 +9,15 @@ ICONSET_DIR="$ROOT/target/OStatMenus.iconset"
 echo "Building OStatMenus (release)..."
 cargo build --release --manifest-path "$ROOT/Cargo.toml"
 
-echo "Generating Liquid Glass AppIcon.icns..."
-rm -rf "$ICONSET_DIR"
-"$BIN_SRC" generate-icon "$ICONSET_DIR"
+echo "Installing Liquid Glass AppIcon.icns..."
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
-iconutil -c icns "$ICONSET_DIR" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
+if [ -f "$ROOT/assets/AppIcon.icns" ]; then
+    cp "$ROOT/assets/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
+else
+    rm -rf "$ICONSET_DIR"
+    "$BIN_SRC" generate-icon "$ICONSET_DIR"
+    iconutil -c icns "$ICONSET_DIR" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
+fi
 
 echo "Packaging $APP_DIR..."
 rm -f "$APP_DIR/Contents/MacOS/OStatMenus"

@@ -113,9 +113,9 @@ jobs:
           cargo build --release
           mkdir -p release-assets stage-linux/bin
           cp target/release/ostatmenus stage-linux/bin/ostatmenus
-          cp -R gnome-extension scripts LICENSE README.md stage-linux/
+          cp -R gnome-extension scripts assets LICENSE README.md stage-linux/
           tar -czf "release-assets/OStatMenus-${TAG}-linux-x64-gnome.tar.gz" -C stage-linux .
-          tar -czf "release-assets/OStatMenus-${TAG}-linux-gnome-src.tar.gz" Cargo.toml Cargo.lock LICENSE README.md crates gnome-extension scripts/install_gnome.sh
+          tar -czf "release-assets/OStatMenus-${TAG}-linux-gnome-src.tar.gz" Cargo.toml Cargo.lock LICENSE README.md assets crates gnome-extension scripts/install_gnome.sh
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x64

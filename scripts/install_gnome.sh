@@ -52,6 +52,21 @@ rm -rf "$EXT_DST"
 mkdir -p "$(dirname "$EXT_DST")"
 cp -r "$EXT_SRC" "$EXT_DST"
 
+if [ -f "$ROOT/assets/ostatmenus-256.png" ]; then
+    mkdir -p "$HOME/.local/share/icons/hicolor/256x256/apps" "$HOME/.local/share/applications"
+    cp "$ROOT/assets/ostatmenus-256.png" "$HOME/.local/share/icons/hicolor/256x256/apps/ostatmenus.png"
+    cat > "$HOME/.local/share/applications/ostatmenus.desktop" <<EOF
+[Desktop Entry]
+Name=OStatMenus
+Comment=Liquid Glass Hardware & System Monitor
+Exec=gnome-extensions prefs $EXT_UUID
+Icon=ostatmenus
+Terminal=false
+Type=Application
+Categories=System;Monitor;Utility;
+EOF
+fi
+
 ENABLED=0
 if command -v gnome-extensions >/dev/null 2>&1; then
     if gnome-extensions enable "$EXT_UUID" 2>/dev/null; then

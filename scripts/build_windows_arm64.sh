@@ -18,7 +18,7 @@ EOF
 chmod +x "$WRAPPER"
 
 CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER="$WRAPPER" \
-    cargo build --release --manifest-path "$ROOT/Cargo.toml" --target aarch64-pc-windows-gnullvm
+    cargo build --release --manifest-path "$ROOT/Cargo.toml" --target aarch64-pc-windows-gnullvm -p ostat-app
 
 mkdir -p "$ROOT/dist"
 cp "$ROOT/target/aarch64-pc-windows-gnullvm/release/ostatmenus.exe" "$ROOT/dist/OStatMenus-arm64.exe"
