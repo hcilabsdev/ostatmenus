@@ -21,35 +21,49 @@ struct GlassCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        #if os(tvOS)
+        let titleSize: CGFloat = 15
+        let trailingSize: CGFloat = 16
+        let cardPad: CGFloat = 22
+        let cardSpacing: CGFloat = 14
+        let cornerR: CGFloat = 22
+        #else
+        let titleSize: CGFloat = 11
+        let trailingSize: CGFloat = 12
+        let cardPad: CGFloat = 14
+        let cardSpacing: CGFloat = 10
+        let cornerR: CGFloat = 18
+        #endif
+        VStack(alignment: .leading, spacing: cardSpacing) {
             if title != nil || trailing != nil {
                 HStack {
                     if let title {
                         Text(title.uppercased())
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .font(.system(size: titleSize, weight: .bold, design: .rounded))
                             .foregroundStyle(theme.accent)
-                            .tracking(0.6)
+                            .tracking(0.8)
                     }
                     Spacer()
                     if let trailing {
                         Text(trailing)
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .font(.system(size: trailingSize, weight: .semibold, design: .monospaced))
                             .foregroundStyle(theme.primaryText)
+                            .lineLimit(1)
                     }
                 }
             }
             content()
         }
-        .padding(14)
+        .padding(cardPad)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: cornerR, style: .continuous)
                 .fill(.ultraThinMaterial)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
                         .fill(theme.cardFill)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
                         .strokeBorder(
                             LinearGradient(
                                 colors: [Color.white.opacity(theme.isLight ? 0.9 : 0.32), theme.cardBorder.opacity(0.4)],

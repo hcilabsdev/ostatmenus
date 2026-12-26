@@ -159,19 +159,20 @@ struct RootShellView: View {
         }
     }
 
-    // MARK: Apple TV 4K Living-Room Layout (tvOS Focus Engine + 3-Column 4K Dashboard)
+    // MARK: Apple TV 4K Living-Room Layout (tvOS Focus Engine + 10-Foot 4K Dashboard)
 
     #if os(tvOS)
     private var tvOSLayout: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 18) {
+            // Header + Time Range Selector
             HStack(spacing: 24) {
-                HStack(spacing: 12) {
+                HStack(spacing: 14) {
                     Image(systemName: "appletv.fill")
-                        .font(.system(size: 30, weight: .semibold))
+                        .font(.system(size: 32, weight: .semibold))
                         .foregroundStyle(engine.theme.accent)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("OpenStatMenus")
-                            .font(.system(size: 36, weight: .bold, design: .rounded))
+                            .font(.system(size: 34, weight: .bold, design: .rounded))
                             .foregroundStyle(engine.theme.primaryText)
                         Text(engine.deviceName)
                             .font(.system(size: 16, weight: .medium, design: .monospaced))
@@ -181,43 +182,45 @@ struct RootShellView: View {
                 Spacer()
                 RangePillBar(engine: engine)
             }
-            .padding(.horizontal, 48)
-            .padding(.top, 24)
+            .padding(.horizontal, 60)
+            .padding(.top, 28)
 
-            // Focus-navigable module bar for Siri Remote (clean Liquid Glass focus ring, no white box)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 16) {
-                    ForEach(OStatModule.allCases) { mod in
-                        let active = selectedModule == mod
-                        Button {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                selectedModule = mod
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: mod.symbol)
-                                    .font(.system(size: 18, weight: .semibold))
-                                Text(mod.rawValue)
-                                    .font(.system(size: 19, weight: .semibold, design: .rounded))
-                            }
-                            .foregroundStyle(active ? Color.white : engine.theme.primaryText.opacity(0.88))
-                            .padding(.horizontal, 22)
-                            .padding(.vertical, 11)
+            // Focus-navigable module bar — all 11 modules fit cleanly inside 1920pt safe area
+            HStack(spacing: 10) {
+                ForEach(OStatModule.allCases) { mod in
+                    let active = selectedModule == mod
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            selectedModule = mod
                         }
-                        .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent))
-                        .tvGlassFocusClean()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: mod.symbol)
+                                .font(.system(size: 15, weight: .semibold))
+                            Text(mod.rawValue)
+                                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .foregroundStyle(active ? Color.white : engine.theme.primaryText.opacity(0.88))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
                     }
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, focusScale: 1.04))
+                    .tvGlassFocusClean()
                 }
-                .padding(.horizontal, 48)
-                .padding(.vertical, 14)
             }
+            .padding(.horizontal, 60)
+            .padding(.vertical, 4)
 
+            // Read-only live status ticker (non-focusable on tvOS so Down jumps straight to page content)
             LiveTickerStrip(engine: engine, selectedModule: $selectedModule)
-                .padding(.horizontal, 36)
+                .padding(.horizontal, 48)
 
             ModuleDetailView(engine: engine, module: selectedModule)
-                .padding(.horizontal, 32)
+                .padding(.horizontal, 44)
         }
+        .preferredColorScheme(engine.theme.isLight ? .light : .dark)
     }
     #endif
 

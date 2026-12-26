@@ -6,6 +6,7 @@ struct LiquidGlassFocusButtonStyle: ButtonStyle {
     var active: Bool = false
     var accent: Color
     var cornerRadius: CGFloat = 999
+    var focusScale: CGFloat = 1.04
 
     #if os(tvOS)
     @Environment(\.isFocused) private var isFocused
@@ -20,24 +21,24 @@ struct LiquidGlassFocusButtonStyle: ButtonStyle {
                 shape.fill(
                     active
                         ? accent
-                        : (isFocused ? accent.opacity(0.28) : Color.white.opacity(0.08))
+                        : (isFocused ? accent.opacity(0.32) : Color.white.opacity(0.08))
                 )
             )
             .overlay(
                 shape.strokeBorder(
                     isFocused
-                        ? Color.white.opacity(0.90)
-                        : (active ? Color.white.opacity(0.26) : Color.white.opacity(0.10)),
-                    lineWidth: isFocused ? 2.0 : 1.0
+                        ? Color.white.opacity(0.95)
+                        : (active ? Color.white.opacity(0.30) : Color.white.opacity(0.12)),
+                    lineWidth: isFocused ? 2.5 : 1.0
                 )
             )
             .shadow(
-                color: isFocused ? accent.opacity(0.55) : .clear,
-                radius: 14,
-                y: 4
+                color: isFocused ? accent.opacity(0.50) : .clear,
+                radius: 12,
+                y: 3
             )
-            .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.05 : 1.0))
-            .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isFocused)
+            .scaleEffect(configuration.isPressed ? 0.98 : (isFocused ? focusScale : 1.0))
+            .animation(.spring(response: 0.22, dampingFraction: 0.80), value: isFocused)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
@@ -125,9 +126,32 @@ struct LiveTickerStrip: View {
         .padding(.horizontal, 12)
     }
 
+    @ViewBuilder
     private func tickerPill(module: OStatModule, icon: String, title: String, value: String, tint: Color) -> some View {
         let active = selectedModule == module
-        return Button {
+        #if os(tvOS)
+        // Non-focusable read-only status strip on Apple TV so Siri Remote Down skips straight to page content
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(tint)
+            Text(title)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(engine.theme.secondaryText)
+            Text(value)
+                .font(.system(size: 15, weight: .bold, design: .monospaced))
+                .foregroundStyle(engine.theme.primaryText)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(
+            Capsule().fill(active ? engine.theme.accent.opacity(0.26) : Color.white.opacity(0.06))
+        )
+        .overlay(
+            Capsule().strokeBorder(active ? engine.theme.accent.opacity(0.8) : Color.white.opacity(0.10), lineWidth: 1)
+        )
+        #else
+        Button {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                 selectedModule = module
             }
@@ -150,6 +174,7 @@ struct LiveTickerStrip: View {
         }
         .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent.opacity(0.32)))
         .tvGlassFocusClean()
+        #endif
     }
 }
 
@@ -159,6 +184,15 @@ struct RangePillBar: View {
     @ObservedObject var engine: OStatEngine
 
     var body: some View {
+        #if os(tvOS)
+        let fontSize: CGFloat = 15
+        let hPad: CGFloat = 15
+        let vPad: CGFloat = 7
+        #else
+        let fontSize: CGFloat = 11
+        let hPad: CGFloat = 11
+        let vPad: CGFloat = 5
+        #endif
         HStack(spacing: 8) {
             ForEach(HistoryWindow.allCases) { r in
                 let active = engine.selectedRange == r
@@ -166,12 +200,12 @@ struct RangePillBar: View {
                     engine.selectRange(r)
                 } label: {
                     Text(r.rawValue)
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .font(.system(size: fontSize, weight: .semibold, design: .rounded))
                         .foregroundStyle(active ? Color.white : engine.theme.secondaryText)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, hPad)
+                        .padding(.vertical, vPad)
                 }
-                .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent))
+                .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, focusScale: 1.04))
                 .tvGlassFocusClean()
             }
         }
@@ -230,6 +264,51 @@ struct ModuleDetailView: View {
     // MARK: CPU & GPU
 
     private var cpuSection: some View {
+        #if os(tvOS)
+        HStack(alignment: .top, spacing: 24) {
+            VStack(spacing: 20) {
+                cpuCard
+                if let s = engine.snapshot {
+                    GlassCard(theme: engine.theme, title: "GPU & System", trailing: engine.metalGpuName) {
+                        infoRow("Chip / Model", s.cpu.model_id)
+                        infoRow("Load Average", String(format: "%.2f  %.2f  %.2f", s.cpu.load_1m, s.cpu.load_5m, s.cpu.load_15m))
+                        infoRow("Uptime", OStatFmt.uptime(s.cpu.uptime_secs))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            if let s = engine.snapshot {
+                GlassCard(theme: engine.theme, title: "Per-Core Activity", trailing: "\(s.cpu.logical_cores) Cores") {
+                    let colCount = s.cpu.cores.count <= 4 ? max(1, s.cpu.cores.count) : 3
+                    let cols = Array(repeating: GridItem(.flexible(), spacing: 18), count: colCount)
+                    LazyVGrid(columns: cols, spacing: 20) {
+                        ForEach(s.cpu.cores) { c in
+                            RingGauge(
+                                fraction: c.total_pct / 100.0,
+                                lineWidth: 8,
+                                tint: c.is_efficiency ? engine.theme.accent : engine.theme.secondary,
+                                track: Color.white.opacity(0.12),
+                                valueText: String(format: "%.0f%%", c.total_pct),
+                                label: c.is_efficiency ? "E\(c.index)" : "P\(c.index)",
+                                textColor: engine.theme.primaryText
+                            )
+                            .frame(width: 96, height: 96)
+                        }
+                    }
+                    HStack {
+                        Label("Performance (\(s.cpu.performance_cores))", systemImage: "circle.fill")
+                            .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.secondary)
+                        Spacer()
+                        Label("Efficiency (\(s.cpu.efficiency_cores))", systemImage: "circle.fill")
+                            .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.accent)
+                    }
+                    .padding(.top, 8)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        #else
         VStack(spacing: 14) {
             cpuCard
             if let s = engine.snapshot {
@@ -265,6 +344,7 @@ struct ModuleDetailView: View {
                 }
             }
         }
+        #endif
     }
 
     private var cpuCard: some View {
@@ -275,14 +355,20 @@ struct ModuleDetailView: View {
             title: "CPU & GPU",
             trailing: s.map { String(format: "%.0f%%", $0.cpu.total_pct) } ?? "--"
         ) {
+            #if !os(tvOS)
             RangePillBar(engine: engine)
+            #endif
             StackedHistogramView(
                 series: series,
                 userColor: engine.theme.accent,
                 sysColor: engine.theme.secondary,
                 maxBars: 48
             )
+            #if os(tvOS)
+            .frame(height: 140)
+            #else
             .frame(height: 92)
+            #endif
             .padding(8)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(engine.theme.isLight ? 0.06 : 0.28)))
 
@@ -301,6 +387,21 @@ struct ModuleDetailView: View {
     // MARK: Memory
 
     private var memorySection: some View {
+        #if os(tvOS)
+        HStack(alignment: .top, spacing: 24) {
+            memoryCard.frame(maxWidth: .infinity)
+            if let m = engine.snapshot?.memory {
+                GlassCard(theme: engine.theme, title: "Memory Pressure & Paging", trailing: m.pressure_level) {
+                    infoRow("Total RAM", OStatFmt.bytes(m.total_bytes))
+                    infoRow("Used Memory", OStatFmt.bytes(m.used_bytes))
+                    infoRow("Free / Available", OStatFmt.bytes(m.free_bytes))
+                    infoRow("Page-ins / sec", String(format: "%.1f /s", m.pageins_per_sec))
+                    infoRow("Page-outs / sec", String(format: "%.1f /s", m.pageouts_per_sec))
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        #else
         VStack(spacing: 14) {
             memoryCard
             if let m = engine.snapshot?.memory {
@@ -313,6 +414,7 @@ struct ModuleDetailView: View {
                 }
             }
         }
+        #endif
     }
 
     private var memoryCard: some View {
@@ -353,7 +455,11 @@ struct ModuleDetailView: View {
     // MARK: Storage
 
     private var storageSection: some View {
+        #if os(tvOS)
+        storageCard.frame(maxWidth: 960)
+        #else
         storageCard
+        #endif
     }
 
     private var storageCard: some View {
@@ -391,6 +497,36 @@ struct ModuleDetailView: View {
     // MARK: Network
 
     private var networkSection: some View {
+        #if os(tvOS)
+        HStack(alignment: .top, spacing: 24) {
+            networkCard.frame(maxWidth: .infinity)
+            if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
+                GlassCard(theme: engine.theme, title: "Interfaces") {
+                    ForEach(ifaces) { iface in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(iface.name + (iface.is_primary ? " ★" : ""))
+                                    .font(.system(size: 18, weight: .bold))
+                                Spacer()
+                                Text(iface.ipv4 ?? iface.ipv6 ?? "No IP")
+                                    .font(.system(size: 16, design: .monospaced))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                            }
+                            HStack {
+                                Text("Total ↓ \(OStatFmt.bytes(iface.total_rx_bytes))")
+                                Spacer()
+                                Text("Total ↑ \(OStatFmt.bytes(iface.total_tx_bytes))")
+                            }
+                            .font(.system(size: 14, design: .monospaced))
+                            .foregroundStyle(engine.theme.secondaryText)
+                        }
+                        .padding(.vertical, 6)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        #else
         VStack(spacing: 14) {
             networkCard
             if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
@@ -418,6 +554,7 @@ struct ModuleDetailView: View {
                 }
             }
         }
+        #endif
     }
 
     private var networkCard: some View {
@@ -460,7 +597,14 @@ struct ModuleDetailView: View {
     // MARK: Thermal & Sensors
 
     private var thermalSection: some View {
+        #if os(tvOS)
+        HStack(alignment: .top, spacing: 24) {
+            thermalCard.frame(maxWidth: .infinity)
+            powerCard.frame(maxWidth: .infinity)
+        }
+        #else
         thermalCard
+        #endif
     }
 
     private var thermalCard: some View {
@@ -490,7 +634,11 @@ struct ModuleDetailView: View {
     // MARK: Battery & Power
 
     private var powerSection: some View {
+        #if os(tvOS)
+        powerCard.frame(maxWidth: 960)
+        #else
         powerCard
+        #endif
     }
 
     private var powerCard: some View {
@@ -522,6 +670,31 @@ struct ModuleDetailView: View {
     // MARK: Weather
 
     private var weatherSection: some View {
+        #if os(tvOS)
+        HStack(alignment: .top, spacing: 24) {
+            VStack(spacing: 20) {
+                weatherCard
+                astronomyCard
+            }
+            .frame(maxWidth: .infinity)
+            if !engine.weather.daily.isEmpty {
+                GlassCard(theme: engine.theme, title: "7-Day Forecast") {
+                    ForEach(Array(engine.weather.daily.enumerated()), id: \.offset) { _, day in
+                        HStack {
+                            Text(day.0).font(.system(size: 18, weight: .semibold)).frame(width: 90, alignment: .leading)
+                            Spacer()
+                            Text("\(day.3)% 💧").font(.system(size: 16, design: .monospaced)).foregroundStyle(engine.theme.accent)
+                            Spacer()
+                            Text("\(OStatFmt.temp(day.1, fahrenheit: engine.fahrenheit)) / \(OStatFmt.temp(day.2, fahrenheit: engine.fahrenheit))")
+                                .font(.system(size: 17, weight: .semibold, design: .monospaced))
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        #else
         VStack(spacing: 14) {
             weatherCard
             if !engine.weather.daily.isEmpty {
@@ -539,6 +712,7 @@ struct ModuleDetailView: View {
                 }
             }
         }
+        #endif
     }
 
     private var weatherCard: some View {
@@ -571,7 +745,11 @@ struct ModuleDetailView: View {
     // MARK: Astronomy
 
     private var astronomySection: some View {
+        #if os(tvOS)
+        astronomyCard.frame(maxWidth: 960)
+        #else
         astronomyCard
+        #endif
     }
 
     private var astronomyCard: some View {
@@ -622,11 +800,97 @@ struct ModuleDetailView: View {
                 }
             }
         }
+        #if os(tvOS)
+        .frame(maxWidth: 960)
+        #endif
     }
 
     // MARK: Settings Studio
 
     private var settingsSection: some View {
+        #if os(tvOS)
+        HStack(alignment: .top, spacing: 28) {
+            GlassCard(theme: engine.theme, title: "Liquid Glass Theme") {
+                VStack(spacing: 10) {
+                    ForEach(OStatTheme.allCases) { th in
+                        let selected = engine.theme == th
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                engine.theme = th
+                            }
+                        } label: {
+                            HStack(spacing: 14) {
+                                Circle()
+                                    .fill(th.accent)
+                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.65), lineWidth: 1.5))
+                                    .frame(width: 18, height: 18)
+                                Circle()
+                                    .fill(th.secondary)
+                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.65), lineWidth: 1.5))
+                                    .frame(width: 18, height: 18)
+                                Text(th.rawValue)
+                                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(selected ? Color.white : engine.theme.primaryText)
+                                Spacer()
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 20))
+                                        .foregroundStyle(Color.white)
+                                }
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 14)
+                        }
+                        .buttonStyle(LiquidGlassFocusButtonStyle(active: selected, accent: engine.theme.accent, cornerRadius: 14, focusScale: 1.0))
+                        .tvGlassFocusClean()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            GlassCard(theme: engine.theme, title: "Units & Telemetry") {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack {
+                        Text("Temperature Scale")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(engine.theme.secondaryText)
+                        Spacer()
+                        HStack(spacing: 12) {
+                            Button {
+                                engine.fahrenheit = false
+                            } label: {
+                                Text("°C")
+                                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                                    .foregroundStyle(!engine.fahrenheit ? Color.white : engine.theme.primaryText)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                            }
+                            .buttonStyle(LiquidGlassFocusButtonStyle(active: !engine.fahrenheit, accent: engine.theme.accent, cornerRadius: 12, focusScale: 1.04))
+                            .tvGlassFocusClean()
+
+                            Button {
+                                engine.fahrenheit = true
+                            } label: {
+                                Text("°F")
+                                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                                    .foregroundStyle(engine.fahrenheit ? Color.white : engine.theme.primaryText)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                            }
+                            .buttonStyle(LiquidGlassFocusButtonStyle(active: engine.fahrenheit, accent: engine.theme.accent, cornerRadius: 12, focusScale: 1.04))
+                            .tvGlassFocusClean()
+                        }
+                    }
+                    Divider().opacity(0.22)
+                    infoRow("Backend Engine", "Pure Rust (ostat-core + SQLite)")
+                    infoRow("Device", engine.deviceName)
+                    infoRow("Metal GPU", engine.metalGpuName)
+                    infoRow("License", "Apache-2.0 (100% Free)")
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        #else
         VStack(spacing: 14) {
             GlassCard(theme: engine.theme, title: "Liquid Glass Theme") {
                 ForEach(OStatTheme.allCases) { th in
@@ -651,7 +915,7 @@ struct ModuleDetailView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                     }
-                    .buttonStyle(LiquidGlassFocusButtonStyle(active: selected, accent: engine.theme.accent.opacity(0.55), cornerRadius: 12))
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: selected, accent: engine.theme.accent.opacity(0.55), cornerRadius: 12, focusScale: 1.0))
                     .tvGlassFocusClean()
                 }
             }
@@ -663,20 +927,28 @@ struct ModuleDetailView: View {
                 infoRow("License", "Apache-2.0 (100% Free)")
             }
         }
+        #endif
     }
 
     // MARK: Helper Views
 
     private func statDot(_ label: String, _ value: String, _ color: Color) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 6.5, height: 6.5)
+        #if os(tvOS)
+        let dotSz: CGFloat = 9
+        let fontSz: CGFloat = 15
+        #else
+        let dotSz: CGFloat = 6.5
+        let fontSz: CGFloat = 11
+        #endif
+        return HStack(spacing: 6) {
+            Circle().fill(color).frame(width: dotSz, height: dotSz)
             Text(label)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: fontSz, weight: .medium))
                 .foregroundStyle(engine.theme.secondaryText)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             Text(value)
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .font(.system(size: fontSz, weight: .bold, design: .monospaced))
                 .foregroundStyle(engine.theme.primaryText)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -684,15 +956,22 @@ struct ModuleDetailView: View {
     }
 
     private func infoRow(_ label: String, _ value: String) -> some View {
-        HStack {
+        #if os(tvOS)
+        let fontSz: CGFloat = 16
+        #else
+        let fontSz: CGFloat = 12
+        #endif
+        return HStack(spacing: 12) {
             Text(label)
-                .font(.caption)
+                .font(.system(size: fontSz, weight: .medium))
                 .foregroundStyle(engine.theme.secondaryText)
-            Spacer()
+                .lineLimit(1)
+            Spacer(minLength: 8)
             Text(value)
-                .font(.caption.monospaced().bold())
+                .font(.system(size: fontSz, weight: .semibold, design: .monospaced))
                 .foregroundStyle(engine.theme.primaryText)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
     }
 }
