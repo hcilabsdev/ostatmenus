@@ -1513,6 +1513,11 @@ fn sankey_tag_color(tag: &str, pal: &ThemePalette) -> Rgba {
         "Database" => pal.warn,
         "Workspace" => pal.cpu_user,
         "RW" => pal.cpu_sys,
+        "HTTPS" => pal.good,
+        "HTTP" => pal.accent,
+        "DNS" => pal.cpu_sys,
+        "SSH" => pal.warn,
+        "LAN" => pal.cpu_user,
         "RX" => pal.net_down,
         "TX" => pal.net_up,
         _ => pal.accent,
@@ -1903,63 +1908,84 @@ fn render_network_panel(
     );
     y -= wave_h + 8.0;
 
-    // 1b. Traffic Flow Sankey Card (Interfaces / Active Processes -> Download / Upload)
+    // 1b. Traffic Flow Sankey Card (Defaults to Process -> Remote Hosts!)
     c.draw_glass_card(10.0, y - sankey_h, w - 20.0, sankey_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    let mut traffic_flows: Vec<ostat_core::inspector::SankeyFlow> = Vec::new();
-    let has_live_procs = snap
-        .network
-        .top_processes
-        .iter()
-        .any(|p| p.rx_bytes_per_sec + p.tx_bytes_per_sec >= 128.0);
-    let sankey_subtitle = if has_live_procs {
-        for p in snap.network.top_processes.iter().take(6) {
-            if p.rx_bytes_per_sec >= 64.0 {
-                traffic_flows.push(ostat_core::inspector::SankeyFlow {
-                    source: p.name.clone(),
-                    target: "↓ Download".into(),
-                    weight: ((p.rx_bytes_per_sec / 64.0).round() as u32).max(1),
-                    tag: "RX".into(),
-                });
-            }
-            if p.tx_bytes_per_sec >= 64.0 {
-                traffic_flows.push(ostat_core::inspector::SankeyFlow {
-                    source: p.name.clone(),
-                    target: "↑ Upload".into(),
-                    weight: ((p.tx_bytes_per_sec / 64.0).round() as u32).max(1),
-                    tag: "TX".into(),
-                });
-            }
-        }
-        "LIVE APPS → RX/TX"
+    let mut traffic_flows: Vec<ostat_core::inspector::SankeyFlow> =
+        ostat_core::inspector::sample_traffic_host_flows();
+    let sankey_subtitle = if !traffic_flows.is_empty() {
+        "APPS → REMOTE HOSTS"
     } else {
-        for iface in &snap.network.interfaces {
-            let rx_mb = (iface.total_rx_bytes / (1024 * 1024)).min(u32::MAX as u64) as u32;
-            let tx_mb = (iface.total_tx_bytes / (1024 * 1024)).min(u32::MAX as u64) as u32;
-            let rx_w = if rx_mb > 0 { rx_mb } else if iface.total_rx_bytes > 0 { 1 } else { 0 };
-            let tx_w = if tx_mb > 0 { tx_mb } else if iface.total_tx_bytes > 0 { 1 } else { 0 };
-            if rx_w > 0 {
+        let src = snap
+            .network
+            .primary_interface
+            .clone()
+            .unwrap_or_else(|| "Active Link".into());
+        if let Some(ref pub_ip) = snap.network.public_ip {
+            traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                source: src.clone(),
+                target: pub_ip.clone(),
+                weight: 4,
+                tag: "HTTPS".into(),
+            });
+        }
+        if !snap.network.ping.host.is_empty() {
+            traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                source: src.clone(),
+                target: snap.network.ping.host.clone(),
+                weight: 3,
+                tag: "ESTABLISHED".into(),
+            });
+        }
+        if let Some(ref ni) = ui.net_info {
+            if let Some(ref gw) = ni.connection.default_gateway_v4 {
                 traffic_flows.push(ostat_core::inspector::SankeyFlow {
-                    source: iface.name.clone(),
-                    target: "↓ Download".into(),
-                    weight: rx_w,
-                    tag: "RX".into(),
+                    source: src.clone(),
+                    target: format!("GW {gw}"),
+                    weight: 5,
+                    tag: "LAN".into(),
                 });
             }
-            if tx_w > 0 {
+            for dns in ni.connection.dns_servers_v4.iter().take(2) {
                 traffic_flows.push(ostat_core::inspector::SankeyFlow {
-                    source: iface.name.clone(),
-                    target: "↑ Upload".into(),
-                    weight: tx_w,
-                    tag: "TX".into(),
+                    source: src.clone(),
+                    target: format!("DNS {dns}"),
+                    weight: 3,
+                    tag: "DNS".into(),
                 });
             }
         }
-        "INTERFACES → RX/TX"
+        if !traffic_flows.is_empty() {
+            "LINK → HOSTS"
+        } else {
+            for iface in &snap.network.interfaces {
+                let rx_mb = (iface.total_rx_bytes / (1024 * 1024)).min(u32::MAX as u64) as u32;
+                let tx_mb = (iface.total_tx_bytes / (1024 * 1024)).min(u32::MAX as u64) as u32;
+                let rx_w = if rx_mb > 0 { rx_mb } else if iface.total_rx_bytes > 0 { 1 } else { 0 };
+                let tx_w = if tx_mb > 0 { tx_mb } else if iface.total_tx_bytes > 0 { 1 } else { 0 };
+                if rx_w > 0 {
+                    traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                        source: iface.name.clone(),
+                        target: "↓ Download".into(),
+                        weight: rx_w,
+                        tag: "RX".into(),
+                    });
+                }
+                if tx_w > 0 {
+                    traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                        source: iface.name.clone(),
+                        target: "↑ Upload".into(),
+                        weight: tx_w,
+                        tag: "TX".into(),
+                    });
+                }
+            }
+            "INTERFACES → RX/TX"
+        }
     };
-    c.draw_text("TRAFFIC FLOW · SANKEY", 22.0, y - 18.0, 9.4, true, pal.text_muted);
+    c.draw_text("TRAFFIC FLOW · HOSTS", 22.0, y - 18.0, 9.4, true, pal.text_muted);
     c.draw_text_right(sankey_subtitle, w - 22.0, y - 18.0, 8.6, true, false, pal.text_secondary);
     let srect = CGRect::new(18.0, y - sankey_h + 10.0, w - 36.0, sankey_h - 34.0);
-    draw_sankey_diagram(&c, pal, srect, &traffic_flows, "Waiting for traffic flow…");
+    draw_sankey_diagram(&c, pal, srect, &traffic_flows, "Waiting for active host connections…");
     y -= sankey_h + 8.0;
 
     // 2. Wi-Fi Card (when connected)

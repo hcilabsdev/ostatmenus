@@ -757,10 +757,11 @@ export function drawSankeyDiagram(cr, w, h, flows, pal) {
     }
 
     const tagCol = tag => {
-        if (tag === 'LISTEN') return pal.good || [0.28, 0.86, 0.56, 1];
-        if (tag === 'ESTABLISHED') return pal.cpuUser || [0.40, 0.56, 1.0, 1];
-        if (tag === 'UDP' || tag === 'Database') return pal.warn || [0.98, 0.70, 0.26, 1];
+        if (tag === 'LISTEN' || tag === 'HTTPS') return pal.good || [0.28, 0.86, 0.56, 1];
+        if (tag === 'ESTABLISHED' || tag === 'LAN' || tag === 'HTTP') return pal.cpuUser || [0.40, 0.56, 1.0, 1];
+        if (tag === 'UDP' || tag === 'Database' || tag === 'SSH') return pal.warn || [0.98, 0.70, 0.26, 1];
         if (tag === 'LOCK') return pal.crit || [0.96, 0.34, 0.46, 1];
+        if (tag === 'DNS') return pal.accent || [0.66, 0.54, 0.98, 1];
         if (tag === 'RX') return pal.netDown || [0.28, 0.86, 0.56, 1];
         if (tag === 'TX') return pal.netUp || [0.98, 0.62, 0.28, 1];
         return pal.accent || [0.66, 0.54, 0.98, 1];

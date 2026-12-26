@@ -1109,14 +1109,23 @@ export default class OStatMenusExtension extends Extension {
                 c1.add_child(canvas);
                 if (modId === 'network') {
                     const cSankey = mkCard();
-                    const tFlows = [];
-                    const hasLiveProcs = (snap.network.top_processes || []).some(p => (p.rx_bytes_per_sec + p.tx_bytes_per_sec) >= 128);
-                    if (hasLiveProcs) {
-                        for (const p of (snap.network.top_processes || []).slice(0, 6)) {
-                            if (p.rx_bytes_per_sec >= 64) tFlows.push({source: p.name, target: '↓ Download', weight: Math.max(1, Math.round(p.rx_bytes_per_sec / 64)), tag: 'RX'});
-                            if (p.tx_bytes_per_sec >= 64) tFlows.push({source: p.name, target: '↑ Upload', weight: Math.max(1, Math.round(p.tx_bytes_per_sec / 64)), tag: 'TX'});
+                    let tFlows = (this.state.inspector?.host_flows || []).slice(0, 14);
+                    let modeLbl = 'Apps → Hosts';
+                    if (tFlows.length === 0) {
+                        const src = snap.network.primary_interface || 'Active Link';
+                        const conn = this.state.netInfo?.connection;
+                        if (conn?.default_gateway_v4) tFlows.push({source: src, target: `GW ${conn.default_gateway_v4}`, weight: 5, tag: 'LAN'});
+                        for (const dns of (conn?.dns_servers_v4 || []).slice(0, 2)) {
+                            tFlows.push({source: src, target: `DNS ${dns}`, weight: 3, tag: 'DNS'});
                         }
-                    } else {
+                        if (snap.network.public_ip) tFlows.push({source: src, target: snap.network.public_ip, weight: 4, tag: 'HTTPS'});
+                        if (snap.network.ping?.host) tFlows.push({source: src, target: snap.network.ping.host, weight: 3, tag: 'ESTABLISHED'});
+                        for (const h of (this.state.lanScan?.hosts || []).slice(0, 4)) {
+                            tFlows.push({source: src, target: (h.hostname || h.ip).slice(0, 16), weight: Math.max(2, (h.open_ports || []).length + 1), tag: 'LAN'});
+                        }
+                        modeLbl = tFlows.length > 0 ? 'Link → Hosts' : 'Interfaces';
+                    }
+                    if (tFlows.length === 0) {
                         for (const iface of (snap.network.interfaces || [])) {
                             const rxW = iface.total_rx_bytes > 0 ? Math.max(1, Math.round(iface.total_rx_bytes / (1024 * 1024))) : 0;
                             const txW = iface.total_tx_bytes > 0 ? Math.max(1, Math.round(iface.total_tx_bytes / (1024 * 1024))) : 0;
@@ -1124,7 +1133,7 @@ export default class OStatMenusExtension extends Extension {
                             if (txW > 0) tFlows.push({source: iface.name, target: '↑ Upload', weight: txW, tag: 'TX'});
                         }
                     }
-                    addHeader(cSankey, 'TRAFFIC FLOW · SANKEY', hasLiveProcs ? 'Live Apps' : 'Interfaces');
+                    addHeader(cSankey, 'TRAFFIC FLOW · HOSTS', modeLbl);
                     const tsCanvas = new St.DrawingArea({width: 296, height: 136});
                     tsCanvas.connect('repaint', a => {
                         const cr = a.get_context();

@@ -219,7 +219,7 @@ struct ModuleDetailView: View {
     @ObservedObject var engine: OStatEngine
     let module: OStatModule
     @State private var networkSubTab: Int = 0 // 0 = Traffic, 1 = Info, 2 = LAN, 3 = Tools, 4 = Speed, 5 = Open Ports
-    @State private var trafficSankeyLive: Bool = false
+    @State private var trafficSankeyMode: Int = 0 // 0 Hosts (Default), 1 Interfaces (Boot), 2 Live Rate
     @State private var lanSubMode: Int = 0 // 0 = Hosts, 1 = Bonjour, 2 = UPnP
     @State private var netToolKind: Int = 0 // 0 = Ping, 1 = Route, 2 = Ports, 3 = Whois, 4 = DNS
     @State private var portScanMode: String = "common" // "common" or "all"
@@ -1478,10 +1478,107 @@ struct ModuleDetailView: View {
         }
     }
 
+    private func compactHostLabel(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix(".") { s.removeLast() }
+        for suffix in [".local", ".lan", ".home", ".localdomain"] {
+            if s.lowercased().hasSuffix(suffix) {
+                s = String(s.dropLast(suffix.count))
+                break
+            }
+        }
+        if s.count <= 18 { return s }
+        let parts = s.split(separator: ".").map(String.init)
+        if parts.count >= 3 {
+            let tail2 = "\(parts[parts.count - 2]).\(parts[parts.count - 1])"
+            if tail2.count <= 18 { return tail2 }
+        }
+        return String(s.prefix(18))
+    }
+
+    private func splitRemoteHostPort(_ remote: String) -> (String, Int)? {
+        let trimmed = remote.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "*:*" { return nil }
+        if trimmed.hasPrefix("["), let closeIdx = trimmed.range(of: "]:") {
+            let ip = String(trimmed[trimmed.index(after: trimmed.startIndex)..<closeIdx.lowerBound])
+            let port = Int(trimmed[closeIdx.upperBound...]) ?? 0
+            if ip.isEmpty || ip == "::" || ip == "::1" { return nil }
+            return (ip, port)
+        }
+        if let colon = trimmed.lastIndex(of: ":") {
+            let ip = String(trimmed[..<colon])
+            let port = Int(trimmed[trimmed.index(after: colon)...]) ?? 0
+            if ip.isEmpty || ip == "*" || ip == "0.0.0.0" || ip == "127.0.0.1" || ip == "::1" || ip == "::" { return nil }
+            return (ip, port)
+        }
+        return nil
+    }
+
     private var trafficSankeyFlows: [SankeyFlow] {
         guard let net = engine.snapshot?.network else { return [] }
+        if trafficSankeyMode == 0 {
+            var out: [SankeyFlow] = []
+            // 1. Live active peer sockets (from inspector if loaded)
+            if let ports = engine.inspector?.ports {
+                var agg: [String: (String, String, String, UInt32)] = [:]
+                for p in ports {
+                    guard let rem = p.remote_addr, let (ip, rport) = splitRemoteHostPort(rem) else { continue }
+                    let tag: String = p.protocolName.hasPrefix("UDP")
+                        ? (rport == 53 || rport == 853 ? "DNS" : "UDP")
+                        : (rport == 443 || rport == 8443 ? "HTTPS" : (rport == 80 ? "HTTP" : (rport == 53 ? "DNS" : (rport == 22 ? "SSH" : "ESTABLISHED"))))
+                    let hostLbl = compactHostLabel(ip)
+                    let key = "\(p.process)|\(hostLbl)|\(tag)"
+                    if let cur = agg[key] {
+                        agg[key] = (cur.0, cur.1, cur.2, cur.3 + 1)
+                    } else {
+                        agg[key] = (p.process, hostLbl, tag, 2)
+                    }
+                }
+                for (_, v) in agg.sorted(by: { $0.value.3 > $1.value.3 }).prefix(8) {
+                    out.append(SankeyFlow(source: v.0, target: v.1, weight: v.3, tag: v.2))
+                }
+            }
+            // 2. Active OS interface -> Gateway, DNS, Public Exit, Ping Target & Discovered LAN Hosts
+            let prim = net.interfaces.first(where: { $0.is_primary }) ?? net.interfaces.first
+            let srcLabel: String = {
+                guard let name = prim?.name else { return "Active Link" }
+                if name.hasPrefix("en") { return "Wi-Fi (\(name))" }
+                if name.hasPrefix("pdp_ip") { return "Cellular (\(name))" }
+                if name.hasPrefix("utun") { return "VPN (\(name))" }
+                return name
+            }()
+            var lanNames: [String: String] = [:]
+            if let hosts = engine.lanScan?.hosts {
+                for h in hosts {
+                    if let hn = h.hostname, !hn.isEmpty {
+                        lanNames[h.ip] = compactHostLabel(hn)
+                    }
+                }
+            }
+            if let conn = engine.netInfo?.connection {
+                if let gw = conn.default_gateway_v4, !gw.isEmpty {
+                    let lbl = lanNames[gw].map { "GW · \($0)" } ?? "GW · \(compactHostLabel(gw))"
+                    out.append(SankeyFlow(source: srcLabel, target: lbl, weight: 6, tag: "LAN"))
+                }
+                for dns in conn.dns_servers_v4.prefix(2) {
+                    out.append(SankeyFlow(source: srcLabel, target: "DNS · \(compactHostLabel(dns))", weight: 4, tag: "DNS"))
+                }
+                if let ext4 = conn.external_ipv4, !ext4.isEmpty {
+                    out.append(SankeyFlow(source: srcLabel, target: "WAN · \(compactHostLabel(ext4))", weight: 5, tag: "HTTPS"))
+                }
+            }
+            out.append(SankeyFlow(source: srcLabel, target: "1.1.1.1", weight: 3, tag: "ESTABLISHED"))
+            if let hosts = engine.lanScan?.hosts {
+                for h in hosts.filter({ !$0.is_gateway }).sorted(by: { $0.open_ports.count > $1.open_ports.count }).prefix(4) {
+                    let lbl = compactHostLabel((h.hostname?.isEmpty == false ? h.hostname! : h.ip))
+                    out.append(SankeyFlow(source: srcLabel, target: lbl, weight: UInt32(max(2, h.open_ports.count + 1)), tag: "LAN"))
+                }
+            }
+            return out
+        }
+
         var out: [SankeyFlow] = []
-        if trafficSankeyLive {
+        if trafficSankeyMode == 2 {
             let rxW = net.total_rx_bytes_per_sec > 0 ? max(1, UInt32(min(Double(UInt32.max / 2), net.total_rx_bytes_per_sec / 256.0))) : 0
             let txW = net.total_tx_bytes_per_sec > 0 ? max(1, UInt32(min(Double(UInt32.max / 2), net.total_tx_bytes_per_sec / 256.0))) : 0
             let src = net.interfaces.first(where: { $0.is_primary })?.name ?? "Active Link"
@@ -1506,36 +1603,83 @@ struct ModuleDetailView: View {
         GlassCard(
             theme: engine.theme,
             title: "Traffic Flow Sankey",
-            trailing: trafficSankeyLive ? "Live Rate" : "Boot Volume"
+            trailing: trafficSankeyMode == 0 ? "Active Hosts" : (trafficSankeyMode == 1 ? "Boot Volume" : "Live Rate")
         ) {
-            HStack(spacing: 8) {
-                ForEach([(false, "Boot Volume"), (true, "Live Rate")], id: \.0) { isLive, lbl in
-                    let act = trafficSankeyLive == isLive
-                    Button { trafficSankeyLive = isLive } label: {
+            HStack(spacing: 6) {
+                ForEach([(0, "Hosts"), (1, "Ifaces"), (2, "Live")], id: \.0) { mode, lbl in
+                    let act = trafficSankeyMode == mode
+                    Button {
+                        trafficSankeyMode = mode
+                        if mode == 0 && engine.netInfo == nil {
+                            engine.refreshNetworkAnalyzerInfo()
+                        }
+                    } label: {
                         Text(lbl)
                             .font(.system(size: 11.5, weight: .bold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
                             .background(Capsule().fill(act ? engine.theme.accent : Color.white.opacity(0.08)))
                             .foregroundStyle(act ? .white : engine.theme.primaryText)
                     }.buttonStyle(.plain)
                 }
+                if trafficSankeyMode == 0 {
+                    Button {
+                        engine.refreshNetworkAnalyzerInfo()
+                        engine.runOnDemandInspect()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Color.white.opacity(0.10)))
+                            .foregroundStyle(engine.theme.primaryText)
+                    }.buttonStyle(.plain)
+                }
             }
             SankeyDiagramView(
                 flows: trafficSankeyFlows,
                 theme: engine.theme,
-                emptyMessage: "Waiting for interface RX/TX traffic counters…"
+                emptyMessage: trafficSankeyMode == 0
+                    ? "Inspecting active network hosts…"
+                    : "Waiting for interface RX/TX traffic counters…"
             )
-            HStack(spacing: 14) {
-                HStack(spacing: 4) {
-                    Circle().fill(engine.theme.accent).frame(width: 7, height: 7)
-                    Text("↓ Download (RX)").font(.caption2).foregroundStyle(engine.theme.secondaryText)
+            if trafficSankeyMode == 0 {
+                HStack(spacing: 12) {
+                    ForEach([
+                        ("HTTPS", Color(red: 0.28, green: 0.86, blue: 0.56)),
+                        ("TCP / LAN", engine.theme.accent),
+                        ("DNS", Color(red: 0.66, green: 0.54, blue: 0.98)),
+                        ("UDP", Color(red: 0.98, green: 0.70, blue: 0.26)),
+                    ], id: \.0) { lbl, col in
+                        HStack(spacing: 4) {
+                            Circle().fill(col).frame(width: 7, height: 7)
+                            Text(lbl).font(.caption2).foregroundStyle(engine.theme.secondaryText)
+                        }
+                    }
+                    Spacer()
                 }
-                HStack(spacing: 4) {
-                    Circle().fill(engine.theme.secondary).frame(width: 7, height: 7)
-                    Text("↑ Upload (TX)").font(.caption2).foregroundStyle(engine.theme.secondaryText)
+            } else {
+                HStack(spacing: 14) {
+                    HStack(spacing: 4) {
+                        Circle().fill(engine.theme.accent).frame(width: 7, height: 7)
+                        Text("↓ Download (RX)").font(.caption2).foregroundStyle(engine.theme.secondaryText)
+                    }
+                    HStack(spacing: 4) {
+                        Circle().fill(engine.theme.secondary).frame(width: 7, height: 7)
+                        Text("↑ Upload (TX)").font(.caption2).foregroundStyle(engine.theme.secondaryText)
+                    }
+                    Spacer()
                 }
-                Spacer()
+            }
+        }
+        .onAppear {
+            if engine.netInfo == nil {
+                engine.refreshNetworkAnalyzerInfo()
+            }
+            if engine.inspector == nil {
+                engine.runOnDemandInspect()
             }
         }
     }

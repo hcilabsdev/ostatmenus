@@ -295,10 +295,12 @@ private fun catColor(cat: String): Color {
 }
 
 private fun tagColor(tag: String, theme: GlassTheme): Color = when (tag) {
-    "LISTEN" -> Color(0xFF47DB8F)
-    "ESTABLISHED", "RX" -> theme.accent
-    "UDP", "Database" -> Color(0xFFFAB342)
+    "LISTEN", "HTTPS" -> Color(0xFF47DB8F)
+    "ESTABLISHED", "RX", "LAN" -> theme.accent
+    "HTTP" -> Color(0xFF4DD1E6)
+    "UDP", "Database", "SSH" -> Color(0xFFFAB342)
     "LOCK" -> Color(0xFFF55775)
+    "DNS" -> Color(0xFFA88AFA)
     "RW", "TX" -> theme.secondary
     else -> Color(0xFFA88AFA)
 }
@@ -692,7 +694,10 @@ private fun PortScanLiveProgressBox(
 @Composable
 fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var subTab by remember { mutableIntStateOf(0) } // 0 Traffic, 1 Info, 2 LAN, 3 Tools, 4 Speed, 5 Ports
-    var trafficSankeyMode by remember { mutableIntStateOf(0) } // 0 Interfaces (Boot), 1 Live Rate, 2 Top Apps (24h)
+    var trafficSankeyMode by remember { mutableIntStateOf(0) } // 0 Hosts (Default), 1 Interfaces (Boot), 2 Live Rate, 3 Top Apps (24h)
+    var hostTrafficFlows by remember { mutableStateOf<List<FlowRibbon>>(emptyList()) }
+    var hostTrafficSource by remember { mutableStateOf("Active Hosts") }
+    var hostTrafficRefreshGen by remember { mutableIntStateOf(0) }
     var appTrafficFlows by remember { mutableStateOf<List<FlowRibbon>>(emptyList()) }
     var inspector by remember { mutableStateOf<InspectorData?>(null) }
     var portsSource by remember { mutableStateOf("App Sandbox") }
@@ -1114,31 +1119,45 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
         when (subTab) {
             0 -> {
                 NetworkGlassCard(t, theme)
-                LaunchedEffect(trafficSankeyMode, privGen) {
-                    if (trafficSankeyMode == 2) {
+                LaunchedEffect(trafficSankeyMode, privGen, lanJson, netInfoJson, hostTrafficRefreshGen) {
+                    if (trafficSankeyMode == 0) {
+                        val (hf, src) = withContext(Dispatchers.IO) {
+                            AndroidPowerTelemetry.collectHostTrafficFlows(
+                                ctx = ctx,
+                                t = t,
+                                netInfoJson = netInfoJson,
+                                lanJson = lanJson,
+                                forceRefresh = hostTrafficRefreshGen > 0
+                            )
+                        }
+                        hostTrafficFlows = hf
+                        hostTrafficSource = src
+                    } else if (trafficSankeyMode == 3) {
                         appTrafficFlows = withContext(Dispatchers.IO) {
                             AndroidPowerTelemetry.collectAppTrafficFlows(ctx)
                         }
                     }
                 }
-                val trafficFlows = remember(trafficSankeyMode, t.netRxBps, t.netTxBps, t.netTotalRx, t.netTotalTx, appTrafficFlows) {
+                val trafficFlows = remember(trafficSankeyMode, t.netRxBps, t.netTxBps, t.netTotalRx, t.netTotalTx, hostTrafficFlows, appTrafficFlows) {
                     when (trafficSankeyMode) {
-                        1 -> AndroidPowerTelemetry.collectInterfaceTrafficFlows(t, liveRate = true)
-                        2 -> appTrafficFlows
-                        else -> AndroidPowerTelemetry.collectInterfaceTrafficFlows(t, liveRate = false)
+                        0 -> hostTrafficFlows
+                        1 -> AndroidPowerTelemetry.collectInterfaceTrafficFlows(t, liveRate = false)
+                        2 -> AndroidPowerTelemetry.collectInterfaceTrafficFlows(t, liveRate = true)
+                        else -> appTrafficFlows
                     }
                 }
                 GlassCardBox(
                     "TRAFFIC FLOW SANKEY",
                     when (trafficSankeyMode) {
-                        1 -> "↓${fmtNetRate(t.netRxBps)} · ↑${fmtNetRate(t.netTxBps)}"
-                        2 -> "24h Per-App"
-                        else -> "Boot Volume"
+                        0 -> hostTrafficSource
+                        1 -> "Boot Volume"
+                        2 -> "↓${fmtNetRate(t.netRxBps)} · ↑${fmtNetRate(t.netTxBps)}"
+                        else -> "24h Per-App"
                     },
                     theme
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0 to "Interfaces", 1 to "Live", 2 to "Top Apps").forEach { (m, l) ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf(0 to "Hosts", 1 to "Ifaces", 2 to "Live", 3 to "Apps").forEach { (m, l) ->
                             val act = trafficSankeyMode == m
                             Box(
                                 Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
@@ -1146,10 +1165,48 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                     .clickable { trafficSankeyMode = m }
                                     .padding(vertical = 6.dp),
                                 contentAlignment = Alignment.Center
-                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                        }
+                        if (trafficSankeyMode == 0) {
+                            Box(
+                                Modifier.clip(RoundedCornerShape(99.dp))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .clickable { hostTrafficRefreshGen++ }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Text("↻", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                         }
                     }
-                    if (trafficSankeyMode == 2 && BuildConfig.IS_POWER_EDITION && !AndroidPowerTelemetry.hasUsageAccess(ctx)) {
+                    if (trafficSankeyMode == 0 && BuildConfig.IS_POWER_EDITION && PowerPrivilegeBridge.activeBackend() == EscalationBackend.NONE) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(theme.accent.copy(alpha = 0.14f))
+                                .clickable {
+                                    if (PowerPrivilegeBridge.isShizukuRunning()) {
+                                        PowerPrivilegeBridge.requestEscalation(ctx)
+                                    } else {
+                                        hostTrafficRefreshGen++
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                if (PowerPrivilegeBridge.isShizukuRunning()) {
+                                    "Authorize Shizuku for Live App → Remote Host Flows →"
+                                } else {
+                                    "Tip: Enable Shizuku / Root in Settings for Per-App Remote Hosts"
+                                },
+                                color = theme.accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (trafficSankeyMode == 3 && BuildConfig.IS_POWER_EDITION && !AndroidPowerTelemetry.hasUsageAccess(ctx)) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1171,20 +1228,36 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     SankeyDiagramCanvas(
                         flows = trafficFlows,
                         theme = theme,
-                        emptyMsg = if (trafficSankeyMode == 2) {
-                            "Grant Usage Access in Power Edition to map 24h per-app Download / Upload ribbons."
-                        } else {
-                            "Waiting for active network traffic…"
+                        emptyMsg = when (trafficSankeyMode) {
+                            0 -> "Scanning active network hosts…"
+                            3 -> "Grant Usage Access in Power Edition to map 24h per-app Download / Upload ribbons."
+                            else -> "Waiting for active network traffic…"
                         }
                     )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(theme.accent))
-                            Text("↓ Download (RX)", color = theme.textSecondary, fontSize = 10.sp)
+                    if (trafficSankeyMode == 0) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            listOf(
+                                Color(0xFF47DB8F) to "HTTPS",
+                                theme.accent to "TCP / LAN",
+                                Color(0xFFA88AFA) to "DNS",
+                                Color(0xFFFAB342) to "UDP"
+                            ).forEach { (c, lbl) ->
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(Modifier.size(7.dp).clip(CircleShape).background(c))
+                                    Text(lbl, color = theme.textSecondary, fontSize = 9.5.sp, maxLines = 1, softWrap = false)
+                                }
+                            }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(theme.secondary))
-                            Text("↑ Upload (TX)", color = theme.textSecondary, fontSize = 10.sp)
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(theme.accent))
+                                Text("↓ Download (RX)", color = theme.textSecondary, fontSize = 10.sp)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(theme.secondary))
+                                Text("↑ Upload (TX)", color = theme.textSecondary, fontSize = 10.sp)
+                            }
                         }
                     }
                 }

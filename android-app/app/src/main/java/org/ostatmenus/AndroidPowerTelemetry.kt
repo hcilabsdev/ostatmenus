@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.net.Uri
 import android.os.Build
@@ -17,7 +18,12 @@ import android.os.Process
 import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.provider.Settings
+import org.json.JSONObject
 import java.io.File
+import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 
 data class PowerProcessResult(
@@ -42,6 +48,12 @@ object AndroidPowerTelemetry {
 
     @Volatile private var cachedAppTrafficMs: Long = 0L
     @Volatile private var cachedAppTrafficFlows: List<FlowRibbon> = emptyList()
+
+    @Volatile private var cachedHostTrafficMs: Long = 0L
+    @Volatile private var cachedHostTrafficFlows: List<FlowRibbon> = emptyList()
+    @Volatile private var cachedHostTrafficSource: String = "Active Hosts"
+
+    private val rdnsCache = ConcurrentHashMap<String, String>()
 
     fun isRootAvailable(): Boolean = PowerPrivilegeBridge.isRootPresent()
 
@@ -734,5 +746,237 @@ object AndroidPowerTelemetry {
             cachedAppTrafficMs = nowMono
             out
         }.getOrDefault(emptyList())
+    }
+
+    private fun compactHostLabel(raw: String): String {
+        var s = raw.trim().trimEnd('.')
+        for (suffix in listOf(".local", ".lan", ".home", ".localdomain")) {
+            if (s.lowercase().endsWith(suffix)) {
+                s = s.dropLast(suffix.length)
+                break
+            }
+        }
+        if (s.length <= 18) return s
+        val parts = s.split('.').filter { it.isNotEmpty() }
+        if (parts.size >= 3) {
+            val tail2 = "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
+            if (tail2.length <= 18) return tail2
+        }
+        return s.take(18)
+    }
+
+    private fun resolveHostCached(ip: String): String {
+        rdnsCache[ip]?.let { return it }
+        val resolved = runCatching {
+            val h = InetAddress.getByName(ip).canonicalHostName
+            if (!h.isNullOrBlank() && h != ip) compactHostLabel(h) else compactHostLabel(ip)
+        }.getOrDefault(compactHostLabel(ip))
+        if (rdnsCache.size > 256) rdnsCache.clear()
+        rdnsCache[ip] = resolved
+        return resolved
+    }
+
+    private fun hostTagFor(proto: String, rport: Int): String = when {
+        proto.startsWith("UDP") -> if (rport == 53 || rport == 853 || rport == 5353) "DNS" else "UDP"
+        rport == 443 || rport == 8443 -> "HTTPS"
+        rport == 80 || rport == 8080 -> "HTTP"
+        rport == 53 || rport == 853 -> "DNS"
+        rport == 22 -> "SSH"
+        else -> "ESTABLISHED"
+    }
+
+    /**
+     * Builds Host-destination Traffic Sankey flows (DEFAULT Traffic Sankey mode):
+     * 1. When Shizuku or Root is active in Power Edition: parses live system-wide
+     *    `/proc/net/{tcp,tcp6,udp,udp6}` remote peer endpoints + UID -> App lookup +
+     *    parallel cached rDNS to map `App -> Remote Host` (e.g. Chrome -> 1e100.net).
+     * 2. Otherwise (or when sockets are idle): maps active interfaces (Wi-Fi / Cellular / VPN)
+     *    to real network hosts: Gateway (enriched with LAN hostname), DNS servers, Ping target,
+     *    External Public IP, and discovered LAN hosts.
+     */
+    fun collectHostTrafficFlows(
+        ctx: Context,
+        t: MobileTelemetry,
+        netInfoJson: JSONObject?,
+        lanJson: JSONObject?,
+        forceRefresh: Boolean = false,
+    ): Pair<List<FlowRibbon>, String> {
+        val nowMono = SystemClock.elapsedRealtime()
+        if (!forceRefresh && nowMono - cachedHostTrafficMs < 6_000L && cachedHostTrafficFlows.isNotEmpty()) {
+            return cachedHostTrafficFlows to cachedHostTrafficSource
+        }
+
+        // Build LAN IP -> hostname lookup from any previous LAN scan
+        val lanHostNames = HashMap<String, String>()
+        val lanHosts = mutableListOf<Triple<String, String, Int>>() // (ip, label, portCount)
+        lanJson?.optJSONArray("hosts")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val h = arr.optJSONObject(i) ?: continue
+                val ip = h.optString("ip", "").takeIf { it.isNotBlank() && it != "null" } ?: continue
+                val hn = h.optString("hostname", "").takeIf { it.isNotBlank() && it != "null" }
+                val label = compactHostLabel(hn ?: ip)
+                lanHostNames[ip] = label
+                val openCount = h.optJSONArray("open_ports")?.length() ?: 0
+                val isGw = h.optBoolean("is_gateway", false)
+                if (!isGw) lanHosts.add(Triple(ip, label, openCount))
+            }
+        }
+
+        // 1. Elevated Power Edition: Real App -> Remote Host flows from /proc/net/*
+        val backend = PowerPrivilegeBridge.activeBackend()
+        if (BuildConfig.IS_POWER_EDITION && backend != EscalationBackend.NONE) {
+            val pm = ctx.packageManager
+            val uidNameCache = HashMap<Int, String>()
+            fun uidToName(uid: Int): String = uidNameCache.getOrPut(uid) {
+                when (uid) {
+                    0 -> "Kernel"
+                    1000 -> "Android System"
+                    1001 -> "Radio"
+                    1010 -> "Wi-Fi"
+                    1051 -> "DNS Resolver"
+                    2000 -> "ADB Shell"
+                    else -> runCatching {
+                        val pkg = pm.getPackagesForUid(uid)?.firstOrNull()
+                        if (pkg != null) {
+                            val ai = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+                            } else {
+                                @Suppress("DEPRECATION")
+                                pm.getApplicationInfo(pkg, 0)
+                            }
+                            pm.getApplicationLabel(ai).toString().takeIf { it.isNotBlank() }
+                                ?: pkg.substringAfterLast('.')
+                        } else "UID $uid"
+                    }.getOrDefault("UID $uid")
+                }
+            }
+
+            val sockOut = PowerPrivilegeBridge.execElevated(
+                "echo __TCP__; cat /proc/net/tcp 2>/dev/null; " +
+                    "echo __TCP6__; cat /proc/net/tcp6 2>/dev/null; " +
+                    "echo __UDP__; cat /proc/net/udp 2>/dev/null; " +
+                    "echo __UDP6__; cat /proc/net/udp6 2>/dev/null"
+            ) ?: emptyList()
+
+            val rawAgg = LinkedHashMap<Triple<String, String, String>, Int>() // (app, ip, tag) -> count
+            val uniqueIps = LinkedHashSet<String>()
+            var proto = "TCP"
+            for (raw in sockOut) {
+                val line = raw.trim()
+                when (line) {
+                    "__TCP__" -> { proto = "TCP"; continue }
+                    "__TCP6__" -> { proto = "TCP6"; continue }
+                    "__UDP__" -> { proto = "UDP"; continue }
+                    "__UDP6__" -> { proto = "UDP6"; continue }
+                }
+                if (line.isEmpty() || line.startsWith("sl")) continue
+                val toks = line.split(Regex("\\s+"))
+                if (toks.size < 10) continue
+                val stHex = toks[3]
+                // Skip LISTEN (0A) and closed states; keep ESTABLISHED (01), SYN_SENT (02), CLOSE_WAIT (08), active UDP
+                if (!proto.startsWith("UDP") && stHex != "01" && stHex != "02" && stHex != "08") continue
+                val remParts = toks[2].split(":")
+                if (remParts.size != 2) continue
+                val remPort = remParts[1].toIntOrNull(16) ?: continue
+                if (remPort == 0) continue
+                val remIp = decodeProcHexIp(remParts[0])
+                if (remIp.isBlank() || remIp == "*" || remIp == "0.0.0.0" || remIp == "127.0.0.1" || remIp == "::" || remIp == "::1") {
+                    continue
+                }
+                val uid = toks[7].toIntOrNull() ?: 0
+                val app = uidToName(uid)
+                val tag = hostTagFor(proto, remPort)
+                val key = Triple(app, remIp, tag)
+                rawAgg[key] = (rawAgg[key] ?: 0) + 1
+                if (uniqueIps.size < 16) uniqueIps.add(remIp)
+            }
+
+            if (rawAgg.isNotEmpty()) {
+                // Fast parallel rDNS resolution with strict 650ms wall-clock budget
+                val resolved = ConcurrentHashMap<String, String>()
+                val toLookup = uniqueIps.filter { !lanHostNames.containsKey(it) && !rdnsCache.containsKey(it) }
+                if (toLookup.isNotEmpty()) {
+                    val pool = Executors.newFixedThreadPool(minOf(8, toLookup.size))
+                    for (ip in toLookup) {
+                        pool.submit { resolved[ip] = resolveHostCached(ip) }
+                    }
+                    pool.shutdown()
+                    runCatching { pool.awaitTermination(650L, TimeUnit.MILLISECONDS) }
+                    pool.shutdownNow()
+                }
+                val hostAgg = LinkedHashMap<Triple<String, String, String>, Int>()
+                for ((k, w) in rawAgg) {
+                    val hostLabel = lanHostNames[k.second]
+                        ?: rdnsCache[k.second]
+                        ?: resolved[k.second]
+                        ?: compactHostLabel(k.second)
+                    val hk = Triple(k.first, hostLabel, k.third)
+                    hostAgg[hk] = (hostAgg[hk] ?: 0) + w
+                }
+                val flows = hostAgg.entries
+                    .map { (k, w) -> FlowRibbon(k.first, k.second, w, k.third) }
+                    .sortedByDescending { it.weight }
+                    .take(14)
+                if (flows.isNotEmpty()) {
+                    val srcLbl = "${backend.label} · Live Hosts"
+                    cachedHostTrafficFlows = flows
+                    cachedHostTrafficSource = srcLbl
+                    cachedHostTrafficMs = nowMono
+                    return flows to srcLbl
+                }
+            }
+        }
+
+        // 2. Fallback / Store Edition: Active Interfaces -> Gateway, DNS, Public Exit, Ping & LAN Hosts
+        val flows = mutableListOf<FlowRibbon>()
+        val cm = runCatching { ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager }.getOrNull()
+        val activeNet = runCatching { cm?.activeNetwork }.getOrNull()
+        val caps = runCatching { activeNet?.let { cm?.getNetworkCapabilities(it) } }.getOrNull()
+        val lp = runCatching { activeNet?.let { cm?.getLinkProperties(it) } }.getOrNull()
+
+        val primarySrc = when {
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "Cellular"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "Ethernet"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true -> "VPN"
+            else -> "Active Link"
+        }
+
+        val gwIp = lp?.routes?.firstOrNull { it.isDefaultRoute && it.hasGateway() }?.gateway?.hostAddress
+            ?: netInfoJson?.optJSONObject("connection")?.optString("default_gateway_v4", "")?.takeIf { it.isNotBlank() && it != "null" }
+        if (!gwIp.isNullOrBlank()) {
+            val gwLabel = lanHostNames[gwIp]?.let { "GW · $it" } ?: "GW · ${compactHostLabel(gwIp)}"
+            flows.add(FlowRibbon(primarySrc, gwLabel, 6, "LAN"))
+        }
+
+        val dnsList = lp?.dnsServers?.mapNotNull { it.hostAddress }?.distinct()?.take(2)
+            ?: buildList {
+                netInfoJson?.optJSONObject("connection")?.optJSONArray("dns_servers_v4")?.let { arr ->
+                    for (i in 0 until minOf(2, arr.length())) {
+                        arr.optString(i)?.takeIf { it.isNotBlank() && it != "null" }?.let { add(it) }
+                    }
+                }
+            }
+        for (dns in dnsList) {
+            flows.add(FlowRibbon(primarySrc, "DNS · ${compactHostLabel(dns)}", 4, "DNS"))
+        }
+
+        val ext4 = netInfoJson?.optJSONObject("connection")?.optString("external_ipv4", "")?.takeIf { it.isNotBlank() && it != "null" }
+        if (!ext4.isNullOrBlank()) {
+            flows.add(FlowRibbon(primarySrc, "WAN · ${compactHostLabel(ext4)}", 5, "HTTPS"))
+        }
+
+        flows.add(FlowRibbon(primarySrc, "1.1.1.1", 3, "ESTABLISHED"))
+
+        // Add top discovered LAN hosts if user has run a LAN scan
+        lanHosts.sortedByDescending { it.third }.take(4).forEach { (_, lbl, openCnt) ->
+            flows.add(FlowRibbon(primarySrc, lbl, max(2, openCnt + 1), "LAN"))
+        }
+
+        val srcLbl = "Network Hosts"
+        cachedHostTrafficFlows = flows
+        cachedHostTrafficSource = srcLbl
+        cachedHostTrafficMs = nowMono
+        return flows to srcLbl
     }
 }

@@ -56,6 +56,8 @@ pub struct InspectorSnapshot {
     pub files: Vec<LockedFileEntry>,
     pub port_flows: Vec<SankeyFlow>,
     pub file_flows: Vec<SankeyFlow>,
+    #[serde(default)]
+    pub host_flows: Vec<SankeyFlow>,
 }
 
 /// Runs a single on-demand scan of open listening/active ports and locked/write-held files,
@@ -176,6 +178,7 @@ fn finalize_snapshot(
 
     let port_flows = build_port_sankey(&ports, 14);
     let file_flows = build_file_sankey(&files, 14);
+    let host_flows = build_host_sankey(&ports, 14);
 
     // Keep payload snappy for UI / IPC while preserving top entries
     ports.truncate(80);
@@ -193,6 +196,7 @@ fn finalize_snapshot(
         files,
         port_flows,
         file_flows,
+        host_flows,
     }
 }
 
@@ -334,6 +338,261 @@ fn build_file_sankey(files: &[LockedFileEntry], max_flows: usize) -> Vec<SankeyF
     });
     flows.truncate(max_flows);
     flows
+}
+
+fn split_remote_host_port(remote: &str) -> Option<(String, u16)> {
+    let trimmed = remote.trim();
+    if trimmed.is_empty() || trimmed == "*:*" {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some((ip, port_part)) = rest.split_once("]:") {
+            let port = port_part.parse::<u16>().unwrap_or(0);
+            if ip.is_empty() || ip == "::" || ip == "::1" {
+                return None;
+            }
+            return Some((ip.to_string(), port));
+        }
+    }
+    if let Some((ip, port_part)) = trimmed.rsplit_once(':') {
+        let port = port_part.parse::<u16>().unwrap_or(0);
+        if ip.is_empty() || ip == "*" || ip == "0.0.0.0" || ip == "127.0.0.1" || ip == "::1" || ip == "::" {
+            return None;
+        }
+        return Some((ip.to_string(), port));
+    }
+    None
+}
+
+fn compact_host_label(raw: &str) -> String {
+    let mut s = raw.trim().trim_end_matches('.').to_string();
+    for suffix in [".local", ".lan", ".home", ".localdomain"] {
+        if s.to_ascii_lowercase().ends_with(suffix) {
+            s.truncate(s.len() - suffix.len());
+            break;
+        }
+    }
+    if s.len() <= 18 {
+        return s;
+    }
+    let parts: Vec<&str> = s.split('.').filter(|p| !p.is_empty()).collect();
+    if parts.len() >= 3 {
+        let tail2 = format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1]);
+        if tail2.len() <= 18 {
+            return tail2;
+        }
+    }
+    s.chars().take(18).collect()
+}
+
+fn rdns_lookup_cached(ip: &str) -> String {
+    use std::collections::HashMap as StdHashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    static CACHE: OnceLock<Mutex<StdHashMap<String, String>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(StdHashMap::new()));
+    if let Ok(g) = cache.lock() {
+        if let Some(v) = g.get(ip) {
+            return v.clone();
+        }
+    }
+
+    let resolved = {
+        #[cfg(unix)]
+        {
+            use std::net::IpAddr;
+            if let Ok(addr) = ip.parse::<IpAddr>() {
+                let mut host_buf = [0i8; 256];
+                let ok = match addr {
+                    IpAddr::V4(v4) => {
+                        let mut sin: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+                        sin.sin_family = libc::AF_INET as libc::sa_family_t;
+                        sin.sin_addr = libc::in_addr { s_addr: u32::from(v4).to_be() };
+                        unsafe {
+                            libc::getnameinfo(
+                                (&sin as *const libc::sockaddr_in).cast(),
+                                std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+                                host_buf.as_mut_ptr(),
+                                host_buf.len() as libc::socklen_t,
+                                std::ptr::null_mut(),
+                                0,
+                                libc::NI_NAMEREQD,
+                            ) == 0
+                        }
+                    }
+                    IpAddr::V6(v6) => {
+                        let mut sin6: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+                        sin6.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+                        sin6.sin6_addr = libc::in6_addr { s6_addr: v6.octets() };
+                        unsafe {
+                            libc::getnameinfo(
+                                (&sin6 as *const libc::sockaddr_in6).cast(),
+                                std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
+                                host_buf.as_mut_ptr(),
+                                host_buf.len() as libc::socklen_t,
+                                std::ptr::null_mut(),
+                                0,
+                                libc::NI_NAMEREQD,
+                            ) == 0
+                        }
+                    }
+                };
+                if ok {
+                    let s = unsafe { std::ffi::CStr::from_ptr(host_buf.as_ptr()) }
+                        .to_string_lossy()
+                        .to_string();
+                    if !s.is_empty() && s != ip {
+                        compact_host_label(&s)
+                    } else {
+                        compact_host_label(ip)
+                    }
+                } else {
+                    compact_host_label(ip)
+                }
+            } else {
+                compact_host_label(ip)
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            compact_host_label(ip)
+        }
+    };
+
+    if let Ok(mut g) = cache.lock() {
+        if g.len() > 256 {
+            g.clear();
+        }
+        g.insert(ip.to_string(), resolved.clone());
+    }
+    resolved
+}
+
+fn host_flow_tag(proto: &str, rport: u16) -> String {
+    if proto.starts_with("UDP") {
+        if rport == 53 || rport == 853 || rport == 5353 {
+            "DNS".into()
+        } else {
+            "UDP".into()
+        }
+    } else {
+        match rport {
+            443 | 8443 => "HTTPS".into(),
+            80 | 8080 => "HTTP".into(),
+            53 | 853 => "DNS".into(),
+            22 => "SSH".into(),
+            _ => "ESTABLISHED".into(),
+        }
+    }
+}
+
+/// Aggregates active sockets into `Process -> Remote Host` Sankey ribbons.
+pub fn build_host_sankey(ports: &[OpenPortEntry], max_flows: usize) -> Vec<SankeyFlow> {
+    let mut raw_agg: BTreeMap<(String, String, String), u32> = BTreeMap::new();
+    let mut unique_ips: Vec<String> = Vec::new();
+    let mut ip_seen = std::collections::HashSet::new();
+
+    for p in ports.iter() {
+        let Some(ref rem) = p.remote_addr else { continue };
+        let Some((ip, rport)) = split_remote_host_port(rem) else { continue };
+        if ip_seen.insert(ip.clone()) && unique_ips.len() < 16 {
+            unique_ips.push(ip.clone());
+        }
+        let src: String = p.process.chars().take(16).collect();
+        let tag = host_flow_tag(&p.protocol, rport);
+        *raw_agg.entry((src, ip, tag)).or_insert(0) += 1;
+    }
+
+    if raw_agg.is_empty() {
+        return Vec::new();
+    }
+
+    // Resolve top unique remote IPs in parallel with bounded threads
+    let resolved_map: std::collections::HashMap<String, String> = std::thread::scope(|s| {
+        let handles: Vec<_> = unique_ips
+            .into_iter()
+            .map(|ip| {
+                s.spawn(move || {
+                    let h = rdns_lookup_cached(&ip);
+                    (ip, h)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok())
+            .collect()
+    });
+
+    let mut agg: BTreeMap<(String, String, String), u32> = BTreeMap::new();
+    for ((src, ip, tag), w) in raw_agg {
+        let tgt = resolved_map
+            .get(&ip)
+            .cloned()
+            .unwrap_or_else(|| compact_host_label(&ip));
+        *agg.entry((src, tgt, tag)).or_insert(0) += w;
+    }
+
+    let mut flows: Vec<SankeyFlow> = agg
+        .into_iter()
+        .map(|((source, target, tag), weight)| SankeyFlow {
+            source,
+            target,
+            weight,
+            tag,
+        })
+        .collect();
+    flows.sort_by(|a, b| {
+        b.weight
+            .cmp(&a.weight)
+            .then_with(|| a.source.cmp(&b.source))
+            .then_with(|| a.target.cmp(&b.target))
+    });
+    flows.truncate(max_flows);
+    flows
+}
+
+/// Fast 5-second cached `Process -> Remote Host` traffic Sankey collector for desktop Network Traffic view.
+pub fn sample_traffic_host_flows() -> Vec<SankeyFlow> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Duration;
+
+    static CACHE: OnceLock<Mutex<(Instant, Vec<SankeyFlow>)>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new((
+            Instant::now() - Duration::from_secs(60),
+            Vec::new(),
+        ))
+    });
+    if let Ok(g) = cache.lock() {
+        if g.0.elapsed() < Duration::from_secs(5) && !g.1.is_empty() {
+            return g.1.clone();
+        }
+    }
+
+    let ports = collect_sockets_only();
+    let flows = build_host_sankey(&ports, 14);
+    if let Ok(mut g) = cache.lock() {
+        g.0 = Instant::now();
+        g.1 = flows.clone();
+    }
+    flows
+}
+
+fn collect_sockets_only() -> Vec<OpenPortEntry> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::Command;
+        Command::new("/usr/sbin/lsof")
+            .args(["-nP", "-iTCP", "-iUDP", "-F", "pcnPTf"])
+            .output()
+            .map(|o| parse_lsof_ports(&String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or_default()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        collect_platform().0
+    }
 }
 
 // ---------------------------------------------------------------------------
