@@ -59,6 +59,8 @@ fn print_help() {
                                                    Launch interactive 24-bit TrueColor Braille console (btop-style)\n\
            ostatmenus daemon [--interval N]        Stream NDJSON telemetry + accept JSON commands (GNOME backend)\n\
            ostatmenus snapshot [--json]            Print a live telemetry snapshot\n\
+           ostatmenus ports | files | inspector [--json]\n\
+                                                   On-demand open ports & locked files scan (0% bg overhead)\n\
            ostatmenus watch [--interval N] [--count N]\n\
                                                    Stream live telemetry in terminal\n\
            ostatmenus history [--limit N]          Inspect recorded SQLite history\n\
@@ -107,6 +109,36 @@ fn run_export_previews(dir: &str) {
                 println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
             }
         }
+    }
+
+    // Also render on-demand Open Ports Sankey, Disk Space Map Treemap, and Disk File Locks Sankey!
+    let ins_snap = ostat_core::inspector::sample_ports_and_files();
+    let mut net_ui = PanelUiState::default();
+    net_ui.network_tab = 1;
+    net_ui.inspector = Some(ins_snap.clone());
+    if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &net_ui) {
+        let path = out_dir.join("panel_network_ports.png");
+        let _ = p.image.save_png(&path);
+        println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
+    }
+
+    let sm_snap = ostat_core::storage_map::scan_space_map(None);
+    let mut sm_ui = PanelUiState::default();
+    sm_ui.disk_tab = 1;
+    sm_ui.space_map = Some(sm_snap);
+    if let Some(p) = render_panel(PanelKind::Disks, &snap, &collector.history, db.as_ref(), &cfg, &sm_ui) {
+        let path = out_dir.join("panel_disks_spacemap.png");
+        let _ = p.image.save_png(&path);
+        println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
+    }
+
+    let mut lk_ui = PanelUiState::default();
+    lk_ui.disk_tab = 2;
+    lk_ui.inspector = Some(ins_snap);
+    if let Some(p) = render_panel(PanelKind::Disks, &snap, &collector.history, db.as_ref(), &cfg, &lk_ui) {
+        let path = out_dir.join("panel_disks_locks.png");
+        let _ = p.image.save_png(&path);
+        println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
     }
 
     for (tidx, tname, open_picker) in [
@@ -346,6 +378,15 @@ fn main() {
         "snapshot" => {
             let json = args.iter().any(|a| a == "--json");
             cli::run_snapshot(json);
+        }
+        "ports" | "files" | "inspector" => {
+            let json = args.iter().any(|a| a == "--json");
+            cli::run_inspector(args[0].as_str(), json);
+        }
+        "spacemap" | "treemap" => {
+            let json = args.iter().any(|a| a == "--json");
+            let root = args.iter().skip(1).find(|a| !a.starts_with('-')).map(|s| s.as_str());
+            cli::run_spacemap(root, json);
         }
         "watch" => {
             let mut interval = 2u64;

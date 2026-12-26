@@ -117,8 +117,35 @@ struct DiskVolume: Decodable, Identifiable {
     let used_pct: Double
 }
 
+struct SmartDriveInfo: Decodable, Identifiable {
+    var id: String { "\(model)-\(protocolName)" }
+    let model: String
+    let protocolName: String
+    let smart_capable: Bool
+    let status: String
+    let health_pct: Double?
+    let percentage_used: UInt8?
+    let available_spare_pct: UInt8?
+    let temperature_c: Double?
+    let power_on_hours: UInt64?
+    let power_cycles: UInt64?
+    let data_read_bytes: UInt64?
+    let data_written_bytes: UInt64?
+    let media_errors: UInt64?
+    let firmware: String?
+    let capability_note: String?
+
+    enum CodingKeys: String, CodingKey {
+        case model, smart_capable, status, health_pct, percentage_used, available_spare_pct
+        case temperature_c, power_on_hours, power_cycles, data_read_bytes, data_written_bytes
+        case media_errors, firmware, capability_note
+        case protocolName = "protocol"
+    }
+}
+
 struct DiskStats: Decodable {
     let volumes: [DiskVolume]
+    let smart_drives: [SmartDriveInfo]?
 }
 
 struct NetworkInterface: Decodable, Identifiable {
@@ -160,6 +187,20 @@ struct BatteryStats: Decodable {
     let external_connected: Bool
     let power_source: String
     let low_power_mode: Bool
+    let cycle_count: Int64?
+    let health_pct: Double?
+    let design_capacity_mah: Int64?
+    let max_capacity_mah: Int64?
+    let current_capacity_mah: Int64?
+    let voltage_v: Double?
+    let amperage_a: Double?
+    let power_watts: Double?
+    let temperature_c: Double?
+}
+
+struct EditionInfo: Decodable {
+    let edition: String
+    let is_power: Bool
 }
 
 struct WeatherStats: Decodable {
@@ -193,6 +234,110 @@ struct LiveWeatherData {
     var available: Bool = false
     var hourly: [(String, Double, Int)] = []
     var daily: [(String, Double, Double, Int)] = []
+}
+
+// MARK: - On-Demand Open Ports & Locked Files Inspector (Sankey Flows)
+
+struct OpenPortEntry: Decodable, Identifiable {
+    var id: String { "\(pid)-\(protocolName)-\(local_addr)-\(port)-\(state)" }
+    let pid: Int32
+    let process: String
+    let protocolName: String
+    let local_addr: String
+    let port: UInt16
+    let remote_addr: String?
+    let state: String
+
+    enum CodingKeys: String, CodingKey {
+        case pid, process, local_addr, port, remote_addr, state
+        case protocolName = "protocol"
+    }
+}
+
+struct LockedFileEntry: Decodable, Identifiable {
+    var id: String { "\(pid)-\(path)" }
+    let pid: Int32
+    let process: String
+    let path: String
+    let short_name: String
+    let category: String
+    let access: String
+    let is_locked: Bool
+}
+
+struct SankeyFlow: Decodable, Identifiable {
+    var id: String { "\(source)->\(target)-\(tag)" }
+    let source: String
+    let target: String
+    let weight: UInt32
+    let tag: String
+}
+
+struct InspectorSnapshot: Decodable {
+    let scan_ms: UInt64
+    let total_listening_ports: Int
+    let total_active_ports: Int
+    let total_locked_files: Int
+    let total_open_write_files: Int
+    let ports: [OpenPortEntry]
+    let files: [LockedFileEntry]
+    let port_flows: [SankeyFlow]
+    let file_flows: [SankeyFlow]
+}
+
+// MARK: - Gross Storage Breakdown & On-Demand Storage Treemap
+
+struct StorageCategory: Decodable, Identifiable {
+    var id: String { label }
+    let label: String
+    let bytes: UInt64
+    let pct: Double
+}
+
+struct StorageBreakdown: Decodable {
+    let volume_name: String
+    let total_bytes: UInt64
+    let used_bytes: UInt64
+    let free_bytes: UInt64
+    let categories: [StorageCategory]
+    let estimated: Bool
+}
+
+struct TreemapRect: Decodable, Identifiable {
+    var id: String { "\(path)-\(bytes)" }
+    let x: Double
+    let y: Double
+    let w: Double
+    let h: Double
+    let name: String
+    let path: String
+    let bytes: UInt64
+    let pct: Double
+    let category: String
+    let is_dir: Bool
+}
+
+struct SpaceItem: Decodable, Identifiable {
+    var id: String { "\(path)-\(bytes)" }
+    let name: String
+    let path: String
+    let bytes: UInt64
+    let pct: Double
+    let category: String
+    let is_dir: Bool
+}
+
+struct SpaceMapSnapshot: Decodable {
+    let root_path: String
+    let scan_ms: UInt64
+    let total_bytes: UInt64
+    let total_files: Int
+    let total_dirs: Int
+    let truncated: Bool
+    let breakdown: StorageBreakdown
+    let categories: [StorageCategory]
+    let rects: [TreemapRect]
+    let largest_items: [SpaceItem]
 }
 
 // MARK: - Themes & Navigation

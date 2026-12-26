@@ -24,14 +24,21 @@ if [ "$(uname -s)" = "Darwin" ]; then
 fi
 BIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin"
 
-echo "==> Building libostat_mobile.so for arm64-v8a (aarch64-linux-android)..."
+EDITION="power"
+CARGO_FLAGS=()
+if [[ "${1:-}" == "--store" ]]; then
+    EDITION="store"
+    CARGO_FLAGS=(--no-default-features --features store)
+fi
+
+echo "==> Building libostat_mobile.so ($EDITION edition) for arm64-v8a (aarch64-linux-android)..."
 CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android26-clang" \
-    cargo build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile --target aarch64-linux-android
+    cargo build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"} --target aarch64-linux-android
 cp "$ROOT/target/aarch64-linux-android/release/libostat_mobile.so" "$JNI_DIR/arm64-v8a/libostat_mobile.so"
 
-echo "==> Building libostat_mobile.so for x86_64 (x86_64-linux-android)..."
+echo "==> Building libostat_mobile.so ($EDITION edition) for x86_64 (x86_64-linux-android)..."
 CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$BIN/x86_64-linux-android26-clang" \
-    cargo build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile --target x86_64-linux-android
+    cargo build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"} --target x86_64-linux-android
 cp "$ROOT/target/x86_64-linux-android/release/libostat_mobile.so" "$JNI_DIR/x86_64/libostat_mobile.so"
 
 ls -lh "$JNI_DIR"/arm64-v8a/libostat_mobile.so "$JNI_DIR"/x86_64/libostat_mobile.so

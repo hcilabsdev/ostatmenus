@@ -10,6 +10,11 @@ repository.workspace = true
 name = "ostatmenus"
 path = "src/main.rs"
 
+[features]
+default = ["power"]
+power = ["ostat-core/power"]
+store = ["ostat-core/store"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

@@ -36,6 +36,19 @@ final class OStatEngine: ObservableObject {
     @Published var lowPowerMode: Bool = false
     @Published var deviceName: String = "Apple Device"
     @Published var publicIp: String? = nil
+    @Published var editionName: String = "Power"
+    @Published var isPowerEdition: Bool = true
+
+    // Strictly on-demand Open Ports & Locked Files inspector (never runs in background timer!)
+    @Published var inspector: InspectorSnapshot? = nil
+    @Published var isInspecting: Bool = false
+
+    // Lightweight cached Gross Storage Breakdown & strictly on-demand Storage Treemap
+    @Published var storageBreakdown: StorageBreakdown? = nil
+    @Published var spaceMap: SpaceMapSnapshot? = nil
+    @Published var isScanningSpace: Bool = false
+    @Published var spaceNavStack: [String] = []
+    private var scopedSecurityURL: URL? = nil
 
     private var timer: Timer?
 
@@ -84,6 +97,14 @@ final class OStatEngine: ObservableObject {
         dbPath.withCString { cstr in
             _ = ostat_mobile_init(cstr)
         }
+        if let ePtr = ostat_mobile_edition_json() {
+            defer { ostat_mobile_free_string(ePtr) }
+            if let data = String(cString: ePtr).data(using: .utf8),
+               let info = try? JSONDecoder().decode(EditionInfo.self, from: data) {
+                editionName = info.edition
+                isPowerEdition = info.is_power
+            }
+        }
     }
 
     func sampleNow() {
@@ -111,6 +132,88 @@ final class OStatEngine: ObservableObject {
     func selectRange(_ r: HistoryWindow) {
         selectedRange = r
         refreshHistoryRange(r)
+    }
+
+    /// Strictly on-demand scan of open sockets/ports and locked/open files (0% idle cost).
+    func runOnDemandInspect() {
+        guard !isInspecting else { return }
+        isInspecting = true
+        Task.detached(priority: .userInitiated) {
+            let decoded: InspectorSnapshot? = {
+                guard let rawPtr = ostat_mobile_inspect_json() else { return nil }
+                defer { ostat_mobile_free_string(rawPtr) }
+                let jsonStr = String(cString: rawPtr)
+                guard let data = jsonStr.data(using: .utf8) else { return nil }
+                return try? JSONDecoder().decode(InspectorSnapshot.self, from: data)
+            }()
+            await MainActor.run {
+                self.inspector = decoded
+                self.isInspecting = false
+            }
+        }
+    }
+
+    /// Loads the fast cached gross storage breakdown (System, Apps, Docs, Media, Caches, Free).
+    func loadStorageBreakdownIfNeeded(force: Bool = false) {
+        if storageBreakdown != nil && !force { return }
+        Task.detached(priority: .utility) {
+            let decoded: StorageBreakdown? = {
+                guard let rawPtr = ostat_mobile_storage_breakdown_json() else { return nil }
+                defer { ostat_mobile_free_string(rawPtr) }
+                guard let data = String(cString: rawPtr).data(using: .utf8) else { return nil }
+                return try? JSONDecoder().decode(StorageBreakdown.self, from: data)
+            }()
+            await MainActor.run {
+                if let decoded {
+                    self.storageBreakdown = decoded
+                }
+            }
+        }
+    }
+
+    /// Strictly on-demand squarified treemap scan (0% idle cost).
+    func runOnDemandSpaceMap(rootPath: String? = nil, pushNav: Bool = false) {
+        guard !isScanningSpace else { return }
+        if pushNav, let cur = spaceMap?.root_path {
+            spaceNavStack.append(cur)
+        } else if rootPath == nil {
+            spaceNavStack.removeAll()
+        }
+        isScanningSpace = true
+        let target = rootPath ?? ""
+        Task.detached(priority: .userInitiated) {
+            let decoded: SpaceMapSnapshot? = {
+                let rawPtr: UnsafeMutablePointer<CChar>? = target.withCString { cstr in
+                    ostat_mobile_space_map_json(cstr)
+                }
+                guard let rawPtr else { return nil }
+                defer { ostat_mobile_free_string(rawPtr) }
+                guard let data = String(cString: rawPtr).data(using: .utf8) else { return nil }
+                return try? JSONDecoder().decode(SpaceMapSnapshot.self, from: data)
+            }()
+            await MainActor.run {
+                if let decoded {
+                    self.spaceMap = decoded
+                    self.storageBreakdown = decoded.breakdown
+                }
+                self.isScanningSpace = false
+            }
+        }
+    }
+
+    func spaceMapGoUp() {
+        guard let prev = spaceNavStack.popLast() else { return }
+        runOnDemandSpaceMap(rootPath: prev, pushNav: false)
+    }
+
+    /// Scans a user-chosen folder granted via Files/Document Picker (100% App Store compliant).
+    func scanUserSelectedFolder(url: URL) {
+        scopedSecurityURL?.stopAccessingSecurityScopedResource()
+        if url.startAccessingSecurityScopedResource() {
+            scopedSecurityURL = url
+        }
+        spaceNavStack.removeAll()
+        runOnDemandSpaceMap(rootPath: url.path, pushNav: false)
     }
 
     func refreshHistoryRange(_ r: HistoryWindow) {

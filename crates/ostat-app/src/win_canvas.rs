@@ -1551,6 +1551,58 @@ impl Canvas {
         bbox.Width as f64
     }
 
+    /// Draws a smooth translucent cubic Bézier Sankey ribbon connecting
+    /// `(x0, y0_bot..y0_top)` on the left to `(x1, y1_bot..y1_top)` on the right.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_sankey_ribbon(
+        &self,
+        x0: f64,
+        y0_top: f64,
+        y0_bot: f64,
+        x1: f64,
+        y1_top: f64,
+        y1_bot: f64,
+        color: Rgba,
+    ) {
+        let mx = ((x0 + x1) * 0.5) as f32;
+        let x0f = x0 as f32;
+        let x1f = x1 as f32;
+        let y0t = self.gy(y0_top);
+        let y0b = self.gy(y0_bot);
+        let y1t = self.gy(y1_top);
+        let y1b = self.gy(y1_bot);
+        let fill = color.with_alpha((color.3 * 0.42).clamp(0.14, 0.72));
+        let edge = color.with_alpha((color.3 * 0.82).clamp(0.30, 0.92));
+
+        unsafe {
+            let mut path: *mut GpPath = ptr::null_mut();
+            if GdipCreatePath(FILL_MODE_ALTERNATE, &mut path) == 0 && !path.is_null() {
+                GdipAddPathBezier(path, x0f, y0t, mx, y0t, mx, y1t, x1f, y1t);
+                GdipAddPathLine(path, x1f, y1t, x1f, y1b);
+                GdipAddPathBezier(path, x1f, y1b, mx, y1b, mx, y0b, x0f, y0b);
+                GdipClosePathFigure(path);
+
+                let mut brush: *mut GpSolidFill = ptr::null_mut();
+                if GdipCreateSolidFill(argb(fill), &mut brush) == 0 && !brush.is_null() {
+                    GdipFillPath(self.gfx, brush.cast(), path);
+                    GdipDeleteBrush(brush.cast());
+                }
+                GdipDeletePath(path);
+            }
+
+            let mut edge_path: *mut GpPath = ptr::null_mut();
+            if GdipCreatePath(FILL_MODE_ALTERNATE, &mut edge_path) == 0 && !edge_path.is_null() {
+                GdipAddPathBezier(edge_path, x0f, y0t, mx, y0t, mx, y1t, x1f, y1t);
+                let mut pen: *mut GpPen = ptr::null_mut();
+                if GdipCreatePen1(argb(edge), 0.85, UNIT_PIXEL, &mut pen) == 0 && !pen.is_null() {
+                    GdipDrawPath(self.gfx, pen, edge_path);
+                    GdipDeletePen(pen);
+                }
+                GdipDeletePath(edge_path);
+            }
+        }
+    }
+
     pub fn finish(mut self) -> Option<OwnedCgImage> {
         unsafe {
             if !self.fmt.is_null() {

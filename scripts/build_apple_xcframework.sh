@@ -5,7 +5,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/apple-app/Frameworks/OStatMobile.xcframework"
 HEADERS="$ROOT/crates/ostat-mobile/include"
 
-echo "==> Building pure-Rust libostat_mobile.a for iOS, iPadOS, tvOS, visionOS, and watchOS..."
+EDITION="power"
+CARGO_FLAGS=()
+if [[ "${1:-}" == "--store" ]]; then
+    EDITION="store"
+    CARGO_FLAGS=(--no-default-features --features store)
+fi
+
+echo "==> Building pure-Rust libostat_mobile.a ($EDITION edition) for iOS, iPadOS, tvOS, visionOS, and watchOS..."
 for target in \
     aarch64-apple-ios \
     aarch64-apple-ios-sim \
@@ -15,7 +22,7 @@ for target in \
     aarch64-apple-visionos-sim \
     aarch64-apple-watchos \
     aarch64-apple-watchos-sim; do
-    cargo build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile --target "$target"
+    cargo build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"} --target "$target"
 done
 
 echo "==> Creating universal OStatMobile.xcframework (8 slices)..."

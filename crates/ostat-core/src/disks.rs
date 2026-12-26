@@ -50,6 +50,30 @@ pub struct SmartDriveInfo {
     pub protocol: String,
     pub smart_capable: bool,
     pub status: String,
+    #[serde(default)]
+    pub health_pct: Option<f64>,
+    #[serde(default)]
+    pub percentage_used: Option<u8>,
+    #[serde(default)]
+    pub available_spare_pct: Option<u8>,
+    #[serde(default)]
+    pub temperature_c: Option<f64>,
+    #[serde(default)]
+    pub power_on_hours: Option<u64>,
+    #[serde(default)]
+    pub power_cycles: Option<u64>,
+    #[serde(default)]
+    pub data_read_bytes: Option<u64>,
+    #[serde(default)]
+    pub data_written_bytes: Option<u64>,
+    #[serde(default)]
+    pub media_errors: Option<u64>,
+    #[serde(default)]
+    pub unsafe_shutdowns: Option<u64>,
+    #[serde(default)]
+    pub firmware: Option<String>,
+    #[serde(default)]
+    pub capability_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -321,6 +345,34 @@ impl DiskCollector {
     }
 
     pub fn read_smart_drives() -> Vec<SmartDriveInfo> {
+        use std::sync::{Mutex, OnceLock};
+        use std::time::{Duration, Instant};
+
+        static SMART_CACHE: OnceLock<Mutex<(Instant, Vec<SmartDriveInfo>)>> = OnceLock::new();
+        let cache = SMART_CACHE.get_or_init(|| {
+            Mutex::new((Instant::now() - Duration::from_secs(120), Vec::new()))
+        });
+        if let Ok(g) = cache.lock() {
+            if g.0.elapsed() < Duration::from_secs(60) && !g.1.is_empty() {
+                return g.1.clone();
+            }
+        }
+
+        #[allow(unused_mut)]
+        let mut drives = Self::read_iokit_drives();
+
+        #[cfg(all(feature = "power", not(feature = "store")))]
+        {
+            Self::enrich_smartctl_macos(&mut drives);
+        }
+
+        if let Ok(mut g) = cache.lock() {
+            *g = (Instant::now(), drives.clone());
+        }
+        drives
+    }
+
+    fn read_iokit_drives() -> Vec<SmartDriveInfo> {
         let mut drives = Vec::new();
         let Ok(cname) = CString::new("IOBlockStorageDevice") else {
             return drives;
@@ -358,6 +410,15 @@ impl DiskCollector {
                 };
                 let dev_chars = cf_dict_get(props.as_ptr(), "Device Characteristics");
                 let proto_chars = cf_dict_get(props.as_ptr(), "Protocol Characteristics");
+                let protocol = if !proto_chars.is_null() {
+                    crate::sys::cf::cf_dict_get_string(proto_chars, "Physical Interconnect")
+                        .unwrap_or_else(|| "Internal".to_string())
+                } else {
+                    "Internal".to_string()
+                };
+                if protocol == "Virtual Interface" {
+                    continue;
+                }
                 let model = if !dev_chars.is_null() {
                     crate::sys::cf::cf_dict_get_string(dev_chars, "Product Name")
                         .unwrap_or_default()
@@ -366,16 +427,18 @@ impl DiskCollector {
                 } else {
                     String::new()
                 };
-                if model.is_empty() {
+                if model.is_empty() || model == "Disk Image" {
                     continue;
                 }
-                let protocol = if !proto_chars.is_null() {
-                    crate::sys::cf::cf_dict_get_string(proto_chars, "Physical Interconnect")
-                        .unwrap_or_else(|| "Internal".to_string())
+                let firmware = if !dev_chars.is_null() {
+                    crate::sys::cf::cf_dict_get_string(dev_chars, "Product Revision Level")
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
                 } else {
-                    "Internal".to_string()
+                    None
                 };
-                let smart_capable = crate::sys::cf::cf_dict_get_bool(props.as_ptr(), "SMART Capable")
+                let smart_capable = crate::sys::cf::cf_dict_get_bool(props.as_ptr(), "NVMe SMART Capable")
+                    .or_else(|| crate::sys::cf::cf_dict_get_bool(props.as_ptr(), "SMART Capable"))
                     .unwrap_or(protocol.contains("NVMe") || protocol.contains("Apple Fabric"));
                 drives.push(SmartDriveInfo {
                     model,
@@ -386,9 +449,150 @@ impl DiskCollector {
                     } else {
                         "N/A".to_string()
                     },
+                    firmware,
+                    capability_note: if !crate::IS_POWER_EDITION {
+                        Some("Store Edition: install Power Edition for NVMe wear & TBW".into())
+                    } else {
+                        None
+                    },
+                    ..Default::default()
                 });
             }
         }
         drives
+    }
+
+    #[cfg(all(feature = "power", not(feature = "store")))]
+    fn enrich_smartctl_macos(drives: &mut Vec<SmartDriveInfo>) {
+        use std::process::Command;
+
+        let smartctl_bin = ["/opt/homebrew/bin/smartctl", "/usr/local/bin/smartctl", "smartctl"]
+            .into_iter()
+            .find(|p| *p == "smartctl" || std::path::Path::new(p).exists())
+            .unwrap_or("smartctl");
+
+        let Ok(scan_out) = Command::new(smartctl_bin).args(["--scan", "-j"]).output() else {
+            for d in drives.iter_mut() {
+                if d.smart_capable && d.health_pct.is_none() {
+                    d.capability_note = Some("Install smartmontools (brew install smartmontools) for wear/TBW".into());
+                }
+            }
+            return;
+        };
+        let Ok(scan_val) = serde_json::from_slice::<serde_json::Value>(&scan_out.stdout) else {
+            return;
+        };
+        let Some(devs) = scan_val.get("devices").and_then(|v| v.as_array()) else {
+            return;
+        };
+
+        for dev in devs.iter().take(6) {
+            let Some(name) = dev.get("name").and_then(|v| v.as_str()) else { continue };
+            let Ok(out) = Command::new(smartctl_bin).args(["-a", "-j", name]).output() else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+                continue;
+            };
+            let model_name = v
+                .get("model_name")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let nvme = v.get("nvme_smart_health_information_log");
+            let pct_used = nvme
+                .and_then(|n| n.get("percentage_used"))
+                .and_then(|x| x.as_u64())
+                .map(|x| x.min(100) as u8);
+            let avail_spare = nvme
+                .and_then(|n| n.get("available_spare"))
+                .and_then(|x| x.as_u64())
+                .map(|x| x.min(100) as u8);
+            let temp_c = nvme
+                .and_then(|n| n.get("temperature"))
+                .and_then(|x| x.as_f64())
+                .or_else(|| v.pointer("/temperature/current").and_then(|x| x.as_f64()));
+            let poh = nvme
+                .and_then(|n| n.get("power_on_hours"))
+                .and_then(|x| x.as_u64())
+                .or_else(|| v.pointer("/power_on_time/hours").and_then(|x| x.as_u64()));
+            let cycles = nvme
+                .and_then(|n| n.get("power_cycles"))
+                .and_then(|x| x.as_u64())
+                .or_else(|| v.get("power_cycle_count").and_then(|x| x.as_u64()));
+            let read_bytes = nvme
+                .and_then(|n| n.get("data_units_read"))
+                .and_then(|x| x.as_u64())
+                .map(|u| u.saturating_mul(512_000));
+            let written_bytes = nvme
+                .and_then(|n| n.get("data_units_written"))
+                .and_then(|x| x.as_u64())
+                .map(|u| u.saturating_mul(512_000));
+            let media_errors = nvme.and_then(|n| n.get("media_errors")).and_then(|x| x.as_u64());
+            let unsafe_sd = nvme
+                .and_then(|n| n.get("unsafe_shutdowns"))
+                .and_then(|x| x.as_u64());
+            let crit_warn = nvme
+                .and_then(|n| n.get("critical_warning"))
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0);
+            let fw = v
+                .get("firmware_version")
+                .and_then(|x| x.as_str())
+                .map(|s| s.trim().to_string());
+
+            let health_pct = pct_used.map(|u| (100u8.saturating_sub(u)) as f64);
+            let status = if crit_warn != 0 || media_errors.unwrap_or(0) > 0 {
+                "Warning".to_string()
+            } else if pct_used.unwrap_or(0) >= 85 {
+                "Aged".to_string()
+            } else {
+                "Verified".to_string()
+            };
+
+            if let Some(target) = drives.iter_mut().find(|d| {
+                !model_name.is_empty()
+                    && (d.model.eq_ignore_ascii_case(&model_name)
+                        || d.model.to_ascii_lowercase().contains(&model_name.to_ascii_lowercase())
+                        || model_name.to_ascii_lowercase().contains(&d.model.to_ascii_lowercase()))
+            }) {
+                target.smart_capable = true;
+                target.status = status;
+                target.health_pct = health_pct;
+                target.percentage_used = pct_used;
+                target.available_spare_pct = avail_spare;
+                target.temperature_c = temp_c;
+                target.power_on_hours = poh;
+                target.power_cycles = cycles;
+                target.data_read_bytes = read_bytes;
+                target.data_written_bytes = written_bytes;
+                target.media_errors = media_errors;
+                target.unsafe_shutdowns = unsafe_sd;
+                if target.firmware.is_none() {
+                    target.firmware = fw;
+                }
+                target.capability_note = None;
+            } else if !model_name.is_empty() {
+                drives.push(SmartDriveInfo {
+                    model: model_name,
+                    protocol: "NVMe".into(),
+                    smart_capable: true,
+                    status,
+                    health_pct,
+                    percentage_used: pct_used,
+                    available_spare_pct: avail_spare,
+                    temperature_c: temp_c,
+                    power_on_hours: poh,
+                    power_cycles: cycles,
+                    data_read_bytes: read_bytes,
+                    data_written_bytes: written_bytes,
+                    media_errors,
+                    unsafe_shutdowns: unsafe_sd,
+                    firmware: fw,
+                    capability_note: None,
+                });
+            }
+        }
     }
 }

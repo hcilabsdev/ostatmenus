@@ -1554,6 +1554,122 @@ impl WinAppState {
                     self.render_popover(false);
                 }
             }
+            UiAction::SelectNetworkTab(t) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.network_tab = t;
+                        if (t == 1 || t == 2) && dw.ui.inspector.is_none() {
+                            dw.ui.inspector = Some(ostat_core::inspector::sample_ports_and_files());
+                        }
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.network_tab = t;
+                    if (t == 1 || t == 2) && self.pop_ui.inspector.is_none() {
+                        self.pop_ui.inspector = Some(ostat_core::inspector::sample_ports_and_files());
+                    }
+                    self.render_popover(false);
+                }
+            }
+            UiAction::SelectDiskTab(t) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.disk_tab = t;
+                        if t == 1 && dw.ui.space_map.is_none() {
+                            dw.ui.space_map = Some(ostat_core::storage_map::scan_space_map(None));
+                        } else if t == 2 && dw.ui.inspector.is_none() {
+                            dw.ui.inspector = Some(ostat_core::inspector::sample_ports_and_files());
+                        }
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.disk_tab = t;
+                    if t == 1 && self.pop_ui.space_map.is_none() {
+                        self.pop_ui.space_map = Some(ostat_core::storage_map::scan_space_map(None));
+                    } else if t == 2 && self.pop_ui.inspector.is_none() {
+                        self.pop_ui.inspector = Some(ostat_core::inspector::sample_ports_and_files());
+                    }
+                    self.render_popover(false);
+                }
+            }
+            UiAction::RefreshInspector => {
+                let ins = ostat_core::inspector::sample_ports_and_files();
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.inspector = Some(ins);
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.inspector = Some(ins);
+                    self.render_popover(false);
+                }
+            }
+            UiAction::RefreshInspectorElevated => {
+                let res = ostat_core::inspector::sample_ports_and_files_elevated();
+                let ui = if let Some(k) = detached_key {
+                    self.detached.get_mut(&k).map(|dw| &mut dw.ui)
+                } else {
+                    Some(&mut self.pop_ui)
+                };
+                if let Some(ui) = ui {
+                    match res {
+                        Ok(ins) => {
+                            ui.inspector = Some(ins);
+                            ui.copied_toast = Some("Elevated scan complete".into());
+                        }
+                        Err(e) => ui.copied_toast = Some(e),
+                    }
+                }
+                if let Some(k) = detached_key {
+                    self.render_detached_window(k, false);
+                } else {
+                    self.render_popover(false);
+                }
+            }
+            UiAction::RefreshSpaceMap(root_opt) => {
+                let sm = ostat_core::storage_map::scan_space_map(root_opt.as_deref());
+                let ui = if let Some(k) = detached_key {
+                    self.detached.get_mut(&k).map(|dw| &mut dw.ui)
+                } else {
+                    Some(&mut self.pop_ui)
+                };
+                if let Some(ui) = ui {
+                    if let Some(ref target) = root_opt {
+                        if let Some(cur) = ui.space_map.as_ref().map(|s| s.root_path.clone()) {
+                            if cur != *target {
+                                ui.space_nav_stack.push(cur);
+                            }
+                        }
+                    } else {
+                        ui.space_nav_stack.clear();
+                    }
+                    ui.space_map = Some(sm);
+                }
+                if let Some(k) = detached_key {
+                    self.render_detached_window(k, false);
+                } else {
+                    self.render_popover(false);
+                }
+            }
+            UiAction::SpaceMapGoUp => {
+                let prev = if let Some(k) = detached_key {
+                    self.detached.get_mut(&k).and_then(|dw| dw.ui.space_nav_stack.pop())
+                } else {
+                    self.pop_ui.space_nav_stack.pop()
+                };
+                if let Some(p) = prev {
+                    let sm = ostat_core::storage_map::scan_space_map(Some(&p));
+                    if let Some(k) = detached_key {
+                        if let Some(dw) = self.detached.get_mut(&k) {
+                            dw.ui.space_map = Some(sm);
+                        }
+                        self.render_detached_window(k, false);
+                    } else {
+                        self.pop_ui.space_map = Some(sm);
+                        self.render_popover(false);
+                    }
+                }
+            }
             UiAction::DetachCurrentPanel => {
                 self.detach_current_popover();
             }

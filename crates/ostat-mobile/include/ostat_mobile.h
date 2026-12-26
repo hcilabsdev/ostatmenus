@@ -23,6 +23,23 @@ char *ostat_mobile_sample_json(void);
 /// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
 char *ostat_mobile_history_json(const char *metric, const char *range, int32_t buckets);
 
+/// On-demand open ports & locked/open files scan with pre-aggregated Sankey flow ribbons.
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_inspect_json(void);
+
+/// Fast cached gross storage breakdown (System, Apps, Docs, Media, Developer, Caches, Free).
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_storage_breakdown_json(void);
+
+/// Strictly on-demand squarified treemap space map scan.
+/// Pass NULL or empty string for default root directory.
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_space_map_json(const char *root_path_utf8);
+
+/// Returns JSON `{"edition":"Power"|"Store","is_power":true|false}`.
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_edition_json(void);
+
 /// Free a string previously returned by `ostat_mobile_*`.
 void ostat_mobile_free_string(char *ptr);
 

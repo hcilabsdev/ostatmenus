@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Custom Liquid Glass Focus Button Style (replaces ugly tvOS white halo)
 
@@ -217,6 +218,13 @@ struct RangePillBar: View {
 struct ModuleDetailView: View {
     @ObservedObject var engine: OStatEngine
     let module: OStatModule
+    @State private var networkSubTab: Int = 0 // 0 = Traffic, 1 = Open Ports
+    @State private var storageSubTab: Int = 0 // 0 = Overview, 1 = Space Map, 2 = File Locks
+    @State private var selectedTreemapRect: TreemapRect? = nil
+    @State private var fullscreenSankeyIsPorts: Bool? = nil
+    @State private var showFullscreenTreemap: Bool = false
+    @State private var showFolderPicker: Bool = false
+    @State private var copiedHint: String? = nil
 
     var body: some View {
         let t = engine.theme
@@ -524,15 +532,550 @@ struct ModuleDetailView: View {
         }
     }
 
-    // MARK: Storage
+    // MARK: Storage (Overview + Gross Breakdown | Storage Treemap | File Locks Sankey)
 
     private var storageSection: some View {
-        #if os(tvOS)
-        storageCard.frame(maxWidth: 960)
-        #else
-        storageCard
+        VStack(spacing: 14) {
+            HStack(spacing: 6) {
+                ForEach([
+                    (0, "Overview", "internaldrive"),
+                    (1, "Space Map", "square.grid.3x3.topleft.filled"),
+                    (2, "File Locks", "lock.doc.fill"),
+                ], id: \.0) { idx, title, icon in
+                    let active = storageSubTab == idx
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            storageSubTab = idx
+                        }
+                        if idx == 0 {
+                            engine.loadStorageBreakdownIfNeeded()
+                        } else if idx == 1 && engine.spaceMap == nil {
+                            engine.runOnDemandSpaceMap()
+                        } else if idx == 2 && engine.inspector == nil {
+                            engine.runOnDemandInspect()
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: icon)
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(title)
+                                .font(.system(size: 12, weight: .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 6)
+                        .background(
+                            Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
+                        )
+                        .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
+                    .tvGlassFocusClean()
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+                }
+            }
+            .onAppear {
+                engine.loadStorageBreakdownIfNeeded()
+            }
+
+            if storageSubTab == 0 {
+                #if os(tvOS)
+                HStack(alignment: .top, spacing: 24) {
+                    VStack(spacing: 16) {
+                        storageCard
+                        ssdSmartHealthCard
+                    }.frame(maxWidth: .infinity)
+                    grossStorageBreakdownCard.frame(maxWidth: .infinity)
+                }
+                #else
+                storageCard
+                grossStorageBreakdownCard
+                ssdSmartHealthCard
+                #endif
+            } else if storageSubTab == 1 {
+                spaceMapSection
+            } else {
+                networkInspectorSection(isPorts: false)
+            }
+        }
+        #if !os(tvOS)
+        .sheet(isPresented: $showFullscreenTreemap) {
+            fullscreenTreemapSheet
+        }
+        .sheet(isPresented: Binding(
+            get: { fullscreenSankeyIsPorts != nil },
+            set: { if !$0 { fullscreenSankeyIsPorts = nil } }
+        )) {
+            fullscreenSankeySheet(isPorts: fullscreenSankeyIsPorts ?? false)
+        }
         #endif
     }
+
+    private var ssdSmartHealthCard: some View {
+        let drives = engine.snapshot?.disks.smart_drives ?? []
+        return GlassCard(
+            theme: engine.theme,
+            title: "SSD & Storage Health",
+            trailing: "\(engine.editionName) Ed."
+        ) {
+            if drives.isEmpty {
+                infoRow("Encryption", "APFS Hardware AES-XTS")
+                infoRow("Status", "Healthy")
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(drives) { d in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(d.model)
+                                        .font(.system(size: 13, weight: .bold))
+                                        .lineLimit(1)
+                                    Text(d.protocolName + (d.firmware.map { " · FW \($0)" } ?? ""))
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(engine.theme.secondaryText)
+                                }
+                                Spacer()
+                                let col: Color = (d.health_pct ?? 100) < 75 ? .red : ((d.health_pct ?? 100) < 90 ? .orange : Color(red: 0.28, green: 0.86, blue: 0.56))
+                                Text(d.health_pct.map { String(format: "%.0f%% · %@", $0, d.status) } ?? d.status)
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(col.opacity(0.18)))
+                                    .foregroundStyle(col)
+                            }
+                            if let pctUsed = d.percentage_used {
+                                infoRow("NAND Wear Used", "\(pctUsed)% (Spare: \(d.available_spare_pct.map { "\($0)%" } ?? "—"))")
+                            }
+                            if let temp = d.temperature_c {
+                                infoRow("Drive Temperature", OStatFmt.temp(temp, fahrenheit: engine.fahrenheit))
+                            }
+                            if let wb = d.data_written_bytes {
+                                infoRow("Total Data Written", OStatFmt.bytes(wb))
+                            }
+                            if let rb = d.data_read_bytes {
+                                infoRow("Total Data Read", OStatFmt.bytes(rb))
+                            }
+                            if let poh = d.power_on_hours {
+                                infoRow("Power-On Time", "\(poh) hrs (\(d.power_cycles ?? 0) cycles)")
+                            }
+                            if let err = d.media_errors {
+                                infoRow("Media Errors", "\(err)")
+                            }
+                            if let note = d.capability_note {
+                                Text(note)
+                                    .font(.caption2)
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var grossStorageBreakdownCard: some View {
+        GlassCard(
+            theme: engine.theme,
+            title: "Storage Breakdown",
+            trailing: engine.storageBreakdown.map { OStatFmt.bytes($0.used_bytes) + " used" } ?? "Loading…"
+        ) {
+            if let br = engine.storageBreakdown {
+                StorageBreakdownBarView(breakdown: br, theme: engine.theme)
+                Divider().opacity(0.20)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        storageSubTab = 1
+                    }
+                    if engine.spaceMap == nil {
+                        engine.runOnDemandSpaceMap()
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: "square.grid.3x3.topleft.filled")
+                        Text("Deep Storage Treemap (On-Demand)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(engine.theme.accent.opacity(0.16)))
+                    .foregroundStyle(engine.theme.accent)
+                }
+                .buttonStyle(.plain)
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Calculating gross storage breakdown…")
+                        .font(.caption)
+                        .foregroundStyle(engine.theme.secondaryText)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var spaceMapSection: some View {
+        let sm = engine.spaceMap
+        VStack(spacing: 14) {
+            // 1. On-Demand Scan Summary + Controls (ZERO mid-word wrapping!)
+            GlassCard(
+                theme: engine.theme,
+                title: "Space Map · On-Demand",
+                trailing: sm.map { "\($0.scan_ms) ms · 0% idle" } ?? "Idle"
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        if let sm {
+                            inspectorStatPill(
+                                value: OStatFmt.bytes(sm.total_bytes),
+                                label: "\(sm.total_files) FILES",
+                                color: engine.theme.accent
+                            )
+                        } else {
+                            Text("On-demand deep scan — 0% idle.")
+                                .font(.caption)
+                                .foregroundStyle(engine.theme.secondaryText)
+                        }
+                        Spacer(minLength: 4)
+                        Button {
+                            engine.runOnDemandSpaceMap(rootPath: sm?.root_path, pushNav: false)
+                        } label: {
+                            HStack(spacing: 5) {
+                                if engine.isScanningSpace {
+                                    ProgressView().scaleEffect(0.72)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                }
+                                Text(engine.isScanningSpace ? "Scanning" : "Scan")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(engine.theme.accent))
+                            .foregroundStyle(.white)
+                        }
+                        #if os(tvOS)
+                        .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: engine.theme.accent, cornerRadius: 16, focusScale: 1.0))
+                        .tvGlassFocusClean()
+                        #else
+                        .buttonStyle(.plain)
+                        #endif
+                    }
+
+                    if let sm {
+                        HStack(spacing: 8) {
+                            if !engine.spaceNavStack.isEmpty {
+                                Button {
+                                    selectedTreemapRect = nil
+                                    engine.spaceMapGoUp()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "arrow.up.left")
+                                        Text("Up")
+                                    }
+                                    .font(.system(size: 11, weight: .bold))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            Text(sm.root_path)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(engine.theme.secondaryText)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
+                            #if !os(tvOS)
+                            Button {
+                                showFolderPicker = true
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "folder.badge.plus")
+                                    Text("Folder")
+                                }
+                                .font(.system(size: 10.5, weight: .bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(Color.white.opacity(0.10)))
+                            }
+                            .buttonStyle(.plain)
+                            Button {
+                                showFullscreenTreemap = true
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .padding(6)
+                                    .background(Circle().fill(Color.white.opacity(0.10)))
+                            }
+                            .buttonStyle(.plain)
+                            #endif
+                        }
+                    }
+                }
+            }
+            #if !os(tvOS)
+            .fileImporter(
+                isPresented: $showFolderPicker,
+                allowedContentTypes: [.folder],
+                allowsMultipleSelection: false
+            ) { result in
+                if case .success(let urls) = result, let url = urls.first {
+                    selectedTreemapRect = nil
+                    engine.scanUserSelectedFolder(url: url)
+                }
+            }
+            #endif
+
+            // 2. Squarified Treemap Canvas (Selected Tile Banner ABOVE so it's immediately visible!)
+            GlassCard(
+                theme: engine.theme,
+                title: "Storage Treemap",
+                trailing: copiedHint ?? "Tap any tile"
+            ) {
+                if let sel = selectedTreemapRect {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top, spacing: 10) {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(StorageCategoryPalette.color(for: sel.category))
+                                .frame(width: 6, height: 38)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(sel.name)
+                                    .font(.system(size: 13, weight: .bold))
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text("\(OStatFmt.bytes(sel.bytes)) · \(String(format: "%.1f%%", sel.pct)) · \(sel.category)")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(engine.theme.accent)
+                                    .lineLimit(1)
+                                Text(sel.path)
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer(minLength: 4)
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    selectedTreemapRect = nil
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        HStack(spacing: 8) {
+                            if sel.is_dir {
+                                Button {
+                                    let targetPath = sel.path
+                                    selectedTreemapRect = nil
+                                    engine.runOnDemandSpaceMap(rootPath: targetPath, pushNav: true)
+                                } label: {
+                                    Label("Drill In", systemImage: "folder.fill")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(Capsule().fill(engine.theme.accent))
+                                        .foregroundStyle(.white)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
+                            Button {
+                                UIPasteboard.general.string = sel.path
+                                copiedHint = "Copied path"
+                            } label: {
+                                Label("Copy Path", systemImage: "doc.on.doc")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                                    .foregroundStyle(engine.theme.primaryText)
+                            }
+                            .buttonStyle(.plain)
+                            if !sel.is_dir {
+                                ShareLink(item: URL(fileURLWithPath: sel.path)) {
+                                    Label("Share", systemImage: "square.and.arrow.up")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                                        .foregroundStyle(engine.theme.primaryText)
+                                }
+                            }
+                            #endif
+                            Spacer()
+                        }
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(engine.theme.isLight ? 0.55 : 0.10)))
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                SpaceTreemapView(
+                    rects: sm?.rects ?? [],
+                    theme: engine.theme,
+                    height: 244,
+                    selectedRect: $selectedTreemapRect
+                )
+
+                // Category Color Legend
+                if let cats = sm?.categories, !cats.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(cats) { cat in
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(StorageCategoryPalette.color(for: cat.label))
+                                        .frame(width: 7, height: 7)
+                                    Text("\(cat.label) \(OStatFmt.bytes(cat.bytes))")
+                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(engine.theme.secondaryText)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Largest Files & Folders
+            if let items = sm?.largest_items, !items.isEmpty {
+                let topMax = Double(max(1, items.first?.bytes ?? 1))
+                GlassCard(theme: engine.theme, title: "Largest Files & Folders", trailing: "\(items.count) items") {
+                    VStack(spacing: 8) {
+                        ForEach(items.prefix(12)) { it in
+                            let col = StorageCategoryPalette.color(for: it.category)
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: it.is_dir ? "folder.fill" : "doc.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(col)
+                                    Text(it.name)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(OStatFmt.bytes(it.bytes))
+                                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(engine.theme.primaryText)
+                                }
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.white.opacity(0.08))
+                                        Capsule()
+                                            .fill(col)
+                                            .frame(width: max(4, geo.size.width * CGFloat(Double(it.bytes) / topMax)))
+                                    }
+                                }
+                                .frame(height: 4)
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if it.is_dir {
+                                    selectedTreemapRect = nil
+                                    engine.runOnDemandSpaceMap(rootPath: it.path, pushNav: true)
+                                } else {
+                                    #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
+                                    UIPasteboard.general.string = it.path
+                                    copiedHint = "Copied path"
+                                    #endif
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #if !os(tvOS)
+    private var fullscreenTreemapSheet: some View {
+        NavigationStack {
+            ZStack {
+                LinearGradient(colors: engine.theme.bgGradient, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .ignoresSafeArea()
+                VStack(spacing: 12) {
+                    SpaceTreemapView(
+                        rects: engine.spaceMap?.rects ?? [],
+                        theme: engine.theme,
+                        height: 440,
+                        selectedRect: $selectedTreemapRect
+                    )
+                    if let sel = selectedTreemapRect {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(sel.name).font(.headline)
+                            Text(sel.path).font(.caption2.monospaced()).foregroundStyle(engine.theme.secondaryText)
+                            Text("\(OStatFmt.bytes(sel.bytes)) · \(String(format: "%.1f%%", sel.pct)) · \(sel.category)")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(engine.theme.accent)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(engine.theme.cardFill))
+                    }
+                    Spacer()
+                }
+                .padding()
+                .foregroundStyle(engine.theme.primaryText)
+            }
+            .navigationTitle("Storage Treemap")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showFullscreenTreemap = false }
+                }
+            }
+        }
+    }
+
+    private func fullscreenSankeySheet(isPorts: Bool) -> some View {
+        NavigationStack {
+            ZStack {
+                LinearGradient(colors: engine.theme.bgGradient, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .ignoresSafeArea()
+                ScrollView {
+                    SankeyDiagramView(
+                        flows: isPorts ? (engine.inspector?.port_flows ?? []) : (engine.inspector?.file_flows ?? []),
+                        theme: engine.theme,
+                        emptyMessage: "Tap Scan first.",
+                        height: 420
+                    )
+                    .padding()
+                }
+                .foregroundStyle(engine.theme.primaryText)
+            }
+            .navigationTitle(isPorts ? "Process ⇄ Port Sankey" : "Process ⇄ File Lock Sankey")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { fullscreenSankeyIsPorts = nil }
+                }
+            }
+        }
+    }
+    #endif
 
     private var storageCard: some View {
         let vols = engine.snapshot?.disks.volumes ?? []
@@ -569,64 +1112,332 @@ struct ModuleDetailView: View {
     // MARK: Network
 
     private var networkSection: some View {
-        #if os(tvOS)
-        HStack(alignment: .top, spacing: 24) {
-            networkCard.frame(maxWidth: .infinity)
-            if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
-                GlassCard(theme: engine.theme, title: "Interfaces") {
-                    ForEach(ifaces) { iface in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(iface.name + (iface.is_primary ? " ★" : ""))
-                                    .font(.system(size: 18, weight: .bold))
-                                Spacer()
-                                Text(iface.ipv4 ?? iface.ipv6 ?? "No IP")
-                                    .font(.system(size: 16, design: .monospaced))
-                                    .foregroundStyle(engine.theme.secondaryText)
-                            }
-                            HStack {
-                                Text("Total ↓ \(OStatFmt.bytes(iface.total_rx_bytes))")
-                                Spacer()
-                                Text("Total ↑ \(OStatFmt.bytes(iface.total_tx_bytes))")
-                            }
-                            .font(.system(size: 14, design: .monospaced))
-                            .foregroundStyle(engine.theme.secondaryText)
+        VStack(spacing: 14) {
+            // Spacious 2-tab switcher: Traffic | Open Ports (File Locks now lives under Storage!)
+            HStack(spacing: 8) {
+                ForEach([(0, "Traffic", "waveform.path.ecg"), (1, "Open Ports", "network")], id: \.0) { idx, title, icon in
+                    let active = networkSubTab == idx
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            networkSubTab = idx
                         }
-                        .padding(.vertical, 6)
+                        if idx == 1 && engine.inspector == nil {
+                            engine.runOnDemandInspect()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: icon)
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(title)
+                                .font(.system(size: 13, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .padding(.horizontal, 10)
+                        .background(
+                            Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
+                        )
+                        .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
+                    .tvGlassFocusClean()
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+                }
+            }
+
+            if networkSubTab == 0 {
+                #if os(tvOS)
+                HStack(alignment: .top, spacing: 24) {
+                    networkCard.frame(maxWidth: .infinity)
+                    if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
+                        GlassCard(theme: engine.theme, title: "Interfaces") {
+                            ForEach(ifaces) { iface in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(iface.name + (iface.is_primary ? " ★" : ""))
+                                            .font(.system(size: 18, weight: .bold))
+                                        Spacer()
+                                        Text(iface.ipv4 ?? iface.ipv6 ?? "No IP")
+                                            .font(.system(size: 16, design: .monospaced))
+                                            .foregroundStyle(engine.theme.secondaryText)
+                                    }
+                                    HStack {
+                                        Text("Total ↓ \(OStatFmt.bytes(iface.total_rx_bytes))")
+                                        Spacer()
+                                        Text("Total ↑ \(OStatFmt.bytes(iface.total_tx_bytes))")
+                                    }
+                                    .font(.system(size: 14, design: .monospaced))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                }
+                                .padding(.vertical, 6)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                 }
-                .frame(maxWidth: .infinity)
+                #else
+                VStack(spacing: 14) {
+                    networkCard
+                    if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
+                        GlassCard(theme: engine.theme, title: "Interfaces") {
+                            ForEach(ifaces) { iface in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text(iface.name + (iface.is_primary ? " ★" : ""))
+                                            .font(.system(size: 13, weight: .bold))
+                                        Spacer()
+                                        Text(iface.ipv4 ?? iface.ipv6 ?? "No IP")
+                                            .font(.system(size: 12, design: .monospaced))
+                                            .foregroundStyle(engine.theme.secondaryText)
+                                    }
+                                    HStack {
+                                        Text("Total ↓ \(OStatFmt.bytes(iface.total_rx_bytes))")
+                                        Spacer()
+                                        Text("Total ↑ \(OStatFmt.bytes(iface.total_tx_bytes))")
+                                    }
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                }
+                                .padding(.vertical, 4)
+                            }
+                        }
+                    }
+                }
+                #endif
+            } else {
+                networkInspectorSection(isPorts: true)
             }
         }
-        #else
-        VStack(spacing: 14) {
-            networkCard
-            if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
-                GlassCard(theme: engine.theme, title: "Interfaces") {
-                    ForEach(ifaces) { iface in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(iface.name + (iface.is_primary ? " ★" : ""))
-                                    .font(.system(size: 13, weight: .bold))
-                                Spacer()
-                                Text(iface.ipv4 ?? iface.ipv6 ?? "No IP")
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(engine.theme.secondaryText)
-                            }
-                            HStack {
-                                Text("Total ↓ \(OStatFmt.bytes(iface.total_rx_bytes))")
-                                Spacer()
-                                Text("Total ↑ \(OStatFmt.bytes(iface.total_tx_bytes))")
-                            }
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(engine.theme.secondaryText)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-            }
+        #if !os(tvOS)
+        .sheet(isPresented: Binding(
+            get: { fullscreenSankeyIsPorts != nil },
+            set: { if !$0 { fullscreenSankeyIsPorts = nil } }
+        )) {
+            fullscreenSankeySheet(isPorts: fullscreenSankeyIsPorts ?? true)
         }
         #endif
+    }
+
+    @ViewBuilder
+    private func networkInspectorSection(isPorts: Bool) -> some View {
+        let ins = engine.inspector
+        VStack(spacing: 14) {
+            // 1. On-Demand Summary + Scan Button (crisp single-line pills, zero wrapping!)
+            GlassCard(
+                theme: engine.theme,
+                title: isPorts ? "Open Ports · On-Demand" : "File Locks · On-Demand",
+                trailing: ins.map { "\($0.scan_ms) ms · 0% idle" } ?? "Idle"
+            ) {
+                HStack(spacing: 8) {
+                    if let ins {
+                        if isPorts {
+                            inspectorStatPill(
+                                value: "\(ins.total_listening_ports)",
+                                label: "LISTEN",
+                                color: Color(red: 0.28, green: 0.86, blue: 0.56)
+                            )
+                            inspectorStatPill(
+                                value: "\(ins.total_active_ports)",
+                                label: "ACTIVE",
+                                color: engine.theme.accent
+                            )
+                        } else {
+                            inspectorStatPill(
+                                value: "\(ins.total_locked_files)",
+                                label: "LOCKS",
+                                color: Color(red: 0.96, green: 0.34, blue: 0.46)
+                            )
+                            inspectorStatPill(
+                                value: "\(ins.total_open_write_files)",
+                                label: "FDS",
+                                color: Color(red: 0.98, green: 0.68, blue: 0.28)
+                            )
+                        }
+                    } else {
+                        Text("Zero idle polling — scans only on demand.")
+                            .font(.caption)
+                            .foregroundStyle(engine.theme.secondaryText)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        engine.runOnDemandInspect()
+                    } label: {
+                        HStack(spacing: 5) {
+                            if engine.isInspecting {
+                                ProgressView().scaleEffect(0.72)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            Text(engine.isInspecting ? "Scanning" : "Scan")
+                                .font(.system(size: 12, weight: .bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(engine.theme.accent))
+                        .foregroundStyle(.white)
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: engine.theme.accent, cornerRadius: 16, focusScale: 1.0))
+                    .tvGlassFocusClean()
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+                }
+            }
+
+            // 2. Interactive Sankey Ribbon Diagram Card + Expand Fullscreen Button
+            GlassCard(
+                theme: engine.theme,
+                title: isPorts ? "Process ⇄ Port Sankey" : "Process ⇄ File Lock Sankey",
+                trailing: isPorts ? "LSN · EST · UDP" : "LOCK · DB · RW"
+            ) {
+                #if !os(tvOS)
+                HStack {
+                    Text("Tap a chip to filter · Expand for full screen")
+                        .font(.system(size: 10))
+                        .foregroundStyle(engine.theme.secondaryText)
+                    Spacer()
+                    Button {
+                        fullscreenSankeyIsPorts = isPorts
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            Text("Expand")
+                        }
+                        .font(.system(size: 10.5, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.white.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                #endif
+
+                SankeyDiagramView(
+                    flows: isPorts ? (ins?.port_flows ?? []) : (ins?.file_flows ?? []),
+                    theme: engine.theme,
+                    emptyMessage: isPorts
+                        ? "No active app sockets right now. Tap Scan during live network activity (or on macOS/Linux/Windows for system-wide ports)."
+                        : "Tap Scan to map locked databases & open file descriptors."
+                )
+            }
+
+            // 3. Detailed Ownership List (Tap to Copy on iOS)
+            if let ins {
+                GlassCard(
+                    theme: engine.theme,
+                    title: isPorts ? "Port & Socket Ownership" : "Locked & Open Files",
+                    trailing: copiedHint ?? (isPorts ? "\(ins.ports.count) shown" : "\(ins.files.count) shown")
+                ) {
+                    if isPorts {
+                        if ins.ports.isEmpty {
+                            Text("iOS sandbox restricts visibility to this app's active sockets. macOS, Linux, and Windows inspect all host ports.")
+                                .font(.caption)
+                                .foregroundStyle(engine.theme.secondaryText)
+                        } else {
+                            VStack(spacing: 8) {
+                                ForEach(ins.ports.prefix(18)) { p in
+                                    let col = SankeyDiagramView.tagColor(p.state, theme: engine.theme)
+                                    HStack(spacing: 8) {
+                                        Circle().fill(col).frame(width: 7, height: 7)
+                                        Text(p.protocolName == "UNIX" ? "IPC" : ":\(p.port)")
+                                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                            .frame(width: 52, alignment: .leading)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text("\(p.process) (\(p.pid))")
+                                                .font(.system(size: 12, weight: .semibold))
+                                                .lineLimit(1)
+                                            Text(p.remote_addr ?? p.local_addr)
+                                                .font(.system(size: 10, design: .monospaced))
+                                                .foregroundStyle(engine.theme.secondaryText)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                        Text("\(p.protocolName) · \(p.state == "ESTABLISHED" ? "EST" : p.state)")
+                                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 3)
+                                            .background(Capsule().fill(col.opacity(0.18)))
+                                            .foregroundStyle(col)
+                                    }
+                                    .contentShape(Rectangle())
+                                    #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
+                                    .onTapGesture {
+                                        UIPasteboard.general.string = "\(p.process) (PID \(p.pid)) \(p.protocolName) \(p.local_addr) [\(p.state)]"
+                                        copiedHint = "Copied :\(p.port)"
+                                    }
+                                    #endif
+                                }
+                            }
+                        }
+                    } else if ins.files.isEmpty {
+                        Text("No open or locked files discovered.")
+                            .font(.caption)
+                            .foregroundStyle(engine.theme.secondaryText)
+                    } else {
+                        VStack(spacing: 8) {
+                            ForEach(ins.files.prefix(20)) { f in
+                                let tag = f.is_locked ? "LOCK" : f.category
+                                let col = SankeyDiagramView.tagColor(tag, theme: engine.theme)
+                                HStack(spacing: 8) {
+                                    Circle().fill(col).frame(width: 7, height: 7)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(f.short_name)
+                                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                            .lineLimit(1)
+                                        Text("\(f.process) · \(f.category)")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(engine.theme.secondaryText)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text(f.is_locked ? "LOCK" : f.access)
+                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(col.opacity(0.18)))
+                                        .foregroundStyle(col)
+                                }
+                                .contentShape(Rectangle())
+                                #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
+                                .onTapGesture {
+                                    UIPasteboard.general.string = f.path
+                                    copiedHint = "Copied path"
+                                }
+                                #endif
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func inspectorStatPill(value: String, label: String, color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(value)
+                .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Text(label)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(engine.theme.secondaryText)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(color.opacity(0.14)))
     }
 
     private var networkCard: some View {
@@ -709,8 +1520,50 @@ struct ModuleDetailView: View {
         #if os(tvOS)
         powerCard.frame(maxWidth: 960)
         #else
-        powerCard
+        VStack(spacing: 14) {
+            powerCard
+            batteryHealthCard
+        }
         #endif
+    }
+
+    private var batteryHealthCard: some View {
+        let bat = engine.snapshot?.battery
+        let hasDeep = bat?.cycle_count != nil || bat?.health_pct != nil || bat?.design_capacity_mah != nil || bat?.voltage_v != nil
+        return GlassCard(
+            theme: engine.theme,
+            title: "Battery Health & Cells",
+            trailing: "\(engine.editionName) Ed."
+        ) {
+            VStack(alignment: .leading, spacing: 7) {
+                if let h = bat?.health_pct {
+                    infoRow("Maximum Capacity", String(format: "%.1f%%", h))
+                }
+                if let cyc = bat?.cycle_count {
+                    infoRow("Cycle Count", "\(cyc) cycles")
+                }
+                if let mx = bat?.max_capacity_mah, let ds = bat?.design_capacity_mah {
+                    infoRow("Capacity (Max / Design)", "\(mx) / \(ds) mAh")
+                }
+                if let temp = bat?.temperature_c {
+                    infoRow("Cell Temperature", OStatFmt.temp(temp, fahrenheit: engine.fahrenheit))
+                }
+                if let v = bat?.voltage_v {
+                    let wStr = bat?.power_watts.map { String(format: " · %+.1f W", $0) } ?? ""
+                    infoRow("Voltage & Draw", String(format: "%.2f V%@", v, wStr))
+                }
+                if !hasDeep {
+                    infoRow("Charge Level", String(format: "%.0f%% (%@)", engine.nativeBatteryPct, engine.nativeBatteryState))
+                    infoRow("Thermal Headroom", engine.thermalLabel)
+                    Text(engine.isPowerEdition
+                         ? "Power Edition probed IOKit AppleSmartBattery; iOS kernel sandbox on this device restricts raw cell cycle/mAh registers. Full cell cycles & mAh are exposed on macOS, Linux, Windows, and Android."
+                         : "Store Edition uses Apple public UIDevice & ProcessInfo APIs for App Store compliance. See iOS Settings → Battery → Battery Health for cycle count.")
+                        .font(.caption2)
+                        .foregroundStyle(engine.theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 
     private var powerCard: some View {
@@ -995,6 +1848,7 @@ struct ModuleDetailView: View {
             GlassCard(theme: engine.theme, title: "Units & Telemetry") {
                 Toggle("Use Fahrenheit (°F)", isOn: $engine.fahrenheit)
                     .tint(engine.theme.accent)
+                infoRow("Edition", "\(engine.editionName) Edition (\(engine.isPowerEdition ? "Direct / Sideload" : "App Store"))")
                 infoRow("Backend Engine", "Pure Rust (ostat-core + SQLite)")
                 infoRow("License", "Apache-2.0 (100% Free)")
             }

@@ -56,6 +56,41 @@ OpenStatMenus brings real-time hardware telemetry, composable status bar widgets
   </tr>
 </table>
 
+### On-Demand Deep Inspectors (0% Background Overhead)
+
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <strong>Process ⇄ Open Port Sankey</strong><br/>
+      <img src="assets/screenshots/macos_sankey_ports.jpg" alt="OpenStatMenus On-Demand Process to Open Port Sankey Diagram" />
+    </td>
+    <td width="33%" align="center">
+      <strong>Storage Treemap (Space Map)</strong><br/>
+      <img src="assets/screenshots/macos_spacemap_treemap.jpg" alt="OpenStatMenus On-Demand Storage Treemap" />
+    </td>
+    <td width="33%" align="center">
+      <strong>Gross Breakdown &amp; NVMe SMART Health</strong><br/>
+      <img src="assets/screenshots/macos_disks_smart.jpg" alt="OpenStatMenus Storage Breakdown and NVMe SMART Drive Health" />
+    </td>
+  </tr>
+</table>
+
+---
+
+## Two Editions: Power Edition vs. Store Edition
+
+OpenStatMenus ships two official build flavors from the same 100% pure-Rust codebase so power users get deep system diagnostics while App Store & Google Play builds remain 100% compliant with platform sandboxing rules:
+
+| Capability | **Power Edition** *(Default · GitHub / Direct / Self-Signed)* | **Store Edition** *(App Store & Google Play Compliant)* |
+|---|---|---|
+| **Cargo Build Flag** | Default (`--features power`) | `--no-default-features --features store` |
+| **Android APK Flavor** | `assemblePowerRelease` (`org.ostatmenus`) | `assembleStoreRelease` (`org.ostatmenus.store`) |
+| **Apple XCFramework** | `./scripts/build_apple_xcframework.sh` | `./scripts/build_apple_xcframework.sh --store` |
+| **Open Ports & File Locks Sankey** | Full host scan + on-demand **Admin Scan** (macOS Touch ID / Linux Polkit `pkexec` / Windows UAC) | Strictly sandbox-scoped sockets & file descriptors |
+| **Storage Breakdown & Space Map Treemap** | Full home/drive scan + drill-in + iOS Files Folder Picker | Public `statvfs` breakdown + user-selected Folder Picker |
+| **SSD / NVMe SMART Health** | Live NVMe Health %, Wear %, Spare %, Temp, TBW/TBR, Power-On Hours & Media Errors | Public volume health & encryption status |
+| **Battery Health & Cell Diagnostics** | Cycles, Max/Design mAh, Voltage, Temp, Watts (IOKit / `/sys/class/power_supply` / WMI) | Public `UIDevice` / Android `BatteryManager` (incl. Android 14+ `EXTRA_CYCLE_COUNT`) |
+
 ### Spatial &amp; Living Room (visionOS &amp; tvOS)
 
 <table>

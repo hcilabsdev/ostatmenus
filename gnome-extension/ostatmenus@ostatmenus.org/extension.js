@@ -18,8 +18,11 @@ import {
     drawCoreBars,
     drawMultiSegmentRing,
     drawRingGauge,
+    drawSankeyDiagram,
     drawSmoothAreaChart,
     drawStackedHistogram,
+    drawStorageBreakdownBar,
+    drawStorageTreemap,
     drawTokenBar,
     formatBytes,
     formatRate,
@@ -250,6 +253,22 @@ export default class OStatMenusExtension extends Extension {
             if (this._flyout && this._flyoutMeta) this._redrawFlyout();
             return;
         }
+        if (msg.type === 'inspector') {
+            this.state.inspector = msg.data || null;
+            this._refreshOpenPanelsIdle();
+            return;
+        }
+        if (msg.type === 'storage_breakdown') {
+            this.state.storageBreakdown = msg.data || null;
+            this._refreshOpenPanelsIdle();
+            return;
+        }
+        if (msg.type === 'space_map') {
+            this.state.spaceMap = msg.data || null;
+            if (msg.data?.breakdown) this.state.storageBreakdown = msg.data.breakdown;
+            this._refreshOpenPanelsIdle();
+            return;
+        }
         if (msg.type === 'snapshot') {
             this.state.snapshot = msg.snapshot;
             this.state.history = msg.history;
@@ -267,6 +286,16 @@ export default class OStatMenusExtension extends Extension {
             for (const det of this._detached) this._refreshDetached(det);
             if (this._flyout && this._flyoutMeta) this._redrawFlyout();
         }
+    }
+
+    _refreshOpenPanelsIdle() {
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            for (const ind of this._indicators.values()) {
+                if (ind.menu && ind.menu.isOpen) ind.rebuildMenu();
+            }
+            for (const det of this._detached) this._refreshDetached(det);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     shiftModuleOrder(modId, delta) {
@@ -714,58 +743,224 @@ export default class OStatMenusExtension extends Extension {
         }
 
         if (modId === 'disks') {
-            const c1 = mkCard();
-            addHeader(c1, 'VOLUMES');
-            for (const v of snap.disks.volumes.slice(0, 4)) {
-                addRow(c1, `${v.name} (${Math.round(v.used_pct)}%)`, `${formatBytes(v.free_bytes)} free`);
+            const tab = this.state.diskTab || 0;
+            const tabRow = new St.BoxLayout({style_class: 'ostat-row'});
+            for (const [idx, lbl] of [[0, 'Storage'], [1, 'Space Map'], [2, 'File Locks']]) {
+                const b = new St.Button({
+                    label: lbl,
+                    x_expand: true,
+                    style_class: `ostat-pill ${tab === idx ? 'ostat-pill-active' : ''}`,
+                });
+                b.connect('clicked', () => {
+                    this.state.diskTab = idx;
+                    if (idx === 0 && !this.state.storageBreakdown) {
+                        this.sendCommand({cmd: 'storage_breakdown'});
+                    } else if (idx === 1 && !this.state.spaceMap) {
+                        this.sendCommand({cmd: 'scan_space_map', root_path: null});
+                    } else if (idx === 2 && !this.state.inspector) {
+                        this.sendCommand({cmd: 'inspect_ports_files'});
+                    }
+                    this._refreshOpenPanelsIdle();
+                });
+                tabRow.add_child(b);
             }
-            const c2 = mkCard('disk');
-            addHeader(c2, 'ACTIVITY', null, true);
-            addRow(c2, `● Read ${formatRate(snap.disks.activity.read_bytes_per_sec)}`, `● Write ${formatRate(snap.disks.activity.write_bytes_per_sec)}`);
-            const canvas = new St.DrawingArea({width: 296, height: 50});
-            canvas.connect('repaint', a => {
-                const cr = a.get_context();
-                const [w, h] = a.get_surface_size();
-                drawCenteredWaveform(cr, w, h, hist.disk_io, pal.diskRead, pal.diskWrite, pal, 56);
-                cr.$dispose();
-            });
-            c2.add_child(canvas);
-            const maxLat = Math.max(snap.disks.activity.read_latency_ms || 0, snap.disks.activity.write_latency_ms || 0);
-            addRow(
-                c2,
-                `IOPS R:${Math.round(snap.disks.activity.read_iops)} W:${Math.round(snap.disks.activity.write_iops)}`,
-                maxLat > 0.05 ? `Lat ${maxLat.toFixed(1)} ms` : 'Healthy'
-            );
+            container.add_child(tabRow);
+
+            if (tab === 0) {
+                if (!this.state.storageBreakdown) {
+                    this.sendCommand({cmd: 'storage_breakdown'});
+                }
+                const c1 = mkCard();
+                addHeader(c1, 'VOLUMES');
+                for (const v of snap.disks.volumes.slice(0, 4)) {
+                    addRow(c1, `${v.name} (${Math.round(v.used_pct)}%)`, `${formatBytes(v.free_bytes)} free`);
+                }
+                if (this.state.storageBreakdown) {
+                    const br = this.state.storageBreakdown;
+                    const cb = mkCard();
+                    addHeader(cb, 'STORAGE BREAKDOWN', `${formatBytes(br.used_bytes)} used`);
+                    const bar = new St.DrawingArea({width: 296, height: 14});
+                    bar.connect('repaint', a => {
+                        const cr = a.get_context();
+                        const [w, h] = a.get_surface_size();
+                        drawStorageBreakdownBar(cr, w, h, br, pal);
+                        cr.$dispose();
+                    });
+                    cb.add_child(bar);
+                    for (const cat of (br.categories || []).slice(0, 5)) {
+                        addRow(cb, cat.label, `${formatBytes(cat.bytes)} (${cat.pct.toFixed(1)}%)`);
+                    }
+                }
+                const c2 = mkCard('disk');
+                addHeader(c2, 'ACTIVITY', null, true);
+                addRow(c2, `● Read ${formatRate(snap.disks.activity.read_bytes_per_sec)}`, `● Write ${formatRate(snap.disks.activity.write_bytes_per_sec)}`);
+                const canvas = new St.DrawingArea({width: 296, height: 50});
+                canvas.connect('repaint', a => {
+                    const cr = a.get_context();
+                    const [w, h] = a.get_surface_size();
+                    drawCenteredWaveform(cr, w, h, hist.disk_io, pal.diskRead, pal.diskWrite, pal, 56);
+                    cr.$dispose();
+                });
+                c2.add_child(canvas);
+                const maxLat = Math.max(snap.disks.activity.read_latency_ms || 0, snap.disks.activity.write_latency_ms || 0);
+                addRow(
+                    c2,
+                    `IOPS R:${Math.round(snap.disks.activity.read_iops)} W:${Math.round(snap.disks.activity.write_iops)}`,
+                    maxLat > 0.05 ? `Lat ${maxLat.toFixed(1)} ms` : 'Healthy'
+                );
+                if (snap.disks.smart_drives && snap.disks.smart_drives.length > 0) {
+                    const cs = mkCard();
+                    addHeader(cs, 'SSD & DRIVE HEALTH · SMART');
+                    for (const d of snap.disks.smart_drives.slice(0, 3)) {
+                        const hp = d.health_pct != null ? `${Math.round(d.health_pct)}% · ${d.status}` : d.status;
+                        addRow(cs, `${d.model.slice(0, 20)} (${d.protocol})`, hp);
+                        const bits = [];
+                        if (d.temperature_c != null) bits.push(formatTemp(d.temperature_c, cfg.fahrenheit));
+                        if (d.percentage_used != null) bits.push(`Wear ${d.percentage_used}%`);
+                        if (d.power_on_hours != null) bits.push(`${d.power_on_hours}h`);
+                        if (d.data_written_bytes != null) bits.push(`TBW ${formatBytes(d.data_written_bytes)}`);
+                        if (bits.length > 0) addRow(cs, bits.join(' · '), '', false);
+                    }
+                }
+            } else if (tab === 1) {
+                const sm = this.state.spaceMap;
+                const cs = mkCard();
+                addHeader(cs, 'SPACE MAP · ON-DEMAND', sm ? `${sm.scan_ms} ms · 0% idle` : 'Idle');
+                const btnRow = new St.BoxLayout({style_class: 'ostat-row'});
+                const scanBtn = new St.Button({label: '↻ Scan Home', style_class: 'ostat-pill ostat-pill-active'});
+                scanBtn.connect('clicked', () => this.sendCommand({cmd: 'scan_space_map', root_path: null}));
+                btnRow.add_child(scanBtn);
+                if (sm) {
+                    btnRow.add_child(new St.Label({
+                        text: ` ${formatBytes(sm.total_bytes)} · ${sm.total_files} files`,
+                        style_class: 'ostat-label-secondary',
+                    }));
+                }
+                cs.add_child(btnRow);
+                const tCanvas = new St.DrawingArea({width: 296, height: 170});
+                tCanvas.connect('repaint', a => {
+                    const cr = a.get_context();
+                    const [w, h] = a.get_surface_size();
+                    drawStorageTreemap(cr, w, h, sm?.rects || [], pal);
+                    cr.$dispose();
+                });
+                cs.add_child(tCanvas);
+                if (sm && sm.largest_items) {
+                    const cl = mkCard();
+                    addHeader(cl, 'LARGEST FOLDERS & FILES');
+                    for (const it of sm.largest_items.slice(0, 7)) {
+                        addRow(cl, `${it.is_dir ? '▸ ' : ''}${it.name.slice(0, 22)}`, formatBytes(it.bytes));
+                    }
+                }
+            } else {
+                const ins = this.state.inspector;
+                const cf = mkCard();
+                addHeader(cf, 'FILE LOCKS · SANKEY (ON-DEMAND)', ins ? `${ins.scan_ms} ms` : 'Idle');
+                const bRow = new St.BoxLayout({style_class: 'ostat-row'});
+                const rBtn = new St.Button({label: '↻ Scan', style_class: 'ostat-pill ostat-pill-active'});
+                rBtn.connect('clicked', () => this.sendCommand({cmd: 'inspect_ports_files'}));
+                const aBtn = new St.Button({label: '🔓 Admin Scan', style_class: 'ostat-pill'});
+                aBtn.connect('clicked', () => this.sendCommand({cmd: 'inspect_elevated'}));
+                bRow.add_child(rBtn);
+                bRow.add_child(aBtn);
+                cf.add_child(bRow);
+                const sCanvas = new St.DrawingArea({width: 296, height: 170});
+                sCanvas.connect('repaint', a => {
+                    const cr = a.get_context();
+                    const [w, h] = a.get_surface_size();
+                    drawSankeyDiagram(cr, w, h, ins?.file_flows || [], pal);
+                    cr.$dispose();
+                });
+                cf.add_child(sCanvas);
+                if (ins && ins.files) {
+                    const cl = mkCard();
+                    addHeader(cl, `LOCKED (${ins.total_locked_files}) · FDS (${ins.total_open_write_files})`);
+                    for (const f of ins.files.slice(0, 7)) {
+                        addRow(cl, `${f.process.slice(0, 12)} · ${f.short_name.slice(0, 16)}`, f.is_locked ? 'LOCK' : f.access);
+                    }
+                }
+            }
         }
 
         if (modId === 'network' || modId === 'combined') {
-            const c1 = mkCard('network');
-            addHeader(c1, `NETWORK · ${snap.network.primary_interface || 'Auto'}`, null, modId === 'network');
-            addRow(c1, `↑ ${formatRate(snap.network.total_tx_bytes_per_sec)}`, `↓ ${formatRate(snap.network.total_rx_bytes_per_sec)}`);
-            const canvas = new St.DrawingArea({width: 296, height: 50});
-            canvas.connect('repaint', a => {
-                const cr = a.get_context();
-                const [w, h] = a.get_surface_size();
-                const ser = (hist.network || []).map(([d, u]) => [u, d]);
-                drawCenteredWaveform(cr, w, h, ser, pal.netUp, pal.netDown, pal, 56);
-                cr.$dispose();
-            });
-            c1.add_child(canvas);
+            let showPorts = false;
             if (modId === 'network') {
-                const c2 = mkCard();
-                addHeader(c2, 'ADDRESSES & PING');
-                const prim = snap.network.interfaces.find(i => i.is_primary) || snap.network.interfaces[0];
-                addRow(c2, 'Public IP', snap.network.public_ip || 'Detecting…');
-                addRow(c2, 'Local IPv4', prim?.ipv4 || '—');
-                const pingVal = snap.network.ping.latency_ms
-                    ? (snap.network.ping.jitter_ms >= 0.1
-                        ? `${snap.network.ping.latency_ms.toFixed(1)} ms ±${snap.network.ping.jitter_ms.toFixed(1)}`
-                        : `${snap.network.ping.latency_ms.toFixed(1)} ms`)
-                    : '—';
-                addRow(c2, `Ping (${snap.network.ping.host})`, pingVal);
-                const sk = snap.network.sockets;
-                if (sk && (sk.tcp_established > 0 || sk.tcp_listen > 0 || sk.udp_sockets > 0)) {
-                    addRow(c2, 'Active Sockets', `TCP ${sk.tcp_established}/${sk.tcp_listen} · UDP ${sk.udp_sockets}`);
+                const ntab = this.state.netTab || 0;
+                showPorts = ntab === 1;
+                const tabRow = new St.BoxLayout({style_class: 'ostat-row'});
+                for (const [idx, lbl] of [[0, 'Traffic'], [1, 'Open Ports']]) {
+                    const b = new St.Button({
+                        label: lbl,
+                        x_expand: true,
+                        style_class: `ostat-pill ${ntab === idx ? 'ostat-pill-active' : ''}`,
+                    });
+                    b.connect('clicked', () => {
+                        this.state.netTab = idx;
+                        if (idx === 1 && !this.state.inspector) {
+                            this.sendCommand({cmd: 'inspect_ports_files'});
+                        }
+                        this._refreshOpenPanelsIdle();
+                    });
+                    tabRow.add_child(b);
+                }
+                container.add_child(tabRow);
+            }
+            if (showPorts) {
+                const ins = this.state.inspector;
+                const cp = mkCard();
+                addHeader(cp, 'OPEN PORTS · SANKEY (ON-DEMAND)', ins ? `${ins.scan_ms} ms` : 'Idle');
+                const bRow = new St.BoxLayout({style_class: 'ostat-row'});
+                const rBtn = new St.Button({label: '↻ Scan', style_class: 'ostat-pill ostat-pill-active'});
+                rBtn.connect('clicked', () => this.sendCommand({cmd: 'inspect_ports_files'}));
+                const aBtn = new St.Button({label: '🔓 Admin Scan', style_class: 'ostat-pill'});
+                aBtn.connect('clicked', () => this.sendCommand({cmd: 'inspect_elevated'}));
+                bRow.add_child(rBtn);
+                bRow.add_child(aBtn);
+                cp.add_child(bRow);
+                const sCanvas = new St.DrawingArea({width: 296, height: 170});
+                sCanvas.connect('repaint', a => {
+                    const cr = a.get_context();
+                    const [w, h] = a.get_surface_size();
+                    drawSankeyDiagram(cr, w, h, ins?.port_flows || [], pal);
+                    cr.$dispose();
+                });
+                cp.add_child(sCanvas);
+                if (ins && ins.ports) {
+                    const cl = mkCard();
+                    addHeader(cl, `LISTEN (${ins.total_listening_ports}) · ACTIVE (${ins.total_active_ports})`);
+                    for (const p of ins.ports.slice(0, 8)) {
+                        addRow(cl, `:${p.port} ${p.protocol} · ${p.process.slice(0, 14)}`, p.state === 'ESTABLISHED' ? 'EST' : p.state);
+                    }
+                }
+            } else {
+                const c1 = mkCard('network');
+                addHeader(c1, `NETWORK · ${snap.network.primary_interface || 'Auto'}`, null, modId === 'network');
+                addRow(c1, `↑ ${formatRate(snap.network.total_tx_bytes_per_sec)}`, `↓ ${formatRate(snap.network.total_rx_bytes_per_sec)}`);
+                const canvas = new St.DrawingArea({width: 296, height: 50});
+                canvas.connect('repaint', a => {
+                    const cr = a.get_context();
+                    const [w, h] = a.get_surface_size();
+                    const ser = (hist.network || []).map(([d, u]) => [u, d]);
+                    drawCenteredWaveform(cr, w, h, ser, pal.netUp, pal.netDown, pal, 56);
+                    cr.$dispose();
+                });
+                c1.add_child(canvas);
+                if (modId === 'network') {
+                    const c2 = mkCard();
+                    addHeader(c2, 'ADDRESSES & PING');
+                    const prim = snap.network.interfaces.find(i => i.is_primary) || snap.network.interfaces[0];
+                    addRow(c2, 'Public IP', snap.network.public_ip || 'Detecting…');
+                    addRow(c2, 'Local IPv4', prim?.ipv4 || '—');
+                    const pingVal = snap.network.ping.latency_ms
+                        ? (snap.network.ping.jitter_ms >= 0.1
+                            ? `${snap.network.ping.latency_ms.toFixed(1)} ms ±${snap.network.ping.jitter_ms.toFixed(1)}`
+                            : `${snap.network.ping.latency_ms.toFixed(1)} ms`)
+                        : '—';
+                    addRow(c2, `Ping (${snap.network.ping.host})`, pingVal);
+                    const sk = snap.network.sockets;
+                    if (sk && (sk.tcp_established > 0 || sk.tcp_listen > 0 || sk.udp_sockets > 0)) {
+                        addRow(c2, 'Active Sockets', `TCP ${sk.tcp_established}/${sk.tcp_listen} · UDP ${sk.udp_sockets}`);
+                    }
                 }
             }
         }
@@ -788,10 +983,20 @@ export default class OStatMenusExtension extends Extension {
         if (modId === 'battery') {
             const b = snap.battery;
             const c1 = mkCard('battery');
-            addHeader(c1, 'POWER', b.present ? `${Math.round(b.percentage)}%` : 'AC Power');
+            addHeader(c1, 'POWER & BATTERY HEALTH', b.present ? `${Math.round(b.percentage)}%` : 'AC Power');
             addRow(c1, 'Source', b.power_source);
             if (b.present) {
                 addRow(c1, 'Health · Cycles', `${Math.round(b.health_pct || 100)}% · ${b.cycle_count ?? '—'}`);
+                if (b.max_capacity_mah && b.design_capacity_mah) {
+                    addRow(c1, 'Capacity (Max / Design)', `${b.max_capacity_mah} / ${b.design_capacity_mah} mAh`);
+                }
+                if (b.voltage_v || b.power_watts || b.temperature_c) {
+                    const bits = [];
+                    if (b.voltage_v) bits.push(`${b.voltage_v.toFixed(2)}V`);
+                    if (b.power_watts) bits.push(`${b.power_watts.toFixed(1)}W`);
+                    if (b.temperature_c) bits.push(formatTemp(b.temperature_c, cfg.fahrenheit));
+                    addRow(c1, 'Cell Diagnostics', bits.join(' · '));
+                }
             }
         }
 

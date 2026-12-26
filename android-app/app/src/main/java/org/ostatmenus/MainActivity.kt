@@ -145,6 +145,11 @@ data class MobileTelemetry(
     val batteryPct: Double = 100.0,
     val batteryCharging: Boolean = false,
     val batteryTempC: Double = 28.0,
+    val batteryHealthLabel: String = "Good",
+    val batteryVoltageV: Double = 0.0,
+    val batteryTech: String = "Li-ion",
+    val batteryCycles: Int? = null,
+    val batteryHealthPct: Double? = null,
     val thermalStatus: String = "Nominal",
     val thermalFrac: Double = 0.25,
     val uptimeSecs: Long = 0L,
@@ -259,6 +264,21 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                 val charging = batStatus == BatteryManager.BATTERY_STATUS_CHARGING ||
                     batStatus == BatteryManager.BATTERY_STATUS_FULL
                 val batTempC = (batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 280) ?: 280) / 10.0
+                val batVoltageV = (batIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0) / 1000.0
+                val batTech = batIntent?.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY) ?: "Li-ion"
+                val batHealthLbl = when (batIntent?.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_GOOD)) {
+                    BatteryManager.BATTERY_HEALTH_GOOD -> "Good"
+                    BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Overheat"
+                    BatteryManager.BATTERY_HEALTH_DEAD -> "Dead"
+                    BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Over Voltage"
+                    BatteryManager.BATTERY_HEALTH_COLD -> "Cold"
+                    else -> "Good"
+                }
+                var batCycles: Int? = if (Build.VERSION.SDK_INT >= 34) {
+                    val c = batIntent?.getIntExtra("android.os.extra.CYCLE_COUNT", -1) ?: -1
+                    if (c >= 0) c else null
+                } else null
+                var batHealthPct: Double? = null
 
                 val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
                 val (thermLabel, thermFrac) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -367,6 +387,11 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     batteryPct = batPct,
                     batteryCharging = charging,
                     batteryTempC = batTempC,
+                    batteryHealthLabel = batHealthLbl,
+                    batteryVoltageV = batVoltageV,
+                    batteryTech = batTech,
+                    batteryCycles = batCycles,
+                    batteryHealthPct = batHealthPct,
                     thermalStatus = thermLabel,
                     thermalFrac = thermFrac,
                     uptimeSecs = SystemClock.elapsedRealtime() / 1000L,
@@ -503,6 +528,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                                     Spacer(Modifier.weight(1f))
                                     Switch(checked = fahrenheit, onCheckedChange = { fahrenheit = it })
                                 }
+                                InfoRow("Edition", "${BuildConfig.EDITION_NAME} Edition (${if (BuildConfig.IS_POWER_EDITION) "Sideload / Direct" else "Google Play"})", theme)
                                 InfoRow("Rust JNI Core", if (telemetry.rustEngineActive) "Active (ostat_mobile)" else "Android Native", theme)
                                 InfoRow("Device", "${Build.MANUFACTURER} ${Build.MODEL}", theme)
                                 InfoRow("Android", "API ${Build.VERSION.SDK_INT} (${Build.VERSION.RELEASE})", theme)
@@ -545,7 +571,8 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                                 Spacer(Modifier.weight(1f))
                                 Switch(checked = fahrenheit, onCheckedChange = { fahrenheit = it })
                             }
-                            InfoRow("Rust JNI Core", if (telemetry.rustEngineActive) "Active (ostat_mobile)" else "Android Native", theme)
+                            InfoRow("Edition", "${BuildConfig.EDITION_NAME} Edition (${if (BuildConfig.IS_POWER_EDITION) "Sideload / Direct" else "Google Play"})", theme)
+                                InfoRow("Rust JNI Core", if (telemetry.rustEngineActive) "Active (ostat_mobile)" else "Android Native", theme)
                             InfoRow("Device", "${Build.MANUFACTURER} ${Build.MODEL}", theme)
                             InfoRow("Android", "API ${Build.VERSION.SDK_INT} (${Build.VERSION.RELEASE})", theme)
                         }
@@ -588,8 +615,8 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                 ) {
                     when (tab) {
                         NavTab.Memory -> MemoryGlassCard(telemetry, theme)
-                        NavTab.Storage -> StorageGlassCard(telemetry, theme)
-                        NavTab.Network -> NetworkGlassCard(telemetry, theme)
+                        NavTab.Storage -> AndroidStorageSection(telemetry, theme)
+                        NavTab.Network -> AndroidNetworkSection(telemetry, theme)
                         NavTab.Thermal, NavTab.Power -> ThermalPowerGlassCard(telemetry, theme, fahrenheit)
                         NavTab.Weather, NavTab.Astronomy -> WeatherAstroGlassCard(telemetry, weather, theme, fahrenheit)
                         else -> CpuGlassCard(telemetry, theme, timeframe, { timeframe = it })
@@ -1273,7 +1300,12 @@ fun ThermalPowerGlassCard(t: MobileTelemetry, theme: GlassTheme, fahrenheit: Boo
             )
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 InfoRow("Thermal State", t.thermalStatus, theme)
+                InfoRow("Battery Health", t.batteryHealthPct?.let { "${it.toInt()}% (${t.batteryHealthLabel})" } ?: t.batteryHealthLabel, theme)
+                t.batteryCycles?.let { InfoRow("Cycle Count", "$it cycles", theme) }
                 InfoRow("Battery Temp", fmtTemp(t.batteryTempC, fahrenheit), theme)
+                if (t.batteryVoltageV > 0.5) {
+                    InfoRow("Voltage · Tech", "${"%.2f".format(t.batteryVoltageV)}V · ${t.batteryTech}", theme)
+                }
                 InfoRow("Status", if (t.batteryCharging) "Charging / AC" else "Discharging", theme)
             }
         }

@@ -839,6 +839,7 @@ impl DiskCollector {
                     protocol: proto.to_string(),
                     smart_capable: true,
                     status: "Healthy".to_string(),
+                    ..Default::default()
                 });
             }
         }

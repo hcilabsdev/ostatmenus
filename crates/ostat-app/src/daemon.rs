@@ -92,6 +92,13 @@ enum DaemonCmd {
     },
     ToggleCenteredWaveforms,
     ReloadConfig,
+    InspectPortsFiles,
+    InspectElevated,
+    StorageBreakdown,
+    ScanSpaceMap {
+        #[serde(default)]
+        root_path: Option<String>,
+    },
 }
 
 fn default_buckets() -> usize {
@@ -330,6 +337,49 @@ pub fn run_daemon(override_interval: Option<u64>) {
                     collector.set_ping_host(cfg.ping_host.clone());
                     collector.set_weather_location(cfg.custom_weather_city.clone());
                     force_emit = true;
+                }
+                DaemonCmd::InspectPortsFiles => {
+                    let data = ostat_core::inspector::sample_ports_and_files();
+                    let resp = serde_json::json!({
+                        "type": "inspector",
+                        "data": data,
+                    });
+                    let mut lock = stdout.lock();
+                    if !emit_json(&mut lock, &resp) {
+                        return;
+                    }
+                }
+                DaemonCmd::InspectElevated => {
+                    let resp = match ostat_core::inspector::sample_ports_and_files_elevated() {
+                        Ok(data) => serde_json::json!({ "type": "inspector", "data": data }),
+                        Err(err) => serde_json::json!({ "type": "inspector_error", "error": err }),
+                    };
+                    let mut lock = stdout.lock();
+                    if !emit_json(&mut lock, &resp) {
+                        return;
+                    }
+                }
+                DaemonCmd::StorageBreakdown => {
+                    let data = ostat_core::storage_map::sample_storage_breakdown();
+                    let resp = serde_json::json!({
+                        "type": "storage_breakdown",
+                        "data": data,
+                    });
+                    let mut lock = stdout.lock();
+                    if !emit_json(&mut lock, &resp) {
+                        return;
+                    }
+                }
+                DaemonCmd::ScanSpaceMap { root_path } => {
+                    let data = ostat_core::storage_map::scan_space_map(root_path.as_deref());
+                    let resp = serde_json::json!({
+                        "type": "space_map",
+                        "data": data,
+                    });
+                    let mut lock = stdout.lock();
+                    if !emit_json(&mut lock, &resp) {
+                        return;
+                    }
                 }
             }
         }

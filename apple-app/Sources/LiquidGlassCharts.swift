@@ -298,3 +298,502 @@ struct MoonPhaseDisc: View {
         }
     }
 }
+
+// MARK: - Interactive Liquid Glass Sankey Ribbon Diagram
+
+struct SankeyDiagramView: View {
+    let flows: [SankeyFlow]
+    let theme: OStatTheme
+    let emptyMessage: String
+    var height: CGFloat = 236
+    @State private var selectedNode: String? = nil
+
+    private static let nodePalette: [Color] = [
+        Color(red: 0.40, green: 0.56, blue: 1.0),
+        Color(red: 0.30, green: 0.85, blue: 0.56),
+        Color(red: 0.72, green: 0.48, blue: 0.98),
+        Color(red: 0.98, green: 0.68, blue: 0.28),
+        Color(red: 0.94, green: 0.40, blue: 0.62),
+        Color(red: 0.32, green: 0.82, blue: 0.92),
+        Color(red: 0.96, green: 0.50, blue: 0.36),
+    ]
+
+    static func tagColor(_ tag: String, theme: OStatTheme) -> Color {
+        switch tag {
+        case "LISTEN": return Color(red: 0.28, green: 0.86, blue: 0.56)
+        case "ESTABLISHED": return theme.accent
+        case "UDP": return Color(red: 0.98, green: 0.70, blue: 0.26)
+        case "LOCK": return Color(red: 0.96, green: 0.34, blue: 0.46)
+        case "Database": return Color(red: 0.98, green: 0.68, blue: 0.28)
+        case "Workspace": return theme.accent
+        case "RW": return theme.secondary
+        default: return Color(red: 0.66, green: 0.54, blue: 0.98)
+        }
+    }
+
+    private struct Layout {
+        let leftNodes: [(String, Double)]
+        let rightNodes: [(String, Double)]
+        let activeFlows: [SankeyFlow]
+    }
+
+    private func computeLayout() -> Layout {
+        var lTotals: [String: Double] = [:]
+        for f in flows {
+            lTotals[f.source, default: 0] += Double(max(1, f.weight))
+        }
+        var leftNodes = lTotals.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+        if leftNodes.count > 7 { leftNodes = Array(leftNodes.prefix(7)) }
+        let lSet = Set(leftNodes.map(\.key))
+
+        var active = flows.filter { lSet.contains($0.source) }
+        var rTotals: [String: Double] = [:]
+        for f in active {
+            rTotals[f.target, default: 0] += Double(max(1, f.weight))
+        }
+        var rightNodes = rTotals.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+        if rightNodes.count > 7 { rightNodes = Array(rightNodes.prefix(7)) }
+        let rSet = Set(rightNodes.map(\.key))
+        active = active.filter { rSet.contains($0.target) }
+
+        var lSum: [String: Double] = [:]
+        var rSum: [String: Double] = [:]
+        for f in active {
+            lSum[f.source, default: 0] += Double(max(1, f.weight))
+            rSum[f.target, default: 0] += Double(max(1, f.weight))
+        }
+        var finalLeft: [(String, Double)] = []
+        for entry in leftNodes {
+            if let sum = lSum[entry.key] {
+                finalLeft.append((entry.key, sum))
+            }
+        }
+        finalLeft.sort { a, b in
+            a.1 == b.1 ? a.0 < b.0 : a.1 > b.1
+        }
+        var lIdx: [String: Int] = [:]
+        for (idx, item) in finalLeft.enumerated() {
+            lIdx[item.0] = idx
+        }
+
+        // Barycenter sort right nodes to minimize ribbon crossings
+        func bary(_ name: String) -> Double {
+            var num = 0.0
+            var den = 0.0
+            for f in active where f.target == name {
+                if let i = lIdx[f.source] {
+                    let w = Double(max(1, f.weight))
+                    num += Double(i) * w
+                    den += w
+                }
+            }
+            return den > 0 ? num / den : 0
+        }
+        var finalRight: [(String, Double)] = []
+        for entry in rightNodes {
+            if let sum = rSum[entry.key] {
+                finalRight.append((entry.key, sum))
+            }
+        }
+        finalRight.sort { a, b in
+            let ba = bary(a.0)
+            let bb = bary(b.0)
+            return abs(ba - bb) > 0.001 ? ba < bb : a.1 > b.1
+        }
+        var rIdx: [String: Int] = [:]
+        for (idx, item) in finalRight.enumerated() {
+            rIdx[item.0] = idx
+        }
+        active.sort {
+            let la = lIdx[$0.source] ?? 99, lb = lIdx[$1.source] ?? 99
+            if la != lb { return la < lb }
+            return (rIdx[$0.target] ?? 99) < (rIdx[$1.target] ?? 99)
+        }
+        return Layout(leftNodes: finalLeft, rightNodes: finalRight, activeFlows: active)
+    }
+
+    private func fitText(_ text: String, maxChars: Int) -> String {
+        if text.count <= maxChars { return text }
+        return String(text.prefix(max(3, maxChars - 1))) + "…"
+    }
+
+    var body: some View {
+        let layout = computeLayout()
+        if layout.activeFlows.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 24))
+                    .foregroundStyle(theme.secondaryText.opacity(0.65))
+                Text(emptyMessage)
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(theme.secondaryText)
+            }
+            .frame(maxWidth: .infinity, minHeight: 150)
+            .padding()
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(theme.isLight ? 0.05 : 0.25)))
+        } else {
+            VStack(spacing: 8) {
+                Canvas { ctx, size in
+                    let padY: CGFloat = 10
+                    let padX: CGFloat = 6
+                    let gap: CGFloat = 6
+                    let availH = max(40, size.height - padY * 2)
+                    // Spacious side columns so labels NEVER clip off left or right edges on iPhone!
+                    let leftColW = max(78, min(140, size.width * 0.34))
+                    let rightColW = max(92, min(168, size.width * 0.38))
+                    let barW: CGFloat = 5.5
+                    let lBarX = padX + leftColW
+                    let rBarX = size.width - padX - rightColW - barW
+                    let x0 = lBarX + barW + 1.5
+                    let x1 = max(x0 + 24, rBarX - 1.5)
+                    let mx = (x0 + x1) * 0.5
+                    let maxLeftChars = max(9, Int((leftColW - 8) / 6.2))
+                    let maxRightChars = max(10, Int((rightColW - 8) / 5.8))
+
+                    func colRects(_ nodes: [(String, Double)]) -> [(CGFloat, CGFloat)] {
+                        let n = max(1, nodes.count)
+                        let usable = max(16, availH - gap * CGFloat(n - 1))
+                        let minH = min(usable / CGFloat(n), 15)
+                        let tot = max(1.0, nodes.reduce(0.0) { $0 + $1.1 })
+                        var hs = nodes.map { max(minH, CGFloat($0.1 / tot) * usable) }
+                        let sumH = hs.reduce(0, +)
+                        if sumH > usable {
+                            let s = usable / sumH
+                            hs = hs.map { $0 * s }
+                        }
+                        var out: [(CGFloat, CGFloat)] = []
+                        var cur = padY
+                        for h in hs {
+                            out.append((cur, cur + h))
+                            cur += h + gap
+                        }
+                        return out
+                    }
+
+                    let lPos = colRects(layout.leftNodes)
+                    let rPos = colRects(layout.rightNodes)
+                    let lIdx = Dictionary(uniqueKeysWithValues: layout.leftNodes.enumerated().map { ($0.element.0, $0.offset) })
+                    let rIdx = Dictionary(uniqueKeysWithValues: layout.rightNodes.enumerated().map { ($0.element.0, $0.offset) })
+                    var lCur = lPos.map(\.0)
+                    var rCur = rPos.map(\.0)
+
+                    // 1. Draw smooth cubic Bézier ribbons
+                    for f in layout.activeFlows {
+                        guard let li = lIdx[f.source], let ri = rIdx[f.target] else { continue }
+                        let wt = Double(max(1, f.weight))
+                        let lSpan = (lPos[li].1 - lPos[li].0) * CGFloat(wt / max(1, layout.leftNodes[li].1))
+                        let rSpan = (rPos[ri].1 - rPos[ri].0) * CGFloat(wt / max(1, layout.rightNodes[ri].1))
+                        let y0t = lCur[li]
+                        let y0b = min(lPos[li].1, y0t + lSpan)
+                        lCur[li] = y0b
+                        let y1t = rCur[ri]
+                        let y1b = min(rPos[ri].1, y1t + rSpan)
+                        rCur[ri] = y1b
+
+                        let isFocused = selectedNode == nil || selectedNode == f.source || selectedNode == f.target
+                        let baseColor = Self.tagColor(f.tag, theme: theme)
+                        let fillOpacity = isFocused ? 0.46 : 0.09
+                        let edgeOpacity = isFocused ? 0.88 : 0.16
+
+                        var ribbon = Path()
+                        ribbon.move(to: CGPoint(x: x0, y: y0t))
+                        ribbon.addCurve(to: CGPoint(x: x1, y: y1t), control1: CGPoint(x: mx, y: y0t), control2: CGPoint(x: mx, y: y1t))
+                        ribbon.addLine(to: CGPoint(x: x1, y: y1b))
+                        ribbon.addCurve(to: CGPoint(x: x0, y: y0b), control1: CGPoint(x: mx, y: y1b), control2: CGPoint(x: mx, y: y0b))
+                        ribbon.closeSubpath()
+                        ctx.fill(ribbon, with: .color(baseColor.opacity(fillOpacity)))
+
+                        var topEdge = Path()
+                        topEdge.move(to: CGPoint(x: x0, y: y0t))
+                        topEdge.addCurve(to: CGPoint(x: x1, y: y1t), control1: CGPoint(x: mx, y: y0t), control2: CGPoint(x: mx, y: y1t))
+                        ctx.stroke(topEdge, with: .color(baseColor.opacity(edgeOpacity)), lineWidth: 1.0)
+                    }
+
+                    // 2. Draw glowing node bars & cleanly fitted labels inside clipped bounds
+                    for (i, node) in layout.leftNodes.enumerated() {
+                        let (yt, yb) = lPos[i]
+                        let col = Self.nodePalette[i % Self.nodePalette.count]
+                        let dim = selectedNode != nil && selectedNode != node.0
+                        let rect = CGRect(x: lBarX, y: yt, width: barW, height: max(5, yb - yt))
+                        ctx.fill(Path(roundedRect: rect, cornerRadius: 2.5), with: .color(col.opacity(dim ? 0.35 : 1.0)))
+                        let lbl = fitText(node.0, maxChars: maxLeftChars)
+                        let txt = Text(lbl)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(theme.primaryText.opacity(dim ? 0.42 : 0.96))
+                        let resolved = ctx.resolve(txt)
+                        let midY = (yt + yb) * 0.5
+                        let labelRect = CGRect(x: padX, y: midY - 9, width: max(20, leftColW - 6), height: 18)
+                        ctx.drawLayer { lctx in
+                            lctx.clip(to: Path(labelRect))
+                            lctx.draw(resolved, at: CGPoint(x: lBarX - 6, y: midY), anchor: .trailing)
+                        }
+                    }
+
+                    for (i, node) in layout.rightNodes.enumerated() {
+                        let (yt, yb) = rPos[i]
+                        let tag = layout.activeFlows.first(where: { $0.target == node.0 })?.tag ?? ""
+                        let col = Self.tagColor(tag, theme: theme)
+                        let dim = selectedNode != nil && selectedNode != node.0
+                        let rect = CGRect(x: rBarX, y: yt, width: barW, height: max(5, yb - yt))
+                        ctx.fill(Path(roundedRect: rect, cornerRadius: 2.5), with: .color(col.opacity(dim ? 0.35 : 1.0)))
+                        let lbl = fitText(node.0, maxChars: maxRightChars)
+                        let txt = Text(lbl)
+                            .font(.system(size: 9.8, weight: .bold, design: .monospaced))
+                            .foregroundStyle(theme.primaryText.opacity(dim ? 0.42 : 0.96))
+                        let resolved = ctx.resolve(txt)
+                        let midY = (yt + yb) * 0.5
+                        let labelRect = CGRect(x: rBarX + barW + 6, y: midY - 9, width: max(20, rightColW - 6), height: 18)
+                        ctx.drawLayer { rctx in
+                            rctx.clip(to: Path(labelRect))
+                            rctx.draw(resolved, at: CGPoint(x: rBarX + barW + 6, y: midY), anchor: .leading)
+                        }
+                    }
+                }
+                .frame(height: height)
+                .padding(6)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(theme.isLight ? 0.05 : 0.28)))
+
+                // Interactive filter chips to isolate any Process node's ribbons
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Button {
+                            selectedNode = nil
+                        } label: {
+                            Text("All")
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(selectedNode == nil ? theme.accent : Color.white.opacity(0.08)))
+                                .foregroundStyle(selectedNode == nil ? .white : theme.secondaryText)
+                        }
+                        .buttonStyle(.plain)
+                        ForEach(layout.leftNodes, id: \.0) { name, _ in
+                            let on = selectedNode == name
+                            Button {
+                                selectedNode = on ? nil : name
+                            } label: {
+                                Text(name)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Capsule().fill(on ? theme.accent : Color.white.opacity(0.08)))
+                                    .foregroundStyle(on ? .white : theme.secondaryText)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                // Clear readable summary when a node is selected
+                if let sel = selectedNode {
+                    let matched = layout.activeFlows.filter { $0.source == sel || $0.target == sel }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(sel) → \(matched.count) connected")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(theme.accent)
+                        Text(matched.map(\.target).joined(separator: "  ·  "))
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(theme.secondaryText)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(theme.accent.opacity(0.10)))
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Storage Category Palette + Gross Storage Breakdown Bar
+
+enum StorageCategoryPalette {
+    static func color(for category: String) -> Color {
+        switch category.lowercased() {
+        case let s where s.contains("system") && !s.contains("data"):
+            return Color(red: 0.48, green: 0.56, blue: 0.98)
+        case let s where s.contains("app"):
+            return Color(red: 0.24, green: 0.66, blue: 1.0)
+        case let s where s.contains("dev") || s.contains("history") || s.contains("db"):
+            return Color(red: 0.72, green: 0.46, blue: 0.98)
+        case let s where s.contains("doc"):
+            return Color(red: 0.28, green: 0.84, blue: 0.58)
+        case let s where s.contains("media"):
+            return Color(red: 0.96, green: 0.42, blue: 0.64)
+        case let s where s.contains("cache") || s.contains("temp"):
+            return Color(red: 0.98, green: 0.68, blue: 0.26)
+        case let s where s.contains("archive"):
+            return Color(red: 0.30, green: 0.82, blue: 0.90)
+        default:
+            return Color(red: 0.62, green: 0.66, blue: 0.76)
+        }
+    }
+}
+
+struct StorageBreakdownBarView: View {
+    let breakdown: StorageBreakdown
+    let theme: OStatTheme
+
+    var body: some View {
+        let total = Double(max(1, breakdown.total_bytes))
+        VStack(alignment: .leading, spacing: 10) {
+            GeometryReader { geo in
+                HStack(spacing: 1.5) {
+                    ForEach(breakdown.categories) { cat in
+                        let frac = max(0.015, Double(cat.bytes) / total)
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(StorageCategoryPalette.color(for: cat.label))
+                            .frame(width: max(4, (geo.size.width - CGFloat(breakdown.categories.count) * 1.5) * CGFloat(frac)))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(2)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.white.opacity(theme.isLight ? 0.4 : 0.10))
+                )
+            }
+            .frame(height: 18)
+
+            // Clean 2-column legend grid
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], alignment: .leading, spacing: 8) {
+                ForEach(breakdown.categories) { cat in
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(StorageCategoryPalette.color(for: cat.label))
+                            .frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(cat.label)
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                            Text("\(OStatFmt.bytes(cat.bytes)) · \(String(format: "%.1f%%", cat.pct))")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(theme.secondaryText)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                // Free space entry
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color.white.opacity(0.28))
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Free Space")
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                        let freePct = (Double(breakdown.free_bytes) / total) * 100.0
+                        Text("\(OStatFmt.bytes(breakdown.free_bytes)) · \(String(format: "%.1f%%", freePct))")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Interactive Squarified Storage Treemap
+
+struct SpaceTreemapView: View {
+    let rects: [TreemapRect]
+    let theme: OStatTheme
+    var height: CGFloat = 250
+    @Binding var selectedRect: TreemapRect?
+
+    var body: some View {
+        if rects.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "square.grid.3x3.topleft.filled")
+                    .font(.system(size: 26))
+                    .foregroundStyle(theme.secondaryText.opacity(0.65))
+                Text("Tap Scan to build an interactive storage treemap.")
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(theme.secondaryText)
+            }
+            .frame(maxWidth: .infinity, minHeight: 160)
+            .padding()
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(theme.isLight ? 0.05 : 0.25)))
+        } else {
+            GeometryReader { geo in
+                let sz = geo.size
+                ZStack {
+                    Canvas { ctx, size in
+                        for r in rects {
+                            let rx = CGFloat(r.x) * size.width
+                            let ry = CGFloat(r.y) * size.height
+                            let rw = max(2, CGFloat(r.w) * size.width)
+                            let rh = max(2, CGFloat(r.h) * size.height)
+                            let tile = CGRect(x: rx + 1, y: ry + 1, width: max(1, rw - 2), height: max(1, rh - 2))
+                            let base = StorageCategoryPalette.color(for: r.category)
+                            let isSel = selectedRect?.id == r.id
+
+                            let path = Path(roundedRect: tile, cornerRadius: min(5, min(tile.width, tile.height) * 0.18))
+                            // Cushioned Liquid Glass tile gradient
+                            let grad = Gradient(colors: [
+                                base.opacity(isSel ? 0.98 : 0.86),
+                                base.opacity(isSel ? 0.72 : 0.48),
+                            ])
+                            ctx.fill(
+                                path,
+                                with: .linearGradient(
+                                    grad,
+                                    startPoint: CGPoint(x: tile.minX, y: tile.minY),
+                                    endPoint: CGPoint(x: tile.maxX, y: tile.maxY)
+                                )
+                            )
+                            // Specular top highlight rim
+                            ctx.stroke(
+                                path,
+                                with: .color(isSel ? Color.white : Color.white.opacity(0.28)),
+                                lineWidth: isSel ? 2.0 : 0.8
+                            )
+
+                            // Crisp label inside tiles large enough to read
+                            if tile.width >= 52 && tile.height >= 26 {
+                                let maxChars = max(5, Int((tile.width - 10) / 6.2))
+                                let shortName = r.name.count > maxChars
+                                    ? String(r.name.prefix(maxChars - 1)) + "…"
+                                    : r.name
+                                let nameTxt = Text(shortName)
+                                    .font(.system(size: tile.height > 44 ? 10.5 : 9.0, weight: .bold))
+                                    .foregroundStyle(.white)
+                                let sizeTxt = Text(OStatFmt.bytes(r.bytes))
+                                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color.white.opacity(0.86))
+                                ctx.drawLayer { tctx in
+                                    tctx.clip(to: Path(tile.insetBy(dx: 3, dy: 2)))
+                                    tctx.draw(tctx.resolve(nameTxt), at: CGPoint(x: tile.minX + 5, y: tile.minY + 5), anchor: .topLeading)
+                                    if tile.height >= 36 {
+                                        tctx.draw(tctx.resolve(sizeTxt), at: CGPoint(x: tile.minX + 5, y: tile.minY + 19), anchor: .topLeading)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    #if !os(tvOS)
+                    .onTapGesture { location in
+                        let nx = Double(location.x / max(1, sz.width))
+                        let ny = Double(location.y / max(1, sz.height))
+                        if let hit = rects.first(where: { nx >= $0.x && nx <= $0.x + $0.w && ny >= $0.y && ny <= $0.y + $0.h }) {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                selectedRect = hit
+                            }
+                        }
+                    }
+                    #endif
+                }
+            }
+            .frame(height: height)
+            .padding(6)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(theme.isLight ? 0.08 : 0.35)))
+        }
+    }
+}

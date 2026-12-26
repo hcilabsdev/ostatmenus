@@ -1376,6 +1376,11 @@ fn detach_current_popover(offset: (f64, f64), order_front: bool) -> Option<u64> 
             history_range: st.popover.ui.history_range,
             calendar_month_offset: st.popover.ui.calendar_month_offset,
             sensor_tab: st.popover.ui.sensor_tab,
+            network_tab: st.popover.ui.network_tab,
+            disk_tab: st.popover.ui.disk_tab,
+            inspector: st.popover.ui.inspector.clone(),
+            space_map: st.popover.ui.space_map.clone(),
+            space_nav_stack: st.popover.ui.space_nav_stack.clone(),
             hover_pos: None,
             copied_toast: None,
             fan_status: st.popover.ui.fan_status.clone(),
@@ -2067,6 +2072,213 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     }
                 }
             });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::SelectNetworkTab(idx) => {
+            let mut need_scan = false;
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(ui) = ui {
+                        ui.network_tab = idx;
+                        if (idx == 1 || idx == 2) && ui.inspector.is_none() {
+                            need_scan = true;
+                        }
+                    }
+                }
+            });
+            if need_scan {
+                let ins = ostat_core::inspector::sample_ports_and_files();
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let Some(id) = detached_id {
+                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                                d.ui.inspector = Some(ins);
+                            }
+                        } else {
+                            st.popover.ui.inspector = Some(ins);
+                        }
+                    }
+                });
+            }
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::SelectDiskTab(idx) => {
+            let mut need_space = false;
+            let mut need_inspect = false;
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(ui) = ui {
+                        ui.disk_tab = idx;
+                        if idx == 1 && ui.space_map.is_none() {
+                            need_space = true;
+                        } else if idx == 2 && ui.inspector.is_none() {
+                            need_inspect = true;
+                        }
+                    }
+                }
+            });
+            if need_space {
+                let sm = ostat_core::storage_map::scan_space_map(None);
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let Some(id) = detached_id {
+                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                                d.ui.space_map = Some(sm);
+                            }
+                        } else {
+                            st.popover.ui.space_map = Some(sm);
+                        }
+                    }
+                });
+            }
+            if need_inspect {
+                let ins = ostat_core::inspector::sample_ports_and_files();
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let Some(id) = detached_id {
+                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                                d.ui.inspector = Some(ins);
+                            }
+                        } else {
+                            st.popover.ui.inspector = Some(ins);
+                        }
+                    }
+                });
+            }
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::RefreshInspector => {
+            let ins = ostat_core::inspector::sample_ports_and_files();
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.inspector = Some(ins);
+                        }
+                    } else {
+                        st.popover.ui.inspector = Some(ins);
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::RefreshInspectorElevated => {
+            match ostat_core::inspector::sample_ports_and_files_elevated() {
+                Ok(ins) => {
+                    STATE.with(|cell| {
+                        if let Some(st) = cell.borrow_mut().as_mut() {
+                            if let Some(id) = detached_id {
+                                if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                                    d.ui.inspector = Some(ins);
+                                    d.ui.copied_toast = Some("Admin scan complete".into());
+                                }
+                            } else {
+                                st.popover.ui.inspector = Some(ins);
+                                st.popover.ui.copied_toast = Some("Admin scan complete".into());
+                            }
+                        }
+                    });
+                }
+                Err(msg) => {
+                    STATE.with(|cell| {
+                        if let Some(st) = cell.borrow_mut().as_mut() {
+                            if let Some(id) = detached_id {
+                                if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                                    d.ui.copied_toast = Some(msg);
+                                }
+                            } else {
+                                st.popover.ui.copied_toast = Some(msg);
+                            }
+                        }
+                    });
+                }
+            }
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::RefreshSpaceMap(root_opt) => {
+            let sm = ostat_core::storage_map::scan_space_map(root_opt.as_deref());
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(ui) = ui {
+                        if let Some(ref target) = root_opt {
+                            if let Some(cur) = ui.space_map.as_ref().map(|s| s.root_path.clone()) {
+                                if cur != *target {
+                                    ui.space_nav_stack.push(cur);
+                                }
+                            }
+                        } else {
+                            ui.space_nav_stack.clear();
+                        }
+                        ui.space_map = Some(sm);
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::SpaceMapGoUp => {
+            let prev = STATE.with(|cell| {
+                cell.borrow_mut().as_mut().and_then(|st| {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    ui.and_then(|u| u.space_nav_stack.pop())
+                })
+            });
+            if let Some(path) = prev {
+                let sm = ostat_core::storage_map::scan_space_map(Some(&path));
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let Some(id) = detached_id {
+                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                                d.ui.space_map = Some(sm);
+                            }
+                        } else {
+                            st.popover.ui.space_map = Some(sm);
+                        }
+                    }
+                });
+            }
             if let Some(id) = detached_id {
                 need_detached = Some(id);
             } else {

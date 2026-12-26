@@ -214,3 +214,97 @@ pub fn run_history(limit: i64) {
         Err(e) => eprintln!("Query error: {e}"),
     }
 }
+
+pub fn run_inspector(mode: &str, json: bool) {
+    let snap = ostat_core::inspector::sample_ports_and_files();
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&snap).unwrap_or_else(|_| "{}".to_string())
+        );
+        return;
+    }
+    println!(
+        "OpenStatMenus On-Demand Ports & Locked Files Inspector (scanned in {} ms)",
+        snap.scan_ms
+    );
+    println!("────────────────────────────────────────────────────────────────────────");
+    if mode != "files" {
+        println!(
+            "OPEN PORTS ({} listening / {} total):",
+            snap.total_listening_ports, snap.total_active_ports
+        );
+        for p in snap.ports.iter().take(20) {
+            let rem = p
+                .remote_addr
+                .as_deref()
+                .map(|r| format!(" -> {r}"))
+                .unwrap_or_default();
+            println!(
+                "  {:<5} {:<20} {:<11} {:<20} (PID {}){}",
+                p.protocol,
+                p.local_addr,
+                p.state,
+                p.process.chars().take(20).collect::<String>(),
+                p.pid,
+                rem
+            );
+        }
+    }
+    if mode != "ports" {
+        println!(
+            "\nLOCKED & WRITE-HELD FILES ({} locked / {} total):",
+            snap.total_locked_files, snap.total_open_write_files
+        );
+        for f in snap.files.iter().take(20) {
+            let badge = if f.is_locked { "🔒" } else { "✎ " };
+            println!(
+                "  {} {:<4} {:<11} {:<18} (PID {:>6})  {}",
+                badge,
+                f.access,
+                f.category,
+                f.process.chars().take(18).collect::<String>(),
+                f.pid,
+                f.short_name
+            );
+        }
+    }
+}
+
+pub fn run_spacemap(root: Option<&str>, json: bool) {
+    let snap = ostat_core::storage_map::scan_space_map(root);
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&snap).unwrap_or_else(|_| "{}".to_string())
+        );
+        return;
+    }
+    println!(
+        "OpenStatMenus On-Demand Storage Space Map ({} · scanned {} files in {} ms)",
+        snap.root_path, snap.total_files, snap.scan_ms
+    );
+    println!("────────────────────────────────────────────────────────────────────────");
+    println!(
+        "Gross Volume ({}) : {} used / {} total ({} free)",
+        snap.breakdown.volume_name,
+        format_bytes(snap.breakdown.used_bytes),
+        format_bytes(snap.breakdown.total_bytes),
+        format_bytes(snap.breakdown.free_bytes)
+    );
+    for c in &snap.breakdown.categories {
+        println!("  {:<14} {:>10}  ({:4.1}%)", c.label, format_bytes(c.bytes), c.pct);
+    }
+    println!("\nLargest Folders & Files in {}:", snap.root_path);
+    for it in snap.largest_items.iter().take(15) {
+        let kind = if it.is_dir { "DIR " } else { "FILE" };
+        println!(
+            "  {} {:>10} ({:4.1}%)  [{:<9}]  {}",
+            kind,
+            format_bytes(it.bytes),
+            it.pct,
+            it.category,
+            it.name
+        );
+    }
+}

@@ -139,6 +139,15 @@ extern "C" {
         x: CGFloat,
         y: CGFloat,
     );
+    fn CGContextAddCurveToPoint(
+        ctx: CGContextRef,
+        cp1x: CGFloat,
+        cp1y: CGFloat,
+        cp2x: CGFloat,
+        cp2y: CGFloat,
+        x: CGFloat,
+        y: CGFloat,
+    );
     fn CGContextAddArc(
         ctx: CGContextRef,
         x: CGFloat,
@@ -1286,6 +1295,44 @@ impl Canvas {
                 }
             }
             0.0
+        }
+    }
+
+    /// Draws a smooth translucent cubic Bézier Sankey ribbon connecting
+    /// `(x0, y0_bot..y0_top)` on the left to `(x1, y1_bot..y1_top)` on the right,
+    /// with a subtle specular top edge so splitting/merging flows gleam cleanly.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_sankey_ribbon(
+        &self,
+        x0: f64,
+        y0_top: f64,
+        y0_bot: f64,
+        x1: f64,
+        y1_top: f64,
+        y1_bot: f64,
+        color: Rgba,
+    ) {
+        let mx = (x0 + x1) * 0.5;
+        let fill = color.with_alpha((color.3 * 0.42).clamp(0.14, 0.72));
+        let edge = color.with_alpha((color.3 * 0.82).clamp(0.30, 0.92));
+        unsafe {
+            CGContextSaveGState(self.ctx);
+            CGContextSetRGBFillColor(self.ctx, fill.0, fill.1, fill.2, fill.3);
+            CGContextBeginPath(self.ctx);
+            CGContextMoveToPoint(self.ctx, x0, y0_top);
+            CGContextAddCurveToPoint(self.ctx, mx, y0_top, mx, y1_top, x1, y1_top);
+            CGContextAddLineToPoint(self.ctx, x1, y1_bot);
+            CGContextAddCurveToPoint(self.ctx, mx, y1_bot, mx, y0_bot, x0, y0_bot);
+            CGContextClosePath(self.ctx);
+            CGContextFillPath(self.ctx);
+
+            CGContextSetRGBStrokeColor(self.ctx, edge.0, edge.1, edge.2, edge.3);
+            CGContextSetLineWidth(self.ctx, 0.85);
+            CGContextBeginPath(self.ctx);
+            CGContextMoveToPoint(self.ctx, x0, y0_top);
+            CGContextAddCurveToPoint(self.ctx, mx, y0_top, mx, y1_top, x1, y1_top);
+            CGContextStrokePath(self.ctx);
+            CGContextRestoreGState(self.ctx);
         }
     }
 

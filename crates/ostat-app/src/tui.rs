@@ -519,6 +519,11 @@ struct TuiState {
     paused: bool,
     selected_proc: usize,
     show_insights: bool,
+    show_inspector: bool,
+    inspector_mode: usize, // 0 = Open Ports, 1 = File Locks
+    inspector_data: Option<ostat_core::inspector::InspectorSnapshot>,
+    show_spacemap: bool,
+    spacemap_data: Option<ostat_core::storage_map::SpaceMapSnapshot>,
     inspect_proc: bool,
     filtering: bool,
     filter: String,
@@ -1074,6 +1079,130 @@ fn render_frame(
                 ow.saturating_sub(6),
             );
         }
+    } else if st.show_inspector && w >= 66 && h >= 18 {
+        let ow = (w * 84 / 100).clamp(62, 112).min(w.saturating_sub(2));
+        let oh = (h * 78 / 100).clamp(16, 30).min(h.saturating_sub(3));
+        let ox = (w - ow) / 2;
+        let oy = (h - oh) / 2;
+        let is_ports = st.inspector_mode == 0;
+        let title = if is_ports { "OPEN PORTS · SANKEY FLOW (ON-DEMAND)" } else { "LOCKED FILES · SANKEY FLOW (ON-DEMAND)" };
+        let subtitle = "[Tab] Ports/Locks · [r] Rescan · [o/Esc] Close";
+        g.draw_box(ox, oy, ow, oh, title, subtitle, &pal);
+        if let Some(ins) = &st.inspector_data {
+            let hdr = if is_ports {
+                format!(
+                    " {} LISTEN · {} ACTIVE · scanned in {} ms (0% idle) {}",
+                    ins.total_listening_ports,
+                    ins.total_active_ports,
+                    ins.scan_ms,
+                    if ins.is_elevated { "[ADMIN]" } else { "" }
+                )
+            } else {
+                format!(
+                    " {} LOCKED · {} WRITE FDS · scanned in {} ms (0% idle) {}",
+                    ins.total_locked_files,
+                    ins.total_open_write_files,
+                    ins.scan_ms,
+                    if ins.is_elevated { "[ADMIN]" } else { "" }
+                )
+            };
+            g.put_str(ox + 2, oy + 1, &hdr, pal.good, pal.panel_bg, true, ow.saturating_sub(4));
+
+            let flows = if is_ports { &ins.port_flows } else { &ins.file_flows };
+            let max_flows = ((oh.saturating_sub(6)) / 2).clamp(4, 10);
+            let inner_w = ow.saturating_sub(4);
+            let left_w = 18.min(inner_w / 3);
+            let right_w = 24.min(inner_w / 2);
+            let mid_w = inner_w.saturating_sub(left_w + right_w + 2).max(4);
+            for (fi, f) in flows.iter().take(max_flows).enumerate() {
+                let ry = oy + 3 + fi;
+                if ry >= oy + oh - 3 { break; }
+                let col = match f.tag.as_str() {
+                    "LISTEN" => pal.good,
+                    "ESTABLISHED" => pal.user,
+                    "UDP" | "Database" => pal.warn,
+                    "LOCK" => pal.sys,
+                    _ => pal.accent,
+                };
+                let src: String = f.source.chars().take(left_w.saturating_sub(1)).collect();
+                let tgt: String = f.target.chars().take(right_w.saturating_sub(1)).collect();
+                let ribbon_ch = if f.weight >= 4 { '█' } else if f.weight >= 2 { '━' } else { '─' };
+                let ribbon: String = std::iter::repeat(ribbon_ch).take(mid_w.saturating_sub(2)).collect();
+                g.put_str(ox + 2, ry, &format!("{src:>width$}", width = left_w), pal.text, pal.panel_bg, true, left_w);
+                g.put_str(ox + 2 + left_w, ry, &format!(" {ribbon}▶ "), col, pal.panel_bg, true, mid_w + 2);
+                g.put_str(ox + 2 + left_w + mid_w + 2, ry, &tgt, col, pal.panel_bg, true, right_w);
+            }
+
+            let list_y = oy + 4 + flows.len().min(max_flows);
+            if list_y + 1 < oy + oh - 1 {
+                g.put_str(
+                    ox + 2,
+                    list_y,
+                    if is_ports { "DETAILS: PORT  PROTO  PROCESS (PID)  STATE" } else { "DETAILS: ACCESS  PROCESS (PID)  FILE" },
+                    pal.subtext,
+                    pal.panel_bg,
+                    true,
+                    inner_w,
+                );
+                let avail_rows = (oy + oh - 1).saturating_sub(list_y + 1);
+                if is_ports {
+                    for (ri, p) in ins.ports.iter().take(avail_rows).enumerate() {
+                        let line = format!(" :{:<5} {:<5} {} ({}) [{}]", p.port, p.protocol, p.process, p.pid, p.state);
+                        g.put_str(ox + 2, list_y + 1 + ri, &line, pal.text, pal.panel_bg, false, inner_w);
+                    }
+                } else {
+                    for (ri, f) in ins.files.iter().take(avail_rows).enumerate() {
+                        let line = format!(" {:<5} {:<15} ({})  {}", f.access, f.process.chars().take(15).collect::<String>(), f.pid, f.short_name);
+                        g.put_str(ox + 2, list_y + 1 + ri, &line, pal.text, pal.panel_bg, false, inner_w);
+                    }
+                }
+            }
+        }
+    } else if st.show_spacemap && w >= 66 && h >= 18 {
+        let ow = (w * 86 / 100).clamp(64, 116).min(w.saturating_sub(2));
+        let oh = (h * 80 / 100).clamp(16, 32).min(h.saturating_sub(3));
+        let ox = (w - ow) / 2;
+        let oy = (h - oh) / 2;
+        g.draw_box(ox, oy, ow, oh, "STORAGE SPACE MAP · TREEMAP (ON-DEMAND)", "[r] Rescan · [m/Esc] Close", &pal);
+        if let Some(sm) = &st.spacemap_data {
+            let hdr = format!(
+                " {} · {} scanned ({} files) in {} ms · 0% idle",
+                sm.root_path,
+                fmt_bytes(sm.total_bytes),
+                sm.total_files,
+                sm.scan_ms
+            );
+            g.put_str(ox + 2, oy + 1, &hdr, pal.good, pal.panel_bg, true, ow.saturating_sub(4));
+            let map_x = ox + 2;
+            let map_y = oy + 3;
+            let map_w = ow.saturating_sub(4);
+            let map_h = oh.saturating_sub(8).max(6);
+            let tile_colors = [
+                Rgb(52, 92, 180),
+                Rgb(36, 134, 96),
+                Rgb(138, 72, 182),
+                Rgb(186, 118, 38),
+                Rgb(176, 62, 108),
+                Rgb(42, 132, 156),
+            ];
+            for (ti, r) in sm.rects.iter().enumerate() {
+                let rx = map_x + ((r.x * map_w as f64).round() as usize).min(map_w.saturating_sub(1));
+                let ry = map_y + ((r.y * map_h as f64).round() as usize).min(map_h.saturating_sub(1));
+                let rw = ((r.w * map_w as f64).round() as usize).max(1).min(map_x + map_w - rx);
+                let rh = ((r.h * map_h as f64).round() as usize).max(1).min(map_y + map_h - ry);
+                let bg = tile_colors[ti % tile_colors.len()];
+                g.fill_rect(rx, ry, rw, rh, bg);
+                if rw >= 6 && rh >= 1 {
+                    let lbl = format!(" {} {}", r.name, fmt_bytes(r.bytes));
+                    g.put_str(rx, ry, &lbl, Rgb(250, 252, 255), bg, true, rw);
+                }
+            }
+            let leg_y = map_y + map_h + 1;
+            if leg_y < oy + oh - 1 {
+                let cats: Vec<String> = sm.breakdown.categories.iter().take(5).map(|c| format!("{}: {}", c.label, fmt_bytes(c.bytes))).collect();
+                g.put_str(ox + 2, leg_y, &format!("Gross: {}", cats.join(" · ")), pal.subtext, pal.panel_bg, false, map_w);
+            }
+        }
     } else if st.inspect_proc && w >= 60 && h >= 16 {
         if let Some(p) = procs.get(st.selected_proc) {
             let ow = 58.min(w.saturating_sub(4));
@@ -1093,7 +1222,7 @@ fn render_frame(
     // Footer Keybind Strip
     // -----------------------------------------------------------------------
     g.fill_rect(0, h - 1, w, 1, pal.panel_bg);
-    let keys = " [t] Theme  [1-5] Range  [s] Sort  [/] Filter  [i] Insights  [Enter] Inspect  [f] °C/°F  [p] Pause  [q] Quit ";
+    let keys = " [t] Theme [1-5] Range [s] Sort [/] Filter [i] Insights [o] Ports/Locks [m] SpaceMap [f] °C/°F [q] Quit ";
     g.put_str(0, h - 1, keys, pal.subtext, pal.panel_bg, false, w);
 
     g
@@ -1289,6 +1418,11 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
         paused: false,
         selected_proc: 0,
         show_insights: false,
+        show_inspector: false,
+        inspector_mode: 0,
+        inspector_data: None,
+        show_spacemap: false,
+        spacemap_data: None,
         inspect_proc: false,
         filtering: false,
         filter: String::new(),
@@ -1372,8 +1506,10 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
             match k {
                 b'q' | b'Q' | 0x03 => break,
                 0x1b => {
-                    if st.show_insights || st.inspect_proc || !st.filter.is_empty() {
+                    if st.show_insights || st.show_inspector || st.show_spacemap || st.inspect_proc || !st.filter.is_empty() {
                         st.show_insights = false;
+                        st.show_inspector = false;
+                        st.show_spacemap = false;
                         st.inspect_proc = false;
                         st.filter.clear();
                         dirty = true;
@@ -1384,13 +1520,52 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                 b'/' => {
                     st.filtering = true;
                     st.show_insights = false;
+                    st.show_inspector = false;
+                    st.show_spacemap = false;
                     st.inspect_proc = false;
                     dirty = true;
                 }
                 b'i' | b'I' => {
                     st.show_insights = !st.show_insights;
+                    st.show_inspector = false;
+                    st.show_spacemap = false;
                     st.inspect_proc = false;
                     dirty = true;
+                }
+                b'o' | b'O' => {
+                    st.show_inspector = !st.show_inspector;
+                    st.show_insights = false;
+                    st.show_spacemap = false;
+                    st.inspect_proc = false;
+                    if st.show_inspector && st.inspector_data.is_none() {
+                        st.inspector_data = Some(ostat_core::inspector::sample_ports_and_files());
+                    }
+                    dirty = true;
+                }
+                b'm' | b'M' => {
+                    st.show_spacemap = !st.show_spacemap;
+                    st.show_insights = false;
+                    st.show_inspector = false;
+                    st.inspect_proc = false;
+                    if st.show_spacemap && st.spacemap_data.is_none() {
+                        st.spacemap_data = Some(ostat_core::storage_map::scan_space_map(None));
+                    }
+                    dirty = true;
+                }
+                b'\t' => {
+                    if st.show_inspector {
+                        st.inspector_mode = 1 - st.inspector_mode;
+                        dirty = true;
+                    }
+                }
+                b'r' | b'R' => {
+                    if st.show_inspector {
+                        st.inspector_data = Some(ostat_core::inspector::sample_ports_and_files());
+                        dirty = true;
+                    } else if st.show_spacemap {
+                        st.spacemap_data = Some(ostat_core::storage_map::scan_space_map(None));
+                        dirty = true;
+                    }
                 }
                 b'\r' | b'\n' => {
                     st.inspect_proc = !st.inspect_proc;

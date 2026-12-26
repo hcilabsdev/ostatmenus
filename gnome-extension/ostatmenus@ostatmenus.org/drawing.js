@@ -667,3 +667,204 @@ export function drawTokenBar(cr, w, h, tokens, snap, hist, cfg, pal) {
         x += tw + gap;
     }
 }
+
+export function storageCatColor(cat, pal) {
+    const s = (cat || '').toLowerCase();
+    if (s.includes('system') && !s.includes('data')) return [0.46, 0.56, 0.98, 1.0];
+    if (s.includes('app')) return [0.24, 0.66, 1.0, 1.0];
+    if (s.includes('dev') || s.includes('db')) return [0.72, 0.46, 0.98, 1.0];
+    if (s.includes('doc')) return pal.good || [0.28, 0.84, 0.58, 1.0];
+    if (s.includes('media')) return pal.cpuSys || [0.96, 0.42, 0.64, 1.0];
+    if (s.includes('cache') || s.includes('temp')) return pal.warn || [0.98, 0.68, 0.26, 1.0];
+    if (s.includes('archive')) return [0.30, 0.82, 0.90, 1.0];
+    return [0.60, 0.66, 0.78, 1.0];
+}
+
+export function drawStorageBreakdownBar(cr, w, h, breakdown, pal) {
+    roundRect(cr, 0, 0, w, h, 4);
+    setColor(cr, pal.well);
+    cr.fill();
+    if (!breakdown || !breakdown.categories || !breakdown.total_bytes) return;
+    let x = 2;
+    const usableW = Math.max(10, w - 4);
+    for (const cat of breakdown.categories) {
+        const bw = Math.max(3, (cat.pct / 100) * usableW - 1.5);
+        if (x + bw > w - 2) break;
+        roundRect(cr, x, 2, bw, Math.max(4, h - 4), 2.5);
+        setColor(cr, storageCatColor(cat.label, pal));
+        cr.fill();
+        x += bw + 1.5;
+    }
+}
+
+export function drawStorageTreemap(cr, w, h, rects, pal) {
+    roundRect(cr, 0, 0, w, h, 6);
+    setColor(cr, pal.well);
+    cr.fill();
+    if (!rects || rects.length === 0) {
+        cr.selectFontFace('Sans', Cairo.FontSlant.NORMAL, Cairo.FontWeight.NORMAL);
+        cr.setFontSize(10);
+        setColor(cr, pal.textMuted);
+        cr.moveTo(w * 0.22, h * 0.52);
+        cr.showText('Click Scan to map disk space');
+        return;
+    }
+    for (const r of rects) {
+        const rx = r.x * w + 1;
+        const ry = r.y * h + 1;
+        const rw = Math.max(2, r.w * w - 2);
+        const rh = Math.max(2, r.h * h - 2);
+        const col = storageCatColor(r.category, pal);
+        roundRect(cr, rx, ry, rw, rh, 3);
+        cr.setSourceRGBA(col[0], col[1], col[2], 0.72);
+        cr.fillPreserve();
+        cr.setSourceRGBA(1, 1, 1, 0.24);
+        cr.setLineWidth(0.7);
+        cr.stroke();
+
+        if (rw >= 44 && rh >= 22) {
+            cr.save();
+            cr.rectangle(rx + 2, ry + 2, rw - 4, rh - 4);
+            cr.clip();
+            cr.selectFontFace('Sans', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
+            cr.setFontSize(8.8);
+            cr.setSourceRGBA(1, 1, 1, 0.96);
+            cr.moveTo(rx + 4, ry + 12);
+            cr.showText((r.name || '').slice(0, Math.max(4, Math.floor((rw - 8) / 5.5))));
+            if (rh >= 32) {
+                cr.selectFontFace('Monospace', Cairo.FontSlant.NORMAL, Cairo.FontWeight.NORMAL);
+                cr.setFontSize(8.0);
+                cr.setSourceRGBA(1, 1, 1, 0.82);
+                cr.moveTo(rx + 4, ry + 23);
+                cr.showText(formatBytes(r.bytes));
+            }
+            cr.restore();
+        }
+    }
+}
+
+export function drawSankeyDiagram(cr, w, h, flows, pal) {
+    roundRect(cr, 0, 0, w, h, 6);
+    setColor(cr, pal.well);
+    cr.fill();
+    if (!flows || flows.length === 0) {
+        cr.selectFontFace('Sans', Cairo.FontSlant.NORMAL, Cairo.FontWeight.NORMAL);
+        cr.setFontSize(10);
+        setColor(cr, pal.textMuted);
+        cr.moveTo(w * 0.20, h * 0.52);
+        cr.showText('Click Scan to map live flows');
+        return;
+    }
+
+    const tagCol = tag => {
+        if (tag === 'LISTEN') return pal.good || [0.28, 0.86, 0.56, 1];
+        if (tag === 'ESTABLISHED') return pal.cpuUser || [0.40, 0.56, 1.0, 1];
+        if (tag === 'UDP' || tag === 'Database') return pal.warn || [0.98, 0.70, 0.26, 1];
+        if (tag === 'LOCK') return pal.crit || [0.96, 0.34, 0.46, 1];
+        return pal.accent || [0.66, 0.54, 0.98, 1];
+    };
+
+    const lMap = new Map();
+    for (const f of flows) lMap.set(f.source, (lMap.get(f.source) || 0) + Math.max(1, f.weight));
+    const leftNodes = [...lMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7);
+    const lSet = new Set(leftNodes.map(x => x[0]));
+
+    let active = flows.filter(f => lSet.has(f.source));
+    const rMap = new Map();
+    for (const f of active) rMap.set(f.target, (rMap.get(f.target) || 0) + Math.max(1, f.weight));
+    const rightNodes = [...rMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7);
+    const rSet = new Set(rightNodes.map(x => x[0]));
+    active = active.filter(f => rSet.has(f.target));
+    if (active.length === 0) return;
+
+    const lIdx = new Map(leftNodes.map((x, i) => [x[0], i]));
+    const rIdx = new Map(rightNodes.map((x, i) => [x[0], i]));
+    const padY = 8;
+    const gap = 5;
+    const availH = Math.max(30, h - padY * 2);
+
+    const layoutCol = nodes => {
+        const usable = Math.max(14, availH - gap * Math.max(0, nodes.length - 1));
+        const tot = Math.max(1, nodes.reduce((s, x) => s + x[1], 0));
+        let hs = nodes.map(x => Math.max(11, (x[1] / tot) * usable));
+        const sum = hs.reduce((a, b) => a + b, 0);
+        if (sum > usable) hs = hs.map(v => v * usable / sum);
+        let cur = padY;
+        return hs.map(v => {
+            const p = [cur, cur + v];
+            cur += v + gap;
+            return p;
+        });
+    };
+
+    const lPos = layoutCol(leftNodes);
+    const rPos = layoutCol(rightNodes);
+    const lCur = lPos.map(p => p[0]);
+    const rCur = rPos.map(p => p[0]);
+
+    const barW = 5;
+    const lBarX = 88;
+    const rBarX = w - 98;
+    const x0 = lBarX + barW + 1;
+    const x1 = rBarX - 1;
+    const mx = (x0 + x1) * 0.5;
+
+    for (const f of active) {
+        const li = lIdx.get(f.source);
+        const ri = rIdx.get(f.target);
+        if (li === undefined || ri === undefined) continue;
+        const wt = Math.max(1, f.weight);
+        const lSpan = (lPos[li][1] - lPos[li][0]) * (wt / Math.max(1, leftNodes[li][1]));
+        const rSpan = (rPos[ri][1] - rPos[ri][0]) * (wt / Math.max(1, rightNodes[ri][1]));
+        const y0t = lCur[li];
+        const y0b = Math.min(lPos[li][1], y0t + lSpan);
+        lCur[li] = y0b;
+        const y1t = rCur[ri];
+        const y1b = Math.min(rPos[ri][1], y1t + rSpan);
+        rCur[ri] = y1b;
+        const col = tagCol(f.tag);
+
+        cr.newPath();
+        cr.moveTo(x0, y0t);
+        cr.curveTo(mx, y0t, mx, y1t, x1, y1t);
+        cr.lineTo(x1, y1b);
+        cr.curveTo(mx, y1b, mx, y0b, x0, y0b);
+        cr.closePath();
+        cr.setSourceRGBA(col[0], col[1], col[2], 0.44);
+        cr.fill();
+
+        cr.newPath();
+        cr.moveTo(x0, y0t);
+        cr.curveTo(mx, y0t, mx, y1t, x1, y1t);
+        cr.setSourceRGBA(col[0], col[1], col[2], 0.85);
+        cr.setLineWidth(0.9);
+        cr.stroke();
+    }
+
+    const nodePalette = [pal.cpuUser, pal.good, pal.accent, pal.warn, pal.cpuSys];
+    for (let i = 0; i < leftNodes.length; i++) {
+        const [yt, yb] = lPos[i];
+        roundRect(cr, lBarX, yt, barW, Math.max(4, yb - yt), 2);
+        setColor(cr, nodePalette[i % nodePalette.length]);
+        cr.fill();
+        cr.selectFontFace('Sans', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
+        cr.setFontSize(8.4);
+        setColor(cr, pal.textPrimary);
+        const lbl = leftNodes[i][0].slice(0, 12);
+        cr.moveTo(4, (yt + yb) * 0.5 + 3);
+        cr.showText(lbl);
+    }
+    for (let i = 0; i < rightNodes.length; i++) {
+        const [yt, yb] = rPos[i];
+        const first = active.find(f => f.target === rightNodes[i][0]);
+        roundRect(cr, rBarX, yt, barW, Math.max(4, yb - yt), 2);
+        setColor(cr, tagCol(first?.tag));
+        cr.fill();
+        cr.selectFontFace('Monospace', Cairo.FontSlant.NORMAL, Cairo.FontWeight.BOLD);
+        cr.setFontSize(8.0);
+        setColor(cr, pal.textPrimary);
+        const lbl = rightNodes[i][0].slice(0, 13);
+        cr.moveTo(rBarX + barW + 4, (yt + yb) * 0.5 + 3);
+        cr.showText(lbl);
+    }
+}

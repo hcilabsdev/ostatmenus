@@ -20,6 +20,21 @@ android {
         }
     }
 
+    flavorDimensions += "edition"
+    productFlavors {
+        create("power") {
+            dimension = "edition"
+            buildConfigField("Boolean", "IS_POWER_EDITION", "true")
+            buildConfigField("String", "EDITION_NAME", "\"Power\"")
+        }
+        create("store") {
+            dimension = "edition"
+            applicationIdSuffix = ".store"
+            buildConfigField("Boolean", "IS_POWER_EDITION", "false")
+            buildConfigField("String", "EDITION_NAME", "\"Store\"")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -36,6 +51,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

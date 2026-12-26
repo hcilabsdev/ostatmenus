@@ -1,4 +1,8 @@
 pub mod alerts;
+
+/// Build flavor: `"Power"` (full host / sideload / admin escalation) vs `"Store"` (App Store / Play Store compliant).
+pub const IS_POWER_EDITION: bool = cfg!(all(feature = "power", not(feature = "store")));
+pub const EDITION_NAME: &str = if IS_POWER_EDITION { "Power" } else { "Store" };
 pub mod astronomy;
 pub mod battery;
 pub mod bluetooth;
@@ -7,6 +11,8 @@ pub mod disks;
 pub mod format;
 pub mod gpu;
 pub mod insights;
+pub mod inspector;
+pub mod storage_map;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod linux;
 #[cfg(any(target_os = "ios", target_os = "visionos", target_os = "tvos", target_os = "watchos"))]

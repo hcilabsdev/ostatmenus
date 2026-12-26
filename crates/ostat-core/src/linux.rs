@@ -740,25 +740,78 @@ impl DiskCollector {
         if let Ok(entries) = fs::read_dir("/sys/block") {
             for ent in entries.flatten() {
                 let dev = ent.file_name().to_string_lossy().to_string();
-                if dev.starts_with("loop") || dev.starts_with("ram") || dev.starts_with("dm-") {
+                if dev.starts_with("loop") || dev.starts_with("ram") || dev.starts_with("dm-") || dev.starts_with("zram") {
                     continue;
                 }
                 let model = fs::read_to_string(ent.path().join("device/model"))
                     .map(|s| s.trim().to_string())
                     .unwrap_or_else(|_| dev.clone());
+                let firmware = fs::read_to_string(ent.path().join("device/firmware_rev"))
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
                 let protocol = if dev.starts_with("nvme") {
                     "NVMe"
                 } else if dev.starts_with("vd") {
                     "VirtIO"
+                } else if dev.starts_with("mmcblk") {
+                    "eMMC / UFS"
                 } else {
                     "SATA / SCSI"
                 };
-                out.push(SmartDriveInfo {
+                // Try reading NVMe hwmon temperature directly from sysfs (zero root!)
+                let mut temperature_c = None;
+                if let Ok(hw) = fs::read_dir(ent.path().join("device/hwmon")) {
+                    for h in hw.flatten() {
+                        if let Ok(raw) = fs::read_to_string(h.path().join("temp1_input")) {
+                            if let Ok(mc) = raw.trim().parse::<f64>() {
+                                if mc > 1000.0 && mc < 150_000.0 {
+                                    temperature_c = Some(mc / 1000.0);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut info = SmartDriveInfo {
                     model,
                     protocol: protocol.to_string(),
                     smart_capable: dev.starts_with("nvme") || dev.starts_with("sd"),
                     status: "Verified".to_string(),
-                });
+                    temperature_c,
+                    firmware,
+                    ..Default::default()
+                };
+
+                // Power Edition on desktop Linux: try smartctl -a -j /dev/<dev> if readable
+                #[cfg(all(target_os = "linux", feature = "power", not(feature = "store")))]
+                if info.smart_capable {
+                    if let Ok(out_cmd) = std::process::Command::new("smartctl")
+                        .args(["-a", "-j", &format!("/dev/{dev}")])
+                        .output()
+                    {
+                        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out_cmd.stdout) {
+                            let nvme = v.get("nvme_smart_health_information_log");
+                            if let Some(pu) = nvme.and_then(|n| n.get("percentage_used")).and_then(|x| x.as_u64()) {
+                                let u = pu.min(100) as u8;
+                                info.percentage_used = Some(u);
+                                info.health_pct = Some((100 - u) as f64);
+                            }
+                            info.available_spare_pct = nvme.and_then(|n| n.get("available_spare")).and_then(|x| x.as_u64()).map(|x| x.min(100) as u8);
+                            if info.temperature_c.is_none() {
+                                info.temperature_c = nvme.and_then(|n| n.get("temperature")).and_then(|x| x.as_f64())
+                                    .or_else(|| v.pointer("/temperature/current").and_then(|x| x.as_f64()));
+                            }
+                            info.power_on_hours = nvme.and_then(|n| n.get("power_on_hours")).and_then(|x| x.as_u64())
+                                .or_else(|| v.pointer("/power_on_time/hours").and_then(|x| x.as_u64()));
+                            info.power_cycles = nvme.and_then(|n| n.get("power_cycles")).and_then(|x| x.as_u64());
+                            info.data_read_bytes = nvme.and_then(|n| n.get("data_units_read")).and_then(|x| x.as_u64()).map(|u| u.saturating_mul(512_000));
+                            info.data_written_bytes = nvme.and_then(|n| n.get("data_units_written")).and_then(|x| x.as_u64()).map(|u| u.saturating_mul(512_000));
+                            info.media_errors = nvme.and_then(|n| n.get("media_errors")).and_then(|x| x.as_u64());
+                        }
+                    }
+                }
+                out.push(info);
             }
         }
         out
@@ -1449,21 +1502,46 @@ pub fn sample_battery() -> BatteryStats {
             .ok()
             .and_then(|s| s.trim().parse::<f64>().ok())
             .map(|uv| uv / 1_000_000.0);
+        stats.amperage_a = fs::read_to_string(dir.join("current_now"))
+            .ok()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .map(|ua| ua / 1_000_000.0);
+        stats.temperature_c = fs::read_to_string(dir.join("temp"))
+            .ok()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .map(|dt| dt / 10.0)
+            .filter(|&t| t > -20.0 && t < 110.0);
         stats.power_watts = fs::read_to_string(dir.join("power_now"))
             .ok()
             .and_then(|s| s.trim().parse::<f64>().ok())
             .map(|uw| {
                 let w = uw / 1_000_000.0;
                 if stats.is_charging { w } else { -w }
+            })
+            .or_else(|| match (stats.voltage_v, stats.amperage_a) {
+                (Some(v), Some(a)) => Some(v * a),
+                _ => None,
             });
+        let charge_full = fs::read_to_string(dir.join("charge_full"))
+            .ok()
+            .and_then(|s| s.trim().parse::<f64>().ok());
+        let charge_design = fs::read_to_string(dir.join("charge_full_design"))
+            .ok()
+            .and_then(|s| s.trim().parse::<f64>().ok());
+        let charge_now = fs::read_to_string(dir.join("charge_now"))
+            .ok()
+            .and_then(|s| s.trim().parse::<f64>().ok());
+        stats.max_capacity_mah = charge_full.map(|u| (u / 1000.0) as i64).filter(|&v| v > 0);
+        stats.design_capacity_mah = charge_design.map(|u| (u / 1000.0) as i64).filter(|&v| v > 0);
+        stats.current_capacity_mah = charge_now.map(|u| (u / 1000.0) as i64).filter(|&v| v > 0);
         let full = fs::read_to_string(dir.join("energy_full"))
-            .or_else(|_| fs::read_to_string(dir.join("charge_full")))
             .ok()
-            .and_then(|s| s.trim().parse::<f64>().ok());
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .or(charge_full);
         let design = fs::read_to_string(dir.join("energy_full_design"))
-            .or_else(|_| fs::read_to_string(dir.join("charge_full_design")))
             .ok()
-            .and_then(|s| s.trim().parse::<f64>().ok());
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .or(charge_design);
         if let (Some(f), Some(d)) = (full, design) {
             if d > 0.0 {
                 stats.health_pct = Some((f / d * 100.0).clamp(0.0, 100.0));

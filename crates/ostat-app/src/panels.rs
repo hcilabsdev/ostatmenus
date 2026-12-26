@@ -69,6 +69,12 @@ pub enum UiAction {
     CycleTheme,
     SetFanPreset(&'static str),
     SelectSensorTab(usize),
+    SelectNetworkTab(usize),
+    SelectDiskTab(usize),
+    RefreshInspector,
+    RefreshInspectorElevated,
+    RefreshSpaceMap(Option<String>),
+    SpaceMapGoUp,
     DetachCurrentPanel,
     CloseDetachedPanel,
     ToggleDetachedFloat,
@@ -108,6 +114,11 @@ pub struct PanelUiState {
     pub history_range: HistoryRange,
     pub calendar_month_offset: i32,
     pub sensor_tab: usize,
+    pub network_tab: usize,
+    pub disk_tab: usize,
+    pub inspector: Option<ostat_core::inspector::InspectorSnapshot>,
+    pub space_map: Option<ostat_core::storage_map::SpaceMapSnapshot>,
+    pub space_nav_stack: Vec<String>,
     pub hover_pos: Option<(f64, f64)>,
     pub copied_toast: Option<String>,
     pub fan_status: Option<String>,
@@ -122,6 +133,11 @@ impl Default for PanelUiState {
             history_range: HistoryRange::Live,
             calendar_month_offset: 0,
             sensor_tab: 0,
+            network_tab: 0,
+            disk_tab: 0,
+            inspector: None,
+            space_map: None,
+            space_nav_stack: Vec::new(),
             hover_pos: None,
             copied_toast: None,
             fan_status: None,
@@ -852,6 +868,80 @@ fn render_memory_panel(
 // ---------------------------------------------------------------------------
 // 3. DISKS PANEL (Screenshot 4 Parity: Ring Volumes + Centered Mirrored Waveform!)
 // ---------------------------------------------------------------------------
+fn storage_cat_color(cat: &str, pal: &ThemePalette) -> Rgba {
+    let lower = cat.to_ascii_lowercase();
+    if lower.contains("system") && !lower.contains("data") {
+        Rgba(0.46, 0.56, 0.98, 1.0)
+    } else if lower.contains("app") {
+        Rgba(0.24, 0.66, 1.0, 1.0)
+    } else if lower.contains("dev") || lower.contains("db") || lower.contains("history") {
+        Rgba(0.72, 0.46, 0.98, 1.0)
+    } else if lower.contains("doc") {
+        pal.good
+    } else if lower.contains("media") {
+        pal.cpu_sys
+    } else if lower.contains("cache") || lower.contains("temp") {
+        pal.warn
+    } else if lower.contains("archive") {
+        Rgba(0.30, 0.82, 0.90, 1.0)
+    } else {
+        pal.text_muted
+    }
+}
+
+fn draw_disk_tab_strip(
+    c: &Canvas,
+    hits: &mut Vec<HitRegion>,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    y_top: f64,
+) {
+    c.draw_glass_card(10.0, y_top - 28.0, w - 20.0, 28.0, 9.0, pal.card_bg, pal.border, pal.specular);
+    let show_refresh = ui.disk_tab == 1 || ui.disk_tab == 2;
+    let avail = if show_refresh { w - 20.0 - 44.0 } else { w - 20.0 - 12.0 };
+    let tw = (avail - 8.0) / 3.0;
+    let py = y_top - 23.5;
+    draw_pill_button(
+        c,
+        hits,
+        ui,
+        pal,
+        CGRect::new(16.0, py, tw, 19.0),
+        "Storage",
+        ui.disk_tab == 0,
+        UiAction::SelectDiskTab(0),
+    );
+    draw_pill_button(
+        c,
+        hits,
+        ui,
+        pal,
+        CGRect::new(16.0 + tw + 4.0, py, tw, 19.0),
+        "Space Map",
+        ui.disk_tab == 1,
+        UiAction::SelectDiskTab(1),
+    );
+    draw_pill_button(
+        c,
+        hits,
+        ui,
+        pal,
+        CGRect::new(16.0 + (tw + 4.0) * 2.0, py, tw, 19.0),
+        "File Locks",
+        ui.disk_tab == 2,
+        UiAction::SelectDiskTab(2),
+    );
+    if show_refresh {
+        let act = if ui.disk_tab == 1 {
+            UiAction::RefreshSpaceMap(ui.space_map.as_ref().map(|s| s.root_path.clone()))
+        } else {
+            UiAction::RefreshInspector
+        };
+        draw_pill_button(c, hits, ui, pal, CGRect::new(w - 42.0, py, 26.0, 19.0), "↻", false, act);
+    }
+}
+
 fn render_disks_panel(
     snap: &TelemetrySnapshot,
     hist: &TelemetryHistory,
@@ -861,20 +951,58 @@ fn render_disks_panel(
     pal: &ThemePalette,
 ) -> Option<RenderedPanel> {
     let w = PANEL_WIDTH;
+    let tab_bar_h = 28.0;
+
+    if ui.disk_tab == 1 {
+        return render_space_map_panel(ui, pal, w, tab_bar_h);
+    }
+    if ui.disk_tab == 2 {
+        return render_inspector_panel(ui, pal, w, tab_bar_h, false);
+    }
+
+    let breakdown = ostat_core::storage_map::sample_storage_breakdown();
     let vols: Vec<_> = snap.disks.volumes.iter().take(4).collect();
     let vols_h = 12.0 + vols.len().max(1) as f64 * 40.0;
+    let cat_rows = ((breakdown.categories.len().min(6) + 1) / 2).max(1);
+    let breakdown_h = 44.0 + cat_rows as f64 * 16.0 + 6.0;
     let wave_h = 136.0;
     let smart_n = snap.disks.smart_drives.len().min(2);
-    let smart_h = if smart_n > 0 { 26.0 + smart_n as f64 * 20.0 + 6.0 } else { 0.0 };
+    let smart_row_h = |d: &ostat_core::disks::SmartDriveInfo| -> f64 {
+        if d.health_pct.is_some() || d.temperature_c.is_some() || d.data_written_bytes.is_some() {
+            42.0
+        } else {
+            24.0
+        }
+    };
+    let smart_h = if smart_n > 0 {
+        26.0 + snap.disks.smart_drives.iter().take(smart_n).map(smart_row_h).sum::<f64>() + 6.0
+    } else {
+        0.0
+    };
     let proc_n = snap.processes.top_disk.len().min(4);
     let proc_h = 26.0 + proc_n.max(1) as f64 * 20.0 + 6.0;
-    let h = 12.0 + vols_h + 8.0 + wave_h + 8.0 + if smart_h > 0.0 { smart_h + 8.0 } else { 0.0 } + proc_h + 12.0 + 38.0;
+    let h = 12.0
+        + tab_bar_h
+        + 6.0
+        + vols_h
+        + 8.0
+        + breakdown_h
+        + 8.0
+        + wave_h
+        + 8.0
+        + if smart_h > 0.0 { smart_h + 8.0 } else { 0.0 }
+        + proc_h
+        + 12.0
+        + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
     let mut flyouts = Vec::new();
     draw_panel_shell(&c, pal, w, h);
     let mut y = h - 12.0;
+
+    draw_disk_tab_strip(&c, &mut hits, ui, pal, w, y);
+    y -= tab_bar_h + 6.0;
 
     // 1. Volumes Card with Circular % Ring Badges (Screenshot 4!)
     c.draw_glass_card(10.0, y - vols_h, w - 20.0, vols_h, 10.0, pal.card_bg, pal.border, pal.specular);
@@ -924,6 +1052,43 @@ fn render_disks_panel(
         }
     }
     y -= vols_h + 8.0;
+
+    // 1b. Gross Storage Breakdown Card (System, Apps, Developer, Docs, Media, Caches, Free)
+    c.draw_glass_card(10.0, y - breakdown_h, w - 20.0, breakdown_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("STORAGE BREAKDOWN", 22.0, y - 17.0, 9.2, true, pal.text_muted);
+    c.draw_text_right(
+        &format!("{} used · {} free", format_bytes(breakdown.used_bytes), format_bytes(breakdown.free_bytes)),
+        w - 22.0,
+        y - 17.0,
+        8.6,
+        true,
+        false,
+        pal.text_secondary,
+    );
+    let segs: Vec<(f64, Rgba)> = breakdown
+        .categories
+        .iter()
+        .map(|cat| (cat.pct / 100.0, storage_cat_color(&cat.label, pal)))
+        .collect();
+    c.draw_segmented_bar(22.0, y - 34.0, w - 44.0, 8.5, pal.well_bg, &segs);
+    for (ci, cat) in breakdown.categories.iter().take(6).enumerate() {
+        let col = ci % 2;
+        let row = ci / 2;
+        let cx = if col == 0 { 22.0 } else { w * 0.5 + 4.0 };
+        let cy = y - 50.0 - row as f64 * 16.0;
+        c.fill_circle(cx + 3.0, cy + 3.5, 2.8, storage_cat_color(&cat.label, pal));
+        c.draw_text(&trunc_label(&cat.label, 12), cx + 10.0, cy, 8.8, false, pal.text_primary);
+        c.draw_text_right(
+            &format_bytes(cat.bytes),
+            if col == 0 { w * 0.5 - 8.0 } else { w - 22.0 },
+            cy,
+            8.6,
+            true,
+            false,
+            pal.text_secondary,
+        );
+    }
+    y -= breakdown_h + 8.0;
 
     // 2. Centered Mirrored Disk Activity Waveform Card (Screenshot 4!)
     let disk_wave_rect = CGRect::new(10.0, y - wave_h, w - 20.0, wave_h);
@@ -1016,21 +1181,51 @@ fn render_disks_panel(
     );
     y -= wave_h + 8.0;
 
-    // 3. SMART Health Card
+    // 3. Rich NVMe / SSD SMART Health Card
     if smart_n > 0 {
         c.draw_glass_card(10.0, y - smart_h, w - 20.0, smart_h, 10.0, pal.card_bg, pal.border, pal.specular);
-        c.draw_text("DRIVE HEALTH · SMART", 22.0, y - 17.0, 9.5, true, pal.text_muted);
-        for (i, d) in snap.disks.smart_drives.iter().take(smart_n).enumerate() {
-            let sy = y - 35.0 - i as f64 * 20.0;
-            c.draw_text(
-                &format!("{} ({})", d.model.chars().take(22).collect::<String>(), d.protocol),
-                22.0,
-                sy,
-                10.2,
-                false,
-                pal.text_primary,
-            );
-            c.draw_text_right(&d.status, w - 22.0, sy, 9.8, true, true, pal.good);
+        c.draw_text("SSD & DRIVE HEALTH · SMART", 22.0, y - 17.0, 9.2, true, pal.text_muted);
+        c.draw_text_right(ostat_core::EDITION_NAME, w - 22.0, y - 17.0, 8.4, true, true, pal.accent);
+        let mut sy = y - 35.0;
+        for d in snap.disks.smart_drives.iter().take(smart_n) {
+            let h_col = match d.health_pct {
+                Some(h) if h < 70.0 => pal.crit,
+                Some(h) if h < 88.0 => pal.warn,
+                _ => if d.status == "Warning" { pal.crit } else { pal.good },
+            };
+            let title = format!("{} ({})", trunc_label(&d.model, 22), trunc_label(&d.protocol, 10));
+            c.draw_text(&title, 22.0, sy, 9.8, true, pal.text_primary);
+            let badge = if let Some(hp) = d.health_pct {
+                format!("{:.0}% · {}", hp, d.status)
+            } else {
+                d.status.clone()
+            };
+            c.draw_text_right(&badge, w - 22.0, sy, 9.2, true, true, h_col);
+            if d.health_pct.is_some() || d.temperature_c.is_some() || d.data_written_bytes.is_some() {
+                let mut m1 = Vec::new();
+                if let Some(t) = d.temperature_c {
+                    m1.push(cfg.format_temp_short(t));
+                }
+                if let Some(u) = d.percentage_used {
+                    m1.push(format!("Wear {u}%"));
+                }
+                if let Some(sp) = d.available_spare_pct {
+                    m1.push(format!("Spare {sp}%"));
+                }
+                if let Some(poh) = d.power_on_hours {
+                    m1.push(format!("{poh}h"));
+                }
+                if let Some(wb) = d.data_written_bytes {
+                    m1.push(format!("TBW {}", format_bytes(wb)));
+                }
+                if let Some(err) = d.media_errors {
+                    m1.push(format!("{err} err"));
+                }
+                c.draw_mono(&trunc_label(&m1.join(" · "), 48), 22.0, sy - 15.0, 8.1, false, pal.text_secondary);
+                sy -= 42.0;
+            } else {
+                sy -= 24.0;
+            }
         }
         y -= smart_h + 8.0;
     }
@@ -1059,8 +1254,263 @@ fn render_disks_panel(
     })
 }
 
+fn trunc_label(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(max_chars.saturating_sub(1)).collect::<String>())
+    }
+}
+
+fn sankey_tag_color(tag: &str, pal: &ThemePalette) -> Rgba {
+    match tag {
+        "LISTEN" => pal.good,
+        "ESTABLISHED" => pal.cpu_user,
+        "UDP" => pal.warn,
+        "LOCK" => pal.crit,
+        "Database" => pal.warn,
+        "Workspace" => pal.cpu_user,
+        "RW" => pal.cpu_sys,
+        _ => pal.accent,
+    }
+}
+
+/// Renders a proportional Liquid Glass Sankey ribbon flow diagram inside `rect`
+/// (`x` left-to-right, `y` bottom-to-top in CoreGraphics coordinates).
+fn draw_sankey_diagram(
+    c: &Canvas,
+    pal: &ThemePalette,
+    rect: CGRect,
+    flows: &[ostat_core::inspector::SankeyFlow],
+    empty_msg: &str,
+) {
+    c.fill_rounded_rect(
+        rect.origin.x,
+        rect.origin.y,
+        rect.size.width,
+        rect.size.height,
+        6.0,
+        pal.well_bg,
+    );
+    if flows.is_empty() {
+        c.draw_text_center(
+            empty_msg,
+            rect.origin.x + rect.size.width * 0.5,
+            rect.origin.y + rect.size.height * 0.5 - 4.0,
+            9.5,
+            false,
+            false,
+            pal.text_muted,
+        );
+        return;
+    }
+
+    let mut left_totals: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
+    for f in flows {
+        *left_totals.entry(f.source.clone()).or_default() += f.weight.max(1) as f64;
+    }
+    let mut left_nodes: Vec<(String, f64)> = left_totals.into_iter().collect();
+    left_nodes.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    left_nodes.truncate(7);
+    let left_set: std::collections::HashSet<&str> =
+        left_nodes.iter().map(|(s, _)| s.as_str()).collect();
+
+    let mut active_flows: Vec<&ostat_core::inspector::SankeyFlow> = flows
+        .iter()
+        .filter(|f| left_set.contains(f.source.as_str()))
+        .collect();
+    let mut right_filtered: std::collections::BTreeMap<String, f64> =
+        std::collections::BTreeMap::new();
+    for f in &active_flows {
+        *right_filtered.entry(f.target.clone()).or_default() += f.weight.max(1) as f64;
+    }
+    let mut right_nodes: Vec<(String, f64)> = right_filtered.into_iter().collect();
+    right_nodes.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    right_nodes.truncate(7);
+    let right_set: std::collections::HashSet<&str> =
+        right_nodes.iter().map(|(s, _)| s.as_str()).collect();
+    active_flows.retain(|f| right_set.contains(f.target.as_str()));
+
+    if active_flows.is_empty() {
+        c.draw_text_center(
+            empty_msg,
+            rect.origin.x + rect.size.width * 0.5,
+            rect.origin.y + rect.size.height * 0.5 - 4.0,
+            9.5,
+            false,
+            false,
+            pal.text_muted,
+        );
+        return;
+    }
+
+    let mut l_sum: std::collections::HashMap<&str, f64> = std::collections::HashMap::new();
+    let mut r_sum: std::collections::HashMap<&str, f64> = std::collections::HashMap::new();
+    for f in &active_flows {
+        *l_sum.entry(f.source.as_str()).or_default() += f.weight.max(1) as f64;
+        *r_sum.entry(f.target.as_str()).or_default() += f.weight.max(1) as f64;
+    }
+    left_nodes.retain(|(s, _)| l_sum.contains_key(s.as_str()));
+    for (s, w) in &mut left_nodes {
+        *w = *l_sum.get(s.as_str()).unwrap_or(&1.0);
+    }
+    left_nodes.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    let left_idx_map: std::collections::HashMap<&str, usize> = left_nodes
+        .iter()
+        .enumerate()
+        .map(|(i, (s, _))| (s.as_str(), i))
+        .collect();
+
+    right_nodes.retain(|(s, _)| r_sum.contains_key(s.as_str()));
+    for (s, w) in &mut right_nodes {
+        *w = *r_sum.get(s.as_str()).unwrap_or(&1.0);
+    }
+    let barycenter = |rname: &str| -> f64 {
+        let mut num = 0.0;
+        let mut den = 0.0;
+        for f in &active_flows {
+            if f.target == rname {
+                if let Some(&li) = left_idx_map.get(f.source.as_str()) {
+                    let wt = f.weight.max(1) as f64;
+                    num += li as f64 * wt;
+                    den += wt;
+                }
+            }
+        }
+        if den > 0.0 { num / den } else { 0.0 }
+    };
+    right_nodes.sort_by(|a, b| {
+        barycenter(&a.0)
+            .total_cmp(&barycenter(&b.0))
+            .then_with(|| b.1.total_cmp(&a.1))
+    });
+
+    let pad_y = 7.0;
+    let gap = 5.0;
+    let avail_h = (rect.size.height - pad_y * 2.0).max(40.0);
+    let top_y = rect.origin.y + rect.size.height - pad_y;
+
+    let layout_column = |nodes: &[(String, f64)]| -> Vec<(f64, f64)> {
+        let n = nodes.len().max(1);
+        let usable = (avail_h - gap * (n.saturating_sub(1) as f64)).max(12.0);
+        let min_h = (usable / n as f64).min(11.0);
+        let tot_w: f64 = nodes.iter().map(|(_, w)| *w).sum::<f64>().max(1.0);
+        let mut heights: Vec<f64> = nodes
+            .iter()
+            .map(|(_, w)| ((*w / tot_w) * usable).max(min_h))
+            .collect();
+        let sum_h: f64 = heights.iter().sum();
+        if sum_h > usable {
+            let scale = usable / sum_h;
+            for h in &mut heights {
+                *h *= scale;
+            }
+        }
+        let mut out = Vec::with_capacity(n);
+        let mut cur = top_y;
+        for h in heights {
+            out.push((cur - h, cur));
+            cur -= h + gap;
+        }
+        out
+    };
+
+    let l_pos = layout_column(&left_nodes);
+    let r_pos = layout_column(&right_nodes);
+
+    let l_bar_x = rect.origin.x + 88.0;
+    let bar_w = 5.5;
+    let r_bar_x = rect.origin.x + rect.size.width - 96.0;
+    let ribbon_x0 = l_bar_x + bar_w + 1.0;
+    let ribbon_x1 = r_bar_x - 1.0;
+
+    let mut l_cur: Vec<f64> = l_pos.iter().map(|&(_, top)| top).collect();
+    let mut r_cur: Vec<f64> = r_pos.iter().map(|&(_, top)| top).collect();
+
+    let right_idx_map: std::collections::HashMap<&str, usize> = right_nodes
+        .iter()
+        .enumerate()
+        .map(|(i, (s, _))| (s.as_str(), i))
+        .collect();
+
+    active_flows.sort_by_key(|f| {
+        (
+            *left_idx_map.get(f.source.as_str()).unwrap_or(&99),
+            *right_idx_map.get(f.target.as_str()).unwrap_or(&99),
+        )
+    });
+
+    for f in &active_flows {
+        let Some(&li) = left_idx_map.get(f.source.as_str()) else { continue };
+        let Some(&ri) = right_idx_map.get(f.target.as_str()) else { continue };
+        let wt = f.weight.max(1) as f64;
+        let l_tot = left_nodes[li].1.max(1.0);
+        let r_tot = right_nodes[ri].1.max(1.0);
+        let l_span = (l_pos[li].1 - l_pos[li].0) * (wt / l_tot);
+        let r_span = (r_pos[ri].1 - r_pos[ri].0) * (wt / r_tot);
+        let y0_top = l_cur[li];
+        let y0_bot = (y0_top - l_span).max(l_pos[li].0);
+        l_cur[li] = y0_bot;
+
+        let y1_top = r_cur[ri];
+        let y1_bot = (y1_top - r_span).max(r_pos[ri].0);
+        r_cur[ri] = y1_bot;
+
+        let col = sankey_tag_color(&f.tag, pal);
+        c.draw_sankey_ribbon(ribbon_x0, y0_top, y0_bot, ribbon_x1, y1_top, y1_bot, col);
+    }
+
+    let node_palette = [
+        pal.cpu_user,
+        pal.good,
+        pal.accent,
+        pal.warn,
+        pal.cpu_sys,
+        pal.net_down,
+        pal.net_up,
+    ];
+    for (i, (name, _)) in left_nodes.iter().enumerate() {
+        let (bot, top) = l_pos[i];
+        let nh = (top - bot).max(4.0);
+        let col = node_palette[i % node_palette.len()];
+        c.fill_rounded_rect(l_bar_x, bot, bar_w, nh, 2.2, col);
+        let mid_y = (bot + top) * 0.5 - 3.6;
+        c.draw_text_right(
+            &trunc_label(name, 12),
+            l_bar_x - 5.0,
+            mid_y,
+            8.4,
+            false,
+            true,
+            pal.text_primary,
+        );
+    }
+
+    for (i, (name, _)) in right_nodes.iter().enumerate() {
+        let (bot, top) = r_pos[i];
+        let nh = (top - bot).max(4.0);
+        let tag = active_flows
+            .iter()
+            .find(|f| f.target == *name)
+            .map(|f| f.tag.as_str())
+            .unwrap_or("");
+        let col = sankey_tag_color(tag, pal);
+        c.fill_rounded_rect(r_bar_x, bot, bar_w, nh, 2.2, col);
+        let mid_y = (bot + top) * 0.5 - 3.6;
+        c.draw_mono(
+            &trunc_label(name, 14),
+            r_bar_x + bar_w + 5.0,
+            mid_y,
+            8.1,
+            true,
+            pal.text_primary,
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
-// 4. NETWORK PANEL (Screenshot 5 Parity: Centered Mirrored Waveform + Wi-Fi + IP + Ping + Procs!)
+// 4. NETWORK PANEL (Traffic + On-Demand Open Ports & Locked Files Sankey!)
 // ---------------------------------------------------------------------------
 fn render_network_panel(
     snap: &TelemetrySnapshot,
@@ -1071,6 +1521,12 @@ fn render_network_panel(
     pal: &ThemePalette,
 ) -> Option<RenderedPanel> {
     let w = PANEL_WIDTH;
+    let tab_bar_h = 28.0;
+
+    if ui.network_tab == 1 {
+        return render_inspector_panel(ui, pal, w, tab_bar_h, true);
+    }
+
     let wave_h = 138.0;
     let wifi_h = if snap.network.wifi.connected { 46.0 } else { 0.0 };
     let ip_h = 74.0;
@@ -1084,6 +1540,8 @@ fn render_network_panel(
     let proc_h = if proc_n > 0 { 26.0 + proc_n as f64 * 20.0 + 6.0 } else { 0.0 };
 
     let h = 12.0
+        + tab_bar_h
+        + 6.0
         + wave_h
         + 8.0
         + if wifi_h > 0.0 { wifi_h + 8.0 } else { 0.0 }
@@ -1101,6 +1559,9 @@ fn render_network_panel(
     let mut flyouts = Vec::new();
     draw_panel_shell(&c, pal, w, h);
     let mut y = h - 12.0;
+
+    draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
+    y -= tab_bar_h + 6.0;
 
     // 1. Centered Mirrored Bandwidth Waveform Card (Screenshot 5!)
     let net_wave_rect = CGRect::new(10.0, y - wave_h, w - 20.0, wave_h);
@@ -1298,6 +1759,483 @@ fn render_network_panel(
             })
             .collect();
         draw_process_card(&c, pal, 10.0, y, w - 20.0, "PROCESSES", &rows);
+    }
+
+    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    Some(RenderedPanel {
+        image: c.finish()?,
+        hits,
+        flyouts,
+        width: w,
+        height: h,
+    })
+}
+
+fn draw_network_tab_strip(
+    c: &Canvas,
+    hits: &mut Vec<HitRegion>,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    y_top: f64,
+) {
+    c.draw_glass_card(10.0, y_top - 28.0, w - 20.0, 28.0, 9.0, pal.card_bg, pal.border, pal.specular);
+    let show_refresh = ui.network_tab == 1;
+    let avail = if show_refresh { w - 20.0 - 44.0 } else { w - 20.0 - 12.0 };
+    let tw = (avail - 6.0) / 2.0;
+    let py = y_top - 23.5;
+    draw_pill_button(
+        c,
+        hits,
+        ui,
+        pal,
+        CGRect::new(16.0, py, tw, 19.0),
+        "Traffic",
+        ui.network_tab == 0,
+        UiAction::SelectNetworkTab(0),
+    );
+    draw_pill_button(
+        c,
+        hits,
+        ui,
+        pal,
+        CGRect::new(16.0 + tw + 6.0, py, tw, 19.0),
+        "Open Ports",
+        ui.network_tab == 1,
+        UiAction::SelectNetworkTab(1),
+    );
+    if show_refresh {
+        draw_pill_button(
+            c,
+            hits,
+            ui,
+            pal,
+            CGRect::new(w - 42.0, py, 26.0, 19.0),
+            "↻",
+            false,
+            UiAction::RefreshInspector,
+        );
+    }
+}
+
+fn render_space_map_panel(
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    tab_bar_h: f64,
+) -> Option<RenderedPanel> {
+    let summary_h = 48.0;
+    let treemap_h = 228.0;
+    let row_count = ui
+        .space_map
+        .as_ref()
+        .map(|s| s.largest_items.len().clamp(1, 8))
+        .unwrap_or(2);
+    let list_h = 30.0 + row_count as f64 * 22.0 + 10.0;
+    let h = 12.0 + tab_bar_h + 6.0 + summary_h + 8.0 + treemap_h + 8.0 + list_h + 12.0 + 38.0;
+
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let flyouts = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+
+    draw_disk_tab_strip(&c, &mut hits, ui, pal, w, y);
+    y -= tab_bar_h + 6.0;
+
+    // 1. Summary + Path + Up Button
+    c.draw_glass_card(10.0, y - summary_h, w - 20.0, summary_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    if let Some(sm) = &ui.space_map {
+        c.draw_text("SPACE MAP · ON-DEMAND", 22.0, y - 16.5, 9.0, true, pal.text_muted);
+        c.draw_text_right(
+            &format!("{} · {} files · {} ms", format_bytes(sm.total_bytes), sm.total_files, sm.scan_ms),
+            w - 22.0,
+            y - 16.5,
+            8.4,
+            true,
+            false,
+            pal.good,
+        );
+        let mut px = 22.0;
+        if !ui.space_nav_stack.is_empty() {
+            draw_pill_button(
+                &c,
+                &mut hits,
+                ui,
+                pal,
+                CGRect::new(20.0, y - 41.0, 38.0, 17.5),
+                "↑ Up",
+                false,
+                UiAction::SpaceMapGoUp,
+            );
+            px = 64.0;
+        }
+        c.draw_mono(&trunc_label(&sm.root_path, 34), px, y - 36.5, 8.5, false, pal.text_secondary);
+    } else {
+        c.draw_text("ON-DEMAND STORAGE TREEMAP", 22.0, y - 17.0, 9.2, true, pal.text_muted);
+        draw_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(w - 110.0, y - 38.0, 88.0, 22.0),
+            "↻ Scan Now",
+            true,
+            UiAction::RefreshSpaceMap(None),
+        );
+        c.draw_text("0% background I/O", 22.0, y - 36.0, 9.2, false, pal.text_secondary);
+    }
+    y -= summary_h + 8.0;
+
+    // 2. Squarified Treemap Card
+    c.draw_glass_card(10.0, y - treemap_h, w - 20.0, treemap_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("STORAGE TREEMAP (CLICK FOLDER TO DRILL IN)", 22.0, y - 17.0, 8.6, true, pal.text_muted);
+
+    let trect = CGRect::new(18.0, y - treemap_h + 26.0, w - 36.0, treemap_h - 48.0);
+    c.fill_rounded_rect(trect.origin.x, trect.origin.y, trect.size.width, trect.size.height, 6.0, pal.well_bg);
+
+    let mut hovered_tile: Option<&ostat_core::storage_map::TreemapRect> = None;
+    if let Some(sm) = &ui.space_map {
+        for r in &sm.rects {
+            let rx = trect.origin.x + r.x * trect.size.width + 1.0;
+            // CoreGraphics Y is bottom-up, treemap Y is top-down
+            let rw = (r.w * trect.size.width - 2.0).max(1.5);
+            let rh = (r.h * trect.size.height - 2.0).max(1.5);
+            let ry = trect.origin.y + trect.size.height - (r.y + r.h) * trect.size.height + 1.0;
+            let tile = CGRect::new(rx, ry, rw, rh);
+            let is_hov = ui.hover_pos.map(|(hx, hy)| tile.contains(hx, hy)).unwrap_or(false);
+            if is_hov {
+                hovered_tile = Some(r);
+            }
+            let base = storage_cat_color(&r.category, pal);
+            c.fill_rounded_rect(
+                rx,
+                ry,
+                rw,
+                rh,
+                3.0,
+                base.with_alpha(if is_hov { 0.92 } else { 0.68 }),
+            );
+            c.stroke_rounded_rect(
+                rx,
+                ry,
+                rw,
+                rh,
+                3.0,
+                if is_hov { 1.4 } else { 0.6 },
+                if is_hov { pal.text_primary } else { Rgba(1.0, 1.0, 1.0, 0.22) },
+            );
+            if rw >= 44.0 && rh >= 22.0 {
+                let max_ch = ((rw - 8.0) / 5.5).max(4.0) as usize;
+                c.draw_text(&trunc_label(&r.name, max_ch), rx + 4.0, ry + rh - 13.0, 8.2, true, Rgba(1.0, 1.0, 1.0, 0.96));
+                if rh >= 32.0 {
+                    c.draw_mono(&format_bytes(r.bytes), rx + 4.0, ry + rh - 24.0, 7.6, false, Rgba(1.0, 1.0, 1.0, 0.82));
+                }
+            }
+            let action = if r.is_dir {
+                UiAction::RefreshSpaceMap(Some(r.path.clone()))
+            } else {
+                UiAction::CopyText(r.path.clone())
+            };
+            hits.push(HitRegion { rect: tile, action });
+        }
+    } else {
+        c.draw_text_center(
+            "Click ↻ Scan Now to map disk space",
+            trect.origin.x + trect.size.width * 0.5,
+            trect.origin.y + trect.size.height * 0.5 - 4.0,
+            9.5,
+            false,
+            false,
+            pal.text_muted,
+        );
+    }
+
+    // Bottom hover/status line inside Treemap card
+    if let Some(ht) = hovered_tile {
+        c.draw_mono(
+            &trunc_label(&format!("{} · {} ({:.1}%) [{}]", ht.name, format_bytes(ht.bytes), ht.pct, ht.category), 44),
+            20.0,
+            y - treemap_h + 9.0,
+            8.3,
+            true,
+            pal.text_primary,
+        );
+    } else if let Some(sm) = &ui.space_map {
+        let leg: Vec<String> = sm
+            .categories
+            .iter()
+            .take(4)
+            .map(|c| format!("{} {}", c.label, format_bytes(c.bytes)))
+            .collect();
+        c.draw_mono(&trunc_label(&leg.join(" · "), 45), 20.0, y - treemap_h + 9.0, 8.0, false, pal.text_secondary);
+    }
+    y -= treemap_h + 8.0;
+
+    // 3. Largest Files & Folders list
+    c.draw_glass_card(10.0, y - list_h, w - 20.0, list_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("LARGEST FOLDERS & FILES", 22.0, y - 17.0, 9.0, true, pal.text_muted);
+    if let Some(toast) = &ui.copied_toast {
+        c.draw_text_right(toast, w - 22.0, y - 17.0, 8.4, false, true, pal.good);
+    }
+    if let Some(sm) = &ui.space_map {
+        for (i, it) in sm.largest_items.iter().take(row_count).enumerate() {
+            let ry = y - 38.0 - i as f64 * 22.0;
+            let row_rect = CGRect::new(16.0, ry - 4.0, w - 32.0, 19.0);
+            if hovered(ui, row_rect) {
+                c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 4.0, pal.card_hover);
+            }
+            let col = storage_cat_color(&it.category, pal);
+            c.fill_circle(24.0, ry + 5.0, 2.8, col);
+            let prefix = if it.is_dir { "▸ " } else { "" };
+            c.draw_text(&trunc_label(&format!("{prefix}{}", it.name), 24), 32.0, ry + 1.0, 9.4, it.is_dir, pal.text_primary);
+            c.draw_text_right(&format_bytes(it.bytes), w - 22.0, ry + 1.2, 9.0, true, true, col);
+            hits.push(HitRegion {
+                rect: row_rect,
+                action: if it.is_dir {
+                    UiAction::RefreshSpaceMap(Some(it.path.clone()))
+                } else {
+                    UiAction::CopyText(it.path.clone())
+                },
+            });
+        }
+    }
+
+    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    Some(RenderedPanel {
+        image: c.finish()?,
+        hits,
+        flyouts,
+        width: w,
+        height: h,
+    })
+}
+
+fn render_inspector_panel(
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    tab_bar_h: f64,
+    is_ports: bool,
+) -> Option<RenderedPanel> {
+    let summary_h = 46.0;
+    let sankey_h = 212.0;
+    let row_count = match &ui.inspector {
+        Some(ins) => {
+            if is_ports {
+                ins.ports.len().clamp(1, 9)
+            } else {
+                ins.files.len().clamp(1, 9)
+            }
+        }
+        None => 2,
+    };
+    let list_h = 30.0 + row_count as f64 * 22.0 + 10.0;
+    let h = 12.0 + tab_bar_h + 6.0 + summary_h + 8.0 + sankey_h + 8.0 + list_h + 12.0 + 38.0;
+
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let flyouts = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+
+    if is_ports {
+        draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
+    } else {
+        draw_disk_tab_strip(&c, &mut hits, ui, pal, w, y);
+    }
+    y -= tab_bar_h + 6.0;
+
+    c.draw_glass_card(10.0, y - summary_h, w - 20.0, summary_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    if let Some(ins) = &ui.inspector {
+        let title_hdr = if ins.is_elevated {
+            if is_ports { "OPEN PORTS · 🔓 ADMIN" } else { "FILE LOCKS · 🔓 ADMIN" }
+        } else if is_ports {
+            "OPEN PORTS · ON-DEMAND"
+        } else {
+            "FILE LOCKS · ON-DEMAND"
+        };
+        c.draw_text(title_hdr, 22.0, y - 16.5, 9.0, true, if ins.is_elevated { pal.good } else { pal.text_muted });
+        c.draw_text_right(
+            &format!("{} ms · 0% idle", ins.scan_ms),
+            w - 22.0,
+            y - 16.5,
+            8.4,
+            true,
+            false,
+            pal.good,
+        );
+        if is_ports {
+            c.fill_circle(25.0, y - 32.5, 3.0, pal.good);
+            c.draw_mono(&format!("{} LSN", ins.total_listening_ports), 33.0, y - 36.0, 9.4, true, pal.text_primary);
+            c.fill_circle(102.0, y - 32.5, 3.0, pal.cpu_user);
+            c.draw_mono(&format!("{} ACT", ins.total_active_ports), 110.0, y - 36.0, 9.4, true, pal.text_secondary);
+        } else {
+            c.fill_circle(25.0, y - 32.5, 3.0, pal.crit);
+            c.draw_mono(&format!("{} LOCK", ins.total_locked_files), 33.0, y - 36.0, 9.4, true, pal.text_primary);
+            c.fill_circle(108.0, y - 32.5, 3.0, pal.warn);
+            c.draw_mono(&format!("{} FDS", ins.total_open_write_files), 116.0, y - 36.0, 9.4, true, pal.text_secondary);
+        }
+        if ostat_core::IS_POWER_EDITION {
+            draw_pill_button(
+                &c,
+                &mut hits,
+                ui,
+                pal,
+                CGRect::new(w - 94.0, y - 40.5, 74.0, 17.5),
+                if ins.is_elevated { "🔓 Root" } else { "Admin Scan" },
+                ins.is_elevated,
+                UiAction::RefreshInspectorElevated,
+            );
+        } else {
+            c.draw_text_right("Store Ed.", w - 22.0, y - 36.0, 8.6, true, false, pal.text_muted);
+        }
+    } else {
+        c.draw_text("ON-DEMAND INSPECTOR", 22.0, y - 17.0, 9.2, true, pal.text_muted);
+        draw_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(w - 110.0, y - 37.0, 88.0, 22.0),
+            "↻ Scan Now",
+            true,
+            UiAction::RefreshInspector,
+        );
+        c.draw_text("Zero background cost", 22.0, y - 35.0, 9.5, false, pal.text_secondary);
+    }
+    y -= summary_h + 8.0;
+
+    c.draw_glass_card(10.0, y - sankey_h, w - 20.0, sankey_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text(
+        if is_ports {
+            "PROCESS ⇄ PORT SANKEY"
+        } else {
+            "PROCESS ⇄ FILE LOCK SANKEY"
+        },
+        22.0,
+        y - 17.0,
+        9.2,
+        true,
+        pal.text_muted,
+    );
+    if is_ports {
+        c.fill_circle(w - 118.0, y - 14.0, 2.8, pal.good);
+        c.draw_text("LSN", w - 112.0, y - 17.0, 8.0, false, pal.text_secondary);
+        c.fill_circle(w - 86.0, y - 14.0, 2.8, pal.cpu_user);
+        c.draw_text("EST", w - 80.0, y - 17.0, 8.0, false, pal.text_secondary);
+        c.fill_circle(w - 52.0, y - 14.0, 2.8, pal.warn);
+        c.draw_text("UDP", w - 46.0, y - 17.0, 8.0, false, pal.text_secondary);
+    } else {
+        c.fill_circle(w - 114.0, y - 14.0, 2.8, pal.crit);
+        c.draw_text("LOCK", w - 108.0, y - 17.0, 8.0, false, pal.text_secondary);
+        c.fill_circle(w - 76.0, y - 14.0, 2.8, pal.warn);
+        c.draw_text("DB", w - 70.0, y - 17.0, 8.0, false, pal.text_secondary);
+        c.fill_circle(w - 48.0, y - 14.0, 2.8, pal.accent);
+        c.draw_text("WR", w - 42.0, y - 17.0, 8.0, false, pal.text_secondary);
+    }
+
+    let srect = CGRect::new(18.0, y - sankey_h + 10.0, w - 36.0, sankey_h - 34.0);
+    let empty_flows = Vec::new();
+    let flows = match &ui.inspector {
+        Some(ins) if is_ports => &ins.port_flows,
+        Some(ins) => &ins.file_flows,
+        None => &empty_flows,
+    };
+    draw_sankey_diagram(
+        &c,
+        pal,
+        srect,
+        flows,
+        if is_ports {
+            "Click ↻ Scan to map listening ports"
+        } else {
+            "Click ↻ Scan to map locked & open files"
+        },
+    );
+    y -= sankey_h + 8.0;
+
+    c.draw_glass_card(10.0, y - list_h, w - 20.0, list_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text(
+        if is_ports {
+            "PORT OWNERSHIP (CLICK TO COPY)"
+        } else {
+            "LOCKED / WRITE-HELD FILES (CLICK PATH)"
+        },
+        22.0,
+        y - 17.0,
+        9.0,
+        true,
+        pal.text_muted,
+    );
+    if let Some(toast) = &ui.copied_toast {
+        c.draw_text_right(toast, w - 22.0, y - 17.0, 8.4, false, true, pal.good);
+    }
+
+    if let Some(ins) = &ui.inspector {
+        if is_ports {
+            if ins.ports.is_empty() {
+                c.draw_text("No open listening or active sockets detected.", 22.0, y - 40.0, 9.8, false, pal.text_secondary);
+            } else {
+                for (i, p) in ins.ports.iter().take(row_count).enumerate() {
+                    let ry = y - 38.0 - i as f64 * 22.0;
+                    let row_rect = CGRect::new(16.0, ry - 4.0, w - 32.0, 19.0);
+                    let hovered = ui.hover_pos.map(|(hx, hy)| row_rect.contains(hx, hy)).unwrap_or(false);
+                    if hovered {
+                        c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 4.0, pal.card_hover);
+                    }
+                    let col = sankey_tag_color(&p.state, pal);
+                    c.fill_circle(24.0, ry + 5.0, 2.8, col);
+                    c.draw_mono(&format!(":{}", p.port), 32.0, ry + 1.0, 9.6, true, pal.text_primary);
+                    c.draw_mono(&p.protocol, 76.0, ry + 1.5, 8.2, false, pal.text_muted);
+                    c.draw_text(
+                        &trunc_label(&format!("{} ({})", p.process, p.pid), 21),
+                        108.0,
+                        ry + 1.0,
+                        9.4,
+                        false,
+                        pal.text_primary,
+                    );
+                    let badge = match p.state.as_str() {
+                        "LISTEN" => "LSN",
+                        "ESTABLISHED" => "EST",
+                        other => other,
+                    };
+                    c.draw_text_right(badge, w - 22.0, ry + 1.5, 8.4, true, true, col);
+                    hits.push(HitRegion {
+                        rect: row_rect,
+                        action: UiAction::CopyText(format!(
+                            "{} (PID {}) {} {}:{} [{}]",
+                            p.process, p.pid, p.protocol, p.local_addr, p.port, p.state
+                        )),
+                    });
+                }
+            }
+        } else if ins.files.is_empty() {
+            c.draw_text("No locked or write-held files detected.", 22.0, y - 40.0, 9.8, false, pal.text_secondary);
+        } else {
+            for (i, f) in ins.files.iter().take(row_count).enumerate() {
+                let ry = y - 38.0 - i as f64 * 22.0;
+                let row_rect = CGRect::new(16.0, ry - 4.0, w - 32.0, 19.0);
+                let hovered = ui.hover_pos.map(|(hx, hy)| row_rect.contains(hx, hy)).unwrap_or(false);
+                if hovered {
+                    c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 4.0, pal.card_hover);
+                }
+                let tag = if f.is_locked { "LOCK" } else { f.category.as_str() };
+                let col = sankey_tag_color(tag, pal);
+                c.fill_circle(24.0, ry + 5.0, 2.8, col);
+                c.draw_text(&trunc_label(&f.process, 12), 32.0, ry + 1.0, 9.4, true, pal.text_primary);
+                c.draw_mono(&trunc_label(&f.short_name, 19), 114.0, ry + 1.2, 8.6, false, pal.text_secondary);
+                let badge = if f.is_locked { "LOCK" } else { f.access.as_str() };
+                c.draw_text_right(badge, w - 22.0, ry + 1.5, 8.2, true, true, col);
+                hits.push(HitRegion {
+                    rect: row_rect,
+                    action: UiAction::CopyText(f.path.clone()),
+                });
+            }
+        }
+    } else {
+        c.draw_text("Click ↻ Scan Now to inspect live ownership.", 22.0, y - 40.0, 9.6, false, pal.text_secondary);
     }
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
@@ -1529,12 +2467,22 @@ fn render_battery_panel(
     let w = PANEL_WIDTH;
     let b = &snap.battery;
     let rings_h = 114.0;
+    let diag_h = if b.present { 78.0 } else { 0.0 };
     let bt_n = snap.bluetooth.len().min(4);
     let bt_h = if bt_n > 0 { 10.0 + bt_n as f64 * 32.0 + 4.0 } else { 0.0 };
     let hist_h = 78.0;
     let proc_n = snap.processes.top_energy.len().min(cfg.process_count.clamp(2, 5));
     let proc_h = 26.0 + proc_n.max(1) as f64 * 20.0 + 6.0;
-    let h = 12.0 + rings_h + 8.0 + if bt_h > 0.0 { bt_h + 8.0 } else { 0.0 } + hist_h + 8.0 + proc_h + 12.0 + 38.0;
+    let h = 12.0
+        + rings_h
+        + 8.0
+        + if diag_h > 0.0 { diag_h + 8.0 } else { 0.0 }
+        + if bt_h > 0.0 { bt_h + 8.0 } else { 0.0 }
+        + hist_h
+        + 8.0
+        + proc_h
+        + 12.0
+        + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
@@ -1583,6 +2531,36 @@ fn render_battery_panel(
     };
     c.draw_text_center(&sub, w * 0.5, y - rings_h + 7.0, 9.0, false, false, pal.text_secondary);
     y -= rings_h + 8.0;
+
+    // 1b. Battery Health & Cell Diagnostics Card
+    if diag_h > 0.0 {
+        c.draw_glass_card(10.0, y - diag_h, w - 20.0, diag_h, 10.0, pal.card_bg, pal.border, pal.specular);
+        c.draw_text("BATTERY HEALTH & CELLS", 22.0, y - 16.5, 9.2, true, pal.text_muted);
+        c.draw_text_right(ostat_core::EDITION_NAME, w - 22.0, y - 16.5, 8.4, true, true, pal.accent);
+        let cap_str = match (b.max_capacity_mah, b.design_capacity_mah) {
+            (Some(mx), Some(ds)) => format!("{mx} / {ds} mAh"),
+            (Some(mx), None) => format!("{mx} mAh"),
+            _ => "—".into(),
+        };
+        c.draw_text("Capacity (Max / Design)", 22.0, y - 34.0, 9.4, false, pal.text_secondary);
+        c.draw_text_right(&cap_str, w - 22.0, y - 34.0, 9.4, true, true, pal.text_primary);
+        let cyc_str = format!(
+            "{} cycles · {}",
+            b.cycle_count.map(|c| c.to_string()).unwrap_or_else(|| "—".into()),
+            b.temperature_c.map(|t| cfg.format_temp_short(t)).unwrap_or_else(|| "—".into())
+        );
+        c.draw_text("Cycles & Cell Temp", 22.0, y - 51.0, 9.4, false, pal.text_secondary);
+        c.draw_text_right(&cyc_str, w - 22.0, y - 51.0, 9.4, true, false, pal.text_primary);
+        let elec = format!(
+            "{} · {} · {}",
+            b.voltage_v.map(|v| format!("{v:.2}V")).unwrap_or_else(|| "—".into()),
+            b.power_watts.map(|w| format!("{w:+.1}W")).unwrap_or_else(|| "—".into()),
+            b.adapter_watts.map(|aw| format!("{aw}W AC")).unwrap_or_else(|| b.power_source.clone())
+        );
+        c.draw_text("Electrical", 22.0, y - 68.0, 9.4, false, pal.text_secondary);
+        c.draw_text_right(&elec, w - 22.0, y - 68.0, 9.0, true, false, pal.text_secondary);
+        y -= diag_h + 8.0;
+    }
 
     // 2. Full-Width Bluetooth Peripheral Bars (Screenshot 7: KEYBOARD 100%, TRACKPAD 63%!)
     if bt_h > 0.0 {

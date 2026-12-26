@@ -1,0 +1,860 @@
+package org.ostatmenus
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import kotlin.math.max
+import kotlin.math.min
+
+data class PortRow(
+    val pid: Int,
+    val process: String,
+    val protocol: String,
+    val localAddr: String,
+    val port: Int,
+    val state: String,
+)
+
+data class LockFileRow(
+    val pid: Int,
+    val process: String,
+    val path: String,
+    val shortName: String,
+    val category: String,
+    val access: String,
+    val isLocked: Boolean,
+)
+
+data class FlowRibbon(
+    val source: String,
+    val target: String,
+    val weight: Int,
+    val tag: String,
+)
+
+data class InspectorData(
+    val scanMs: Long,
+    val totalListening: Int,
+    val totalActive: Int,
+    val totalLocked: Int,
+    val totalOpenWrite: Int,
+    val ports: List<PortRow>,
+    val files: List<LockFileRow>,
+    val portFlows: List<FlowRibbon>,
+    val fileFlows: List<FlowRibbon>,
+)
+
+data class StorageCatRow(
+    val label: String,
+    val bytes: Long,
+    val pct: Double,
+)
+
+data class StorageBreakdownData(
+    val volumeName: String,
+    val totalBytes: Long,
+    val usedBytes: Long,
+    val freeBytes: Long,
+    val categories: List<StorageCatRow>,
+)
+
+data class TreemapTile(
+    val x: Double,
+    val y: Double,
+    val w: Double,
+    val h: Double,
+    val name: String,
+    val path: String,
+    val bytes: Long,
+    val pct: Double,
+    val category: String,
+    val isDir: Boolean,
+)
+
+data class SpaceMapData(
+    val rootPath: String,
+    val scanMs: Long,
+    val totalBytes: Long,
+    val totalFiles: Int,
+    val breakdown: StorageBreakdownData?,
+    val rects: List<TreemapTile>,
+    val largest: List<TreemapTile>,
+)
+
+fun parseInspectorJson(raw: String?): InspectorData? {
+    if (raw.isNullOrBlank()) return null
+    return try {
+        val o = JSONObject(raw)
+        val ports = mutableListOf<PortRow>()
+        val pa = o.optJSONArray("ports")
+        if (pa != null) {
+            for (i in 0 until pa.length()) {
+                val p = pa.getJSONObject(i)
+                ports.add(
+                    PortRow(
+                        pid = p.optInt("pid"),
+                        process = p.optString("process"),
+                        protocol = p.optString("protocol"),
+                        localAddr = p.optString("local_addr"),
+                        port = p.optInt("port"),
+                        state = p.optString("state"),
+                    )
+                )
+            }
+        }
+        val files = mutableListOf<LockFileRow>()
+        val fa = o.optJSONArray("files")
+        if (fa != null) {
+            for (i in 0 until fa.length()) {
+                val f = fa.getJSONObject(i)
+                files.add(
+                    LockFileRow(
+                        pid = f.optInt("pid"),
+                        process = f.optString("process"),
+                        path = f.optString("path"),
+                        shortName = f.optString("short_name"),
+                        category = f.optString("category"),
+                        access = f.optString("access"),
+                        isLocked = f.optBoolean("is_locked"),
+                    )
+                )
+            }
+        }
+        fun parseFlows(key: String): List<FlowRibbon> {
+            val out = mutableListOf<FlowRibbon>()
+            val a = o.optJSONArray(key) ?: return out
+            for (i in 0 until a.length()) {
+                val r = a.getJSONObject(i)
+                out.add(
+                    FlowRibbon(
+                        source = r.optString("source"),
+                        target = r.optString("target"),
+                        weight = max(1, r.optInt("weight", 1)),
+                        tag = r.optString("tag"),
+                    )
+                )
+            }
+            return out
+        }
+        InspectorData(
+            scanMs = o.optLong("scan_ms"),
+            totalListening = o.optInt("total_listening_ports"),
+            totalActive = o.optInt("total_active_ports"),
+            totalLocked = o.optInt("total_locked_files"),
+            totalOpenWrite = o.optInt("total_open_write_files"),
+            ports = ports,
+            files = files,
+            portFlows = parseFlows("port_flows"),
+            fileFlows = parseFlows("file_flows"),
+        )
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+fun parseBreakdownObj(o: JSONObject?): StorageBreakdownData? {
+    if (o == null) return null
+    val cats = mutableListOf<StorageCatRow>()
+    val a = o.optJSONArray("categories")
+    if (a != null) {
+        for (i in 0 until a.length()) {
+            val c = a.getJSONObject(i)
+            cats.add(StorageCatRow(c.optString("label"), c.optLong("bytes"), c.optDouble("pct")))
+        }
+    }
+    return StorageBreakdownData(
+        volumeName = o.optString("volume_name", "Internal Storage"),
+        totalBytes = max(1L, o.optLong("total_bytes", 1L)),
+        usedBytes = o.optLong("used_bytes"),
+        freeBytes = o.optLong("free_bytes"),
+        categories = cats,
+    )
+}
+
+fun parseBreakdownJson(raw: String?): StorageBreakdownData? {
+    if (raw.isNullOrBlank()) return null
+    return try {
+        parseBreakdownObj(JSONObject(raw))
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+fun parseSpaceMapJson(raw: String?): SpaceMapData? {
+    if (raw.isNullOrBlank()) return null
+    return try {
+        val o = JSONObject(raw)
+        val rects = mutableListOf<TreemapTile>()
+        val ra = o.optJSONArray("rects")
+        if (ra != null) {
+            for (i in 0 until ra.length()) {
+                val r = ra.getJSONObject(i)
+                rects.add(
+                    TreemapTile(
+                        x = r.optDouble("x"),
+                        y = r.optDouble("y"),
+                        w = r.optDouble("w"),
+                        h = r.optDouble("h"),
+                        name = r.optString("name"),
+                        path = r.optString("path"),
+                        bytes = r.optLong("bytes"),
+                        pct = r.optDouble("pct"),
+                        category = r.optString("category"),
+                        isDir = r.optBoolean("is_dir"),
+                    )
+                )
+            }
+        }
+        val largest = mutableListOf<TreemapTile>()
+        val la = o.optJSONArray("largest_items")
+        if (la != null) {
+            for (i in 0 until la.length()) {
+                val r = la.getJSONObject(i)
+                largest.add(
+                    TreemapTile(
+                        x = 0.0, y = 0.0, w = 0.0, h = 0.0,
+                        name = r.optString("name"),
+                        path = r.optString("path"),
+                        bytes = r.optLong("bytes"),
+                        pct = r.optDouble("pct"),
+                        category = r.optString("category"),
+                        isDir = r.optBoolean("is_dir"),
+                    )
+                )
+            }
+        }
+        SpaceMapData(
+            rootPath = o.optString("root_path"),
+            scanMs = o.optLong("scan_ms"),
+            totalBytes = o.optLong("total_bytes"),
+            totalFiles = o.optInt("total_files"),
+            breakdown = parseBreakdownObj(o.optJSONObject("breakdown")),
+            rects = rects,
+            largest = largest,
+        )
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+private fun catColor(cat: String): Color {
+    val s = cat.lowercase()
+    return when {
+        s.contains("system") && !s.contains("data") -> Color(0xFF7A8FFA)
+        s.contains("app") -> Color(0xFF3DA8FF)
+        s.contains("dev") || s.contains("db") -> Color(0xFFB875FA)
+        s.contains("doc") -> Color(0xFF47D694)
+        s.contains("media") -> Color(0xFFF56BA3)
+        s.contains("cache") || s.contains("temp") -> Color(0xFFFAAD42)
+        s.contains("archive") -> Color(0xFF4DD1E6)
+        else -> Color(0xFF99A6BF)
+    }
+}
+
+private fun tagColor(tag: String, theme: GlassTheme): Color = when (tag) {
+    "LISTEN" -> Color(0xFF47DB8F)
+    "ESTABLISHED" -> theme.accent
+    "UDP", "Database" -> Color(0xFFFAB342)
+    "LOCK" -> Color(0xFFF55775)
+    "RW" -> theme.secondary
+    else -> Color(0xFFA88AFA)
+}
+
+@Composable
+fun StorageBreakdownCard(br: StorageBreakdownData, theme: GlassTheme, onOpenSpaceMap: () -> Unit) {
+    GlassCardBox("STORAGE BREAKDOWN", "${fmtBytesPublic(br.usedBytes)} used", theme) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(16.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.10f))
+        ) {
+            var x = 2f
+            val usable = max(10f, size.width - 4f)
+            br.categories.forEach { c ->
+                val bw = max(4f, (c.pct / 100.0).toFloat() * usable - 2f)
+                if (x + bw <= size.width - 2f) {
+                    drawRoundRect(
+                        color = catColor(c.label),
+                        topLeft = Offset(x, 2f),
+                        size = Size(bw, max(4f, size.height - 4f)),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
+                    x += bw + 2f
+                }
+            }
+        }
+        br.categories.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEach { cat ->
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(catColor(cat.label)))
+                        Spacer(Modifier.width(6.dp))
+                        Text(cat.label, color = theme.textPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(fmtBytesPublic(cat.bytes), color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(theme.accent.copy(alpha = 0.16f))
+                .clickable(onClick = onOpenSpaceMap)
+                .padding(horizontal = 12.dp, vertical = 9.dp)
+        ) {
+            Text(
+                "Open Deep Storage Treemap (On-Demand) →",
+                color = theme.accent,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+fun SankeyDiagramCanvas(flows: List<FlowRibbon>, theme: GlassTheme, emptyMsg: String) {
+    var selectedNode by remember(flows) { mutableStateOf<String?>(null) }
+    val leftTotals = remember(flows) {
+        flows.groupBy { it.source }.mapValues { (_, v) -> v.sumOf { it.weight }.toDouble() }
+            .entries.sortedByDescending { it.value }.take(7).map { it.key to it.value }
+    }
+    val leftSet = leftTotals.map { it.first }.toSet()
+    val active0 = flows.filter { it.source in leftSet }
+    val rightTotals = remember(flows) {
+        active0.groupBy { it.target }.mapValues { (_, v) -> v.sumOf { it.weight }.toDouble() }
+            .entries.sortedByDescending { it.value }.take(7).map { it.key to it.value }
+    }
+    val rightSet = rightTotals.map { it.first }.toSet()
+    val active = active0.filter { it.target in rightSet }
+
+    if (active.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(alpha = if (theme.isLight) 0.05f else 0.25f))
+                .padding(14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(emptyMsg, color = theme.textSecondary, fontSize = 12.sp)
+        }
+        return
+    }
+
+    val nodeCols = listOf(theme.accent, Color(0xFF47DB8F), Color(0xFFB875FA), Color(0xFFFAAD42), theme.secondary, Color(0xFF4DD1E6))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(216.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(alpha = if (theme.isLight) 0.05f else 0.28f))
+                .padding(8.dp)
+        ) {
+            Row(Modifier.fillMaxSize()) {
+                // Left Process Labels
+                Column(
+                    modifier = Modifier.weight(0.32f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.SpaceEvenly,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    leftTotals.forEach { (name, _) ->
+                        val dim = selectedNode != null && selectedNode != name
+                        Text(
+                            name,
+                            color = theme.textPrimary.copy(alpha = if (dim) 0.4f else 0.96f),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                    }
+                }
+                // Smooth Cubic Bézier Ribbon Bay
+                Canvas(modifier = Modifier.weight(0.34f).fillMaxHeight()) {
+                    val padY = 8f
+                    val gap = 6f
+                    val availH = max(30f, size.height - padY * 2f)
+                    fun col(nodes: List<Pair<String, Double>>): List<Pair<Float, Float>> {
+                        val usable = max(14f, availH - gap * max(0, nodes.size - 1))
+                        val tot = max(1.0, nodes.sumOf { it.second })
+                        var hs = nodes.map { max(12f, (it.second / tot).toFloat() * usable) }
+                        val s = hs.sum()
+                        if (s > usable) hs = hs.map { it * usable / s }
+                        var cur = padY
+                        return hs.map { h ->
+                            val r = cur to (cur + h)
+                            cur += h + gap
+                            r
+                        }
+                    }
+                    val lPos = col(leftTotals)
+                    val rPos = col(rightTotals)
+                    val lIdx = leftTotals.withIndex().associate { it.value.first to it.index }
+                    val rIdx = rightTotals.withIndex().associate { it.value.first to it.index }
+                    val lCur = lPos.map { it.first }.toMutableList()
+                    val rCur = rPos.map { it.first }.toMutableList()
+                    val barW = 10f
+                    val x0 = barW + 2f
+                    val x1 = size.width - barW - 2f
+                    val mx = (x0 + x1) * 0.5f
+
+                    active.forEach { f ->
+                        val li = lIdx[f.source] ?: return@forEach
+                        val ri = rIdx[f.target] ?: return@forEach
+                        val wt = f.weight.toDouble()
+                        val lSpan = (lPos[li].second - lPos[li].first) * (wt / max(1.0, leftTotals[li].second)).toFloat()
+                        val rSpan = (rPos[ri].second - rPos[ri].first) * (wt / max(1.0, rightTotals[ri].second)).toFloat()
+                        val y0t = lCur[li]
+                        val y0b = min(lPos[li].second, y0t + lSpan)
+                        lCur[li] = y0b
+                        val y1t = rCur[ri]
+                        val y1b = min(rPos[ri].second, y1t + rSpan)
+                        rCur[ri] = y1b
+
+                        val focused = selectedNode == null || selectedNode == f.source || selectedNode == f.target
+                        val col = tagColor(f.tag, theme)
+                        val p = Path().apply {
+                            moveTo(x0, y0t)
+                            cubicTo(mx, y0t, mx, y1t, x1, y1t)
+                            lineTo(x1, y1b)
+                            cubicTo(mx, y1b, mx, y0b, x0, y0b)
+                            close()
+                        }
+                        drawPath(p, color = col.copy(alpha = if (focused) 0.45f else 0.10f))
+                        val edge = Path().apply {
+                            moveTo(x0, y0t)
+                            cubicTo(mx, y0t, mx, y1t, x1, y1t)
+                        }
+                        drawPath(edge, color = col.copy(alpha = if (focused) 0.85f else 0.18f), style = Stroke(1.5f))
+                    }
+                    leftTotals.forEachIndexed { i, (name, _) ->
+                        val (yt, yb) = lPos[i]
+                        val dim = selectedNode != null && selectedNode != name
+                        drawRoundRect(
+                            color = nodeCols[i % nodeCols.size].copy(alpha = if (dim) 0.35f else 1f),
+                            topLeft = Offset(0f, yt),
+                            size = Size(barW, max(6f, yb - yt)),
+                            cornerRadius = CornerRadius(4f, 4f)
+                        )
+                    }
+                    rightTotals.forEachIndexed { i, (name, _) ->
+                        val (yt, yb) = rPos[i]
+                        val tag = active.firstOrNull { it.target == name }?.tag ?: ""
+                        val dim = selectedNode != null && selectedNode != name
+                        drawRoundRect(
+                            color = tagColor(tag, theme).copy(alpha = if (dim) 0.35f else 1f),
+                            topLeft = Offset(size.width - barW, yt),
+                            size = Size(barW, max(6f, yb - yt)),
+                            cornerRadius = CornerRadius(4f, 4f)
+                        )
+                    }
+                }
+                // Right Port / File Labels
+                Column(
+                    modifier = Modifier.weight(0.34f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.SpaceEvenly,
+                    horizontalAlignment = Alignment.Start
+                ) {
+                    rightTotals.forEach { (name, _) ->
+                        val dim = selectedNode != null && selectedNode != name
+                        Text(
+                            name,
+                            color = theme.textPrimary.copy(alpha = if (dim) 0.4f else 0.96f),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+        // Filter chips
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf<String?>(null).plus(leftTotals.map { it.first }).forEach { node ->
+                val activeChip = selectedNode == node
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (activeChip) theme.accent else Color.White.copy(alpha = 0.08f))
+                        .clickable { selectedNode = if (activeChip) null else node }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        node ?: "All",
+                        color = if (activeChip) Color.White else theme.textSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
+    var subTab by remember { mutableIntStateOf(0) }
+    var inspector by remember { mutableStateOf<InspectorData?>(null) }
+    var scanning by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun runScan() {
+        if (scanning) return
+        scanning = true
+        scope.launch {
+            inspector = withContext(Dispatchers.IO) { parseInspectorJson(OStatBridge.safeInspectJson()) }
+            scanning = false
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0 to "Traffic", 1 to "Open Ports").forEach { (idx, lbl) ->
+                val active = subTab == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (active) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
+                        .clickable {
+                            subTab = idx
+                            if (idx == 1 && inspector == null) runScan()
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        if (subTab == 0) {
+            NetworkGlassCard(t, theme)
+        } else {
+            GlassCardBox(
+                "OPEN PORTS · ON-DEMAND",
+                inspector?.let { "${it.scanMs} ms · 0% idle" } ?: "Idle",
+                theme
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        inspector?.let { "${it.totalListening} LISTEN · ${it.totalActive} ACTIVE" } ?: "Zero idle polling",
+                        color = theme.textPrimary,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(theme.accent)
+                            .clickable { runScan() }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                SankeyDiagramCanvas(
+                    flows = inspector?.portFlows ?: emptyList(),
+                    theme = theme,
+                    emptyMsg = "Tap Scan to map open sockets & processes."
+                )
+                inspector?.ports?.take(12)?.forEach { p ->
+                    InfoRow(":${p.port} ${p.protocol} · ${p.process}", p.state, theme)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
+    var subTab by remember { mutableIntStateOf(0) }
+    var breakdown by remember { mutableStateOf<StorageBreakdownData?>(null) }
+    var spaceMap by remember { mutableStateOf<SpaceMapData?>(null) }
+    var selectedTile by remember { mutableStateOf<TreemapTile?>(null) }
+    var navStack by remember { mutableStateOf<List<String>>(emptyList()) }
+    var inspector by remember { mutableStateOf<InspectorData?>(null) }
+    var scanning by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        breakdown = withContext(Dispatchers.IO) { parseBreakdownJson(OStatBridge.safeStorageBreakdownJson()) }
+    }
+
+    fun scanSpace(root: String = "", pushCurrent: Boolean = false) {
+        if (scanning) return
+        if (pushCurrent && spaceMap != null) navStack = navStack + spaceMap!!.rootPath
+        if (root.isEmpty()) navStack = emptyList()
+        scanning = true
+        scope.launch {
+            val sm = withContext(Dispatchers.IO) { parseSpaceMapJson(OStatBridge.safeSpaceMapJson(root)) }
+            spaceMap = sm
+            if (sm?.breakdown != null) breakdown = sm.breakdown
+            selectedTile = null
+            scanning = false
+        }
+    }
+
+    fun scanLocks() {
+        if (scanning) return
+        scanning = true
+        scope.launch {
+            inspector = withContext(Dispatchers.IO) { parseInspectorJson(OStatBridge.safeInspectJson()) }
+            scanning = false
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0 to "Overview", 1 to "Space Map", 2 to "File Locks").forEach { (idx, lbl) ->
+                val active = subTab == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (active) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
+                        .clickable {
+                            subTab = idx
+                            if (idx == 1 && spaceMap == null) scanSpace()
+                            if (idx == 2 && inspector == null) scanLocks()
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
+
+        when (subTab) {
+            0 -> {
+                StorageGlassCard(t, theme)
+                breakdown?.let { br ->
+                    StorageBreakdownCard(br, theme) {
+                        subTab = 1
+                        if (spaceMap == null) scanSpace()
+                    }
+                }
+                GlassCardBox("STORAGE HEALTH", "${BuildConfig.EDITION_NAME} Ed.", theme) {
+                    InfoRow("Filesystem", "UFS / F2FS Encrypted", theme)
+                    InfoRow("Status", "Healthy", theme)
+                    InfoRow("Mode", if (BuildConfig.IS_POWER_EDITION) "Power (Direct / Sideload)" else "Store (Google Play)", theme)
+                }
+            }
+            1 -> {
+                GlassCardBox(
+                    "SPACE MAP · ON-DEMAND",
+                    spaceMap?.let { "${it.scanMs} ms · 0% idle" } ?: "Idle",
+                    theme
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (navStack.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .clickable {
+                                        val prev = navStack.last()
+                                        navStack = navStack.dropLast(1)
+                                        scanSpace(prev, false)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text("↑ Up", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Text(
+                            spaceMap?.let { "${fmtBytesPublic(it.totalBytes)} · ${it.totalFiles} files" } ?: "Tap Scan",
+                            color = theme.textPrimary,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(theme.accent)
+                                .clickable { scanSpace(spaceMap?.rootPath ?: "", false) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Selected Tile Inspector Banner ABOVE the treemap
+                    selectedTile?.let { sel ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = if (theme.isLight) 0.45f else 0.10f))
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(sel.name, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                                Text(
+                                    "${fmtBytesPublic(sel.bytes)} · ${"%.1f".format(sel.pct)}% · ${sel.category}",
+                                    color = theme.accent,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                            if (sel.isDir) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(theme.accent)
+                                        .clickable { scanSpace(sel.path, true) }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Drill In →", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    val tiles = spaceMap?.rects ?: emptyList()
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(230.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black.copy(alpha = if (theme.isLight) 0.08f else 0.34f))
+                            .pointerInput(tiles) {
+                                detectTapGestures { pos ->
+                                    val nx = pos.x / max(1f, size.width.toFloat())
+                                    val ny = pos.y / max(1f, size.height.toFloat())
+                                    selectedTile = tiles.firstOrNull {
+                                        nx >= it.x && nx <= it.x + it.w && ny >= it.y && ny <= it.y + it.h
+                                    }
+                                }
+                            }
+                    ) {
+                        tiles.forEach { r ->
+                            val rx = (r.x * size.width).toFloat() + 2f
+                            val ry = (r.y * size.height).toFloat() + 2f
+                            val rw = max(3f, (r.w * size.width).toFloat() - 4f)
+                            val rh = max(3f, (r.h * size.height).toFloat() - 4f)
+                            val base = catColor(r.category)
+                            val isSel = selectedTile?.path == r.path && selectedTile?.bytes == r.bytes
+                            drawRoundRect(
+                                brush = Brush.linearGradient(
+                                    listOf(base.copy(alpha = if (isSel) 0.98f else 0.84f), base.copy(alpha = 0.50f)),
+                                    start = Offset(rx, ry),
+                                    end = Offset(rx + rw, ry + rh)
+                                ),
+                                topLeft = Offset(rx, ry),
+                                size = Size(rw, rh),
+                                cornerRadius = CornerRadius(6f, 6f)
+                            )
+                            drawRoundRect(
+                                color = if (isSel) Color.White else Color.White.copy(alpha = 0.25f),
+                                topLeft = Offset(rx, ry),
+                                size = Size(rw, rh),
+                                cornerRadius = CornerRadius(6f, 6f),
+                                style = Stroke(if (isSel) 3f else 1f)
+                            )
+                        }
+                    }
+
+                    spaceMap?.largest?.take(8)?.forEach { it ->
+                        InfoRow("${if (it.isDir) "▸ " else ""}${it.name}", fmtBytesPublic(it.bytes), theme)
+                    }
+                }
+            }
+            else -> {
+                GlassCardBox(
+                    "FILE LOCKS · ON-DEMAND",
+                    inspector?.let { "${it.scanMs} ms · 0% idle" } ?: "Idle",
+                    theme
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            inspector?.let { "${it.totalLocked} LOCKS · ${it.totalOpenWrite} FDS" } ?: "Zero idle polling",
+                            color = theme.textPrimary,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(theme.accent)
+                                .clickable { scanLocks() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    SankeyDiagramCanvas(
+                        flows = inspector?.fileFlows ?: emptyList(),
+                        theme = theme,
+                        emptyMsg = "Tap Scan to map locked & open files."
+                    )
+                    inspector?.files?.take(12)?.forEach { f ->
+                        InfoRow("${f.process} · ${f.shortName}", if (f.isLocked) "LOCK" else f.access, theme)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun fmtBytesPublic(b: Long): String {
+    val d = b.toDouble()
+    return when {
+        d >= 1e12 -> "%.2f TB".format(d / 1e12)
+        d >= 1e9 -> "%.2f GB".format(d / 1e9)
+        d >= 1e6 -> "%.1f MB".format(d / 1e6)
+        d >= 1e3 -> "%.0f KB".format(d / 1e3)
+        else -> "$b B"
+    }
+}

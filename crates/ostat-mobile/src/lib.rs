@@ -154,6 +154,36 @@ pub extern "C" fn ostat_mobile_sample_json() -> *mut c_char {
     CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
 }
 
+/// On-demand open ports & locked/open files scan (0% background overhead).
+#[no_mangle]
+pub extern "C" fn ostat_mobile_inspect_json() -> *mut c_char {
+    let snap = ostat_core::inspector::sample_ports_and_files();
+    let s = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+/// Fast cached gross storage breakdown (System, Apps, Docs, Media, Caches, Free).
+#[no_mangle]
+pub extern "C" fn ostat_mobile_storage_breakdown_json() -> *mut c_char {
+    let br = ostat_core::storage_map::sample_storage_breakdown();
+    let s = serde_json::to_string(&br).unwrap_or_else(|_| "{}".to_string());
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+/// Strictly on-demand squarified treemap space scan (0% background overhead).
+#[no_mangle]
+pub extern "C" fn ostat_mobile_space_map_json(root_path: *const c_char) -> *mut c_char {
+    let root = if !root_path.is_null() {
+        let s = unsafe { CStr::from_ptr(root_path) }.to_string_lossy().into_owned();
+        if s.is_empty() { None } else { Some(s) }
+    } else {
+        None
+    };
+    let snap = ostat_core::storage_map::scan_space_map(root.as_deref());
+    let s = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
 #[no_mangle]
 pub extern "C" fn ostat_mobile_history_json(
     metric: *const c_char,
@@ -171,6 +201,17 @@ pub extern "C" fn ostat_mobile_history_json(
         "Live".to_string()
     };
     let s = build_history_json(&m, &r, buckets);
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+/// Returns JSON `{"edition":"Power"|"Store","is_power":true|false}`.
+#[no_mangle]
+pub extern "C" fn ostat_mobile_edition_json() -> *mut c_char {
+    let s = format!(
+        r#"{{"edition":"{}","is_power":{}}}"#,
+        ostat_core::EDITION_NAME,
+        ostat_core::IS_POWER_EDITION
+    );
     CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
 }
 
@@ -273,6 +314,52 @@ mod android_jni {
         let m = jstr_to_string(env, metric);
         let r = jstr_to_string(env, range);
         let json = build_history_json(&m, &r, buckets);
+        string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeInspectJson(
+        env: JNIEnv,
+        _cls: jclass,
+    ) -> jstring {
+        let snap = ostat_core::inspector::sample_ports_and_files();
+        let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
+        string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeStorageBreakdownJson(
+        env: JNIEnv,
+        _cls: jclass,
+    ) -> jstring {
+        let br = ostat_core::storage_map::sample_storage_breakdown();
+        let json = serde_json::to_string(&br).unwrap_or_else(|_| "{}".to_string());
+        string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeSpaceMapJson(
+        env: JNIEnv,
+        _cls: jclass,
+        root_path: jstring,
+    ) -> jstring {
+        let rp = jstr_to_string(env, root_path);
+        let opt = if rp.is_empty() { None } else { Some(rp) };
+        let snap = ostat_core::storage_map::scan_space_map(opt.as_deref());
+        let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
+        string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeEditionJson(
+        env: JNIEnv,
+        _cls: jclass,
+    ) -> jstring {
+        let json = format!(
+            r#"{{"edition":"{}","is_power":{}}}"#,
+            ostat_core::EDITION_NAME,
+            ostat_core::IS_POWER_EDITION
+        );
         string_to_jstr(env, &json)
     }
 }
