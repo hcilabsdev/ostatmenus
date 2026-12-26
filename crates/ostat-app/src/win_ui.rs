@@ -83,7 +83,9 @@ const WM_ACTIVATE: UINT = 0x0006;
 const WM_PAINT: UINT = 0x000F;
 const WM_ERASEBKGND: UINT = 0x0014;
 const WM_COMMAND: UINT = 0x0111;
+const WM_KEYDOWN: UINT = 0x0100;
 const WM_TIMER: UINT = 0x0113;
+const VK_ESCAPE: usize = 0x1B;
 const WM_MOUSEMOVE: UINT = 0x0200;
 const WM_LBUTTONDOWN: UINT = 0x0201;
 const WM_LBUTTONUP: UINT = 0x0202;
@@ -1198,8 +1200,8 @@ impl WinAppState {
                 cls.as_ptr(),
                 title.as_ptr(),
                 WS_POPUP | WS_CLIPCHILDREN,
-                rc.left - 18,
-                (rc.top - 18).max(24),
+                (rc.left - 28).max(16),
+                rc.top + 16,
                 340,
                 400,
                 ptr::null_mut(),
@@ -1309,13 +1311,32 @@ impl WinAppState {
         let scale = get_dpi_scale(self.settings_hwnd);
         let w_px = (SETTINGS_W * scale).round() as i32;
         let h_px = (SETTINGS_H * scale).round() as i32;
-        let final_img = if (scale - 2.0).abs() > 0.05 {
-            if let Some(c) = Canvas::new(SETTINGS_W, SETTINGS_H, scale) {
-                c.draw_image(&rs.image, CGRect::new(0.0, 0.0, SETTINGS_W, SETTINGS_H));
-                c.finish().unwrap_or(rs.image)
+        let final_img = if let Some(c) = Canvas::new(SETTINGS_W, SETTINGS_H, scale) {
+            c.draw_image(&rs.image, CGRect::new(0.0, 0.0, SETTINGS_W, SETTINGS_H));
+            // Draw crisp native-style Windows top-right Close ('×') pill on frameless Settings Studio
+            let close_cx = SETTINGS_W - 22.0;
+            let close_cy = SETTINGS_H - 22.0;
+            let hover_close = self
+                .settings_ui
+                .hover_pos
+                .map(|(hx, hy)| (hx - close_cx).hypot(hy - close_cy) <= 13.0)
+                .unwrap_or(false);
+            let bg = if hover_close {
+                Rgba(0.90, 0.24, 0.30, 0.92)
+            } else if is_light {
+                Rgba(0.0, 0.0, 0.0, 0.10)
             } else {
-                rs.image
-            }
+                Rgba(1.0, 1.0, 1.0, 0.12)
+            };
+            let fg = if hover_close || !is_light {
+                Rgba(1.0, 1.0, 1.0, 0.94)
+            } else {
+                Rgba(0.12, 0.14, 0.20, 0.92)
+            };
+            c.fill_circle(close_cx, close_cy, 11.0, bg);
+            c.line(close_cx - 4.0, close_cy - 4.0, close_cx + 4.0, close_cy + 4.0, 1.5, fg);
+            c.line(close_cx - 4.0, close_cy + 4.0, close_cx + 4.0, close_cy - 4.0, 1.5, fg);
+            c.finish().unwrap_or(rs.image)
         } else {
             rs.image
         };
@@ -2033,6 +2054,12 @@ unsafe extern "system" fn pop_wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LP
             EndPaint(hwnd, &ps);
             0
         }
+        WM_KEYDOWN => {
+            if wp == VK_ESCAPE {
+                let _ = with_app_mut(|app| app.hide_popover());
+            }
+            0
+        }
         WM_ACTIVATE => {
             // Auto-hide popover when user clicks away (unless clicking our flyout or bar)
             if (wp & 0xFFFF) == 0 {
@@ -2383,6 +2410,12 @@ unsafe extern "system" fn settings_wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, l
             ShowWindow(hwnd, SW_HIDE);
             0
         }
+        WM_KEYDOWN => {
+            if wp == VK_ESCAPE {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+            0
+        }
         WM_MOUSEWHEEL => {
             let delta = ((wp >> 16) as i16) as f64;
             let _ = with_app_mut(|app| {
@@ -2448,7 +2481,12 @@ unsafe extern "system" fn settings_wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, l
             let _ = with_app_mut(|app| {
                 let lx = mx_px / scale;
                 let ly_cg = SETTINGS_H - (my_px / scale);
-                if (my_px / scale) <= 32.0 && lx >= 8.0 && lx <= 34.0 {
+                // Top-right Windows Close ('×') button or top-left hit area
+                let close_cx = SETTINGS_W - 22.0;
+                let close_cy = SETTINGS_H - 22.0;
+                if (lx - close_cx).hypot(ly_cg - close_cy) <= 14.0
+                    || ((my_px / scale) <= 32.0 && lx >= 8.0 && lx <= 34.0)
+                {
                     ShowWindow(hwnd, SW_HIDE);
                     return;
                 }
