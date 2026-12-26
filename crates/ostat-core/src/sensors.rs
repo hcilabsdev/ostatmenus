@@ -67,7 +67,7 @@ pub struct SensorStats {
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use crate::linux::SensorCollector;
-#[cfg(any(target_os = "ios", target_os = "visionos"))]
+#[cfg(any(target_os = "ios", target_os = "visionos", target_os = "tvos"))]
 pub use crate::apple_mobile::SensorCollector;
 #[cfg(target_os = "windows")]
 pub use crate::windows::SensorCollector;

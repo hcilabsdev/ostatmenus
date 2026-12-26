@@ -247,6 +247,100 @@ def build_apple_xcassets(master: Image.Image, fg: Image.Image):
         + "\n"
     )
 
+    # 3. tvOS Brand Assets (App Icon 400x240 & 1280x768 parallax stacks + 1920x720 Top Shelf)
+    brand = xc / "TVAppIcon.brandassets"
+    brand.mkdir()
+    (brand / "Contents.json").write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {"filename": "App Icon.imagestack", "idiom": "tv", "role": "primary-app-icon", "size": "400x240"},
+                    {"filename": "App Icon - App Store.imagestack", "idiom": "tv", "role": "primary-app-icon", "size": "1280x768"},
+                    {"filename": "Top Shelf Image.imageset", "idiom": "tv", "role": "top-shelf-image", "size": "1920x720"},
+                ],
+                "info": {"author": "xcode", "version": 1},
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+
+    def make_tv_gradient(w: int, h: int) -> Image.Image:
+        im = Image.new("RGB", (w, h))
+        px = bytearray(w * h * 3)
+        for y in range(h):
+            t = y / max(1, h - 1)
+            r = int(0x10 + (0x17 - 0x10) * t)
+            g = int(0x15 + (0x1F - 0x15) * t)
+            b = int(0x24 + (0x35 - 0x24) * t)
+            px[y * w * 3 : (y + 1) * w * 3] = bytes([r, g, b]) * w
+        im.frombytes(bytes(px))
+        return im
+
+    def write_tv_imagestack(name: str, w: int, h: int):
+        st = brand / name
+        st.mkdir()
+        (st / "Contents.json").write_text(
+            json.dumps(
+                {
+                    "info": {"author": "xcode", "version": 1},
+                    "layers": [
+                        {"filename": "Front.imagestacklayer"},
+                        {"filename": "Back.imagestacklayer"},
+                    ],
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        # Back layer (opaque 16:9 dark gradient)
+        bl = st / "Back.imagestacklayer"
+        bi = bl / "Content.imageset"
+        bi.mkdir(parents=True)
+        make_tv_gradient(w, h).save(bi / "Back.png", format="PNG", optimize=True)
+        (bl / "Contents.json").write_text(json.dumps({"info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
+        (bi / "Contents.json").write_text(
+            json.dumps(
+                {"images": [{"filename": "Back.png", "idiom": "tv", "scale": "1x"}], "info": {"author": "xcode", "version": 1}},
+                indent=2,
+            )
+            + "\n"
+        )
+        # Front layer (centered transparent vector emblem)
+        fl = st / "Front.imagestacklayer"
+        fi = fl / "Content.imageset"
+        fi.mkdir(parents=True)
+        canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        emblem_sz = int(h * 0.88)
+        emb = fg.convert("RGBA").resize((emblem_sz, emblem_sz), Image.Resampling.LANCZOS)
+        canvas.paste(emb, ((w - emblem_sz) // 2, (h - emblem_sz) // 2), emb)
+        canvas.save(fi / "Front.png", format="PNG", optimize=True)
+        (fl / "Contents.json").write_text(json.dumps({"info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
+        (fi / "Contents.json").write_text(
+            json.dumps(
+                {"images": [{"filename": "Front.png", "idiom": "tv", "scale": "1x"}], "info": {"author": "xcode", "version": 1}},
+                indent=2,
+            )
+            + "\n"
+        )
+
+    write_tv_imagestack("App Icon.imagestack", 400, 240)
+    write_tv_imagestack("App Icon - App Store.imagestack", 1280, 768)
+
+    ts = brand / "Top Shelf Image.imageset"
+    ts.mkdir()
+    shelf = make_tv_gradient(1920, 720).convert("RGBA")
+    emb_ts = fg.convert("RGBA").resize((520, 520), Image.Resampling.LANCZOS)
+    shelf.paste(emb_ts, ((1920 - 520) // 2, (720 - 520) // 2), emb_ts)
+    shelf.convert("RGB").save(ts / "TopShelf.png", format="PNG", optimize=True)
+    (ts / "Contents.json").write_text(
+        json.dumps(
+            {"images": [{"filename": "TopShelf.png", "idiom": "tv", "scale": "1x"}], "info": {"author": "xcode", "version": 1}},
+            indent=2,
+        )
+        + "\n"
+    )
+
 
 def build_android_icons(master: Image.Image, fg: Image.Image):
     res = ROOT / "android-app" / "app" / "src" / "main" / "res"

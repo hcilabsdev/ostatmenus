@@ -55,7 +55,7 @@ pub struct ProcessStats {
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use crate::linux::ProcessCollector;
-#[cfg(any(target_os = "ios", target_os = "visionos"))]
+#[cfg(any(target_os = "ios", target_os = "visionos", target_os = "tvos"))]
 pub use crate::apple_mobile::ProcessCollector;
 #[cfg(target_os = "windows")]
 pub use crate::windows::ProcessCollector;

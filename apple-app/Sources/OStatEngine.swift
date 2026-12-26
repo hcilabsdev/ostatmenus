@@ -56,7 +56,7 @@ final class OStatEngine: ObservableObject {
             metalGpuName = dev.name
         }
         #if canImport(UIKit)
-        #if !os(visionOS)
+        #if !os(visionOS) && !os(tvOS)
         UIDevice.current.isBatteryMonitoringEnabled = true
         #endif
         deviceName = UIDevice.current.name
@@ -171,7 +171,7 @@ final class OStatEngine: ObservableObject {
             thermalLabel = "Nominal"
             thermalFraction = 0.25
         }
-        #if canImport(UIKit) && !os(visionOS)
+        #if canImport(UIKit) && !os(visionOS) && !os(tvOS)
         let lvl = UIDevice.current.batteryLevel
         if lvl >= 0 {
             nativeBatteryPct = Double(lvl) * 100.0
@@ -190,6 +190,10 @@ final class OStatEngine: ObservableObject {
             nativeBatteryState = "Simulator / AC"
             nativeBatteryCharging = true
         }
+        #elseif os(tvOS)
+        nativeBatteryPct = 100.0
+        nativeBatteryState = "AC Power (Apple TV)"
+        nativeBatteryCharging = true
         #else
         nativeBatteryPct = 100.0
         nativeBatteryState = "External Battery Pack"

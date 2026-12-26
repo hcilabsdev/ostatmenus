@@ -8,7 +8,7 @@ pub mod format;
 pub mod gpu;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod linux;
-#[cfg(any(target_os = "ios", target_os = "visionos"))]
+#[cfg(any(target_os = "ios", target_os = "visionos", target_os = "tvos"))]
 mod apple_mobile;
 #[cfg(target_os = "windows")]
 mod windows;

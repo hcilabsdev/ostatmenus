@@ -148,6 +148,7 @@ struct StackedHistogramView: View {
                         ctx.stroke(line, with: .color(.white.opacity(0.65)), lineWidth: 1)
                     }
                 }
+                #if !os(tvOS)
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { val in
@@ -160,6 +161,7 @@ struct StackedHistogramView: View {
                         }
                         .onEnded { _ in scrubIdx = nil }
                 )
+                #endif
 
                 if let idx = scrubIdx, idx < data.count {
                     let u = data[idx].0

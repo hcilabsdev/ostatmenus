@@ -162,7 +162,11 @@ struct ModuleDetailView: View {
     // MARK: Overview (Responsive Multi-Column Grid for iPad/Vision Pro, Single Column for iPhone)
 
     private var overviewGrid: some View {
+        #if os(tvOS)
+        let cols = [GridItem(.adaptive(minimum: 480), spacing: 24, alignment: .top)]
+        #else
         let cols = [GridItem(.adaptive(minimum: 310), spacing: 14, alignment: .top)]
+        #endif
         return LazyVGrid(columns: cols, spacing: 14) {
             cpuCard
             memoryCard
