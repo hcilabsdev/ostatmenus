@@ -571,6 +571,8 @@ private fun JSONObject.optClean(key: String): String {
 fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var subTab by remember { mutableIntStateOf(0) } // 0 Traffic, 1 Info, 2 LAN, 3 Tools, 4 Speed, 5 Ports
     var inspector by remember { mutableStateOf<InspectorData?>(null) }
+    var portsSource by remember { mutableStateOf("App Sandbox") }
+    var portsEscMsg by remember { mutableStateOf<String?>(null) }
     var netInfoJson by remember { mutableStateOf<JSONObject?>(null) }
     var lanMode by remember { mutableIntStateOf(0) }
     var lanJson by remember { mutableStateOf<JSONObject?>(null) }
@@ -646,11 +648,22 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
         } catch (_: Throwable) {}
     }
 
-    fun runInspect() {
+    fun runInspect(elevated: Boolean = false) {
         if (busy) return
+        if (elevated) {
+            val (ready, msg) = PowerPrivilegeBridge.requestEscalation(ctx)
+            portsEscMsg = msg
+            if (!ready) return
+        }
         busy = true
         scope.launch {
-            inspector = withContext(Dispatchers.IO) { parseInspectorJson(OStatBridge.safeInspectJson()) }
+            val res = withContext(Dispatchers.IO) {
+                val base = parseInspectorJson(OStatBridge.safeInspectJson())
+                AndroidPowerTelemetry.scanElevatedInspector(ctx, base)
+            }
+            inspector = res.data
+            portsSource = res.sourceLabel
+            if (res.elevated) portsEscMsg = "Elevated via ${res.sourceLabel}"
             busy = false
         }
     }
@@ -1044,38 +1057,58 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
             else -> {
                 GlassCardBox(
                     "OPEN PORTS · ON-DEMAND",
-                    inspector?.let { "${it.scanMs} ms · 0% idle" } ?: "Idle",
+                    inspector?.let { "${it.scanMs} ms · $portsSource" } ?: "Idle",
                     theme
                 ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             inspector?.let { "${it.totalListening} LISTEN · ${it.totalActive} ACTIVE" } ?: "Zero idle polling",
                             color = theme.textPrimary,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        if (BuildConfig.IS_POWER_EDITION) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(Color(0xFFFAAD42).copy(alpha = 0.22f))
+                                    .clickable { runInspect(elevated = true) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text("⚡ Escalate", color = Color(0xFFFAAD42), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(99.dp))
                                 .background(theme.accent)
-                                .clickable { runInspect() }
+                                .clickable { runInspect(elevated = false) }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text(if (busy) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(if (busy) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
+                    }
+                    portsEscMsg?.let { msg ->
+                        Text(msg, color = Color(0xFFFAAD42), fontSize = 10.sp)
                     }
                     SankeyDiagramCanvas(
                         flows = inspector?.portFlows ?: emptyList(),
                         theme = theme,
                         emptyMsg = if (inspector != null) {
-                            "Android SELinux restricts /proc/net/tcp for non-root apps (0 app sockets open)."
+                            if (BuildConfig.IS_POWER_EDITION) {
+                                "Android SELinux restricts /proc/net/tcp. Tap ⚡ Escalate (Shizuku or Root) to view all device ports."
+                            } else {
+                                "Android SELinux restricts /proc/net/tcp for non-root apps (0 app sockets open)."
+                            }
                         } else {
                             "Tap Scan to map open sockets & processes."
                         }
                     )
-                    inspector?.ports?.take(12)?.forEach { p ->
+                    inspector?.ports?.take(16)?.forEach { p ->
                         InfoRow(":${p.port} ${p.protocol} · ${p.process}", p.state, theme)
                     }
                 }
@@ -1092,6 +1125,8 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
     var selectedTile by remember { mutableStateOf<TreemapTile?>(null) }
     var navStack by remember { mutableStateOf<List<String>>(emptyList()) }
     var inspector by remember { mutableStateOf<InspectorData?>(null) }
+    var locksSource by remember { mutableStateOf("App Sandbox") }
+    var locksEscMsg by remember { mutableStateOf<String?>(null) }
     var scanning by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -1136,11 +1171,23 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
         }
     }
 
-    fun scanLocks() {
+    fun scanLocks(elevated: Boolean = false) {
         if (scanning) return
+        hasAllFiles = AndroidPowerTelemetry.hasAllFilesAccess()
+        if (elevated) {
+            val (ready, msg) = PowerPrivilegeBridge.requestEscalation(ctx)
+            locksEscMsg = msg
+            if (!ready && !hasAllFiles) return
+        }
         scanning = true
         scope.launch {
-            inspector = withContext(Dispatchers.IO) { parseInspectorJson(OStatBridge.safeInspectJson()) }
+            val res = withContext(Dispatchers.IO) {
+                val base = parseInspectorJson(OStatBridge.safeInspectJson())
+                AndroidPowerTelemetry.scanElevatedInspector(ctx, base)
+            }
+            inspector = res.data
+            locksSource = res.sourceLabel
+            if (res.elevated) locksEscMsg = "Elevated via ${res.sourceLabel}"
             scanning = false
         }
     }
@@ -1360,34 +1407,84 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
             else -> {
                 GlassCardBox(
                     "FILE LOCKS · ON-DEMAND",
-                    inspector?.let { "${it.scanMs} ms · 0% idle" } ?: "Idle",
+                    inspector?.let { "${it.scanMs} ms · $locksSource" } ?: "Idle",
                     theme
                 ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             inspector?.let { "${it.totalLocked} LOCKS · ${it.totalOpenWrite} FDS" } ?: "Zero idle polling",
                             color = theme.textPrimary,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        if (BuildConfig.IS_POWER_EDITION) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(Color(0xFFFAAD42).copy(alpha = 0.22f))
+                                    .clickable { scanLocks(elevated = true) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text("⚡ Escalate", color = Color(0xFFFAAD42), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(99.dp))
                                 .background(theme.accent)
-                                .clickable { scanLocks() }
+                                .clickable { scanLocks(elevated = false) }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
+                    }
+                    if (BuildConfig.IS_POWER_EDITION && PowerPrivilegeBridge.activeBackend() == EscalationBackend.NONE) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (!hasAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(Color(0xFFFAAD42).copy(alpha = 0.16f))
+                                        .clickable { AndroidPowerTelemetry.openAllFilesSettings(ctx) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text("Unlock /sdcard Locks →", color = Color(0xFFFAAD42), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(theme.accent.copy(alpha = 0.16f))
+                                    .clickable { PowerPrivilegeBridge.openShizukuPage(ctx) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    if (PowerPrivilegeBridge.isShizukuRunning()) "Authorize Shizuku →" else "Setup Shizuku (No Root) →",
+                                    color = theme.accent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                    locksEscMsg?.let { msg ->
+                        Text(msg, color = Color(0xFFFAAD42), fontSize = 10.sp)
                     }
                     SankeyDiagramCanvas(
                         flows = inspector?.fileFlows ?: emptyList(),
                         theme = theme,
-                        emptyMsg = "Tap Scan to map locked & open files."
+                        emptyMsg = "Tap Scan (or ⚡ Escalate for Root/Shizuku) to map locked & open files."
                     )
-                    inspector?.files?.take(12)?.forEach { f ->
+                    inspector?.files?.take(16)?.forEach { f ->
                         InfoRow("${f.process} · ${f.shortName}", if (f.isLocked) "LOCK" else f.access, theme)
                     }
                 }
@@ -1432,41 +1529,54 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
     }
     val trailingBadge = when (t.processMode) {
         "root" -> "${t.totalProcesses} PIDs · Root"
+        "shizuku" -> "${t.totalProcesses} PIDs · Shizuku"
         "usage" -> "${t.totalProcesses} apps · Usage"
         else -> "${t.totalProcesses} procs · ${t.totalThreads} thr"
     }
+    var cpuEscMsg by remember { mutableStateOf<String?>(null) }
     GlassCardBox(
         "ACTIVITY MONITOR",
         trailingBadge,
         theme
     ) {
-        if (BuildConfig.IS_POWER_EDITION && t.processMode == "sandbox") {
+        if (BuildConfig.IS_POWER_EDITION && t.processMode != "root" && t.processMode != "shizuku") {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFFFAAD42).copy(alpha = 0.14f))
-                    .clickable { AndroidPowerTelemetry.openUsageAccessSettings(ctx) }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(Modifier.weight(1f)) {
+                if (t.processMode == "sandbox") {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color(0xFFFAAD42).copy(alpha = 0.20f))
+                            .clickable { AndroidPowerTelemetry.openUsageAccessSettings(ctx) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Unlock Usage Access →", color = Color(0xFFFAAD42), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(theme.accent.copy(alpha = 0.18f))
+                        .clickable {
+                            val (_, msg) = PowerPrivilegeBridge.requestEscalation(ctx)
+                            cpuEscMsg = msg
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
                     Text(
-                        "Unlock All-App Monitor (Usage Access) →",
-                        color = Color(0xFFFAAD42),
-                        fontSize = 11.5.sp,
+                        if (PowerPrivilegeBridge.isShizukuRunning()) "⚡ Authorize Shizuku" else "⚡ Escalate (Root / Shizuku)",
+                        color = theme.accent,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        "Android SELinux hides other apps' /proc/<pid>. Grant Usage Access for all active apps & real sizes.",
-                        color = theme.textSecondary,
-                        fontSize = 9.5.sp,
-                        maxLines = 2
+                        softWrap = false
                     )
                 }
+            }
+            cpuEscMsg?.let { msg ->
+                Text(msg, color = Color(0xFFFAAD42), fontSize = 10.sp)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1532,8 +1642,13 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
                 }
             }
         }
-        if (isRootMode) {
-            Text("Elevated Root mode: kernel-wide /proc process table active.", color = Color(0xFF47DB8F), fontSize = 9.5.sp)
+        if (isRootMode || t.processMode == "shizuku") {
+            Text(
+                if (isRootMode) "Elevated Root mode: kernel-wide /proc process table active."
+                else "Elevated Shizuku mode: ADB shell all-PID process table active.",
+                color = Color(0xFF47DB8F),
+                fontSize = 9.5.sp
+            )
         }
     }
 }

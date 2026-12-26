@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Process
 import android.os.SystemClock
 import android.os.storage.StorageManager
@@ -19,23 +20,23 @@ data class PowerProcessResult(
     val rows: List<ProcessRow>,
     val totalCount: Int,
     val totalThreads: Int,
-    val mode: String, // "root", "usage", "sandbox"
+    val mode: String, // "root", "shizuku", "usage", "sandbox"
+)
+
+data class ElevatedInspectorResult(
+    val data: InspectorData,
+    val sourceLabel: String,
+    val elevated: Boolean,
 )
 
 object AndroidPowerTelemetry {
-    private val rootPresent: Boolean by lazy {
-        if (!BuildConfig.IS_POWER_EDITION) false
-        else listOf("/system/xbin/su", "/system/bin/su", "/sbin/su", "/su/bin/su", "/data/local/su")
-            .any { runCatching { File(it).exists() }.getOrDefault(false) }
-    }
-
     @Volatile private var cachedUsageMs: Long = 0L
     @Volatile private var cachedUsageRows: List<ProcessRow> = emptyList()
 
     @Volatile private var cachedStorageMs: Long = 0L
     @Volatile private var cachedStorageBreakdown: StorageBreakdownData? = null
 
-    fun isRootAvailable(): Boolean = rootPresent
+    fun isRootAvailable(): Boolean = PowerPrivilegeBridge.isRootPresent()
 
     fun hasUsageAccess(ctx: Context): Boolean {
         if (!BuildConfig.IS_POWER_EDITION) return false
@@ -76,26 +77,48 @@ object AndroidPowerTelemetry {
         }
     }
 
+    fun openAllFilesSettings(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${ctx.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+        }.onFailure {
+            runCatching {
+                ctx.startActivity(
+                    Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
+    }
+
+    fun hasAllFilesAccess(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+
     fun collectProcesses(
         ctx: Context,
         rustSelfRows: List<ProcessRow>,
         rustTotalProcs: Int,
         rustTotalThreads: Int
     ): PowerProcessResult {
-        // 1. Rooted Android Power Edition: full system-wide ps -A
-        if (BuildConfig.IS_POWER_EDITION && rootPresent) {
-            val rootRows = queryRootProcesses()
-            if (rootRows.isNotEmpty()) {
+        // 1. Root (su) or Shizuku (ADB shell uid=2000): full system-wide toybox ps -A
+        val backend = PowerPrivilegeBridge.activeBackend()
+        if (BuildConfig.IS_POWER_EDITION && backend != EscalationBackend.NONE) {
+            val elevRows = queryElevatedProcesses()
+            if (elevRows.isNotEmpty()) {
                 return PowerProcessResult(
-                    rows = rootRows,
-                    totalCount = rootRows.size,
-                    totalThreads = rootRows.sumOf { max(1, it.threads) },
-                    mode = "root"
+                    rows = elevRows,
+                    totalCount = elevRows.size,
+                    totalThreads = max(rustTotalThreads, elevRows.size),
+                    mode = if (backend == EscalationBackend.ROOT) "root" else "shizuku"
                 )
             }
         }
 
-        // 2. Non-rooted Android Power Edition with Usage Access:
+        // 2. Non-rooted Power Edition with Usage Access:
         // Combine live Rust self-process + all active/recent apps via UsageStatsManager & StorageStatsManager
         if (BuildConfig.IS_POWER_EDITION && hasUsageAccess(ctx)) {
             val nowMono = SystemClock.elapsedRealtime()
@@ -137,47 +160,43 @@ object AndroidPowerTelemetry {
         )
     }
 
-    private fun queryRootProcesses(): List<ProcessRow> {
-        return runCatching {
-            val proc = Runtime.getRuntime().exec(
-                arrayOf("su", "-c", "ps -A -o PID,PCPU,RSS,VSZ,NLWP,TIME,S,NAME")
-            )
-            val lines = proc.inputStream.bufferedReader().readLines()
-            proc.waitFor()
-            if (lines.size <= 1) return emptyList()
-            val out = mutableListOf<ProcessRow>()
-            for (line in lines.drop(1)) {
-                val cols = line.trim().split(Regex("\\s+"), limit = 8)
-                if (cols.size < 8) continue
-                val pid = cols[0].toIntOrNull() ?: continue
-                val cpu = cols[1].toDoubleOrNull() ?: 0.0
-                val rssBytes = (cols[2].toLongOrNull() ?: 0L) * 1024L
-                val vszBytes = (cols[3].toLongOrNull() ?: 0L) * 1024L
-                val threads = cols[4].toIntOrNull() ?: 1
-                val timeSec = parsePsTime(cols[5])
-                val state = when (cols[6].firstOrNull()) {
-                    'R' -> "Running"
-                    'S' -> "Sleeping"
-                    'D' -> "Disk Wait"
-                    'Z' -> "Zombie"
-                    else -> cols[6]
-                }
-                val name = cols[7].substringAfterLast('/')
-                out.add(
-                    ProcessRow(
-                        pid = pid,
-                        name = name,
-                        cpuPct = cpu,
-                        memoryBytes = rssBytes,
-                        virtualBytes = vszBytes,
-                        threads = threads,
-                        cpuTimeSecs = timeSec,
-                        state = state
-                    )
-                )
+    private fun queryElevatedProcesses(): List<ProcessRow> {
+        val lines = PowerPrivilegeBridge.execElevated(
+            "ps -A -o PID,PCPU,RSS,VSZ,TIME,S,NAME"
+        ) ?: return emptyList()
+        if (lines.size <= 1) return emptyList()
+        val out = mutableListOf<ProcessRow>()
+        for (line in lines.drop(1)) {
+            val cols = line.trim().split(Regex("\\s+"), limit = 7)
+            if (cols.size < 7) continue
+            val pid = cols[0].toIntOrNull() ?: continue
+            val cpu = cols[1].toDoubleOrNull() ?: 0.0
+            val rssBytes = (cols[2].toLongOrNull() ?: 0L) * 1024L
+            val vszBytes = (cols[3].toLongOrNull() ?: 0L) * 1024L
+            val timeSec = parsePsTime(cols[4])
+            val state = when (cols[5].firstOrNull()) {
+                'R' -> "Running"
+                'S' -> "Sleeping"
+                'D' -> "Disk Wait"
+                'I' -> "Idle"
+                'Z' -> "Zombie"
+                else -> cols[5]
             }
-            out.sortedByDescending { it.cpuPct * 100.0 + it.memoryBytes / 1e7 }.take(60)
-        }.getOrDefault(emptyList())
+            val name = cols[6].substringAfterLast('/')
+            out.add(
+                ProcessRow(
+                    pid = pid,
+                    name = name,
+                    cpuPct = cpu,
+                    memoryBytes = rssBytes,
+                    virtualBytes = vszBytes,
+                    threads = 1,
+                    cpuTimeSecs = timeSec,
+                    state = state
+                )
+            )
+        }
+        return out.sortedByDescending { it.cpuPct * 100.0 + it.memoryBytes / 1e7 }.take(60)
     }
 
     private fun parsePsTime(s: String): Double {
@@ -192,6 +211,279 @@ object AndroidPowerTelemetry {
         }
     }
 
+    /**
+     * Elevated on-demand scan for Open Ports & File Locks in Power Edition:
+     * - If Root (`su`) or Shizuku (ADB shell `uid=2000`) is active: reads system-wide
+     *   `/proc/net/{tcp,tcp6,udp,udp6}` (mapped via PackageManager UID lookup!),
+     *   `/proc/locks` (root), and `lsof` open FDs across accessible processes.
+     * - If `MANAGE_EXTERNAL_STORAGE` (All Files Access) is granted: also scans `/storage/emulated/0`
+     *   for active `.lock` / `.lck` / `-wal` / `-shm` / `-journal` / `.db` lock & database artifacts.
+     */
+    fun scanElevatedInspector(ctx: Context, base: InspectorData?): ElevatedInspectorResult {
+        val t0 = SystemClock.elapsedRealtime()
+        val ports = (base?.ports ?: emptyList()).toMutableList()
+        val files = (base?.files ?: emptyList()).toMutableList()
+        val backend = PowerPrivilegeBridge.activeBackend()
+        var elevated = false
+        val sources = mutableListOf<String>()
+
+        if (BuildConfig.IS_POWER_EDITION && backend != EscalationBackend.NONE) {
+            elevated = true
+            sources.add(backend.label)
+            val pm = ctx.packageManager
+            val uidNameCache = HashMap<Int, String>()
+            fun uidToName(uid: Int): String = uidNameCache.getOrPut(uid) {
+                when (uid) {
+                    0 -> "root"
+                    1000 -> "system_server"
+                    1001 -> "radio"
+                    1010 -> "wifi"
+                    1027 -> "nfc"
+                    2000 -> "adb/shell"
+                    else -> runCatching {
+                        val pkgs = pm.getPackagesForUid(uid)
+                        val pkg = pkgs?.firstOrNull()
+                        if (pkg != null) {
+                            val ai = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+                            } else {
+                                @Suppress("DEPRECATION")
+                                pm.getApplicationInfo(pkg, 0)
+                            }
+                            pm.getApplicationLabel(ai).toString().takeIf { it.isNotBlank() }
+                                ?: pkg.substringAfterLast('.')
+                        } else "uid:$uid"
+                    }.getOrDefault("uid:$uid")
+                }
+            }
+
+            // 1. System-wide sockets from /proc/net/{tcp,tcp6,udp,udp6}
+            val sockOut = PowerPrivilegeBridge.execElevated(
+                "echo __TCP__; cat /proc/net/tcp 2>/dev/null; " +
+                    "echo __TCP6__; cat /proc/net/tcp6 2>/dev/null; " +
+                    "echo __UDP__; cat /proc/net/udp 2>/dev/null; " +
+                    "echo __UDP6__; cat /proc/net/udp6 2>/dev/null"
+            ) ?: emptyList()
+            var proto = "TCP"
+            for (raw in sockOut) {
+                val line = raw.trim()
+                when (line) {
+                    "__TCP__" -> { proto = "TCP"; continue }
+                    "__TCP6__" -> { proto = "TCP6"; continue }
+                    "__UDP__" -> { proto = "UDP"; continue }
+                    "__UDP6__" -> { proto = "UDP6"; continue }
+                }
+                if (line.isEmpty() || line.startsWith("sl")) continue
+                val toks = line.split(Regex("\\s+"))
+                if (toks.size < 10) continue
+                val localParts = toks[1].split(":")
+                if (localParts.size != 2) continue
+                val port = localParts[1].toIntOrNull(16) ?: continue
+                if (port == 0) continue
+                val stHex = toks[3]
+                val state = when {
+                    proto.startsWith("UDP") -> if (stHex == "01") "ESTABLISHED" else "UDP"
+                    stHex == "0A" -> "LISTEN"
+                    stHex == "01" -> "ESTABLISHED"
+                    stHex == "08" -> "CLOSE_WAIT"
+                    stHex == "06" -> "TIME_WAIT"
+                    else -> continue
+                }
+                val uid = toks[7].toIntOrNull() ?: 0
+                val procName = uidToName(uid)
+                val ipStr = decodeProcHexIp(localParts[0])
+                ports.add(
+                    PortRow(
+                        pid = uid,
+                        process = procName,
+                        protocol = proto,
+                        localAddr = ipStr,
+                        port = port,
+                        state = state
+                    )
+                )
+            }
+
+            // 2. System-wide /proc/locks (root) + lsof open descriptors (root & Shizuku)
+            val lockOut = PowerPrivilegeBridge.execElevated(
+                "echo __LOCKS__; cat /proc/locks 2>/dev/null; " +
+                    "echo __LSOF__; lsof 2>/dev/null | grep -v 'Permission denied' | head -n 160"
+            ) ?: emptyList()
+            var sec = ""
+            val lockedPids = HashSet<Int>()
+            for (raw in lockOut) {
+                val line = raw.trim()
+                if (line == "__LOCKS__") { sec = "LOCKS"; continue }
+                if (line == "__LSOF__") { sec = "LSOF"; continue }
+                if (line.isEmpty()) continue
+                if (sec == "LOCKS") {
+                    // Example: 1: POSIX ADVISORY WRITE 1234 fd:01:98765 0 EOF
+                    val toks = line.split(Regex("\\s+"))
+                    if (toks.size >= 6) {
+                        val lockKind = toks[1]
+                        val access = toks[3]
+                        val pid = toks[4].toIntOrNull() ?: 0
+                        if (pid > 0) lockedPids.add(pid)
+                        val inode = toks[5]
+                        files.add(
+                            LockFileRow(
+                                pid = pid,
+                                process = "PID $pid",
+                                path = "$lockKind:$inode",
+                                shortName = "$lockKind ($inode)",
+                                category = "Lock",
+                                access = access,
+                                isLocked = true
+                            )
+                        )
+                    }
+                } else if (sec == "LSOF") {
+                    if (line.startsWith("COMMAND")) continue
+                    val toks = line.split(Regex("\\s+"), limit = 9)
+                    if (toks.size < 9) continue
+                    val cmdName = toks[0]
+                    val pid = toks[1].toIntOrNull() ?: 0
+                    val fd = toks[3]
+                    val type = toks[4]
+                    val path = toks[8]
+                    if (type != "REG" && type != "CHR") continue
+                    if (path.startsWith("/system/") && fd == "mem") continue
+                    val short = path.substringAfterLast('/').ifBlank { path }
+                    val isLk = pid in lockedPids || short.endsWith(".lock") || short.endsWith(".lck") ||
+                        short.endsWith("-wal") || short.endsWith("-shm") || short.endsWith(".db")
+                    val cat = when {
+                        isLk -> "Lock"
+                        path.endsWith(".sqlite") || path.endsWith(".db") -> "Database"
+                        path.startsWith("/dev/") -> "Device"
+                        else -> "Open File"
+                    }
+                    files.add(
+                        LockFileRow(
+                            pid = pid,
+                            process = cmdName,
+                            path = path,
+                            shortName = short,
+                            category = cat,
+                            access = if (fd.endsWith("w") || fd.endsWith("u")) "RW" else "R",
+                            isLocked = isLk
+                        )
+                    )
+                }
+            }
+        }
+
+        // 3. Shared storage active lock/WAL/DB scan when All Files Access is granted (no root needed!)
+        if (BuildConfig.IS_POWER_EDITION && hasAllFilesAccess()) {
+            val found = scanSharedStorageLocks()
+            if (found.isNotEmpty()) {
+                files.addAll(found)
+                sources.add("Shared Storage")
+            }
+        }
+
+        // Deduplicate & sort
+        val dedupPorts = ports.distinctBy { "${it.pid}|${it.protocol}|${it.port}|${it.state}" }
+            .sortedWith(compareBy<PortRow>({ if (it.state == "LISTEN") 0 else if (it.state == "ESTABLISHED") 1 else 2 }, { it.port }))
+            .take(60)
+        val dedupFiles = files.distinctBy { "${it.pid}|${it.path}" }
+            .sortedWith(compareByDescending<LockFileRow> { it.isLocked }.thenBy { it.process })
+            .take(60)
+
+        // Build Sankey flows
+        val portFlowMap = LinkedHashMap<Triple<String, String, String>, Int>()
+        dedupPorts.forEach { p ->
+            val key = Triple(p.process, ":${p.port} ${p.protocol}", p.state)
+            portFlowMap[key] = (portFlowMap[key] ?: 0) + 1
+        }
+        val portFlows = portFlowMap.entries.map { (k, w) ->
+            FlowRibbon(source = k.first, target = k.second, weight = w, tag = k.third)
+        }.sortedByDescending { it.weight }.take(16)
+
+        val fileFlowMap = LinkedHashMap<Triple<String, String, String>, Int>()
+        dedupFiles.forEach { f ->
+            val tag = if (f.isLocked) "LOCK" else if (f.category == "Database") "Database" else f.access
+            val key = Triple(f.process, f.shortName, tag)
+            fileFlowMap[key] = (fileFlowMap[key] ?: 0) + 1
+        }
+        val fileFlows = fileFlowMap.entries.map { (k, w) ->
+            FlowRibbon(source = k.first, target = k.second, weight = w, tag = k.third)
+        }.sortedByDescending { it.weight }.take(16)
+
+        val elapsed = max(base?.scanMs ?: 0L, SystemClock.elapsedRealtime() - t0)
+        val data = InspectorData(
+            scanMs = elapsed,
+            totalListening = dedupPorts.count { it.state == "LISTEN" },
+            totalActive = dedupPorts.size,
+            totalLocked = dedupFiles.count { it.isLocked },
+            totalOpenWrite = dedupFiles.size,
+            ports = dedupPorts,
+            files = dedupFiles,
+            portFlows = if (portFlows.isNotEmpty()) portFlows else (base?.portFlows ?: emptyList()),
+            fileFlows = if (fileFlows.isNotEmpty()) fileFlows else (base?.fileFlows ?: emptyList())
+        )
+        return ElevatedInspectorResult(
+            data = data,
+            sourceLabel = if (sources.isEmpty()) "App Sandbox" else sources.joinToString(" + "),
+            elevated = elevated
+        )
+    }
+
+    private fun decodeProcHexIp(hex: String): String {
+        if (hex.length == 8) {
+            val v = hex.toLongOrNull(16) ?: return hex
+            return "${v and 0xFF}.${(v shr 8) and 0xFF}.${(v shr 16) and 0xFF}.${(v shr 24) and 0xFF}"
+        }
+        if (hex.length == 32 && hex.startsWith("0000000000000000FFFF0000", ignoreCase = true)) {
+            return decodeProcHexIp(hex.substring(24))
+        }
+        return if (hex.all { it == '0' }) "::" else "IPv6"
+    }
+
+    private fun scanSharedStorageLocks(): List<LockFileRow> {
+        val root = File("/storage/emulated/0")
+        if (!root.exists() || !root.canRead()) return emptyList()
+        val out = mutableListOf<LockFileRow>()
+        val deadline = SystemClock.elapsedRealtime() + 450L
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.add(root to 0)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 4000 && SystemClock.elapsedRealtime() < deadline) {
+            val (dir, depth) = queue.removeFirst()
+            if (depth > 4) continue
+            val children = dir.listFiles() ?: continue
+            for (f in children) {
+                visited++
+                if (visited >= 4000) break
+                if (f.isDirectory) {
+                    if (depth < 4 && f.name != "DCIM" && f.name != "Pictures" && f.name != "Movies") {
+                        queue.add(f to (depth + 1))
+                    }
+                } else {
+                    val n = f.name.lowercase()
+                    val isLk = n.endsWith(".lock") || n.endsWith(".lck") ||
+                        n.endsWith("-wal") || n.endsWith("-shm") || n.endsWith("-journal")
+                    val isDb = n.endsWith(".db") || n.endsWith(".sqlite") || n.endsWith(".sqlite3")
+                    if (isLk || isDb) {
+                        val relOwner = f.parentFile?.name?.takeIf { it.isNotBlank() } ?: "storage"
+                        out.add(
+                            LockFileRow(
+                                pid = 0,
+                                process = relOwner,
+                                path = f.absolutePath,
+                                shortName = f.name,
+                                category = if (isLk) "Lock" else "Database",
+                                access = if (isLk) "LOCK" else "RW",
+                                isLocked = isLk
+                            )
+                        )
+                        if (out.size >= 24) return out
+                    }
+                }
+            }
+        }
+        return out
+    }
+
     private fun queryUsageApps(ctx: Context): List<ProcessRow> {
         return runCatching {
             val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
@@ -204,8 +496,7 @@ object AndroidPowerTelemetry {
                 now
             ) ?: return emptyList()
 
-            // Deduplicate packages keeping the entry with max foreground time & latest lastTimeUsed
-            val byPkg = LinkedHashMap<String, Pair<Long, Long>>() // pkg -> (fgMs, lastUsedMs)
+            val byPkg = LinkedHashMap<String, Pair<Long, Long>>()
             stats.forEach { st ->
                 val pkg = st.packageName ?: return@forEach
                 val fg = st.totalTimeInForeground
@@ -270,10 +561,6 @@ object AndroidPowerTelemetry {
         }.getOrDefault(emptyList())
     }
 
-    /**
-     * When Usage Access is granted in Power Edition, computes REAL measured per-app
-     * Apps / App Data / App Caches totals across every installed package via StorageStatsManager.
-     */
     fun collectRealStorageBreakdown(
         ctx: Context,
         totalBytes: Long,

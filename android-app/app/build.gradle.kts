@@ -64,4 +64,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
+
+    // Power Edition only: non-root ADB-level escalation via Shizuku (excluded from Store flavor)
+    add("powerImplementation", "dev.rikka.shizuku:api:13.1.5")
+    add("powerImplementation", "dev.rikka.shizuku:provider:13.1.5")
 }
