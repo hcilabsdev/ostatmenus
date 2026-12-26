@@ -533,6 +533,11 @@ struct TuiState {
     paused: bool,
     selected_proc: usize,
     show_insights: bool,
+    triage_data: Option<ostat_core::triage::FirstFiveMinutesReport>,
+    show_disk_bench: bool,
+    disk_bench_mode: usize, // 0=Seq 1M, 1=Rand 4K, 2=Mixed 70/30
+    disk_bench_vol_idx: usize,
+    disk_bench_data: Option<ostat_core::disk_bench::DiskBenchResult>,
     show_inspector: bool,
     inspector_mode: usize, // 0 = Open Ports, 1 = File Locks
     inspector_data: Option<ostat_core::inspector::InspectorSnapshot>,
@@ -553,6 +558,8 @@ struct TuiState {
     public_ip_geo: Option<ostat_core::net_analyzer::IpGeoInfo>,
     ipcalc_data: Option<ostat_core::net_analyzer::IpCalcResult>,
     speed_data: Option<ostat_core::net_analyzer::SpeedTestResult>,
+    iperf3_data: Option<ostat_core::iperf3::Iperf3Result>,
+    iperf3_server_on: bool,
     inspect_proc: bool,
     filtering: bool,
     filter: String,
@@ -1111,76 +1118,93 @@ fn render_frame(
         }
     }
 
-    // Optional Interactive Insights Overlay (`i`)
+    // Optional Interactive Insights & Netflix First-5-Minutes Triage Overlay (`i`)
     if st.show_insights && w >= 66 && h >= 18 {
-        let ow = (w * 72 / 100).clamp(60, 96);
-        let oh = (5 + ins.findings.len().min(5) * 2).min(h.saturating_sub(4));
+        let ow = (w * 84 / 100).clamp(62, 110).min(w.saturating_sub(2));
+        let oh = (h * 80 / 100).clamp(16, 26).min(h.saturating_sub(3));
         let ox = (w - ow) / 2;
         let oy = (h - oh) / 2;
+        let (title, sub, score_val, summary_line) = if let Some(tr) = &st.triage_data {
+            (
+                "FIRST 5 MINUTES · NETFLIX 10-STEP PLAYBOOK",
+                format!("{} {}/100 · [r] Re-run · [i/Esc] Close", tr.overall_status, tr.health_score),
+                tr.health_score as usize,
+                format!("Bottleneck: {}  —  {}", tr.primary_bottleneck, tr.summary),
+            )
+        } else {
+            (
+                "SYSTEM INSIGHTS & FIRST 5 MINUTES TRIAGE",
+                format!("Score {}/100 · {} · [r] Run Playbook · [i] Close", ins.health_score, ins.grade),
+                ins.health_score as usize,
+                format!("Constraint: {}  —  {}", ins.bottleneck, ins.summary),
+            )
+        };
+        g.draw_box(ox, oy, ow, oh, title, &sub, &pal);
+        let score_col = if score_val >= 80 { pal.good } else if score_val >= 58 { pal.warn } else { pal.sys };
+        g.put_str(ox + 2, oy + 1, &summary_line, score_col, pal.panel_bg, true, ow.saturating_sub(4));
+        g.draw_bar(ox + 2, oy + 2, ow.saturating_sub(4), score_val as f64 / 100.0, score_col, pal.accent, pal.border, pal.panel_bg);
+        if let Some(tr) = &st.triage_data {
+            for (idx, chk) in tr.checks.iter().enumerate() {
+                let ry = oy + 4 + idx;
+                if ry >= oy + oh - 1 { break; }
+                let col = match chk.status.as_str() {
+                    "CRIT" => pal.sys,
+                    "WARN" => pal.warn,
+                    "LIMITED" => pal.muted,
+                    _ => pal.good,
+                };
+                let line = format!("[{:>2}] [{:<7}] {:<17} {}", chk.step, chk.status, chk.command, chk.headline);
+                g.put_str(ox + 2, ry, &line, col, pal.panel_bg, chk.status == "CRIT" || chk.status == "WARN", ow.saturating_sub(4));
+            }
+        } else {
+            for (i, f) in ins.findings.iter().take(5).enumerate() {
+                let fy = oy + 4 + i * 2;
+                if fy + 1 >= oy + oh - 1 { break; }
+                let fc = match f.severity {
+                    ostat_core::insights::InsightSeverity::Critical => pal.sys,
+                    ostat_core::insights::InsightSeverity::Warning => pal.warn,
+                    ostat_core::insights::InsightSeverity::Watch => pal.accent,
+                    ostat_core::insights::InsightSeverity::Info => pal.good,
+                };
+                g.put_str(ox + 2, fy, &format!("● [{}] {}", f.category, f.title), fc, pal.panel_bg, true, ow.saturating_sub(4));
+                g.put_str(ox + 4, fy + 1, &f.detail, pal.subtext, pal.panel_bg, false, ow.saturating_sub(6));
+            }
+        }
+    } else if st.show_disk_bench && w >= 66 && h >= 18 {
+        let ow = (w * 82 / 100).clamp(62, 102).min(w.saturating_sub(2));
+        let oh = (h * 76 / 100).clamp(16, 22).min(h.saturating_sub(3));
+        let ox = (w - ow) / 2;
+        let oy = (h - oh) / 2;
+        let mode_lbl = match st.disk_bench_mode { 1 => "Random 4K", 2 => "Mixed 70/30", _ => "Sequential 1M" };
+        let vol_lbl = snap.disks.volumes.get(st.disk_bench_vol_idx).map(|v| v.mount_point.as_str()).unwrap_or("/");
         g.draw_box(
-            ox,
-            oy,
-            ow,
-            oh,
-            "SYSTEM INSIGHTS & HEALTH",
-            &format!("Score {}/100 · {} · [i] Close", ins.health_score, ins.grade),
+            ox, oy, ow, oh,
+            "DISK SPEED TEST",
+            "[r] Run [m] Mode [v] Vol [z]",
             &pal,
         );
-        let score_col = if ins.health_score >= 80 {
-            pal.good
-        } else if ins.health_score >= 58 {
-            pal.warn
-        } else {
-            pal.sys
-        };
         g.put_str(
-            ox + 2,
-            oy + 1,
-            &format!("Constraint: {}  —  {}", ins.bottleneck, ins.summary),
-            score_col,
-            pal.panel_bg,
-            true,
-            ow.saturating_sub(4),
+            ox + 2, oy + 1,
+            &format!("Target: {}  ·  Mode: {}  ·  F_NOCACHE / fsync Direct I/O", vol_lbl, mode_lbl),
+            pal.accent, pal.panel_bg, true, ow.saturating_sub(4),
         );
-        g.draw_bar(
-            ox + 2,
-            oy + 2,
-            ow.saturating_sub(4),
-            ins.health_score as f64 / 100.0,
-            score_col,
-            pal.accent,
-            pal.border,
-            pal.panel_bg,
-        );
-        for (i, f) in ins.findings.iter().take(5).enumerate() {
-            let fy = oy + 4 + i * 2;
-            if fy + 1 >= oy + oh - 1 {
-                break;
+        if let Some(res) = &st.disk_bench_data {
+            let max_s = if res.mode == "random" { 400.0 } else { 5000.0 };
+            g.put_str(ox + 2, oy + 3, &format!("WRITE : {:>7.1} MB/s  ({:>6.0} IOPS)  avg {:.2} ms", res.write_mb_s, res.write_iops, res.write_latency_ms), pal.warn, pal.panel_bg, true, ow.saturating_sub(4));
+            g.draw_bar(ox + 2, oy + 4, ow.saturating_sub(4), (res.write_mb_s / max_s).clamp(0.02, 1.0), pal.warn, pal.sys, pal.border, pal.panel_bg);
+            g.put_str(ox + 2, oy + 6, &format!("READ  : {:>7.1} MB/s  ({:>6.0} IOPS)  p95 {:.2} ms  ·  Grade {}", res.read_mb_s, res.read_iops, res.p95_latency_ms, res.grade), pal.good, pal.panel_bg, true, ow.saturating_sub(4));
+            g.draw_bar(ox + 2, oy + 7, ow.saturating_sub(4), (res.read_mb_s / max_s).clamp(0.02, 1.0), pal.good, pal.accent, pal.border, pal.panel_bg);
+            g.put_str(ox + 2, oy + 9, "WILL IT WORK? · PRO VIDEO FORMATS (WRITE / READ):", pal.subtext, pal.panel_bg, true, ow.saturating_sub(4));
+            for (fi, fmt) in res.formats.iter().take(6).enumerate() {
+                let fy = oy + 10 + fi;
+                if fy >= oy + oh - 1 { break; }
+                let row = format!("  {:<24}  W: {:<4}   R: {:<4}   (req {:.0} MB/s)", fmt.label, if fmt.write_ok { "PASS" } else { "SLOW" }, if fmt.read_ok { "PASS" } else { "SLOW" }, fmt.req_mb_s);
+                let col = if fmt.write_ok && fmt.read_ok { pal.good } else if fmt.read_ok { pal.warn } else { pal.sys };
+                g.put_str(ox + 2, fy, &row, col, pal.panel_bg, false, ow.saturating_sub(4));
             }
-            let fc = match f.severity {
-                ostat_core::insights::InsightSeverity::Critical => pal.sys,
-                ostat_core::insights::InsightSeverity::Warning => pal.warn,
-                ostat_core::insights::InsightSeverity::Watch => pal.accent,
-                ostat_core::insights::InsightSeverity::Info => pal.good,
-            };
-            g.put_str(
-                ox + 2,
-                fy,
-                &format!("● [{}] {}", f.category, f.title),
-                fc,
-                pal.panel_bg,
-                true,
-                ow.saturating_sub(4),
-            );
-            g.put_str(
-                ox + 4,
-                fy + 1,
-                &f.detail,
-                pal.subtext,
-                pal.panel_bg,
-                false,
-                ow.saturating_sub(6),
-            );
+        } else {
+            g.put_str(ox + 2, oy + 4, "Press [r] to run a 64 MB on-demand Write & Read speed benchmark.", pal.text, pal.panel_bg, true, ow.saturating_sub(4));
+            g.put_str(ox + 2, oy + 6, "Press [m] to switch Sequential 1M / Random 4K / Mixed 70/30, [v] to pick volume.", pal.subtext, pal.panel_bg, false, ow.saturating_sub(4));
         }
     } else if st.show_inspector && w >= 66 && h >= 18 {
         let ow = (w * 84 / 100).clamp(62, 112).min(w.saturating_sub(2));
@@ -1432,11 +1456,17 @@ fn render_frame(
                         if ri < max_h { g.put_str(ox + 2, oy + 6 + ri, line, pal.text, pal.panel_bg, false, iw); }
                     }
                 },
-                _ => if let Some(sp) = &st.speed_data {
-                    g.put_str(ox + 2, oy + 5, &format!("INTERNET SPEED TEST ({}):", sp.server), pal.good, pal.panel_bg, true, iw);
-                    g.put_str(ox + 2, oy + 6, &format!(" Latency  : {:.1} ms  (Jitter {:.1} ms)", sp.latency_ms.unwrap_or(0.0), sp.jitter_ms.unwrap_or(0.0)), pal.accent, pal.panel_bg, true, iw);
-                    g.put_str(ox + 2, oy + 7, &format!(" Download : {:.2} Mbps  ({})", sp.download_mbps.unwrap_or(0.0), fmt_rate(sp.download_bytes_per_sec)), pal.good, pal.panel_bg, true, iw);
-                    g.put_str(ox + 2, oy + 8, &format!(" Upload   : {:.2} Mbps  ({})", sp.upload_mbps.unwrap_or(0.0), fmt_rate(sp.upload_bytes_per_sec)), pal.sys, pal.panel_bg, true, iw);
+                _ => {
+                    if let Some(sp) = &st.speed_data {
+                        g.put_str(ox + 2, oy + 5, &format!("INTERNET SPEED TEST ({}):", sp.server), pal.good, pal.panel_bg, true, iw);
+                        g.put_str(ox + 2, oy + 6, &format!(" Latency  : {:.1} ms  (Jitter {:.1} ms)", sp.latency_ms.unwrap_or(0.0), sp.jitter_ms.unwrap_or(0.0)), pal.accent, pal.panel_bg, true, iw);
+                        g.put_str(ox + 2, oy + 7, &format!(" Download : {:.2} Mbps  ({})", sp.download_mbps.unwrap_or(0.0), fmt_rate(sp.download_bytes_per_sec)), pal.good, pal.panel_bg, true, iw);
+                        g.put_str(ox + 2, oy + 8, &format!(" Upload   : {:.2} Mbps  ({})", sp.upload_mbps.unwrap_or(0.0), fmt_rate(sp.upload_bytes_per_sec)), pal.sys, pal.panel_bg, true, iw);
+                    }
+                    g.put_str(ox + 2, oy + 10, &format!("IPERF3 LAN THROUGHPUT ([p] Run · [P] Peer Server :5201 {}):", if st.iperf3_server_on { "ON" } else { "OFF" }), pal.accent, pal.panel_bg, true, iw);
+                    if let Some(ipr) = &st.iperf3_data {
+                        g.put_str(ox + 2, oy + 11, &format!(" {}", ipr.summary), if ipr.error.is_none() { pal.good } else { pal.sys }, pal.panel_bg, false, iw);
+                    }
                 },
             }
         }
@@ -1464,7 +1494,7 @@ fn render_frame(
     // Footer Keybind Strip
     // -----------------------------------------------------------------------
     g.fill_rect(0, h - 1, w, 1, pal.panel_bg);
-    let keys = " [t] Theme [1-5] Range [s] Sort [/] Filter [i] Insights [n] NetAnalyzer [o] Ports [m] SpaceMap [q] Quit ";
+    let keys = " [t] Theme [1-5] Range [s] Sort [/] Filter [i] 5mTriage [z] DiskBench [n] Net [o] Ports [m] Map [q] Quit ";
     g.put_str(0, h - 1, keys, pal.subtext, pal.panel_bg, false, w);
 
     g
@@ -1660,6 +1690,11 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
         paused: false,
         selected_proc: 0,
         show_insights: false,
+        triage_data: None,
+        show_disk_bench: false,
+        disk_bench_mode: 0,
+        disk_bench_vol_idx: 0,
+        disk_bench_data: None,
         show_inspector: false,
         inspector_mode: 0,
         inspector_data: None,
@@ -1680,6 +1715,8 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
         public_ip_geo: None,
         ipcalc_data: None,
         speed_data: None,
+        iperf3_data: None,
+        iperf3_server_on: false,
         inspect_proc: false,
         filtering: false,
         filter: String::new(),
@@ -1763,8 +1800,9 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
             match k {
                 b'q' | b'Q' | 0x03 => break,
                 0x1b => {
-                    if st.show_insights || st.show_inspector || st.show_spacemap || st.show_net_analyzer || st.inspect_proc || !st.filter.is_empty() {
+                    if st.show_insights || st.show_disk_bench || st.show_inspector || st.show_spacemap || st.show_net_analyzer || st.inspect_proc || !st.filter.is_empty() {
                         st.show_insights = false;
+                        st.show_disk_bench = false;
                         st.show_inspector = false;
                         st.show_spacemap = false;
                         st.show_net_analyzer = false;
@@ -1778,6 +1816,7 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                 b'/' => {
                     st.filtering = true;
                     st.show_insights = false;
+                    st.show_disk_bench = false;
                     st.show_inspector = false;
                     st.show_spacemap = false;
                     st.inspect_proc = false;
@@ -1785,14 +1824,29 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                 }
                 b'i' | b'I' => {
                     st.show_insights = !st.show_insights;
+                    st.show_disk_bench = false;
                     st.show_inspector = false;
                     st.show_spacemap = false;
+                    st.show_net_analyzer = false;
+                    st.inspect_proc = false;
+                    if st.show_insights && st.triage_data.is_none() {
+                        st.triage_data = Some(ostat_core::triage::run_first_five_minutes(&snap));
+                    }
+                    dirty = true;
+                }
+                b'z' | b'Z' => {
+                    st.show_disk_bench = !st.show_disk_bench;
+                    st.show_insights = false;
+                    st.show_inspector = false;
+                    st.show_spacemap = false;
+                    st.show_net_analyzer = false;
                     st.inspect_proc = false;
                     dirty = true;
                 }
                 b'o' | b'O' => {
                     st.show_inspector = !st.show_inspector;
                     st.show_insights = false;
+                    st.show_disk_bench = false;
                     st.show_spacemap = false;
                     st.inspect_proc = false;
                     if st.show_inspector && st.inspector_data.is_none() {
@@ -1801,19 +1855,26 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                     dirty = true;
                 }
                 b'm' | b'M' => {
-                    st.show_spacemap = !st.show_spacemap;
-                    st.show_insights = false;
-                    st.show_inspector = false;
-                    st.show_net_analyzer = false;
-                    st.inspect_proc = false;
-                    if st.show_spacemap && st.spacemap_data.is_none() {
-                        st.spacemap_data = Some(ostat_core::storage_map::scan_space_map(None));
+                    if st.show_disk_bench {
+                        st.disk_bench_mode = (st.disk_bench_mode + 1) % 3;
+                        dirty = true;
+                    } else {
+                        st.show_spacemap = !st.show_spacemap;
+                        st.show_insights = false;
+                        st.show_disk_bench = false;
+                        st.show_inspector = false;
+                        st.show_net_analyzer = false;
+                        st.inspect_proc = false;
+                        if st.show_spacemap && st.spacemap_data.is_none() {
+                            st.spacemap_data = Some(ostat_core::storage_map::scan_space_map(None));
+                        }
+                        dirty = true;
                     }
-                    dirty = true;
                 }
                 b'n' | b'N' => {
                     st.show_net_analyzer = !st.show_net_analyzer;
                     st.show_insights = false;
+                    st.show_disk_bench = false;
                     st.show_inspector = false;
                     st.show_spacemap = false;
                     st.inspect_proc = false;
@@ -1856,7 +1917,11 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                     }
                 }
                 b'v' | b'V' => {
-                    if st.show_net_analyzer {
+                    if st.show_disk_bench {
+                        let cnt = snap.disks.volumes.len().max(1);
+                        st.disk_bench_vol_idx = (st.disk_bench_vol_idx + 1) % cnt;
+                        dirty = true;
+                    } else if st.show_net_analyzer {
                         st.ping_proto_idx = (st.ping_proto_idx + 1) % 3;
                         dirty = true;
                     }
@@ -1912,6 +1977,32 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                         dirty = true;
                     }
                 }
+                b'p' => {
+                    if st.show_net_analyzer {
+                        st.net_sub_mode = 8;
+                        let host = if st.iperf3_server_on {
+                            "127.0.0.1".to_string()
+                        } else {
+                            st.net_info_data.as_ref().and_then(|i| i.connection.default_gateway_v4.clone()).unwrap_or_else(|| "127.0.0.1".into())
+                        };
+                        st.iperf3_data = Some(ostat_core::iperf3::run_iperf3_client(ostat_core::iperf3::Iperf3Config {
+                            host, port: 5201, duration_secs: 3, parallel: 2, reverse: false,
+                        }));
+                        dirty = true;
+                    }
+                }
+                b'P' => {
+                    if st.show_net_analyzer {
+                        st.net_sub_mode = 8;
+                        let srv = if st.iperf3_server_on {
+                            ostat_core::iperf3::stop_iperf3_server()
+                        } else {
+                            ostat_core::iperf3::start_iperf3_server(5201)
+                        };
+                        st.iperf3_server_on = srv.running;
+                        dirty = true;
+                    }
+                }
                 b'\t' => {
                     if st.show_inspector {
                         st.inspector_mode = 1 - st.inspector_mode;
@@ -1919,7 +2010,26 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                     }
                 }
                 b'r' | b'R' => {
-                    if st.show_inspector {
+                    if st.show_insights {
+                        st.triage_data = Some(ostat_core::triage::run_first_five_minutes(&snap));
+                        dirty = true;
+                    } else if st.show_disk_bench {
+                        let target_path = snap.disks.volumes.get(st.disk_bench_vol_idx)
+                            .map(|v| v.mount_point.clone()).unwrap_or_default();
+                        let (mode, block_kb) = match st.disk_bench_mode {
+                            1 => ("random".to_string(), 4),
+                            2 => ("mixed".to_string(), 64),
+                            _ => ("sequential".to_string(), 1024),
+                        };
+                        st.disk_bench_data = Some(ostat_core::disk_bench::run_disk_bench(ostat_core::disk_bench::DiskBenchConfig {
+                            target_path,
+                            mode,
+                            size_mb: 64,
+                            block_kb,
+                            direct_io: true,
+                        }));
+                        dirty = true;
+                    } else if st.show_inspector {
                         st.inspector_data = Some(ostat_core::inspector::sample_ports_and_files());
                         dirty = true;
                     } else if st.show_spacemap {
@@ -1996,6 +2106,11 @@ mod tests {
             paused: false,
             selected_proc: 0,
             show_insights: false,
+            triage_data: Some(ostat_core::triage::run_first_five_minutes(&snap)),
+            show_disk_bench: false,
+            disk_bench_mode: 0,
+            disk_bench_vol_idx: 0,
+            disk_bench_data: None,
             show_inspector: false,
             inspector_mode: 0,
             inspector_data: Some(ins),
@@ -2016,6 +2131,8 @@ mod tests {
             public_ip_geo: None,
             ipcalc_data: Some(ipcalc),
             speed_data: None,
+            iperf3_data: None,
+            iperf3_server_on: false,
             inspect_proc: false,
             filtering: false,
             filter: String::new(),
@@ -2026,10 +2143,17 @@ mod tests {
             let g0 = render_frame(w, h, &snap, &collector.history, None, &st);
             assert!(g0.to_ansi().contains("OpenStatMenus"));
 
-            // 2. Insights overlay
+            // 2. Insights & Netflix First-5-Minutes Triage overlay
             st.show_insights = true;
-            let _ = render_frame(w, h, &snap, &collector.history, None, &st);
+            let g_tr = render_frame(w, h, &snap, &collector.history, None, &st);
+            assert!(g_tr.to_ansi().contains("uptime"));
             st.show_insights = false;
+
+            // 2b. Disk Speed Test (Blackmagic-style) overlay
+            st.show_disk_bench = true;
+            let g_db = render_frame(w, h, &snap, &collector.history, None, &st);
+            assert!(g_db.to_ansi().contains("DISK SPEED TEST"));
+            st.show_disk_bench = false;
 
             // 3. Open Ports & File Locks Sankey overlays
             st.show_inspector = true;

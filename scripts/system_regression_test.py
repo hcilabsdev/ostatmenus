@@ -112,6 +112,9 @@ def check_parity_matrix() -> Tuple[str, str]:
             "crates/ostat-core/src/disks.rs",
             "crates/ostat-core/src/memory.rs",
             "crates/ostat-core/src/processes.rs",
+            "crates/ostat-core/src/triage.rs",
+            "crates/ostat-core/src/disk_bench.rs",
+            "crates/ostat-core/src/iperf3.rs",
         ],
         "desktop": [
             "crates/ostat-app/src/panels.rs",
@@ -246,6 +249,21 @@ def check_parity_matrix() -> Tuple[str, str]:
             "VPN Awareness & Clear Active VPN Indicator",
             ["rust_core", "desktop", "gnome", "tui", "apple", "watchos", "android"],
             r"detect_vpn_from_interfaces|detectAndroidVpn|vpnActive|VPN ACTIVE|🔒 VPN|🔒VPN",
+        ),
+        (
+            "Netflix First 5 Minutes (60s) 10-Step Triage Playbook",
+            ["rust_core", "desktop", "daemon", "gnome", "tui", "apple", "watchos", "android"],
+            r"run_first_five_minutes|FirstFiveMinutesTriage|firstFiveMinutesTriage|5-Min Triage|run_triage|runFirstFiveMinutesTriage|runEnrichedFirstFiveMinutes",
+        ),
+        (
+            "Blackmagic-Style Disk Speed Test (Seq/Rand4K/Mixed + Video Matrix)",
+            ["rust_core", "desktop", "daemon", "gnome", "tui", "apple", "watchos", "android"],
+            r"run_disk_bench|diskSpeedTestSection|AndroidDiskSpeedTestSection|runDiskSpeedTest|RunDiskBench|DISK SPEED TEST",
+        ),
+        (
+            "Pure-Rust iPerf3 Throughput Client & Local Peer Server",
+            ["rust_core", "desktop", "gnome", "tui", "apple", "android"],
+            r"run_iperf3_client|iperf3SectionCard|AndroidIperf3Card|RunIperf3|IPERF3",
         ),
         (
             "iOS Native Bonjour + Unicast/HTTP UPnP Discovery",
@@ -408,6 +426,8 @@ def check_cli_daemon_tui_and_panels(runner: RegressionRunner) -> Tuple[str, str]
         (["net", "ipcalc", "198.51.100.20/24", "25"], "network_cidr"),
         (["net", "info"], "connection"),
         (["net", "ping", "127.0.0.1", "2|ICMP|120|56|0|443"], "quality_grade"),
+        (["triage", "--json"], "checks"),
+        (["bench", "--size-mb", "16", "--mode", "sequential", "--json"], "write_mb_s"),
     ]:
         rc, out, err = runner.run_cmd([str(bin_path), *args], timeout=25)
         if rc != 0:

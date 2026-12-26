@@ -2698,6 +2698,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                         InfoRow("Upload", if (sp.isNull("upload_mbps")) "—" else "${String.format("%.2f", sp.optDouble("upload_mbps"))} Mbps (${fmtNetRate(sp.optDouble("upload_bytes_per_sec"))})", theme)
                     }
                 }
+                AndroidIperf3Card(theme)
             }
             else -> {
                 GlassCardBox(
@@ -2845,12 +2846,14 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(0 to "Overview", 1 to "Space Map", 2 to "File Locks").forEach { (idx, lbl) ->
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(0 to "Overview", 1 to "Space Map", 2 to "File Locks", 3 to "Speed Test").forEach { (idx, lbl) ->
                 val active = subTab == idx
                 Box(
                     modifier = Modifier
-                        .weight(1f)
                         .clip(RoundedCornerShape(99.dp))
                         .background(if (active) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
                         .clickable {
@@ -2858,10 +2861,10 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
                             if (idx == 1 && spaceMap == null) scanSpace()
                             if (idx == 2 && inspector == null) scanLocks()
                         }
-                        .padding(vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -3056,7 +3059,7 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
                     }
                 }
             }
-            else -> {
+            2 -> {
                 GlassCardBox(
                     "FILE LOCKS · ON-DEMAND",
                     inspector?.let { "${it.scanMs} ms · $locksSource" } ?: "Idle",
@@ -3140,6 +3143,411 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
                         InfoRow("${f.process} · ${f.shortName}", if (f.isLocked) "LOCK" else f.access, theme)
                     }
                 }
+            }
+            3 -> {
+                AndroidDiskSpeedTestSection(theme)
+            }
+        }
+    }
+}
+
+@Composable
+fun FirstFiveMinutesTriageCard(theme: GlassTheme) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var report by remember { mutableStateOf<JSONObject?>(null) }
+    var running by remember { mutableStateOf(false) }
+    var expandedStep by remember { mutableIntStateOf(-1) }
+
+    val trailing = when {
+        running -> "Running…"
+        report != null -> "${report!!.optString("overall_status", "OK")} · ${report!!.optInt("health_score", 100)}/100"
+        else -> "On-Demand"
+    }
+
+    GlassCardBox("FIRST 5 MINUTES · NETFLIX PLAYBOOK", trailing, theme) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    report?.optString("primary_bottleneck", "Netflix 10-Step USE Triage") ?: "Netflix 10-Step USE Triage",
+                    color = theme.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    report?.optString("summary", "")?.takeIf { it.isNotBlank() }
+                        ?: "Runs uptime, dmesg, vmstat, mpstat, pidstat, iostat, free, sar & top cleanly on demand.",
+                    color = theme.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(theme.accent)
+                    .clickable(enabled = !running) {
+                        running = true
+                        scope.launch {
+                            report = withContext(Dispatchers.IO) {
+                                AndroidPowerTelemetry.runEnrichedFirstFiveMinutes(ctx)
+                            }
+                            running = false
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    if (running) "Running…" else if (report == null) "▶ Run 60s" else "↻ Re-run",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+
+        val checks = report?.optJSONArray("checks")
+        if (checks != null) {
+            Spacer(Modifier.height(6.dp))
+            for (i in 0 until checks.length()) {
+                val chk = checks.optJSONObject(i) ?: continue
+                val step = chk.optInt("step", i + 1)
+                val status = chk.optString("status", "OK")
+                val cmd = chk.optString("command", "")
+                val headline = chk.optString("headline", "")
+                val insight = chk.optString("insight", "")
+                val scopeNote = chk.optString("scope_note", "").takeIf { it.isNotBlank() && it != "null" }
+                val isOpen = expandedStep == step
+                val badgeCol = when (status) {
+                    "CRIT" -> Color(0xFFF55C7A)
+                    "WARN" -> Color(0xFFFCBE48)
+                    "LIMITED" -> theme.textSecondary
+                    else -> Color(0xFF47D6A3)
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = if (isOpen) 0.09f else 0.04f))
+                        .clickable { expandedStep = if (isOpen) -1 else step }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(badgeCol.copy(alpha = 0.2f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(status, color = badgeCol, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("$step. $cmd", color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1)
+                            Text(headline, color = theme.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(if (isOpen) "▲" else "▼", color = theme.textSecondary, fontSize = 10.sp)
+                    }
+                    if (isOpen) {
+                        val mets = chk.optJSONArray("metrics")
+                        if (mets != null) {
+                            for (mi in 0 until mets.length()) {
+                                val mo = mets.optJSONObject(mi) ?: continue
+                                InfoRow(mo.optString("key"), mo.optString("value"), theme)
+                            }
+                        }
+                        if (insight.isNotBlank()) {
+                            Text(insight, color = theme.accent, fontSize = 11.sp)
+                        }
+                        if (scopeNote != null) {
+                            Text("Scope: $scopeNote", color = theme.textSecondary, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AndroidDiskSpeedTestSection(theme: GlassTheme) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val volumes = remember { AndroidPowerTelemetry.listWritableBenchVolumes(ctx) }
+    var volIdx by remember { mutableIntStateOf(0) }
+    var mode by remember { mutableStateOf("sequential") }
+    var sizeMb by remember { mutableIntStateOf(128) }
+    var directIo by remember { mutableStateOf(true) }
+    var running by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<JSONObject?>(null) }
+    var result by remember { mutableStateOf<JSONObject?>(null) }
+
+    val writeCol = Color(0xFFFCBE48)
+    val readCol = Color(0xFF47D6A3)
+    val liveWrite = if (running) (progress?.optDouble("current_write_mb_s", 0.0) ?: 0.0) else (result?.optDouble("write_mb_s", 0.0) ?: 0.0)
+    val liveRead = if (running) (progress?.optDouble("current_read_mb_s", 0.0) ?: 0.0) else (result?.optDouble("read_mb_s", 0.0) ?: 0.0)
+    val maxGauge = if (mode == "random") 400.0 else 3000.0
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlassCardBox(
+            "DISK SPEED TEST · BLACKMAGIC STYLE",
+            if (running) "${progress?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${progress?.optString("phase", "")}" else (result?.optString("grade")?.let { "Grade $it" } ?: "Ready"),
+            theme
+        ) {
+            // Volume selector
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                volumes.forEachIndexed { idx, (lbl, _) ->
+                    val active = volIdx == idx
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
+                            .clickable { volIdx = idx }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            // Mode selector
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("sequential" to "Seq 1MB", "random" to "Rand 4K", "mixed" to "Mixed 70/30").forEach { (mk, ml) ->
+                    val active = mode == mk
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
+                            .clickable { mode = mk }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(ml, color = if (active) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            // Size + Direct I/O selector
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(64, 128, 256, 512).forEach { sz ->
+                    val active = sizeMb == sz
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(if (active) theme.accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.07f))
+                            .clickable { sizeMb = sz }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("${sz}M", color = if (active) Color.White else theme.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (directIo) readCol.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
+                        .clickable { directIo = !directIo }
+                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                ) {
+                    Text(if (directIo) "Sync ✓" else "Cached", color = if (directIo) readCol else theme.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            // Start / Stop button
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(if (running) Color(0xFFF55C7A) else readCol)
+                    .clickable {
+                        if (running) {
+                            OStatBridge.safeDiskBenchCancel()
+                        } else {
+                            running = true
+                            val targetPath = volumes.getOrNull(volIdx)?.second ?: ctx.cacheDir.absolutePath
+                            val blk = when (mode) { "random" -> 4; "mixed" -> 64; else -> 1024 }
+                            val pollJob = scope.launch {
+                                while (running) {
+                                    delay(120)
+                                    val pStr = withContext(Dispatchers.IO) { OStatBridge.safeDiskBenchProgressJson() }
+                                    if (pStr != null) progress = runCatching { JSONObject(pStr) }.getOrNull()
+                                }
+                            }
+                            scope.launch {
+                                val raw = withContext(Dispatchers.IO) {
+                                    OStatBridge.safeDiskBenchJson(targetPath, mode, sizeMb, blk, directIo)
+                                }
+                                pollJob.cancel()
+                                if (raw != null) result = runCatching { JSONObject(raw) }.getOrNull()
+                                running = false
+                            }
+                        }
+                    }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (running) "■ Stop Speed Test (${progress?.optDouble("pct", 0.0)?.toInt() ?: 0}%)" else "▶ Start Disk Speed Test",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        GlassCardBox("WRITE & READ SPEEDOMETERS", result?.optString("grade")?.let { "Grade $it" } ?: "MB/s", theme) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                RingGaugeBox((liveWrite / maxGauge).coerceIn(0.03, 1.0), "WRITE MB/s", "%.0f".format(liveWrite), writeCol, theme, 114)
+                RingGaugeBox((liveRead / maxGauge).coerceIn(0.03, 1.0), "READ MB/s", "%.0f".format(liveRead), readCol, theme, 114)
+            }
+            result?.let { res ->
+                Spacer(Modifier.height(6.dp))
+                InfoRow("Write / Read IOPS", "${"%.0f".format(res.optDouble("write_iops", 0.0))} · ${"%.0f".format(res.optDouble("read_iops", 0.0))}", theme)
+                InfoRow("Latency (avg / p95)", "${"%.2f".format(res.optDouble("read_latency_ms", 0.0))} ms · ${"%.2f".format(res.optDouble("p95_latency_ms", 0.0))} ms", theme)
+                val err = res.optString("error", "").takeIf { it.isNotBlank() && it != "null" }
+                if (err != null) Text(err, color = Color(0xFFF55C7A), fontSize = 11.sp)
+            }
+        }
+
+        val fmts = result?.optJSONArray("formats")
+        if (fmts != null && fmts.length() > 0) {
+            GlassCardBox("WILL IT WORK? · PRO VIDEO MATRIX", "W · R", theme) {
+                for (i in 0 until fmts.length()) {
+                    val f = fmts.optJSONObject(i) ?: continue
+                    val wOk = f.optBoolean("write_ok", false)
+                    val rOk = f.optBoolean("read_ok", false)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(f.optString("label"), color = theme.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (wOk) "✓ W" else "✕ W", color = if (wOk) readCol else Color(0xFFF55C7A), fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Spacer(Modifier.width(12.dp))
+                        Text(if (rOk) "✓ R" else "✕ R", color = if (rOk) readCol else Color(0xFFF55C7A), fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AndroidIperf3Card(theme: GlassTheme) {
+    val scope = rememberCoroutineScope()
+    var host by remember { mutableStateOf("127.0.0.1") }
+    var port by remember { mutableStateOf("5201") }
+    var reverse by remember { mutableStateOf(false) }
+    var parallel by remember { mutableIntStateOf(2) }
+    var running by remember { mutableStateOf(false) }
+    var serverOn by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<JSONObject?>(null) }
+    val readCol = Color(0xFF47D6A3)
+
+    GlassCardBox(
+        "IPERF3 · LAN & PEER THROUGHPUT",
+        if (running) "Running…" else (result?.optString("grade")?.takeIf { it.isNotBlank() && it != "—" }?.let { "Grade $it" } ?: if (serverOn) "Server :$port" else "Port $port"),
+        theme
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = host,
+                onValueChange = { host = it },
+                singleLine = true,
+                placeholder = { Text("Host / LAN IP", fontSize = 12.sp) },
+                textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = port,
+                onValueChange = { port = it.filter { c -> c.isDigit() }.take(5) },
+                singleLine = true,
+                textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+                modifier = Modifier.width(78.dp)
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(false to "↑ Upload", true to "↓ Reverse -R").forEach { (rev, lbl) ->
+                val active = reverse == rev
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
+                        .clickable { reverse = rev }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) { Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+            }
+            listOf(1, 2, 4).forEach { p ->
+                val active = parallel == p
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (active) theme.accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f))
+                        .clickable { parallel = p }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) { Text("${p}P", color = if (active) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(readCol)
+                    .clickable(enabled = !running) {
+                        running = true
+                        scope.launch {
+                            val raw = withContext(Dispatchers.IO) {
+                                OStatBridge.safeNetAnalyzerJson("iperf3", host.trim().ifEmpty { "127.0.0.1" }, "5|$parallel|${if (reverse) "true" else "false"}", port.ifEmpty { "5201" })
+                            }
+                            if (raw != null) result = runCatching { JSONObject(raw) }.getOrNull()
+                            running = false
+                        }
+                    }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) { Text(if (running) "Running iPerf3…" else "▶ Run iPerf3 (5s)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(if (serverOn) Color(0xFFF55C7A) else Color.White.copy(alpha = 0.12f))
+                    .clickable {
+                        val stop = serverOn
+                        scope.launch {
+                            val raw = withContext(Dispatchers.IO) {
+                                OStatBridge.safeNetAnalyzerJson(if (stop) "iperf3_server_stop" else "iperf3_server_start", port.ifEmpty { "5201" })
+                            }
+                            val obj = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+                            serverOn = obj?.optBoolean("running", !stop) ?: !stop
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) { Text(if (serverOn) "■ Stop Srv" else "Peer Server", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+        }
+        if (serverOn) {
+            Text("Peer iPerf3 server listening on port ${port.ifEmpty { "5201" }} (compatible with iperf3 -c)", color = readCol, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+        }
+        result?.let { r ->
+            val err = r.optString("error", "").takeIf { it.isNotBlank() && it != "null" }
+            if (err != null) {
+                Text(err, color = Color(0xFFF55C7A), fontSize = 11.sp)
+            } else {
+                InfoRow("Throughput", "${"%.1f".format(r.optDouble("mbps", 0.0))} Mbps (Grade ${r.optString("grade", "—")})", theme)
+                InfoRow("Transferred", "${fmtBytesPublic(r.optLong("bytes_transferred", 0L))} · ${r.optInt("parallel", 1)} stream(s)", theme)
+                InfoRow("Direction", r.optString("direction", "Upload"), theme)
             }
         }
     }

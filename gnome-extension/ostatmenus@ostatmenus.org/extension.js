@@ -275,6 +275,23 @@ export default class OStatMenusExtension extends Extension {
             this._refreshOpenPanelsIdle();
             return;
         }
+        if (msg.type === 'triage') {
+            this.state.triageReport = msg.data || null;
+            this.state.triageRunning = false;
+            this._refreshOpenPanelsIdle();
+            return;
+        }
+        if (msg.type === 'disk_bench') {
+            this.state.diskBenchResult = msg.data || null;
+            this.state.diskBenchRunning = false;
+            this._refreshOpenPanelsIdle();
+            return;
+        }
+        if (msg.type === 'disk_bench_progress') {
+            this.state.diskBenchProgress = msg.data || null;
+            this._refreshOpenPanelsIdle();
+            return;
+        }
         if (msg.type === 'net_analyzer') {
             if (msg.action === 'info') this.state.netInfo = msg.data || null;
             else if (msg.action === 'external_ip' && this.state.netInfo?.connection) {
@@ -288,6 +305,8 @@ export default class OStatMenusExtension extends Extension {
             else if (msg.action === 'bonjour') this.state.bonjourScan = msg.data || null;
             else if (msg.action === 'upnp') this.state.upnpScan = msg.data || null;
             else if (msg.action === 'speed') this.state.speedTest = msg.data || null;
+            else if (msg.action === 'iperf3') this.state.iperf3Result = msg.data || null;
+            else if (msg.action === 'iperf3_server_start' || msg.action === 'iperf3_server_stop') this.state.iperf3Server = msg.data || null;
             else {
                 this.state.netToolAction = msg.action === 'ping_adv' ? 'ping' : msg.action;
                 this.state.netToolOut = msg.data || null;
@@ -697,6 +716,71 @@ export default class OStatMenusExtension extends Extension {
         }
 
         if (modId === 'cpu' || modId === 'combined') {
+            let cpuTab = modId === 'cpu' ? (this.state.cpuTab || 0) : 0;
+            if (modId === 'cpu') {
+                const cTabRow = new St.BoxLayout({style_class: 'ostat-row'});
+                for (const [idx, lbl] of [[0, 'Overview'], [1, 'Activity'], [2, '5-Min Triage']]) {
+                    const b = new St.Button({
+                        label: lbl,
+                        x_expand: true,
+                        style_class: `ostat-pill ${cpuTab === idx ? 'ostat-pill-active' : ''}`,
+                    });
+                    b.connect('clicked', () => {
+                        this.state.cpuTab = idx;
+                        if (idx === 2 && !this.state.triageReport && !this.state.triageRunning) {
+                            this.state.triageRunning = true;
+                            this.sendCommand({cmd: 'run_triage'});
+                        }
+                        this._refreshOpenPanelsIdle();
+                    });
+                    cTabRow.add_child(b);
+                }
+                container.add_child(cTabRow);
+            }
+
+            if (modId === 'cpu' && cpuTab === 2) {
+                const tr = this.state.triageReport;
+                const ct = mkCard();
+                addHeader(ct, 'FIRST 5 MINUTES · NETFLIX PLAYBOOK', tr ? `${tr.health_score}/100` : (this.state.triageRunning ? 'Running…' : 'Idle'));
+                const rRow = new St.BoxLayout({style_class: 'ostat-row'});
+                const runBtn = new St.Button({
+                    label: this.state.triageRunning ? '⏳ Running 10-Step Playbook…' : '▶ Run 5-Min Triage Playbook',
+                    x_expand: true,
+                    style_class: 'ostat-pill ostat-pill-active',
+                });
+                runBtn.connect('clicked', () => {
+                    this.state.triageRunning = true;
+                    this.sendCommand({cmd: 'run_triage'});
+                    this._refreshOpenPanelsIdle();
+                });
+                rRow.add_child(runBtn);
+                ct.add_child(rRow);
+                if (tr) {
+                    addRow(ct, `Verdict (${tr.platform})`, `${tr.overall_status} · ${tr.health_score}/100`);
+                    addRow(ct, 'Primary Bottleneck', (tr.primary_bottleneck || 'None').slice(0, 28));
+                    const cs = mkCard();
+                    addHeader(cs, '10-STEP PLAY-BY-PLAY', `${tr.elapsed_ms || 0} ms`);
+                    for (const chk of (tr.checks || [])) {
+                        const isOpen = this.state.triageStep === chk.step;
+                        const rowBtn = new St.Button({
+                            label: `[${chk.status}] ${chk.step}. ${chk.command} · ${(chk.headline || '').slice(0, 28)}`,
+                            x_expand: true,
+                            style_class: `ostat-pill ${isOpen ? 'ostat-pill-active' : ''}`,
+                        });
+                        rowBtn.connect('clicked', () => {
+                            this.state.triageStep = isOpen ? null : chk.step;
+                            this._refreshOpenPanelsIdle();
+                        });
+                        cs.add_child(rowBtn);
+                        if (isOpen) {
+                            for (const met of (chk.metrics || []).slice(0, 5)) {
+                                addRow(cs, `  ${met.key}`, met.value);
+                            }
+                            if (chk.insight) addRow(cs, chk.insight.slice(0, 48), '', false);
+                        }
+                    }
+                }
+            } else {
             const c1 = mkCard('cpu');
             addHeader(c1, `CPU  ${formatTemp(snap.sensors.cpu_temp_c, cfg.fahrenheit)}`, null, true);
             const canvas = new St.DrawingArea({width: 296, height: 48});
@@ -709,7 +793,7 @@ export default class OStatMenusExtension extends Extension {
             c1.add_child(canvas);
             addRow(c1, `● User ${Math.round(snap.cpu.user_pct)}%`, `● System ${Math.round(snap.cpu.system_pct)}%`);
 
-            if (modId === 'cpu') {
+            if (modId === 'cpu' && cpuTab === 0) {
                 const c2 = mkCard('cores');
                 const rings = new St.DrawingArea({width: 296, height: 24});
                 rings.connect('repaint', a => {
@@ -732,7 +816,9 @@ export default class OStatMenusExtension extends Extension {
                 const freqPart = snap.cpu.frequency_mhz ? ` · ${(snap.cpu.frequency_mhz / 1000).toFixed(2)} GHz` : '';
                 const thrPart = snap.processes.total_threads ? ` · ${snap.processes.total_threads} thr` : '';
                 addRow(c2, `Load · Uptime`, `${snap.cpu.load_1m.toFixed(2)} · ${formatUptime(snap.cpu.uptime_secs)}${freqPart}${thrPart}`);
+            }
 
+            if (modId === 'cpu') {
                 const c3 = mkCard();
                 const psort = this.state.procSort || 'cpu';
                 addHeader(c3, `ACTIVITY MONITOR (${snap.processes.total_processes}p · ${snap.processes.total_threads || 0}t)`);
@@ -752,7 +838,7 @@ export default class OStatMenusExtension extends Extension {
                 c3.add_child(sRow);
                 let plist = [...(psort === 'mem' ? snap.processes.top_memory : psort === 'pwr' ? snap.processes.top_energy : snap.processes.top_cpu)];
                 if (psort === 'thr') plist.sort((a, b) => (b.threads || 0) - (a.threads || 0));
-                for (const p of plist.slice(0, Math.max(8, cfg.process_count || 8))) {
+                for (const p of plist.slice(0, cpuTab === 1 ? 14 : Math.max(8, cfg.process_count || 8))) {
                     const tm = p.cpu_time_secs >= 60 ? `${Math.floor(p.cpu_time_secs / 60)}m` : `${(p.cpu_time_secs || 0).toFixed(0)}s`;
                     addRow(
                         c3,
@@ -760,6 +846,7 @@ export default class OStatMenusExtension extends Extension {
                         `${p.cpu_pct.toFixed(1)}% · ${formatBytes(p.memory_bytes)} · ${p.threads || 1}t · ${tm}`
                     );
                 }
+            }
             }
         }
 
@@ -795,7 +882,7 @@ export default class OStatMenusExtension extends Extension {
         if (modId === 'disks') {
             const tab = this.state.diskTab || 0;
             const tabRow = new St.BoxLayout({style_class: 'ostat-row'});
-            for (const [idx, lbl] of [[0, 'Storage'], [1, 'Space Map'], [2, 'File Locks']]) {
+            for (const [idx, lbl] of [[0, 'Storage'], [1, 'Space Map'], [2, 'Locks'], [3, 'Speed Test']]) {
                 const b = new St.Button({
                     label: lbl,
                     x_expand: true,
@@ -900,6 +987,88 @@ export default class OStatMenusExtension extends Extension {
                     addHeader(cl, 'LARGEST FOLDERS & FILES');
                     for (const it of sm.largest_items.slice(0, 7)) {
                         addRow(cl, `${it.is_dir ? '▸ ' : ''}${it.name.slice(0, 22)}`, formatBytes(it.bytes));
+                    }
+                }
+            } else if (tab === 3) {
+                const bVolIdx = this.state.diskBenchVolIdx || 0;
+                const bMode = this.state.diskBenchMode || 'sequential';
+                const bSize = this.state.diskBenchSize || 256;
+                const bDirect = this.state.diskBenchDirect !== false;
+                const res = this.state.diskBenchResult;
+                const cb = mkCard();
+                addHeader(cb, 'DISK SPEED TEST · BLACKMAGIC STYLE', this.state.diskBenchRunning ? 'Testing…' : (res ? `Grade ${res.grade}` : 'Idle'));
+                const vols = (snap.disks.volumes || []).slice(0, 3);
+                if (vols.length > 0) {
+                    const vRow = new St.BoxLayout({style_class: 'ostat-row'});
+                    vols.forEach((v, idx) => {
+                        const vb = new St.Button({
+                            label: (v.name || v.mount_point).slice(0, 12),
+                            x_expand: true,
+                            style_class: `ostat-pill ${bVolIdx === idx ? 'ostat-pill-active' : ''}`,
+                        });
+                        vb.connect('clicked', () => { this.state.diskBenchVolIdx = idx; this._refreshOpenPanelsIdle(); });
+                        vRow.add_child(vb);
+                    });
+                    cb.add_child(vRow);
+                }
+                const mRow = new St.BoxLayout({style_class: 'ostat-row'});
+                for (const [mk, ml] of [['sequential', 'Seq 1MB'], ['random', 'Rand 4K'], ['mixed', 'Mixed 70/30']]) {
+                    const mb = new St.Button({
+                        label: ml,
+                        x_expand: true,
+                        style_class: `ostat-pill ${bMode === mk ? 'ostat-pill-active' : ''}`,
+                    });
+                    mb.connect('clicked', () => { this.state.diskBenchMode = mk; this._refreshOpenPanelsIdle(); });
+                    mRow.add_child(mb);
+                }
+                cb.add_child(mRow);
+                const sRow = new St.BoxLayout({style_class: 'ostat-row'});
+                for (const sz of [64, 256, 1024]) {
+                    const sb = new St.Button({
+                        label: sz >= 1024 ? '1 GB' : `${sz} MB`,
+                        x_expand: true,
+                        style_class: `ostat-pill ${bSize === sz ? 'ostat-pill-active' : ''}`,
+                    });
+                    sb.connect('clicked', () => { this.state.diskBenchSize = sz; this._refreshOpenPanelsIdle(); });
+                    sRow.add_child(sb);
+                }
+                const db = new St.Button({
+                    label: bDirect ? 'NoCache ✓' : 'Cached',
+                    x_expand: true,
+                    style_class: `ostat-pill ${bDirect ? 'ostat-pill-active' : ''}`,
+                });
+                db.connect('clicked', () => { this.state.diskBenchDirect = !bDirect; this._refreshOpenPanelsIdle(); });
+                sRow.add_child(db);
+                cb.add_child(sRow);
+                const goBtn = new St.Button({
+                    label: this.state.diskBenchRunning ? '⏳ Running Benchmark…' : '▶ Start Disk Speed Test',
+                    x_expand: true,
+                    style_class: 'ostat-pill ostat-pill-active',
+                });
+                goBtn.connect('clicked', () => {
+                    this.state.diskBenchRunning = true;
+                    const v = vols[bVolIdx];
+                    this.sendCommand({
+                        cmd: 'run_disk_bench',
+                        target_path: v ? v.mount_point : '',
+                        mode: bMode,
+                        size_mb: bSize,
+                        block_kb: bMode === 'random' ? 4 : (bMode === 'mixed' ? 64 : 1024),
+                        direct_io: bDirect,
+                    });
+                    this._refreshOpenPanelsIdle();
+                });
+                cb.add_child(goBtn);
+                if (res) {
+                    const cg = mkCard();
+                    addHeader(cg, 'THROUGHPUT & LATENCY', `Grade ${res.grade}`);
+                    addRow(cg, '● WRITE Speed', `${(res.write_mb_s || 0).toFixed(1)} MB/s · ${Math.round(res.write_iops || 0)} IOPS`);
+                    addRow(cg, '● READ Speed', `${(res.read_mb_s || 0).toFixed(1)} MB/s · ${Math.round(res.read_iops || 0)} IOPS`);
+                    addRow(cg, 'Latency (avg / p95)', `${(res.read_latency_ms || 0).toFixed(2)} ms / ${(res.p95_latency_ms || 0).toFixed(2)} ms`);
+                    const cf = mkCard();
+                    addHeader(cf, 'WILL IT WORK? · VIDEO FORMATS', 'W / R');
+                    for (const fmt of (res.formats || []).slice(0, 6)) {
+                        addRow(cf, fmt.label, `${fmt.write_ok ? '✓' : '✕'} / ${fmt.read_ok ? '✓' : '✕'}`);
                     }
                 }
             } else {
@@ -1024,6 +1193,27 @@ export default class OStatMenusExtension extends Extension {
                     addHeader(cs, 'INTERNET SPEED', st.latency_ms ? `${st.latency_ms.toFixed(1)} ms` : '—');
                     addRow(cs, 'Download', st.download_mbps ? `${st.download_mbps.toFixed(2)} Mbps` : '—');
                     addRow(cs, 'Upload', st.upload_mbps ? `${st.upload_mbps.toFixed(2)} Mbps` : '—');
+                }
+                const cip = mkCard();
+                const srvOn = !!this.state.iperf3Server?.running;
+                addHeader(cip, 'IPERF3 · LAN & PEER', srvOn ? 'Server :5201' : 'Port 5201');
+                const ipRow = new St.BoxLayout({style_class: 'ostat-row'});
+                const runIpBtn = new St.Button({label: '▶ Run iPerf3', x_expand: true, style_class: 'ostat-pill ostat-pill-active'});
+                runIpBtn.connect('clicked', () => {
+                    const host = srvOn ? '127.0.0.1' : (this.state.netInfo?.connection?.default_gateway_v4 || '127.0.0.1');
+                    this.sendCommand({cmd: 'net_analyzer', action: 'iperf3', arg1: host, arg2: '3|2|false', arg3: '5201'});
+                });
+                const srvBtn = new St.Button({label: srvOn ? '■ Stop Srv' : 'Peer Srv', x_expand: true, style_class: `ostat-pill ${srvOn ? 'ostat-pill-active' : ''}`});
+                srvBtn.connect('clicked', () => {
+                    this.sendCommand({cmd: 'net_analyzer', action: srvOn ? 'iperf3_server_stop' : 'iperf3_server_start', arg1: '5201'});
+                });
+                ipRow.add_child(runIpBtn);
+                ipRow.add_child(srvBtn);
+                cip.add_child(ipRow);
+                if (this.state.iperf3Result) {
+                    const r = this.state.iperf3Result;
+                    if (r.error) addRow(cip, 'Status', r.error.slice(0, 32));
+                    else addRow(cip, `Throughput (${r.parallel}P)`, `${(r.mbps || 0).toFixed(1)} Mbps · Grade ${r.grade}`);
                 }
             } else if (modId === 'network' && ntab === 2) {
                 const lmode = this.state.lanMode || 0;

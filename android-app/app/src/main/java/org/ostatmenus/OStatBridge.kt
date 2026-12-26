@@ -21,6 +21,10 @@ object OStatBridge {
     @JvmStatic external fun nativeStorageBreakdownJson(): String
     @JvmStatic external fun nativeSpaceMapJson(rootPath: String): String
     @JvmStatic external fun nativeNetAnalyzerJson(action: String, arg1: String, arg2: String, arg3: String): String
+    @JvmStatic external fun nativeTriageJson(): String
+    @JvmStatic external fun nativeDiskBenchJson(targetPath: String, mode: String, sizeMb: Int, blockKb: Int, directIo: Boolean): String
+    @JvmStatic external fun nativeDiskBenchProgressJson(): String
+    @JvmStatic external fun nativeDiskBenchCancel()
     @JvmStatic external fun nativeEditionJson(): String
 
     fun safeInit(dbPath: String) {
@@ -52,5 +56,32 @@ object OStatBridge {
     fun safeNetAnalyzerJson(action: String, arg1: String = "", arg2: String = "", arg3: String = ""): String? {
         if (!loaded) return null
         return try { nativeNetAnalyzerJson(action, arg1, arg2, arg3) } catch (_: Throwable) { null }
+    }
+
+    fun safeTriageJson(): String? {
+        if (!loaded) return null
+        return try { nativeTriageJson() } catch (_: Throwable) { null }
+    }
+
+    fun safeDiskBenchJson(
+        targetPath: String = "",
+        mode: String = "sequential",
+        sizeMb: Int = 128,
+        blockKb: Int = 1024,
+        directIo: Boolean = true,
+    ): String? {
+        if (!loaded) return null
+        return try { nativeDiskBenchJson(targetPath, mode, sizeMb, blockKb, directIo) } catch (_: Throwable) { null }
+    }
+
+    fun safeDiskBenchProgressJson(): String? {
+        if (!loaded) return null
+        return try { nativeDiskBenchProgressJson() } catch (_: Throwable) { null }
+    }
+
+    fun safeDiskBenchCancel() {
+        if (loaded) {
+            try { nativeDiskBenchCancel() } catch (_: Throwable) {}
+        }
     }
 }

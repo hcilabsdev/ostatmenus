@@ -7,13 +7,16 @@ pub mod astronomy;
 pub mod battery;
 pub mod bluetooth;
 pub mod cpu;
+pub mod disk_bench;
 pub mod disks;
 pub mod format;
 pub mod gpu;
 pub mod insights;
 pub mod inspector;
+pub mod iperf3;
 pub mod net_analyzer;
 pub mod storage_map;
+pub mod triage;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod linux;
 #[cfg(any(target_os = "ios", target_os = "visionos", target_os = "tvos", target_os = "watchos"))]

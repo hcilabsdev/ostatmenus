@@ -268,6 +268,9 @@ Run `OStatMenus.exe`—it launches in the upper-right corner of your desktop wit
 ```bash
 ostatmenus snapshot [--json]          # Print a live telemetry snapshot
 ostatmenus watch [--interval 2]       # Live terminal dashboard
+ostatmenus triage [--json]            # Netflix First-5-Minutes 10-step USE triage playbook
+ostatmenus bench [--mode random]      # Blackmagic-style disk speed test (Sequential/Random/Mixed)
+ostatmenus iperf3 <host> [-R] [-P 4]  # Pure-Rust iPerf3 client (or `--server` peer server on :5201)
 ostatmenus history [--limit 20]       # Inspect recorded SQLite history
 ostatmenus daemon [--interval 2]      # NDJSON telemetry stream (used by GNOME extension)
 ```
@@ -305,6 +308,15 @@ python3 scripts/system_regression_test.py --verbose --json
 # Fast local check (~10s: Parity Matrix, Compliance, Rust Workspace, Daemon JSON-RPC, TUI, GNOME JS)
 python3 scripts/system_regression_test.py --fast --verbose
 ```
+
+---
+
+## Roadmap
+
+- **Headless Agent Environment & Optional MCP Server (`ostatmenus headless` / `ostatmenus mcp`):**
+  - Full headless, scriptable CLI & JSON-RPC / stdio **Model Context Protocol (MCP)** service that can be optionally enabled on desktop, Linux, and Power-edition devices so AI coding and ops agents (Antigravity, Cursor, JetSki, FlatCo, Claude Code, Codex, etc.) can directly query live telemetry, run the Netflix First-5-Minutes triage playbook, inspect open ports & file locks, run Disk Speed Tests, execute iPerf3 / Ping Pro / Traceroute / LAN scans, and diagnose bottlenecks programmatically.
+- **Peer-to-Peer Performance Mesh Network:**
+  - Automatic LAN & VPN/Tailscale discovery of OpenStatMenus nodes across macOS, Linux, Windows, iOS, and Android to establish an opt-in peer-to-peer mesh where continuous or on-demand cross-node iPerf3 throughput, latency, jitter, and packet-loss heatmaps are measured between every pair of devices.
 
 ---
 

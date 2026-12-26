@@ -1021,4 +1021,47 @@ object AndroidPowerTelemetry {
             VpnStatus()
         }.getOrDefault(VpnStatus())
     }
+
+    /**
+     * Runs the Rust Netflix "First 5 Minutes" 10-step triage playbook and enriches Step 2
+     * (`dmesg | tail`) via Shizuku/Root when available in Power Edition (zero extra permissions in Store).
+     */
+    fun runEnrichedFirstFiveMinutes(ctx: Context): JSONObject? {
+        val raw = OStatBridge.safeTriageJson() ?: return null
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        if (BuildConfig.IS_POWER_EDITION && PowerPrivilegeBridge.activeBackend() != EscalationBackend.NONE) {
+            runCatching {
+                val lines = PowerPrivilegeBridge.execElevated("dmesg | tail -n 20")
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                if (!lines.isNullOrEmpty()) {
+                    val oom = lines.count { it.contains("oom", ignoreCase = true) || it.contains("Out of memory", ignoreCase = true) }
+                    val ioErr = lines.count { it.contains("I/O error", ignoreCase = true) || it.contains("blk_update_request", ignoreCase = true) }
+                    val checks = obj.optJSONArray("checks")
+                    if (checks != null && checks.length() >= 2) {
+                        val c2 = checks.getJSONObject(1)
+                        c2.put("status", if (oom > 0 || ioErr > 0) "CRIT" else "OK")
+                        c2.put("headline", "${lines.size} recent dmesg lines · $oom OOM · $ioErr I/O err (${PowerPrivilegeBridge.activeBackend().name})")
+                        c2.put("insight", if (oom > 0 || ioErr > 0) "Kernel ring buffer flagged OOM or storage I/O faults." else "Elevated kernel ring buffer is clean with 0 OOM kills and 0 storage I/O errors.")
+                        c2.put("scope_note", JSONObject.NULL)
+                    }
+                }
+            }
+        }
+        return obj
+    }
+
+    /** Returns writable storage targets on Android (Internal Flash, Shared /sdcard, and any mounted SD/USB). */
+    fun listWritableBenchVolumes(ctx: Context): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        out.add("Internal Flash" to ctx.cacheDir.absolutePath)
+        val extDirs = ctx.externalCacheDirs?.filterNotNull() ?: emptyList()
+        extDirs.forEachIndexed { idx, dir ->
+            val label = if (idx == 0) "Shared /sdcard" else "SD / USB #$idx"
+            if (dir.exists() || dir.mkdirs()) {
+                out.add(label to dir.absolutePath)
+            }
+        }
+        return out
+    }
 }

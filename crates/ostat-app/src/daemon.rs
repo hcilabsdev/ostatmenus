@@ -95,6 +95,21 @@ enum DaemonCmd {
     InspectPortsFiles,
     InspectElevated,
     TrafficHostFlows,
+    RunTriage,
+    RunDiskBench {
+        #[serde(default)]
+        target_path: String,
+        #[serde(default)]
+        mode: String,
+        #[serde(default)]
+        size_mb: Option<u32>,
+        #[serde(default)]
+        block_kb: Option<u32>,
+        #[serde(default)]
+        direct_io: Option<bool>,
+    },
+    DiskBenchProgress,
+    CancelDiskBench,
     StorageBreakdown,
     ScanSpaceMap {
         #[serde(default)]
@@ -385,6 +400,24 @@ pub fn run_daemon(override_interval: Option<u64>) {
                         }
                     });
                 }
+                DaemonCmd::RunTriage => {
+                    let snap_opt = last_snap.clone().or_else(|| Some(collector.sample()));
+                    let mu = stdout_mu.clone();
+                    thread::spawn(move || {
+                        if let Some(sp) = snap_opt {
+                            let rep = ostat_core::triage::run_first_five_minutes(&sp);
+                            let resp = serde_json::json!({
+                                "type": "triage",
+                                "data": rep,
+                            });
+                            if let Ok(_g) = mu.lock() {
+                                let out = io::stdout();
+                                let mut lock = out.lock();
+                                let _ = emit_json(&mut lock, &resp);
+                            }
+                        }
+                    });
+                }
                 DaemonCmd::StorageBreakdown => {
                     let data = ostat_core::storage_map::sample_storage_breakdown();
                     let resp = serde_json::json!({
@@ -441,6 +474,52 @@ pub fn run_daemon(override_interval: Option<u64>) {
                                 let _ = emit_json(&mut lock, &resp);
                             }
                         });
+                    }
+                }
+                DaemonCmd::RunDiskBench { target_path, mode, size_mb, block_kb, direct_io } => {
+                    let mu = stdout_mu.clone();
+                    thread::spawn(move || {
+                        let cfg = ostat_core::disk_bench::DiskBenchConfig {
+                            target_path,
+                            mode: if mode.is_empty() { "sequential".into() } else { mode },
+                            size_mb: size_mb.unwrap_or(256),
+                            block_kb: block_kb.unwrap_or(1024),
+                            direct_io: direct_io.unwrap_or(true),
+                        };
+                        let res = ostat_core::disk_bench::run_disk_bench(cfg);
+                        let resp = serde_json::json!({
+                            "type": "disk_bench",
+                            "data": res,
+                        });
+                        if let Ok(_g) = mu.lock() {
+                            let out = io::stdout();
+                            let mut lock = out.lock();
+                            let _ = emit_json(&mut lock, &resp);
+                        }
+                    });
+                }
+                DaemonCmd::DiskBenchProgress => {
+                    let prog = ostat_core::disk_bench::disk_bench_progress();
+                    let resp = serde_json::json!({
+                        "type": "disk_bench_progress",
+                        "data": prog,
+                    });
+                    let _g = stdout_mu.lock();
+                    let mut lock = stdout.lock();
+                    if !emit_json(&mut lock, &resp) {
+                        return;
+                    }
+                }
+                DaemonCmd::CancelDiskBench => {
+                    ostat_core::disk_bench::cancel_disk_bench();
+                    let resp = serde_json::json!({
+                        "type": "disk_bench_progress",
+                        "data": ostat_core::disk_bench::disk_bench_progress(),
+                    });
+                    let _g = stdout_mu.lock();
+                    let mut lock = stdout.lock();
+                    if !emit_json(&mut lock, &resp) {
+                        return;
                     }
                 }
             }

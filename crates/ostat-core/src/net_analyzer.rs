@@ -4909,6 +4909,31 @@ pub fn dispatch_net_analyzer_json(action: &str, arg1: &str, arg2: &str, arg3: &s
         "route" | "traceroute" => serde_json::to_string(&run_traceroute(arg1)),
         "geo" | "ipgeo" => serde_json::to_string(&lookup_ip_geo(arg1)),
         "speed" | "speedtest" => serde_json::to_string(&run_speed_test()),
+        "iperf3" => {
+            // arg1: "host" or "host:port", arg2: "secs|parallel|reverse" (e.g. "5|4|false"), arg3: optional port
+            let (host, parsed_port) = if let Some((h, p)) = arg1.trim().rsplit_once(':') {
+                (h.to_string(), p.parse::<u16>().unwrap_or(5201))
+            } else {
+                (arg1.trim().to_string(), arg3.trim().parse::<u16>().unwrap_or(5201))
+            };
+            let parts: Vec<&str> = arg2.split('|').collect();
+            let duration_secs = parts.first().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(5);
+            let parallel = parts.get(1).and_then(|s| s.trim().parse::<u8>().ok()).unwrap_or(1);
+            let reverse = parts.get(2).map(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "r" | "rev" | "reverse")).unwrap_or(false);
+            serde_json::to_string(&crate::iperf3::run_iperf3_client(crate::iperf3::Iperf3Config {
+                host,
+                port: parsed_port,
+                duration_secs,
+                parallel,
+                reverse,
+            }))
+        }
+        "iperf3_server_start" => {
+            let port = arg1.trim().parse::<u16>().unwrap_or(5201);
+            serde_json::to_string(&crate::iperf3::start_iperf3_server(port))
+        }
+        "iperf3_server_stop" => serde_json::to_string(&crate::iperf3::stop_iperf3_server()),
+        "iperf3_server_status" => serde_json::to_string(&crate::iperf3::iperf3_server_status()),
         other => Ok(serde_json::json!({ "error": format!("Unknown net analyzer action: {other}") }).to_string()),
     }
     .unwrap_or_else(|_| "{}".to_string())

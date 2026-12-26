@@ -92,8 +92,18 @@ pub enum UiAction {
     FetchExternalIps,
     ScanLan,
     RunSpeedTest,
+    RunIperf3,
+    ToggleIperf3Reverse,
+    ToggleIperf3Server,
     SelectDiskTab(usize),
     SelectCpuTab(usize),
+    RunTriage,
+    SelectTriageStep(Option<u8>),
+    SelectDiskBenchVolume(usize),
+    SelectDiskBenchMode(usize),
+    SelectDiskBenchSize(usize),
+    ToggleDiskBenchDirectIo,
+    RunDiskBench,
     SelectProcSort(usize),
     RefreshInspector,
     RefreshInspectorElevated,
@@ -154,6 +164,9 @@ pub struct PanelUiState {
     pub selected_bonjour_svc: Option<String>,
     pub selected_upnp_dev: Option<String>,
     pub speed_test: Option<ostat_core::net_analyzer::SpeedTestResult>,
+    pub iperf3_result: Option<ostat_core::iperf3::Iperf3Result>,
+    pub iperf3_reverse: bool,
+    pub iperf3_server_on: bool,
     pub net_tool_kind: usize,   // 0=Ping, 1=DNS, 2=Ports, 3=Route, 4=Whois, 5=MAC, 6=IPCalc
     pub net_tool_target: usize, // 0=Gateway, 1=1.1.1.1, 2=cloudflare.com, 3=Local
     pub custom_tool_host: Option<String>,
@@ -169,6 +182,13 @@ pub struct PanelUiState {
     pub ipcalc_tool: Option<ostat_core::net_analyzer::IpCalcResult>,
     pub space_map: Option<ostat_core::storage_map::SpaceMapSnapshot>,
     pub space_nav_stack: Vec<String>,
+    pub triage_report: Option<ostat_core::triage::FirstFiveMinutesReport>,
+    pub selected_triage_step: Option<u8>,
+    pub disk_bench_vol_idx: usize,
+    pub disk_bench_mode: usize, // 0=Sequential, 1=Random 4K, 2=Mixed 70/30
+    pub disk_bench_size_idx: usize, // 0=64MB, 1=256MB, 2=1GB
+    pub disk_bench_direct_io: bool,
+    pub disk_bench_result: Option<ostat_core::disk_bench::DiskBenchResult>,
     pub hover_pos: Option<(f64, f64)>,
     pub copied_toast: Option<String>,
     pub fan_status: Option<String>,
@@ -199,6 +219,9 @@ impl Default for PanelUiState {
             selected_bonjour_svc: None,
             selected_upnp_dev: None,
             speed_test: None,
+            iperf3_result: None,
+            iperf3_reverse: false,
+            iperf3_server_on: false,
             net_tool_kind: 0,
             net_tool_target: 0,
             custom_tool_host: None,
@@ -214,6 +237,13 @@ impl Default for PanelUiState {
             ipcalc_tool: None,
             space_map: None,
             space_nav_stack: Vec::new(),
+            triage_report: None,
+            selected_triage_step: None,
+            disk_bench_vol_idx: 0,
+            disk_bench_mode: 0,
+            disk_bench_size_idx: 1,
+            disk_bench_direct_io: true,
+            disk_bench_result: None,
             hover_pos: None,
             copied_toast: None,
             fan_status: None,
@@ -567,10 +597,152 @@ fn draw_cpu_tab_strip(
     y_top: f64,
 ) {
     c.draw_glass_card(10.0, y_top - 28.0, w - 20.0, 28.0, 9.0, pal.card_bg, pal.border, pal.specular);
-    let tw = (w - 20.0 - 18.0) / 2.0;
+    let tw = (w - 20.0 - 20.0) / 3.0;
     let py = y_top - 23.5;
     draw_pill_button(c, hits, ui, pal, CGRect::new(16.0, py, tw, 19.0), "Overview", ui.cpu_tab == 0, UiAction::SelectCpuTab(0));
-    draw_pill_button(c, hits, ui, pal, CGRect::new(16.0 + tw + 6.0, py, tw, 19.0), "Activity Monitor", ui.cpu_tab == 1, UiAction::SelectCpuTab(1));
+    draw_pill_button(c, hits, ui, pal, CGRect::new(16.0 + tw + 4.0, py, tw, 19.0), "Activity", ui.cpu_tab == 1, UiAction::SelectCpuTab(1));
+    draw_pill_button(c, hits, ui, pal, CGRect::new(16.0 + (tw + 4.0) * 2.0, py, tw, 19.0), "5-Min Triage", ui.cpu_tab == 2, UiAction::SelectCpuTab(2));
+}
+
+fn render_cpu_triage_panel(
+    snap: &TelemetrySnapshot,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    tab_bar_h: f64,
+) -> Option<RenderedPanel> {
+    let rep = ui.triage_report.as_ref();
+    let expanded_step = ui.selected_triage_step;
+    let expanded_extra = if let (Some(r), Some(st)) = (rep, expanded_step) {
+        if let Some(chk) = r.checks.iter().find(|c| c.step == st) {
+            28.0 + chk.metrics.len().min(6) as f64 * 14.0
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    let header_h = 84.0;
+    let steps_h = if rep.is_some() { 28.0 + 10.0 * 30.0 + expanded_extra + 8.0 } else { 76.0 };
+    let h = 12.0 + tab_bar_h + 6.0 + header_h + 8.0 + steps_h + 12.0 + 38.0;
+
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+
+    draw_cpu_tab_strip(&c, &mut hits, ui, pal, w, y);
+    y -= tab_bar_h + 6.0;
+
+    // 1. Playbook Verdict & Trigger Card
+    c.draw_glass_card(10.0, y - header_h, w - 20.0, header_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("FIRST 5 MINUTES · NETFLIX PLAYBOOK", 22.0, y - 18.0, 9.5, true, pal.accent);
+    draw_pill_button(
+        &c,
+        &mut hits,
+        ui,
+        pal,
+        CGRect::new(w - 110.0, y - 24.0, 90.0, 19.0),
+        "▶ Run Playbook",
+        false,
+        UiAction::RunTriage,
+    );
+    if let Some(r) = rep {
+        let col = match r.overall_status.as_str() {
+            "Critical" => pal.cpu_sys,
+            "Elevated" => pal.disk_write,
+            _ => pal.disk_read,
+        };
+        c.draw_text(
+            &format!("{} ({}/100) · {}", r.overall_status, r.health_score, r.platform),
+            22.0,
+            y - 38.0,
+            12.0,
+            true,
+            col,
+        );
+        c.draw_mono(
+            &format!("Bottleneck: {}", trunc_label(&r.primary_bottleneck, 36)),
+            22.0,
+            y - 54.0,
+            9.5,
+            false,
+            pal.text_primary,
+        );
+        c.draw_text(
+            &trunc_label(&r.summary, 52),
+            22.0,
+            y - 70.0,
+            8.5,
+            false,
+            pal.text_muted,
+        );
+    } else {
+        c.draw_text(
+            &format!("CPU {:.0}% · RAM {:.0}% · Ready for 10-step USE triage", snap.cpu.total_pct, snap.memory.used_pct),
+            22.0,
+            y - 42.0,
+            10.0,
+            true,
+            pal.text_primary,
+        );
+        c.draw_text(
+            "Runs uptime, dmesg, vmstat, mpstat, pidstat, iostat, free, sar & top on-demand.",
+            22.0,
+            y - 60.0,
+            8.5,
+            false,
+            pal.text_muted,
+        );
+    }
+    y -= header_h + 8.0;
+
+    // 2. All 10 Play-by-Play Steps Card
+    c.draw_glass_card(10.0, y - steps_h, w - 20.0, steps_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    if let Some(r) = rep {
+        c.draw_text("10-STEP PLAY-BY-PLAY (CLICK ROW FOR METRICS)", 22.0, y - 16.0, 9.0, true, pal.text_muted);
+        let mut ry = y - 28.0;
+        for chk in &r.checks {
+            let is_open = expanded_step == Some(chk.step);
+            let row_rect = CGRect::new(16.0, ry - 26.0, w - 32.0, 26.0);
+            let badge_col = match chk.status.as_str() {
+                "CRIT" => pal.cpu_sys,
+                "WARN" => pal.disk_write,
+                "LIMITED" => pal.text_muted,
+                _ => pal.disk_read,
+            };
+            if is_open {
+                c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 6.0, pal.accent.with_alpha(0.14));
+            }
+            hits.push(HitRegion {
+                rect: row_rect,
+                action: UiAction::SelectTriageStep(if is_open { None } else { Some(chk.step) }),
+            });
+            c.fill_rounded_rect(20.0, ry - 20.0, 38.0, 14.0, 4.0, badge_col.with_alpha(0.22));
+            c.draw_mono(&chk.status, 23.0, ry - 16.0, 7.5, true, badge_col);
+            c.draw_mono(&format!("{}. {}", chk.step, chk.command), 63.0, ry - 15.0, 9.0, true, pal.text_primary);
+            c.draw_text(&trunc_label(&chk.headline, 36), 63.0, ry - 25.0, 8.0, false, pal.text_secondary);
+            ry -= 30.0;
+
+            if is_open {
+                let box_h = 22.0 + chk.metrics.len().min(6) as f64 * 14.0;
+                c.fill_rounded_rect(22.0, ry - box_h + 4.0, w - 44.0, box_h, 6.0, pal.well_bg);
+                let mut my = ry - 8.0;
+                for met in chk.metrics.iter().take(6) {
+                    c.draw_text(&met.key, 30.0, my, 8.0, false, pal.text_muted);
+                    c.draw_text_right(&trunc_label(&met.value, 28), w - 30.0, my, 8.0, true, true, pal.text_primary);
+                    my -= 14.0;
+                }
+                c.draw_text(&trunc_label(&chk.insight, 52), 30.0, my - 2.0, 7.8, false, pal.accent);
+                ry -= box_h + 6.0;
+            }
+        }
+    } else {
+        c.draw_text("Click '▶ Run Playbook' above to inspect run-queue, swap, hot cores, I/O queue & TCP health.", 22.0, y - 34.0, 9.0, false, pal.text_secondary);
+    }
+
+    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    Some(RenderedPanel { image: c.finish()?, hits, flyouts: Vec::new(), width: w, height: h })
 }
 
 fn render_cpu_activity_monitor(
@@ -739,6 +911,9 @@ fn render_cpu_panel(
     let tab_bar_h = 28.0;
     if ui.cpu_tab == 1 {
         return render_cpu_activity_monitor(snap, ui, pal, w, tab_bar_h);
+    }
+    if ui.cpu_tab == 2 {
+        return render_cpu_triage_panel(snap, ui, pal, w, tab_bar_h);
     }
 
     let proc_n = snap.processes.top_cpu.len().min(cfg.process_count.clamp(2, 6));
@@ -1174,38 +1349,12 @@ fn draw_disk_tab_strip(
     c.draw_glass_card(10.0, y_top - 28.0, w - 20.0, 28.0, 9.0, pal.card_bg, pal.border, pal.specular);
     let show_refresh = ui.disk_tab == 1 || ui.disk_tab == 2;
     let avail = if show_refresh { w - 20.0 - 44.0 } else { w - 20.0 - 12.0 };
-    let tw = (avail - 8.0) / 3.0;
+    let tw = (avail - 12.0) / 4.0;
     let py = y_top - 23.5;
-    draw_pill_button(
-        c,
-        hits,
-        ui,
-        pal,
-        CGRect::new(16.0, py, tw, 19.0),
-        "Storage",
-        ui.disk_tab == 0,
-        UiAction::SelectDiskTab(0),
-    );
-    draw_pill_button(
-        c,
-        hits,
-        ui,
-        pal,
-        CGRect::new(16.0 + tw + 4.0, py, tw, 19.0),
-        "Space Map",
-        ui.disk_tab == 1,
-        UiAction::SelectDiskTab(1),
-    );
-    draw_pill_button(
-        c,
-        hits,
-        ui,
-        pal,
-        CGRect::new(16.0 + (tw + 4.0) * 2.0, py, tw, 19.0),
-        "File Locks",
-        ui.disk_tab == 2,
-        UiAction::SelectDiskTab(2),
-    );
+    draw_pill_button(c, hits, ui, pal, CGRect::new(16.0, py, tw, 19.0), "Storage", ui.disk_tab == 0, UiAction::SelectDiskTab(0));
+    draw_pill_button(c, hits, ui, pal, CGRect::new(16.0 + tw + 4.0, py, tw, 19.0), "Space Map", ui.disk_tab == 1, UiAction::SelectDiskTab(1));
+    draw_pill_button(c, hits, ui, pal, CGRect::new(16.0 + (tw + 4.0) * 2.0, py, tw, 19.0), "Locks", ui.disk_tab == 2, UiAction::SelectDiskTab(2));
+    draw_pill_button(c, hits, ui, pal, CGRect::new(16.0 + (tw + 4.0) * 3.0, py, tw, 19.0), "Speed Test", ui.disk_tab == 3, UiAction::SelectDiskTab(3));
     if show_refresh {
         let act = if ui.disk_tab == 1 {
             UiAction::RefreshSpaceMap(ui.space_map.as_ref().map(|s| s.root_path.clone()))
@@ -1214,6 +1363,171 @@ fn draw_disk_tab_strip(
         };
         draw_pill_button(c, hits, ui, pal, CGRect::new(w - 42.0, py, 26.0, 19.0), "↻", false, act);
     }
+}
+
+fn render_disk_bench_panel(
+    snap: &TelemetrySnapshot,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    tab_bar_h: f64,
+) -> Option<RenderedPanel> {
+    let cfg_h = 114.0;
+    let gauges_h = 136.0;
+    let matrix_h = 128.0;
+    let h = 12.0 + tab_bar_h + 6.0 + cfg_h + 8.0 + gauges_h + 8.0 + matrix_h + 12.0 + 38.0;
+
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+
+    draw_disk_tab_strip(&c, &mut hits, ui, pal, w, y);
+    y -= tab_bar_h + 6.0;
+
+    // 1. Target Volume + Characteristics Card (Blackmagic Disk Speed Test controls)
+    c.draw_glass_card(10.0, y - cfg_h, w - 20.0, cfg_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("DISK SPEED TEST · BLACKMAGIC STYLE", 22.0, y - 16.0, 9.5, true, pal.accent);
+    draw_pill_button(
+        &c,
+        &mut hits,
+        ui,
+        pal,
+        CGRect::new(w - 96.0, y - 22.0, 76.0, 19.0),
+        "▶ Start",
+        true,
+        UiAction::RunDiskBench,
+    );
+
+    // Volume picker row
+    let vols: Vec<&ostat_core::disks::DiskVolume> = snap.disks.volumes.iter().take(3).collect();
+    let v_count = vols.len().max(1);
+    let vw = (w - 40.0 - (v_count.saturating_sub(1) as f64) * 4.0) / v_count as f64;
+    if vols.is_empty() {
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, y - 46.0, vw, 18.0), "Root (/)", true, UiAction::SelectDiskBenchVolume(0));
+    } else {
+        for (idx, v) in vols.iter().enumerate() {
+            let lbl = trunc_label(&v.name, 13);
+            draw_pill_button(
+                &c,
+                &mut hits,
+                ui,
+                pal,
+                CGRect::new(20.0 + idx as f64 * (vw + 4.0), y - 46.0, vw, 18.0),
+                &lbl,
+                ui.disk_bench_vol_idx == idx,
+                UiAction::SelectDiskBenchVolume(idx),
+            );
+        }
+    }
+
+    // Workload Mode row: Sequential | Random 4K | Mixed 70/30
+    let mw = (w - 40.0 - 8.0) / 3.0;
+    for (idx, lbl) in [(0, "Sequential 1M"), (1, "Random 4K"), (2, "Mixed 70/30")] {
+        draw_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(20.0 + idx as f64 * (mw + 4.0), y - 70.0, mw, 18.0),
+            lbl,
+            ui.disk_bench_mode == idx,
+            UiAction::SelectDiskBenchMode(idx),
+        );
+    }
+
+    // Size & Direct I/O row
+    let sw = (w - 40.0 - 12.0) / 4.0;
+    for (idx, lbl) in [(0, "64 MB"), (1, "256 MB"), (2, "1 GB")] {
+        draw_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(20.0 + idx as f64 * (sw + 4.0), y - 96.0, sw, 18.0),
+            lbl,
+            ui.disk_bench_size_idx == idx,
+            UiAction::SelectDiskBenchSize(idx),
+        );
+    }
+    draw_pill_button(
+        &c,
+        &mut hits,
+        ui,
+        pal,
+        CGRect::new(20.0 + 3.0 * (sw + 4.0), y - 96.0, sw, 18.0),
+        if ui.disk_bench_direct_io { "NoCache ✓" } else { "Cached" },
+        ui.disk_bench_direct_io,
+        UiAction::ToggleDiskBenchDirectIo,
+    );
+    y -= cfg_h + 8.0;
+
+    // 2. Dual Blackmagic Speedometer Gauges Card (WRITE MB/s & READ MB/s)
+    c.draw_glass_card(10.0, y - gauges_h, w - 20.0, gauges_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    let (w_mbs, r_mbs, w_iops, r_iops, p95, grade) = if let Some(res) = &ui.disk_bench_result {
+        (res.write_mb_s, res.read_mb_s, res.write_iops, res.read_iops, res.p95_latency_ms, res.grade.as_str())
+    } else {
+        (0.0, 0.0, 0.0, 0.0, 0.0, "—")
+    };
+    let max_scale = if ui.disk_bench_mode == 1 { 400.0 } else { 5000.0 };
+    let cx_l = w * 0.28;
+    let cx_r = w * 0.72;
+    let cy = y - 62.0;
+    c.draw_ring_gauge(cx_l, cy, 40.0, 7.0, (w_mbs / max_scale).clamp(0.03, 1.0), pal.well_bg, pal.disk_write);
+    c.draw_ring_gauge(cx_r, cy, 40.0, 7.0, (r_mbs / max_scale).clamp(0.03, 1.0), pal.well_bg, pal.disk_read);
+    c.draw_text("WRITE", cx_l - 16.0, cy + 12.0, 8.5, true, pal.disk_write);
+    c.draw_mono(&format!("{:.0}", w_mbs), cx_l - 18.0, cy - 5.0, 14.0, true, pal.text_primary);
+    c.draw_text("MB/s", cx_l - 11.0, cy - 20.0, 8.0, false, pal.text_muted);
+
+    c.draw_text("READ", cx_r - 13.0, cy + 12.0, 8.5, true, pal.disk_read);
+    c.draw_mono(&format!("{:.0}", r_mbs), cx_r - 18.0, cy - 5.0, 14.0, true, pal.text_primary);
+    c.draw_text("MB/s", cx_r - 11.0, cy - 20.0, 8.0, false, pal.text_muted);
+
+    c.draw_mono(
+        &format!("Grade {grade} · IOPS W:{:.0} R:{:.0} · p95 {:.2}ms", w_iops, r_iops, p95),
+        22.0,
+        y - gauges_h + 12.0,
+        8.5,
+        true,
+        pal.text_secondary,
+    );
+    y -= gauges_h + 8.0;
+
+    // 3. "Will It Work?" Video Format Readiness Matrix Card
+    c.draw_glass_card(10.0, y - matrix_h, w - 20.0, matrix_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("WILL IT WORK? · PRO VIDEO READINESS", 22.0, y - 16.0, 9.0, true, pal.text_muted);
+    c.draw_text_right("WRITE   READ", w - 22.0, y - 16.0, 8.0, true, true, pal.text_muted);
+    if let Some(res) = &ui.disk_bench_result {
+        let mut fy = y - 34.0;
+        for fmt in res.formats.iter().take(6) {
+            c.draw_text(&fmt.label, 22.0, fy, 8.5, false, pal.text_primary);
+            c.draw_text_right(
+                if fmt.write_ok { "✓ PASS" } else { "✕ SLOW" },
+                w - 72.0,
+                fy,
+                8.0,
+                true,
+                true,
+                if fmt.write_ok { pal.disk_read } else { pal.cpu_sys },
+            );
+            c.draw_text_right(
+                if fmt.read_ok { "✓ PASS" } else { "✕ SLOW" },
+                w - 22.0,
+                fy,
+                8.0,
+                true,
+                true,
+                if fmt.read_ok { pal.disk_read } else { pal.cpu_sys },
+            );
+            fy -= 15.0;
+        }
+    } else {
+        c.draw_text("Select volume & mode above, then click ▶ Start.", 22.0, y - 52.0, 9.0, false, pal.text_secondary);
+        c.draw_text("Temp file is created with F_NOCACHE/fsync and deleted immediately.", 22.0, y - 70.0, 8.0, false, pal.text_muted);
+    }
+
+    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    Some(RenderedPanel { image: c.finish()?, hits, flyouts: Vec::new(), width: w, height: h })
 }
 
 fn render_disks_panel(
@@ -1232,6 +1546,9 @@ fn render_disks_panel(
     }
     if ui.disk_tab == 2 {
         return render_inspector_panel(ui, pal, w, tab_bar_h, false);
+    }
+    if ui.disk_tab == 3 {
+        return render_disk_bench_panel(snap, ui, pal, w, tab_bar_h);
     }
 
     let breakdown = ostat_core::storage_map::sample_storage_breakdown();
@@ -2657,7 +2974,8 @@ fn render_network_info_panel(
     let wifi_v6_extra = if !info.wifi.ipv6_addresses.is_empty() { 18.0 } else { 0.0 };
     let wifi_h = 148.0 + wifi_v6_extra;
     let speed_h = 74.0;
-    let h = 12.0 + tab_bar_h + 6.0 + conn_h + 8.0 + if geo_h > 0.0 { geo_h + 8.0 } else { 0.0 } + wifi_h + 8.0 + speed_h + 12.0 + 38.0;
+    let iperf_h = 84.0;
+    let h = 12.0 + tab_bar_h + 6.0 + conn_h + 8.0 + if geo_h > 0.0 { geo_h + 8.0 } else { 0.0 } + wifi_h + 8.0 + speed_h + 8.0 + iperf_h + 12.0 + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
@@ -2823,6 +3141,28 @@ fn render_network_info_panel(
     } else {
         c.draw_text("Click ▶ Test for on-demand Download / Upload / Latency", 22.0, y - 44.0, 9.0, false, pal.text_secondary);
         c.draw_mono("0% idle overhead · Cloudflare Edge", 22.0, y - 60.0, 8.2, false, pal.text_muted);
+    }
+    y -= speed_h + 8.0;
+
+    // 4. Pure-Rust iPerf3 LAN Throughput & Peer Server Card
+    c.draw_glass_card(10.0, y - iperf_h, w - 20.0, iperf_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("IPERF3 · LAN / PEER", 22.0, y - 18.0, 9.2, true, pal.accent);
+    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 196.0, y - 22.0, 48.0, 17.0), if ui.iperf3_reverse { "↓ -R" } else { "↑ Up" }, ui.iperf3_reverse, UiAction::ToggleIperf3Reverse);
+    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 144.0, y - 22.0, 62.0, 17.0), if ui.iperf3_server_on { "■ Srv" } else { "Srv :5201" }, ui.iperf3_server_on, UiAction::ToggleIperf3Server);
+    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 78.0, y - 22.0, 58.0, 17.0), "▶ Run", true, UiAction::RunIperf3);
+    if let Some(ref ipr) = ui.iperf3_result {
+        if let Some(ref err) = ipr.error {
+            c.draw_text(&trunc_label(err, 48), 22.0, y - 44.0, 8.5, false, pal.cpu_sys);
+        } else {
+            c.draw_mono(&format!("{:.1} Mbps (Grade {}) · {}P", ipr.mbps, ipr.grade, ipr.parallel), 22.0, y - 44.0, 10.8, true, pal.good);
+            c.draw_mono(&format!("{} · {}", ipr.host, trunc_label(&ipr.direction, 26)), 22.0, y - 64.0, 8.2, false, pal.text_secondary);
+        }
+    } else {
+        c.draw_text(
+            if ui.iperf3_server_on { "Peer iPerf3 server listening on port 5201 (iperf3 -c ready)" } else { "Click Srv :5201 to host or ▶ Run to benchmark iPerf3 peer" },
+            22.0, y - 46.0, 8.5, false, if ui.iperf3_server_on { pal.good } else { pal.text_secondary },
+        );
+        c.draw_mono("Standard iPerf3 TCP protocol · 0% idle overhead", 22.0, y - 64.0, 8.0, false, pal.text_muted);
     }
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
@@ -5001,5 +5341,11 @@ mod tests {
         assert!(render_panel(PanelKind::Disks, &snap, &collector.history, None, &cfg, &ui_ins).is_some());
         ui_ins.cpu_tab = 1;
         assert!(render_panel(PanelKind::Cpu, &snap, &collector.history, None, &cfg, &ui_ins).is_some());
+        ui_ins.triage_report = Some(ostat_core::triage::run_first_five_minutes(&snap));
+        ui_ins.selected_triage_step = Some(1);
+        ui_ins.cpu_tab = 2;
+        assert!(render_panel(PanelKind::Cpu, &snap, &collector.history, None, &cfg, &ui_ins).is_some());
+        ui_ins.disk_tab = 3;
+        assert!(render_panel(PanelKind::Disks, &snap, &collector.history, None, &cfg, &ui_ins).is_some());
     }
 }

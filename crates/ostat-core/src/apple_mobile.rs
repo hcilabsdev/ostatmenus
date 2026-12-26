@@ -595,7 +595,6 @@ impl NetworkCollector {
                     if !ifa.ifa_name.is_null() {
                         let name = CStr::from_ptr(ifa.ifa_name).to_string_lossy().into_owned();
                         if !name.starts_with("lo")
-                            && !name.starts_with("utun")
                             && !name.starts_with("awdl")
                             && !name.starts_with("llw")
                             && !name.starts_with("anpi")
@@ -645,7 +644,22 @@ impl NetworkCollector {
         let mut total_tx = 0.0;
         let mut interfaces: Vec<NetworkInterface> = if_map
             .into_values()
-            .filter(|i| i.is_up && (i.ipv4.is_some() || i.ipv6.is_some() || i.total_rx_bytes > 0))
+            .filter(|i| {
+                if !i.is_up {
+                    return false;
+                }
+                if i.name.starts_with("utun") {
+                    // Only keep utun* interfaces that carry a real routable IPv4 tunnel
+                    // (skips Apple's idle link-local/IPv6-only Continuity/iCloud utun0..2,
+                    // while preserving active NordLynx / WireGuard / Tailscale / OpenVPN tunnels).
+                    return i.ipv4.as_deref().map(|ip| !ip.starts_with("192.0.0.")).unwrap_or(false);
+                }
+                if i.name.starts_with("ipsec") {
+                    // Skip Apple CommCenter Wi-Fi Calling ePDG (192.0.0.x); keep real IKEv2 VPNs.
+                    return i.ipv4.as_deref().map(|ip| !ip.starts_with("192.0.0.")).unwrap_or(false);
+                }
+                i.ipv4.is_some() || i.ipv6.is_some() || i.total_rx_bytes > 0
+            })
             .map(|mut i| {
                 let (prx, ptx) = self
                     .prev_if
@@ -653,7 +667,8 @@ impl NetworkCollector {
                     .unwrap_or((i.total_rx_bytes, i.total_tx_bytes));
                 i.rx_bytes_per_sec = i.total_rx_bytes.saturating_sub(prx) as f64 / dt;
                 i.tx_bytes_per_sec = i.total_tx_bytes.saturating_sub(ptx) as f64 / dt;
-                if i.ipv4.is_some() {
+                // Avoid double-counting VPN tunnel bytes on top of underlying en0/pdp_ip0
+                if i.ipv4.is_some() && !i.name.starts_with("utun") && !i.name.starts_with("ipsec") {
                     total_rx += i.rx_bytes_per_sec;
                     total_tx += i.tx_bytes_per_sec;
                 }

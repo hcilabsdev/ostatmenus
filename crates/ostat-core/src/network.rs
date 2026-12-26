@@ -135,19 +135,11 @@ pub fn detect_vpn_from_interfaces(interfaces: &[NetworkInterface]) -> VpnInfo {
             return Some("Cloudflare WARP");
         }
         if name_low.starts_with("ipsec") {
-            // On iOS/Apple Mobile, ipsec0..N are carrier Wi-Fi Calling (ePDG) tunnels, NOT user VPNs!
-            #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos", target_os = "watchos"))]
-            {
+            // Ignore RFC 7335 192.0.0.x Wi-Fi Calling / ePDG tunnels (Apple CommCenter)
+            if ipv4.map(|v| v.starts_with("192.0.0.")).unwrap_or(true) {
                 return None;
             }
-            #[cfg(not(any(target_os = "ios", target_os = "tvos", target_os = "visionos", target_os = "watchos")))]
-            {
-                // Even on macOS/Linux, ignore RFC 7335 192.0.0.x Wi-Fi Calling / ePDG tunnels
-                if ipv4.map(|v| v.starts_with("192.0.0.")).unwrap_or(false) {
-                    return None;
-                }
-                return Some("IPsec / IKEv2");
-            }
+            return Some("IPsec / IKEv2");
         }
         if name_low.starts_with("ppp") {
             return Some("PPP / L2TP VPN");
@@ -820,6 +812,19 @@ mod vpn_tests {
         assert_eq!(v.interface.as_deref(), Some("utun4"));
         assert_eq!(v.protocol.as_deref(), Some("Tailscale / CGNAT VPN"));
         assert_eq!(v.ipv4.as_deref(), Some("100.88.12.5"));
+
+        // WireGuard / NordLynx utun4 with 10.5.0.2 IPv4 MUST trigger VPN (even alongside idle utun0 + Wi-Fi Calling ipsec0)
+        let mut nord = idle.clone();
+        nord.push(NetworkInterface {
+            name: "utun4".into(),
+            is_up: true,
+            ipv4: Some("10.5.0.2".into()),
+            ..Default::default()
+        });
+        let vn = detect_vpn_from_interfaces(&nord);
+        assert!(vn.active);
+        assert_eq!(vn.interface.as_deref(), Some("utun4"));
+        assert_eq!(vn.ipv4.as_deref(), Some("10.5.0.2"));
 
         // WireGuard wg0 MUST trigger WireGuard
         let wg = vec![NetworkInterface {

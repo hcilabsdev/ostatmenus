@@ -60,6 +60,20 @@ final class OStatEngine: ObservableObject {
     @Published var spaceNavStack: [String] = []
     private var scopedSecurityURL: URL? = nil
 
+    // Strictly on-demand Netflix "First 5 Minutes" Triage Playbook (0% idle overhead)
+    @Published var triageReport: FirstFiveMinutesReport? = nil
+    @Published var isRunningTriage: Bool = false
+
+    // Strictly on-demand Blackmagic-Style Disk Speed Test (0% idle overhead)
+    @Published var diskBenchResult: DiskBenchResult? = nil
+    @Published var diskBenchProgress: DiskBenchProgress? = nil
+    @Published var isRunningDiskBench: Bool = false
+
+    // Strictly on-demand iPerf3 Client & Optional Local Peer Server
+    @Published var iperf3Result: Iperf3Result? = nil
+    @Published var iperf3Server: Iperf3ServerStatus? = nil
+    @Published var isRunningIperf3: Bool = false
+
     // Strictly on-demand Network Analyzer suite (0% background overhead)
     @Published var netInfo: NetworkAnalyzerInfo? = nil
     @Published var isLoadingNetInfo: Bool = false
@@ -259,6 +273,116 @@ final class OStatEngine: ObservableObject {
         }
         spaceNavStack.removeAll()
         runOnDemandSpaceMap(rootPath: url.path, pushNav: false)
+    }
+
+    // MARK: - On-Demand Netflix "First 5 Minutes" Triage Playbook (0% idle overhead)
+
+    func runFirstFiveMinutesTriage() {
+        guard !isRunningTriage else { return }
+        isRunningTriage = true
+        Task.detached(priority: .userInitiated) {
+            let decoded: FirstFiveMinutesReport? = {
+                guard let rawPtr = ostat_mobile_triage_json() else { return nil }
+                defer { ostat_mobile_free_string(rawPtr) }
+                guard let data = String(cString: rawPtr).data(using: .utf8) else { return nil }
+                return try? JSONDecoder().decode(FirstFiveMinutesReport.self, from: data)
+            }()
+            await MainActor.run {
+                if let decoded {
+                    self.triageReport = decoded
+                }
+                self.isRunningTriage = false
+            }
+        }
+    }
+
+    // MARK: - On-Demand Blackmagic-Style Disk Speed Test (0% idle overhead)
+
+    func runDiskSpeedTest(targetPath: String, mode: String, sizeMb: Int, blockKb: Int, directIo: Bool) {
+        guard !isRunningDiskBench else { return }
+        isRunningDiskBench = true
+        diskBenchProgress = DiskBenchProgress(
+            running: true,
+            phase: "writing",
+            pct: 2.0,
+            current_write_mb_s: 0.0,
+            current_read_mb_s: 0.0,
+            target_path: targetPath.isEmpty ? "/" : targetPath,
+            mode: mode
+        )
+        let pollTask = Task.detached(priority: .utility) { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                if let pPtr = ostat_mobile_disk_bench_progress_json() {
+                    let s = String(cString: pPtr)
+                    ostat_mobile_free_string(pPtr)
+                    if let d = s.data(using: .utf8),
+                       let p = try? JSONDecoder().decode(DiskBenchProgress.self, from: d) {
+                        await MainActor.run {
+                            self?.diskBenchProgress = p
+                        }
+                    }
+                }
+            }
+        }
+        Task.detached(priority: .userInitiated) {
+            let decoded: DiskBenchResult? = {
+                let rawPtr: UnsafeMutablePointer<CChar>? = targetPath.withCString { cPath in
+                    mode.withCString { cMode in
+                        ostat_mobile_disk_bench_json(cPath, cMode, Int32(sizeMb), Int32(blockKb), directIo)
+                    }
+                }
+                guard let rawPtr else { return nil }
+                defer { ostat_mobile_free_string(rawPtr) }
+                guard let data = String(cString: rawPtr).data(using: .utf8) else { return nil }
+                return try? JSONDecoder().decode(DiskBenchResult.self, from: data)
+            }()
+            pollTask.cancel()
+            await MainActor.run {
+                if let decoded {
+                    self.diskBenchResult = decoded
+                }
+                self.isRunningDiskBench = false
+            }
+        }
+    }
+
+    func cancelDiskSpeedTest() {
+        ostat_mobile_disk_bench_cancel()
+    }
+
+    // MARK: - On-Demand iPerf3 Client & Local Peer Server
+
+    func runIperf3Test(host: String, port: Int = 5201, durationSecs: Int = 5, parallel: Int = 2, reverse: Bool = false) {
+        guard !isRunningIperf3 else { return }
+        isRunningIperf3 = true
+        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = cleanHost.isEmpty ? "127.0.0.1" : cleanHost
+        let arg2 = "\(durationSecs)|\(parallel)|\(reverse ? "true" : "false")"
+        Task.detached(priority: .userInitiated) {
+            let decoded: Iperf3Result? = {
+                guard let data = Self.callNetAnalyzerRaw("iperf3", target, arg2, "\(port)") else { return nil }
+                return try? JSONDecoder().decode(Iperf3Result.self, from: data)
+            }()
+            await MainActor.run {
+                if let decoded { self.iperf3Result = decoded }
+                self.isRunningIperf3 = false
+            }
+        }
+    }
+
+    func toggleIperf3PeerServer(port: Int = 5201) {
+        let stop = iperf3Server?.running == true
+        Task.detached(priority: .userInitiated) {
+            let act = stop ? "iperf3_server_stop" : "iperf3_server_start"
+            let decoded: Iperf3ServerStatus? = {
+                guard let data = Self.callNetAnalyzerRaw(act, "\(port)") else { return nil }
+                return try? JSONDecoder().decode(Iperf3ServerStatus.self, from: data)
+            }()
+            await MainActor.run {
+                self.iperf3Server = decoded
+            }
+        }
     }
 
     // MARK: - On-Demand Network Analyzer Engine Calls (0% idle overhead)
@@ -862,51 +986,62 @@ final class OStatEngine: ObservableObject {
     }
 
     private func updateAppleVpnState(rustVpn: VpnInfo?, interfaces: [NetworkInterface]) {
-        // On iOS/iPadOS/tvOS/visionOS/watchOS, Apple's CFNetwork __SCOPED__ dictionary ONLY lists
-        // interfaces that are actively carrying routed VPN traffic. Idle/disconnected VPN profiles
-        // and carrier Wi-Fi Calling ePDG tunnels (`ipsec0` with 192.0.0.x) are NOT user VPNs!
+        // Combine Apple's CFNetwork __SCOPED__ active-route dictionary with real routable IPv4
+        // utun*/wg*/ppp*/tun*/ipsec* interfaces from getifaddrs.
+        // Always exclude Apple internal IPv6-only utun0..2 (Continuity/iCloud/APNs) and
+        // Apple CommCenter Wi-Fi Calling ePDG tunnels (ipsec* on RFC 7335 192.0.0.x).
+        func isRoutableVpnV4(_ ip: String?) -> Bool {
+            guard let ip, !ip.isEmpty else { return false }
+            return !ip.hasPrefix("127.") && !ip.hasPrefix("169.254.") && !ip.hasPrefix("192.0.0.") && ip != "0.0.0.0"
+        }
+        func protoFor(_ low: String, ipv4: String?) -> String {
+            if low.hasPrefix("ppp") { return "PPP / L2TP VPN" }
+            if low.hasPrefix("wg") { return "WireGuard" }
+            if low.hasPrefix("ipsec") { return "IPsec / IKEv2" }
+            if let ip = ipv4, ip.hasPrefix("100.") {
+                let parts = ip.split(separator: ".")
+                if parts.count == 4, let oct2 = Int(parts[1]), (64...127).contains(oct2) {
+                    return "Tailscale / CGNAT VPN"
+                }
+            }
+            if let ip = ipv4, ip.hasPrefix("10.5.") { return "WireGuard / NordLynx" }
+            return "VPN Tunnel"
+        }
+
+        // 1. Authoritative CFNetwork __SCOPED__ check (populated by NEPacketTunnelProvider & IKEv2 when connected)
         #if canImport(CFNetwork)
         if let cfDict = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any],
            let scoped = cfDict["__SCOPED__"] as? [String: Any] {
-            let vpnPrefixes = ["utun", "ppp", "tap", "tun", "wg"]
+            let vpnPrefixes = ["utun", "ppp", "tap", "tun", "wg", "ipsec"]
             for key in scoped.keys.sorted() {
                 let low = key.lowercased()
-                // Never treat Apple CommCenter Wi-Fi Calling (ipsec*) as a user VPN!
-                if low.hasPrefix("ipsec") { continue }
                 guard vpnPrefixes.contains(where: { low.hasPrefix($0) }) else { continue }
                 let matching = interfaces.first(where: { $0.name.lowercased() == low })
                 if let ip4 = matching?.ipv4, ip4.hasPrefix("192.0.0.") { continue }
-                // Require that the scoped VPN interface actually exists and has a real routable IPv4
-                // (or is explicitly ppp*/wg*/tun* inside __SCOPED__)
-                let hasRealV4 = (matching?.ipv4 != nil) && !(matching?.ipv4?.hasPrefix("169.254.") ?? false)
-                if hasRealV4 || low.hasPrefix("ppp") || low.hasPrefix("wg") || low.hasPrefix("tun") {
-                    let proto: String = low.hasPrefix("ppp") ? "PPP / L2TP VPN"
-                        : (low.hasPrefix("wg") ? "WireGuard"
-                        : ((matching?.ipv4?.hasPrefix("100.") == true) ? "Tailscale / CGNAT VPN" : "VPN Tunnel"))
-                    self.vpnActive = true
-                    self.vpnInterface = key
-                    self.vpnProtocol = proto
-                    self.vpnIpv4 = matching?.ipv4
-                    return
-                }
+                // For ipsec*, require a real non-192.0.0.x IPv4 so Wi-Fi Calling ePDG never false-positives
+                if low.hasPrefix("ipsec") && !isRoutableVpnV4(matching?.ipv4) { continue }
+                // Apple's idle Continuity/iCloud utun0..2 are NEVER added to __SCOPED__;
+                // any utun*/wg*/ppp*/tun* in __SCOPED__ is an active routed VPN tunnel!
+                self.vpnActive = true
+                self.vpnInterface = key
+                self.vpnProtocol = protoFor(low, ipv4: matching?.ipv4)
+                self.vpnIpv4 = isRoutableVpnV4(matching?.ipv4) ? matching?.ipv4 : nil
+                return
             }
-            // __SCOPED__ was readable and contained NO active VPN tunnel -> VPN is genuinely OFF!
-            self.vpnActive = false
-            self.vpnInterface = nil
-            self.vpnProtocol = nil
-            self.vpnIpv4 = nil
-            return
         }
         #endif
-        if let rv = rustVpn, rv.active,
-           !(rv.interface?.lowercased().hasPrefix("ipsec") ?? false),
-           !(rv.ipv4?.hasPrefix("192.0.0.") ?? false) {
+
+        // 2. Fallback to Rust getifaddrs VPN detection (catches split-tunnel / WireGuard providers
+        //    that bring up utunX with a real routable IPv4 even without proxy entries in __SCOPED__)
+        if let rv = rustVpn, rv.active, isRoutableVpnV4(rv.ipv4) {
+            let low = (rv.interface ?? "").lowercased()
             self.vpnActive = true
             self.vpnInterface = rv.interface
-            self.vpnProtocol = rv.protocolName ?? "VPN Tunnel"
+            self.vpnProtocol = rv.protocolName ?? protoFor(low, ipv4: rv.ipv4)
             self.vpnIpv4 = rv.ipv4
             return
         }
+
         self.vpnActive = false
         self.vpnInterface = nil
         self.vpnProtocol = nil

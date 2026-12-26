@@ -41,6 +41,21 @@ char *ostat_mobile_space_map_json(const char *root_path_utf8);
 /// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
 char *ostat_mobile_net_analyzer_json(const char *action_utf8, const char *arg1_utf8, const char *arg2_utf8, const char *arg3_utf8);
 
+/// Strictly on-demand Netflix "First 5 Minutes" (60s) 10-step performance triage playbook.
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_triage_json(void);
+
+/// Strictly on-demand Blackmagic-style Disk Speed Test (sequential | random | mixed).
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_disk_bench_json(const char *target_path_utf8, const char *mode_utf8, int32_t size_mb, int32_t block_kb, bool direct_io);
+
+/// Live progress snapshot of an in-flight Disk Speed Test.
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_disk_bench_progress_json(void);
+
+/// Cooperatively cancels an in-flight Disk Speed Test.
+void ostat_mobile_disk_bench_cancel(void);
+
 /// Returns JSON `{"edition":"Power"|"Store","is_power":true|false}`.
 /// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
 char *ostat_mobile_edition_json(void);

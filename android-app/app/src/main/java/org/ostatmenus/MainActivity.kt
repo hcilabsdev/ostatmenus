@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -632,6 +633,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item { InsightsGlassCard(telemetry, theme) }
+                    item { FirstFiveMinutesTriageCard(theme) }
                     item { CpuGlassCard(telemetry, theme, timeframe, { timeframe = it }) { tab = NavTab.Cpu } }
                     item { MemoryGlassCard(telemetry, theme) { tab = NavTab.Memory } }
                     item { StorageGlassCard(telemetry, theme) { tab = NavTab.Storage } }
@@ -752,6 +754,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                         Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             CpuGlassCard(telemetry, theme, timeframe, { timeframe = it })
                             PerCoreGlassCard(telemetry, theme)
+                            FirstFiveMinutesTriageCard(theme)
                         }
                         Box(Modifier.weight(0.9f)) {
                             ActivityMonitorGlassCard(telemetry, theme)
@@ -764,6 +767,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     ) {
                         CpuGlassCard(telemetry, theme, timeframe, { timeframe = it })
                         PerCoreGlassCard(telemetry, theme)
+                        FirstFiveMinutesTriageCard(theme)
                         ActivityMonitorGlassCard(telemetry, theme)
                     }
                 }
@@ -978,6 +982,9 @@ fun WearOsWatchDashboard(
     val pagerState = rememberPagerState(pageCount = { 7 })
     var wearNetInfo by remember { mutableStateOf<JSONObject?>(null) }
     var wearPingMs by remember { mutableStateOf<String?>(null) }
+    var wearTriage by remember { mutableStateOf<String?>(null) }
+    var wearBench by remember { mutableStateOf<String?>(null) }
+    val wearCtx = LocalContext.current
     val scope = rememberCoroutineScope()
     Box(
         modifier = Modifier
@@ -1072,7 +1079,22 @@ fun WearOsWatchDashboard(
                             RingGaugeBox(telemetry.healthScore / 100.0, "/100", "${telemetry.healthScore}", hCol, theme, 78)
                             Text(telemetry.bottleneck, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             telemetry.insights.firstOrNull()?.let { f ->
-                                Text(f.title, color = theme.textSecondary, fontSize = 9.sp, maxLines = 2)
+                                Text(f.title, color = theme.textSecondary, fontSize = 9.sp, maxLines = 1)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(theme.accent.copy(alpha = 0.25f))
+                                    .clickable {
+                                        wearTriage = "Running…"
+                                        scope.launch {
+                                            val rep = withContext(Dispatchers.IO) { AndroidPowerTelemetry.runEnrichedFirstFiveMinutes(wearCtx) }
+                                            wearTriage = rep?.let { "5m: ${it.optString("overall_status")} ${it.optInt("health_score")}" } ?: "5m Ready"
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(wearTriage ?: "▶ 5-Min Triage", color = theme.textPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1132,6 +1154,22 @@ fun WearOsWatchDashboard(
                                 fontSize = 9.sp,
                                 fontFamily = FontFamily.Monospace
                             )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(Color(0xFF47D6A3).copy(alpha = 0.24f))
+                                    .clickable {
+                                        wearBench = "Testing…"
+                                        scope.launch {
+                                            val raw = withContext(Dispatchers.IO) { OStatBridge.safeDiskBenchJson(wearCtx.cacheDir.absolutePath, "sequential", 32, 1024, true) }
+                                            val obj = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+                                            wearBench = obj?.let { "W ${"%.0f".format(it.optDouble("write_mb_s"))} · R ${"%.0f".format(it.optDouble("read_mb_s"))} MB/s" } ?: "Bench Ready"
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(wearBench ?: "▶ Disk Speed Test", color = theme.textPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                            }
                         }
                     }
                     // Page 4: Thermal & Battery Cell Health

@@ -252,8 +252,18 @@ struct ModuleDetailView: View {
     @State private var expandedBonjourType: String? = nil
     @State private var expandedUpnpId: String? = nil
     @State private var selectedRouteHopId: String? = nil
-    @State private var storageSubTab: Int = 0 // 0 = Overview, 1 = Space Map, 2 = File Locks
-    @State private var cpuSubTab: Int = 0 // 0 = Overview, 1 = Activity Monitor
+    @State private var storageSubTab: Int = 0 // 0 = Overview, 1 = Space Map, 2 = File Locks, 3 = Speed Test
+    @State private var cpuSubTab: Int = 0 // 0 = Overview, 1 = Activity Monitor, 2 = 5-Min Triage
+    @State private var expandedTriageStep: Int? = nil
+    @State private var benchVolIdx: Int = 0
+    @State private var benchMode: String = "sequential" // sequential | random | mixed
+    @State private var benchSizeMb: Int = 128
+    @State private var benchDirectIo: Bool = true
+    @State private var iperfHost: String = "127.0.0.1"
+    @State private var iperfPort: String = "5201"
+    @State private var iperfParallel: Int = 2
+    @State private var iperfDuration: Int = 5
+    @State private var iperfReverse: Bool = false
     @State private var procSort: Int = 0 // 0 = CPU, 1 = Size, 2 = Threads, 3 = Time
     @State private var expandedProcId: String? = nil
     @State private var selectedTreemapRect: TreemapRect? = nil
@@ -295,6 +305,7 @@ struct ModuleDetailView: View {
         #endif
         return LazyVGrid(columns: cols, spacing: 14) {
             insightsCard
+            firstFiveMinutesTriageCard
             cpuCard
             memoryCard
             storageCard
@@ -377,28 +388,167 @@ struct ModuleDetailView: View {
         }
     }
 
-    // MARK: CPU & GPU (Overview + Activity Monitor!)
+    private func triageStatusColor(_ status: String) -> Color {
+        switch status {
+        case "CRIT": return Color(red: 0.96, green: 0.36, blue: 0.48)
+        case "WARN": return Color(red: 0.99, green: 0.74, blue: 0.26)
+        case "LIMITED": return engine.theme.secondaryText
+        default: return Color(red: 0.30, green: 0.86, blue: 0.56)
+        }
+    }
+
+    /// Netflix "First 5 Minutes" (60s) 10-step USE-Method Triage Playbook Card
+    private var firstFiveMinutesTriageCard: some View {
+        let rep = engine.triageReport
+        let trailing = rep.map { "\($0.overall_status) · \($0.health_score)/100" } ?? (engine.isRunningTriage ? "Running…" : "On-Demand")
+        return GlassCard(theme: engine.theme, title: "First 5 Minutes · Analysis Playbook", trailing: trailing) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(rep?.primary_bottleneck ?? "Netflix 10-Step USE Triage")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(engine.theme.primaryText)
+                            .lineLimit(1)
+                        Text(rep?.summary ?? "Runs uptime, dmesg, vmstat, mpstat, pidstat, iostat, free, sar & top cleanly on demand.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(engine.theme.secondaryText)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 6)
+                    Button {
+                        engine.runFirstFiveMinutesTriage()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: engine.isRunningTriage ? "hourglass" : "play.fill")
+                                .font(.system(size: 11, weight: .bold))
+                            Text(engine.isRunningTriage ? "Running" : (rep == nil ? "Run 60s" : "Re-run"))
+                                .font(.system(size: 12, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(engine.theme.accent))
+                        .foregroundStyle(Color.white)
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: engine.theme.accent, cornerRadius: 16, focusScale: 1.0))
+                    .tvGlassFocusClean()
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+                }
+
+                if let rep {
+                    VStack(spacing: 6) {
+                        ForEach(rep.checks) { chk in
+                            let isOpen = expandedTriageStep == chk.step
+                            let col = triageStatusColor(chk.status)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.18)) {
+                                        expandedTriageStep = isOpen ? nil : chk.step
+                                    }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Text(chk.status)
+                                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(col)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 3)
+                                            .background(RoundedRectangle(cornerRadius: 5).fill(col.opacity(0.18)))
+                                            .fixedSize(horizontal: true, vertical: false)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text("\(chk.step). \(chk.command)")
+                                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                                .foregroundStyle(engine.theme.primaryText)
+                                                .lineLimit(1)
+                                            Text(chk.headline)
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(engine.theme.secondaryText)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 4)
+                                        Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(engine.theme.secondaryText)
+                                    }
+                                    .padding(.vertical, 6)
+                                    .padding(.horizontal, 8)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(isOpen ? 0.09 : 0.04)))
+                                }
+                                #if os(tvOS)
+                                .buttonStyle(LiquidGlassFocusButtonStyle(active: isOpen, accent: engine.theme.accent, cornerRadius: 8, focusScale: 1.0))
+                                .tvGlassFocusClean()
+                                #else
+                                .buttonStyle(.plain)
+                                #endif
+
+                                if isOpen {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        ForEach(chk.metrics) { met in
+                                            HStack {
+                                                Text(met.key)
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(engine.theme.secondaryText)
+                                                Spacer()
+                                                Text(met.value)
+                                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                                    .foregroundStyle(engine.theme.primaryText)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Text(chk.insight)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(engine.theme.accent)
+                                            .padding(.top, 2)
+                                        if let note = chk.scope_note {
+                                            Text("Scope: \(note)")
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(engine.theme.secondaryText)
+                                        }
+                                    }
+                                    .padding(8)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(engine.theme.isLight ? 0.05 : 0.28)))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: CPU & GPU (Overview + Activity Monitor + 5-Min Triage!)
 
     private var cpuSection: some View {
         VStack(spacing: 14) {
-            HStack(spacing: 8) {
-                ForEach([(0, "Overview", "cpu"), (1, "Activity Monitor", "list.bullet.rectangle.portrait")], id: \.0) { idx, title, icon in
+            HStack(spacing: 6) {
+                ForEach([
+                    (0, "Overview", "cpu"),
+                    (1, "Activity", "list.bullet.rectangle.portrait"),
+                    (2, "5-Min Triage", "stethoscope"),
+                ], id: \.0) { idx, title, icon in
                     let active = cpuSubTab == idx
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             cpuSubTab = idx
                         }
+                        if idx == 2 && engine.triageReport == nil {
+                            engine.runFirstFiveMinutesTriage()
+                        }
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Image(systemName: icon)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                             Text(title)
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 12, weight: .semibold))
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 6)
                         .background(
                             Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
                         )
@@ -415,6 +565,8 @@ struct ModuleDetailView: View {
 
             if cpuSubTab == 1 {
                 activityMonitorSection
+            } else if cpuSubTab == 2 {
+                firstFiveMinutesTriageCard
             } else {
                 #if os(tvOS)
                 HStack(alignment: .top, spacing: 24) {
@@ -832,47 +984,49 @@ struct ModuleDetailView: View {
 
     private var storageSection: some View {
         VStack(spacing: 14) {
-            HStack(spacing: 6) {
-                ForEach([
-                    (0, "Overview", "internaldrive"),
-                    (1, "Space Map", "square.grid.3x3.topleft.filled"),
-                    (2, "File Locks", "lock.doc.fill"),
-                ], id: \.0) { idx, title, icon in
-                    let active = storageSubTab == idx
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            storageSubTab = idx
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach([
+                        (0, "Overview", "internaldrive"),
+                        (1, "Space Map", "square.grid.3x3.topleft.filled"),
+                        (2, "File Locks", "lock.doc.fill"),
+                        (3, "Speed Test", "gauge.with.dots.needle.67percent"),
+                    ], id: \.0) { idx, title, icon in
+                        let active = storageSubTab == idx
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                storageSubTab = idx
+                            }
+                            if idx == 0 {
+                                engine.loadStorageBreakdownIfNeeded()
+                            } else if idx == 1 && engine.spaceMap == nil {
+                                engine.runOnDemandSpaceMap()
+                            } else if idx == 2 && engine.inspector == nil {
+                                engine.runOnDemandInspect()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: icon)
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(title)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 11)
+                            .background(
+                                Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
+                            )
+                            .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                            .fixedSize(horizontal: true, vertical: false)
                         }
-                        if idx == 0 {
-                            engine.loadStorageBreakdownIfNeeded()
-                        } else if idx == 1 && engine.spaceMap == nil {
-                            engine.runOnDemandSpaceMap()
-                        } else if idx == 2 && engine.inspector == nil {
-                            engine.runOnDemandInspect()
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: icon)
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(title)
-                                .font(.system(size: 12, weight: .semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 6)
-                        .background(
-                            Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
-                        )
-                        .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                        #if os(tvOS)
+                        .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
+                        .tvGlassFocusClean()
+                        #else
+                        .buttonStyle(.plain)
+                        #endif
                     }
-                    #if os(tvOS)
-                    .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
-                    .tvGlassFocusClean()
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
                 }
             }
             .onAppear {
@@ -895,8 +1049,10 @@ struct ModuleDetailView: View {
                 #endif
             } else if storageSubTab == 1 {
                 spaceMapSection
-            } else {
+            } else if storageSubTab == 2 {
                 networkInspectorSection(isPorts: false)
+            } else {
+                diskSpeedTestSection
             }
         }
         #if !os(tvOS)
@@ -910,6 +1066,206 @@ struct ModuleDetailView: View {
             fullscreenSankeySheet(isPorts: fullscreenSankeyIsPorts ?? false)
         }
         #endif
+    }
+
+    // MARK: Blackmagic-Style Disk Speed Test Section
+
+    private var diskSpeedTestSection: some View {
+        let vols = engine.snapshot?.disks.volumes ?? []
+        let selVol = (benchVolIdx < vols.count) ? vols[benchVolIdx] : vols.first
+        let res = engine.diskBenchResult
+        let prog = engine.diskBenchProgress
+        let liveWrite = engine.isRunningDiskBench ? (prog?.current_write_mb_s ?? 0) : (res?.write_mb_s ?? 0)
+        let liveRead = engine.isRunningDiskBench ? (prog?.current_read_mb_s ?? 0) : (res?.read_mb_s ?? 0)
+        let maxGauge: Double = (benchMode == "random") ? 400.0 : 3500.0
+        let writeCol = Color(red: 0.99, green: 0.72, blue: 0.25)
+        let readCol = Color(red: 0.30, green: 0.86, blue: 0.56)
+
+        return VStack(spacing: 14) {
+            GlassCard(
+                theme: engine.theme,
+                title: "Disk Speed Test · Blackmagic Style",
+                trailing: engine.isRunningDiskBench ? "\(Int(prog?.pct ?? 0))% \(prog?.phase ?? "")" : (res.map { "Grade \($0.grade)" } ?? "Ready")
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !vols.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(Array(vols.enumerated()), id: \.offset) { idx, v in
+                                    let active = benchVolIdx == idx
+                                    Button { benchVolIdx = idx } label: {
+                                        Text("\(v.name) (\(OStatFmt.bytes(v.free_bytes)) free)")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
+                                            .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 6) {
+                        ForEach([("sequential", "Seq 1MB"), ("random", "Rand 4K"), ("mixed", "Mixed 70/30")], id: \.0) { key, lbl in
+                            let active = benchMode == key
+                            Button { benchMode = key } label: {
+                                Text(lbl)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
+                                    .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    HStack(spacing: 6) {
+                        ForEach([64, 128, 256, 512], id: \.self) { sz in
+                            let active = benchSizeMb == sz
+                            Button { benchSizeMb = sz } label: {
+                                Text("\(sz) MB")
+                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(active ? engine.theme.accent.opacity(0.85) : Color.white.opacity(0.07)))
+                                    .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button { benchDirectIo.toggle() } label: {
+                            Text(benchDirectIo ? "NoCache ✓" : "Cached")
+                                .font(.system(size: 11, weight: .bold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(benchDirectIo ? readCol.opacity(0.25) : Color.white.opacity(0.08)))
+                                .foregroundStyle(benchDirectIo ? readCol : engine.theme.secondaryText)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        if engine.isRunningDiskBench {
+                            engine.cancelDiskSpeedTest()
+                        } else {
+                            let blk = benchMode == "random" ? 4 : (benchMode == "mixed" ? 64 : 1024)
+                            engine.runDiskSpeedTest(
+                                targetPath: selVol?.mount_point ?? "",
+                                mode: benchMode,
+                                sizeMb: benchSizeMb,
+                                blockKb: blk,
+                                directIo: benchDirectIo
+                            )
+                        }
+                    } label: {
+                        HStack {
+                            Image(systemName: engine.isRunningDiskBench ? "stop.fill" : "play.fill")
+                            Text(engine.isRunningDiskBench ? "Stop Speed Test (\(Int(prog?.pct ?? 0))%)" : "Start Disk Speed Test")
+                                .font(.system(size: 13, weight: .bold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(Capsule().fill(engine.isRunningDiskBench ? Color(red: 0.96, green: 0.36, blue: 0.48) : readCol))
+                        .foregroundStyle(Color.white)
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
+                    .tvGlassFocusClean()
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+
+                    if engine.isRunningDiskBench, let p = prog {
+                        ProgressView(value: p.pct, total: 100.0)
+                            .tint(p.phase == "writing" ? writeCol : readCol)
+                    }
+                }
+            }
+
+            GlassCard(theme: engine.theme, title: "Write & Read Speedometers", trailing: res.map { $0.cache_bypass_active ? "F_NOCACHE" : "fsync" } ?? "MB/s") {
+                VStack(spacing: 12) {
+                    HStack(spacing: 20) {
+                        RingGauge(
+                            fraction: min(1.0, max(0.03, liveWrite / maxGauge)),
+                            lineWidth: 11,
+                            tint: writeCol,
+                            track: Color.white.opacity(0.10),
+                            valueText: String(format: "%.0f", liveWrite),
+                            label: "WRITE MB/s",
+                            textColor: engine.theme.primaryText
+                        )
+                        .frame(width: 116, height: 116)
+
+                        RingGauge(
+                            fraction: min(1.0, max(0.03, liveRead / maxGauge)),
+                            lineWidth: 11,
+                            tint: readCol,
+                            track: Color.white.opacity(0.10),
+                            valueText: String(format: "%.0f", liveRead),
+                            label: "READ MB/s",
+                            textColor: engine.theme.primaryText
+                        )
+                        .frame(width: 116, height: 116)
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    if let res {
+                        HStack(spacing: 8) {
+                            benchMetricPill("Write IOPS", String(format: "%.0f", res.write_iops))
+                            benchMetricPill("Read IOPS", String(format: "%.0f", res.read_iops))
+                            benchMetricPill("p95 Lat", String(format: "%.2f ms", res.p95_latency_ms))
+                        }
+                        if let err = res.error {
+                            Text(err)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(red: 0.96, green: 0.36, blue: 0.48))
+                        }
+                    }
+                }
+            }
+
+            if let res, !res.formats.isEmpty {
+                GlassCard(theme: engine.theme, title: "Will It Work? · Pro Video Matrix", trailing: "Write · Read") {
+                    VStack(spacing: 6) {
+                        ForEach(res.formats) { fmt in
+                            HStack(spacing: 8) {
+                                Text(fmt.label)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(engine.theme.primaryText)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(fmt.write_ok ? "✓ W" : "✕ W")
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(fmt.write_ok ? readCol : Color(red: 0.96, green: 0.36, blue: 0.48))
+                                    .frame(width: 38, alignment: .trailing)
+                                Text(fmt.read_ok ? "✓ R" : "✕ R")
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(fmt.read_ok ? readCol : Color(red: 0.96, green: 0.36, blue: 0.48))
+                                    .frame(width: 38, alignment: .trailing)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func benchMetricPill(_ title: String, _ value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(engine.theme.secondaryText)
+            Text(value)
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .foregroundStyle(engine.theme.primaryText)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
     }
 
     private var ssdSmartHealthCard: some View {
@@ -3104,6 +3460,116 @@ struct ModuleDetailView: View {
                 samples: st?.upload_samples_mbps ?? [],
                 tint: Color(red: 0.96, green: 0.40, blue: 0.46)
             )
+            iperf3SectionCard
+        }
+    }
+
+    private var iperf3SectionCard: some View {
+        let res = engine.iperf3Result
+        let srvOn = engine.iperf3Server?.running == true
+        let readCol = Color(red: 0.30, green: 0.86, blue: 0.56)
+        return GlassCard(
+            theme: engine.theme,
+            title: "iPerf3 · LAN & Peer Throughput",
+            trailing: engine.isRunningIperf3 ? "Running…" : (res.map { "Grade \($0.grade)" } ?? (srvOn ? "Server :5201" : "Port 5201"))
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    TextField("iPerf3 Host (e.g. 192.168.2.10)", text: $iperfHost)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13, design: .monospaced))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
+                        .foregroundStyle(engine.theme.primaryText)
+                    TextField("5201", text: $iperfPort)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13, design: .monospaced))
+                        .frame(width: 58)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
+                        .foregroundStyle(engine.theme.primaryText)
+                }
+
+                HStack(spacing: 6) {
+                    Button { iperfReverse = false } label: {
+                        Text("↑ Upload")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(!iperfReverse ? engine.theme.accent : Color.white.opacity(0.08)))
+                            .foregroundStyle(!iperfReverse ? Color.white : engine.theme.primaryText)
+                    }.buttonStyle(.plain)
+                    Button { iperfReverse = true } label: {
+                        Text("↓ Reverse -R")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(iperfReverse ? engine.theme.accent : Color.white.opacity(0.08)))
+                            .foregroundStyle(iperfReverse ? Color.white : engine.theme.primaryText)
+                    }.buttonStyle(.plain)
+                    ForEach([1, 2, 4], id: \.self) { p in
+                        Button { iperfParallel = p } label: {
+                            Text("\(p)P")
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(iperfParallel == p ? engine.theme.accent.opacity(0.85) : Color.white.opacity(0.08)))
+                                .foregroundStyle(iperfParallel == p ? Color.white : engine.theme.primaryText)
+                        }.buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        let p = Int(iperfPort) ?? 5201
+                        engine.runIperf3Test(host: iperfHost, port: p, durationSecs: iperfDuration, parallel: iperfParallel, reverse: iperfReverse)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: engine.isRunningIperf3 ? "hourglass" : "bolt.horizontal.fill")
+                            Text(engine.isRunningIperf3 ? "Running iPerf3…" : "Run iPerf3 (\(iperfDuration)s)")
+                                .font(.system(size: 12.5, weight: .bold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(readCol))
+                        .foregroundStyle(Color.white)
+                    }.buttonStyle(.plain)
+
+                    Button {
+                        let p = Int(iperfPort) ?? 5201
+                        engine.toggleIperf3PeerServer(port: p)
+                    } label: {
+                        Text(srvOn ? "■ Stop Server" : "Peer Server")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(Capsule().fill(srvOn ? Color(red: 0.96, green: 0.36, blue: 0.48) : Color.white.opacity(0.12)))
+                            .foregroundStyle(Color.white)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }.buttonStyle(.plain)
+                }
+
+                if srvOn {
+                    let ip = engine.netInfo?.wifi.ipv4 ?? engine.snapshot?.network.interfaces.first(where: { $0.ipv4 != nil })?.ipv4 ?? "0.0.0.0"
+                    Text("Listening for iPerf3 clients on \(ip):\(engine.iperf3Server?.port ?? 5201) (sessions: \(engine.iperf3Server?.sessions_served ?? 0))")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(readCol)
+                }
+
+                if let res {
+                    if let err = res.error {
+                        Text(err)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(red: 0.96, green: 0.36, blue: 0.48))
+                    } else {
+                        infoRow("Throughput", String(format: "%.1f Mbps (Grade %@)", res.mbps, res.grade))
+                        infoRow("Transferred", "\(OStatFmt.bytes(res.bytes_transferred)) · \(res.parallel) stream(s)")
+                        infoRow("Direction", res.direction)
+                    }
+                }
+            }
         }
     }
 

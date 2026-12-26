@@ -811,6 +811,103 @@ enum HistoryWindow: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+// MARK: - Netflix "First 5 Minutes" (60s) Triage Playbook Models
+
+struct TriageMetric: Decodable, Identifiable {
+    var id: String { "\(key)-\(value)" }
+    let key: String
+    let value: String
+}
+
+struct TriageCheck: Decodable, Identifiable {
+    var id: Int { step }
+    let step: Int
+    let command: String
+    let title: String
+    let status: String // "OK" | "WARN" | "CRIT" | "LIMITED"
+    let headline: String
+    let metrics: [TriageMetric]
+    let insight: String
+    let scope_note: String?
+}
+
+struct FirstFiveMinutesReport: Decodable {
+    let elapsed_ms: UInt64
+    let platform: String
+    let overall_status: String // "Healthy" | "Elevated" | "Critical"
+    let health_score: Int
+    let primary_bottleneck: String
+    let summary: String
+    let checks: [TriageCheck]
+    let next_actions: [String]
+}
+
+// MARK: - Blackmagic-Style Disk Speed Test Models
+
+struct DiskBenchProgress: Decodable {
+    let running: Bool
+    let phase: String
+    let pct: Double
+    let current_write_mb_s: Double
+    let current_read_mb_s: Double
+    let target_path: String
+    let mode: String
+}
+
+struct VideoFormatVerdict: Decodable, Identifiable {
+    var id: String { label }
+    let label: String
+    let req_mb_s: Double
+    let write_ok: Bool
+    let read_ok: Bool
+}
+
+struct DiskBenchResult: Decodable {
+    let target_path: String
+    let resolved_dir: String
+    let mode: String
+    let size_mb: Int
+    let block_kb: Int
+    let direct_io: Bool
+    let cache_bypass_active: Bool
+    let write_mb_s: Double
+    let read_mb_s: Double
+    let write_iops: Double
+    let read_iops: Double
+    let write_latency_ms: Double
+    let read_latency_ms: Double
+    let p95_latency_ms: Double
+    let elapsed_ms: UInt64
+    let grade: String
+    let summary: String
+    let formats: [VideoFormatVerdict]
+    let cancelled: Bool
+    let error: String?
+}
+
+struct Iperf3Result: Decodable {
+    let host: String
+    let port: Int
+    let direction: String
+    let parallel: Int
+    let duration_secs: Double
+    let mbps: Double
+    let bytes_transferred: UInt64
+    let intervals_mbps: [Double]
+    let server_version: String?
+    let grade: String
+    let summary: String
+    let error: String?
+}
+
+struct Iperf3ServerStatus: Decodable {
+    let running: Bool
+    let port: Int
+    let bind_addr: String
+    let sessions_served: UInt64
+    let error: String?
+}
+
 // MARK: - Format Helpers
 
 enum OStatFmt {

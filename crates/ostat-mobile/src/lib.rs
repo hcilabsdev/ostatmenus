@@ -162,6 +162,22 @@ pub extern "C" fn ostat_mobile_inspect_json() -> *mut c_char {
     CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
 }
 
+/// Strictly on-demand Netflix "First 5 Minutes" (60s) 10-step performance triage playbook.
+#[no_mangle]
+pub extern "C" fn ostat_mobile_triage_json() -> *mut c_char {
+    let snap = {
+        let mtx = ensure_engine(None);
+        mtx.lock().ok().map(|mut eng| eng.collector.sample())
+    };
+    let s = if let Some(sp) = snap {
+        let rep = ostat_core::triage::run_first_five_minutes(&sp);
+        serde_json::to_string(&rep).unwrap_or_else(|_| "{}".to_string())
+    } else {
+        "{}".to_string()
+    };
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
 /// Fast cached gross storage breakdown (System, Apps, Docs, Media, Caches, Free).
 #[no_mangle]
 pub extern "C" fn ostat_mobile_storage_breakdown_json() -> *mut c_char {
@@ -226,6 +242,48 @@ pub extern "C" fn ostat_mobile_net_analyzer_json(
         &read_c(arg3),
     );
     CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+/// On-demand Blackmagic-style Disk Speed Test (sequential / random / mixed).
+#[no_mangle]
+pub extern "C" fn ostat_mobile_disk_bench_json(
+    target_path: *const c_char,
+    mode: *const c_char,
+    size_mb: i32,
+    block_kb: i32,
+    direct_io: bool,
+) -> *mut c_char {
+    let read_c = |p: *const c_char| -> String {
+        if p.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+        }
+    };
+    let cfg = ostat_core::disk_bench::DiskBenchConfig {
+        target_path: read_c(target_path),
+        mode: read_c(mode),
+        size_mb: size_mb.max(16) as u32,
+        block_kb: block_kb.max(4) as u32,
+        direct_io,
+    };
+    let res = ostat_core::disk_bench::run_disk_bench(cfg);
+    let s = serde_json::to_string(&res).unwrap_or_else(|_| "{}".to_string());
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+/// Live progress snapshot of an in-flight Disk Speed Test.
+#[no_mangle]
+pub extern "C" fn ostat_mobile_disk_bench_progress_json() -> *mut c_char {
+    let p = ostat_core::disk_bench::disk_bench_progress();
+    let s = serde_json::to_string(&p).unwrap_or_else(|_| "{}".to_string());
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+/// Cooperatively cancels an in-flight Disk Speed Test and triggers temp file cleanup.
+#[no_mangle]
+pub extern "C" fn ostat_mobile_disk_bench_cancel() {
+    ostat_core::disk_bench::cancel_disk_bench();
 }
 
 /// Returns JSON `{"edition":"Power"|"Store","is_power":true|false}`.
@@ -389,6 +447,64 @@ mod android_jni {
         let p3 = jstr_to_string(env, arg3);
         let json = ostat_core::net_analyzer::dispatch_net_analyzer_json(&a, &p1, &p2, &p3);
         string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeTriageJson(
+        env: JNIEnv,
+        _cls: jclass,
+    ) -> jstring {
+        let snap = {
+            let mtx = ensure_engine(None);
+            mtx.lock().ok().map(|mut eng| eng.collector.sample())
+        };
+        let json = if let Some(sp) = snap {
+            let rep = ostat_core::triage::run_first_five_minutes(&sp);
+            serde_json::to_string(&rep).unwrap_or_else(|_| "{}".to_string())
+        } else {
+            "{}".to_string()
+        };
+        string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeDiskBenchJson(
+        env: JNIEnv,
+        _cls: jclass,
+        target_path: jstring,
+        mode: jstring,
+        size_mb: jint,
+        block_kb: jint,
+        direct_io: jboolean,
+    ) -> jstring {
+        let cfg = ostat_core::disk_bench::DiskBenchConfig {
+            target_path: jstr_to_string(env, target_path),
+            mode: jstr_to_string(env, mode),
+            size_mb: size_mb.max(16) as u32,
+            block_kb: block_kb.max(4) as u32,
+            direct_io: direct_io != 0,
+        };
+        let res = ostat_core::disk_bench::run_disk_bench(cfg);
+        let json = serde_json::to_string(&res).unwrap_or_else(|_| "{}".to_string());
+        string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeDiskBenchProgressJson(
+        env: JNIEnv,
+        _cls: jclass,
+    ) -> jstring {
+        let p = ostat_core::disk_bench::disk_bench_progress();
+        let json = serde_json::to_string(&p).unwrap_or_else(|_| "{}".to_string());
+        string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeDiskBenchCancel(
+        _env: JNIEnv,
+        _cls: jclass,
+    ) {
+        ostat_core::disk_bench::cancel_disk_bench();
     }
 
     #[no_mangle]

@@ -1761,14 +1761,151 @@ impl WinAppState {
                     self.render_popover(false);
                 }
             }
+            UiAction::RunIperf3 => {
+                let ui_ref = detached_key.and_then(|k| self.detached.get(&k).map(|dw| &dw.ui)).unwrap_or(&self.pop_ui);
+                let host = if ui_ref.iperf3_server_on {
+                    "127.0.0.1".to_string()
+                } else {
+                    ui_ref.custom_tool_host.clone()
+                        .or_else(|| ui_ref.net_info.as_ref().and_then(|n| n.connection.default_gateway_v4.clone()))
+                        .unwrap_or_else(|| "127.0.0.1".into())
+                };
+                let res = ostat_core::iperf3::run_iperf3_client(ostat_core::iperf3::Iperf3Config {
+                    host,
+                    port: 5201,
+                    duration_secs: 3,
+                    parallel: 2,
+                    reverse: ui_ref.iperf3_reverse,
+                });
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.iperf3_result = Some(res); }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.iperf3_result = Some(res);
+                    self.render_popover(false);
+                }
+            }
+            UiAction::ToggleIperf3Reverse => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.iperf3_reverse = !dw.ui.iperf3_reverse; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.iperf3_reverse = !self.pop_ui.iperf3_reverse;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::ToggleIperf3Server => {
+                let cur = detached_key.and_then(|k| self.detached.get(&k).map(|dw| dw.ui.iperf3_server_on)).unwrap_or(self.pop_ui.iperf3_server_on);
+                let st = if cur { ostat_core::iperf3::stop_iperf3_server() } else { ostat_core::iperf3::start_iperf3_server(5201) };
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.iperf3_server_on = st.running; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.iperf3_server_on = st.running;
+                    self.render_popover(false);
+                }
+            }
             UiAction::SelectCpuTab(t) => {
                 if let Some(k) = detached_key {
                     if let Some(dw) = self.detached.get_mut(&k) {
                         dw.ui.cpu_tab = t;
+                        if t == 2 && dw.ui.triage_report.is_none() {
+                            dw.ui.triage_report = Some(ostat_core::triage::run_first_five_minutes(&self.snapshot));
+                        }
                     }
                     self.render_detached_window(k, false);
                 } else {
                     self.pop_ui.cpu_tab = t;
+                    if t == 2 && self.pop_ui.triage_report.is_none() {
+                        self.pop_ui.triage_report = Some(ostat_core::triage::run_first_five_minutes(&self.snapshot));
+                    }
+                    self.render_popover(false);
+                }
+            }
+            UiAction::RunTriage => {
+                let rep = ostat_core::triage::run_first_five_minutes(&self.snapshot);
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.triage_report = Some(rep); }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.triage_report = Some(rep);
+                    self.render_popover(false);
+                }
+            }
+            UiAction::SelectTriageStep(step) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.selected_triage_step = step; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.selected_triage_step = step;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::SelectDiskBenchVolume(vidx) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.disk_bench_vol_idx = vidx; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.disk_bench_vol_idx = vidx;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::SelectDiskBenchMode(m) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.disk_bench_mode = m; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.disk_bench_mode = m;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::SelectDiskBenchSize(s) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.disk_bench_size_idx = s; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.disk_bench_size_idx = s;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::ToggleDiskBenchDirectIo => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.disk_bench_direct_io = !dw.ui.disk_bench_direct_io; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.disk_bench_direct_io = !self.pop_ui.disk_bench_direct_io;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::RunDiskBench => {
+                let ui_ref = detached_key
+                    .and_then(|k| self.detached.get(&k).map(|dw| &dw.ui))
+                    .unwrap_or(&self.pop_ui);
+                let target_path = self.snapshot.disks.volumes.get(ui_ref.disk_bench_vol_idx)
+                    .map(|v| v.mount_point.clone())
+                    .unwrap_or_default();
+                let (mode, block_kb) = match ui_ref.disk_bench_mode {
+                    1 => ("random".to_string(), 4),
+                    2 => ("mixed".to_string(), 64),
+                    _ => ("sequential".to_string(), 1024),
+                };
+                let size_mb = match ui_ref.disk_bench_size_idx {
+                    0 => 64,
+                    2 => 1024,
+                    _ => 256,
+                };
+                let res = ostat_core::disk_bench::run_disk_bench(ostat_core::disk_bench::DiskBenchConfig {
+                    target_path,
+                    mode,
+                    size_mb,
+                    block_kb,
+                    direct_io: ui_ref.disk_bench_direct_io,
+                });
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.disk_bench_result = Some(res); }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.disk_bench_result = Some(res);
                     self.render_popover(false);
                 }
             }

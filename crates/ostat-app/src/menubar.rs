@@ -1392,6 +1392,9 @@ fn detach_current_popover(offset: (f64, f64), order_front: bool) -> Option<u64> 
             selected_bonjour_svc: st.popover.ui.selected_bonjour_svc.clone(),
             selected_upnp_dev: st.popover.ui.selected_upnp_dev.clone(),
             speed_test: st.popover.ui.speed_test.clone(),
+            iperf3_result: st.popover.ui.iperf3_result.clone(),
+            iperf3_reverse: st.popover.ui.iperf3_reverse,
+            iperf3_server_on: st.popover.ui.iperf3_server_on,
             net_tool_kind: st.popover.ui.net_tool_kind,
             net_tool_target: st.popover.ui.net_tool_target,
             custom_tool_host: st.popover.ui.custom_tool_host.clone(),
@@ -1407,6 +1410,13 @@ fn detach_current_popover(offset: (f64, f64), order_front: bool) -> Option<u64> 
             ipcalc_tool: st.popover.ui.ipcalc_tool.clone(),
             space_map: st.popover.ui.space_map.clone(),
             space_nav_stack: st.popover.ui.space_nav_stack.clone(),
+            triage_report: st.popover.ui.triage_report.clone(),
+            selected_triage_step: st.popover.ui.selected_triage_step,
+            disk_bench_vol_idx: st.popover.ui.disk_bench_vol_idx,
+            disk_bench_mode: st.popover.ui.disk_bench_mode,
+            disk_bench_size_idx: st.popover.ui.disk_bench_size_idx,
+            disk_bench_direct_io: st.popover.ui.disk_bench_direct_io,
+            disk_bench_result: st.popover.ui.disk_bench_result.clone(),
             hover_pos: None,
             copied_toast: None,
             fan_status: st.popover.ui.fan_status.clone(),
@@ -2463,23 +2473,239 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
-        UiAction::SelectCpuTab(idx) => {
+        UiAction::RunIperf3 => {
+            let (host, rev) = STATE.with(|cell| {
+                cell.borrow().as_ref().map(|st| {
+                    let ui = detached_id
+                        .and_then(|id| st.detached.iter().find(|d| d.id == id).map(|d| &d.ui))
+                        .unwrap_or(&st.popover.ui);
+                    let h = if ui.iperf3_server_on {
+                        "127.0.0.1".to_string()
+                    } else {
+                        ui.custom_tool_host.clone()
+                            .or_else(|| ui.net_info.as_ref().and_then(|n| n.connection.default_gateway_v4.clone()))
+                            .unwrap_or_else(|| "127.0.0.1".into())
+                    };
+                    (h, ui.iperf3_reverse)
+                }).unwrap_or(("127.0.0.1".into(), false))
+            });
+            let res = ostat_core::iperf3::run_iperf3_client(ostat_core::iperf3::Iperf3Config {
+                host,
+                port: 5201,
+                duration_secs: 3,
+                parallel: 2,
+                reverse: rev,
+            });
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
                     if let Some(id) = detached_id {
-                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
-                            d.ui.cpu_tab = idx;
-                        }
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.iperf3_result = Some(res); }
                     } else {
-                        st.popover.ui.cpu_tab = idx;
+                        st.popover.ui.iperf3_result = Some(res);
                     }
                 }
             });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::ToggleIperf3Reverse => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.iperf3_reverse = !d.ui.iperf3_reverse; }
+                    } else {
+                        st.popover.ui.iperf3_reverse = !st.popover.ui.iperf3_reverse;
+                    }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::ToggleIperf3Server => {
+            let cur = STATE.with(|cell| {
+                cell.borrow().as_ref().map(|st| {
+                    detached_id
+                        .and_then(|id| st.detached.iter().find(|d| d.id == id).map(|d| d.ui.iperf3_server_on))
+                        .unwrap_or(st.popover.ui.iperf3_server_on)
+                }).unwrap_or(false)
+            });
+            let status = if cur {
+                ostat_core::iperf3::stop_iperf3_server()
+            } else {
+                ostat_core::iperf3::start_iperf3_server(5201)
+            };
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.iperf3_server_on = status.running; }
+                    } else {
+                        st.popover.ui.iperf3_server_on = status.running;
+                    }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectCpuTab(idx) => {
+            let mut need_triage = false;
+            let mut snap_clone = None;
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(ui) = ui {
+                        ui.cpu_tab = idx;
+                        if idx == 2 && ui.triage_report.is_none() {
+                            need_triage = true;
+                        }
+                    }
+                    if need_triage {
+                        snap_clone = st.last_snapshot.clone();
+                    }
+                }
+            });
+            if let Some(sp) = snap_clone {
+                let rep = ostat_core::triage::run_first_five_minutes(&sp);
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let Some(id) = detached_id {
+                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                                d.ui.triage_report = Some(rep);
+                            }
+                        } else {
+                            st.popover.ui.triage_report = Some(rep);
+                        }
+                    }
+                });
+            }
             if let Some(id) = detached_id {
                 need_detached = Some(id);
             } else {
                 need_popover = true;
             }
+        }
+        UiAction::RunTriage => {
+            let snap_clone = STATE.with(|cell| cell.borrow().as_ref().and_then(|st| st.last_snapshot.clone()));
+            if let Some(sp) = snap_clone {
+                let rep = ostat_core::triage::run_first_five_minutes(&sp);
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let Some(id) = detached_id {
+                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                                d.ui.triage_report = Some(rep);
+                            }
+                        } else {
+                            st.popover.ui.triage_report = Some(rep);
+                        }
+                    }
+                });
+            }
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectTriageStep(step) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.selected_triage_step = step;
+                        }
+                    } else {
+                        st.popover.ui.selected_triage_step = step;
+                    }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectDiskBenchVolume(vidx) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.disk_bench_vol_idx = vidx; }
+                    } else {
+                        st.popover.ui.disk_bench_vol_idx = vidx;
+                    }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectDiskBenchMode(m) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.disk_bench_mode = m; }
+                    } else {
+                        st.popover.ui.disk_bench_mode = m;
+                    }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectDiskBenchSize(s) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.disk_bench_size_idx = s; }
+                    } else {
+                        st.popover.ui.disk_bench_size_idx = s;
+                    }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::ToggleDiskBenchDirectIo => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.disk_bench_direct_io = !d.ui.disk_bench_direct_io; }
+                    } else {
+                        st.popover.ui.disk_bench_direct_io = !st.popover.ui.disk_bench_direct_io;
+                    }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::RunDiskBench => {
+            let cfg_opt = STATE.with(|cell| {
+                cell.borrow().as_ref().map(|st| {
+                    let ui = detached_id
+                        .and_then(|id| st.detached.iter().find(|d| d.id == id).map(|d| &d.ui))
+                        .unwrap_or(&st.popover.ui);
+                    let target_path = st.last_snapshot.as_ref()
+                        .and_then(|sp| sp.disks.volumes.get(ui.disk_bench_vol_idx))
+                        .map(|v| v.mount_point.clone())
+                        .unwrap_or_default();
+                    let (mode, block_kb) = match ui.disk_bench_mode {
+                        1 => ("random".to_string(), 4),
+                        2 => ("mixed".to_string(), 64),
+                        _ => ("sequential".to_string(), 1024),
+                    };
+                    let size_mb = match ui.disk_bench_size_idx {
+                        0 => 64,
+                        2 => 1024,
+                        _ => 256,
+                    };
+                    ostat_core::disk_bench::DiskBenchConfig {
+                        target_path,
+                        mode,
+                        size_mb,
+                        block_kb,
+                        direct_io: ui.disk_bench_direct_io,
+                    }
+                })
+            });
+            if let Some(bcfg) = cfg_opt {
+                let res = ostat_core::disk_bench::run_disk_bench(bcfg);
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let Some(id) = detached_id {
+                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.disk_bench_result = Some(res); }
+                        } else {
+                            st.popover.ui.disk_bench_result = Some(res);
+                        }
+                    }
+                });
+            }
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
         UiAction::SelectProcSort(idx) => {
             STATE.with(|cell| {

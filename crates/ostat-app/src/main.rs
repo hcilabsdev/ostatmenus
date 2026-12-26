@@ -409,6 +409,87 @@ fn main() {
             let json = args.iter().any(|a| a == "--json");
             cli::run_inspector(args[0].as_str(), json);
         }
+        "triage" | "first5" | "playbook" => {
+            let json = args.iter().any(|a| a == "--json");
+            let mut collector = TelemetryCollector::new(8);
+            let _ = collector.sample();
+            thread::sleep(Duration::from_millis(180));
+            let snap = collector.sample();
+            let rep = ostat_core::triage::run_first_five_minutes(&snap);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into()));
+            } else {
+                println!("OpenStatMenus — First 5 Minutes Triage ({} · {} ms)", rep.platform, rep.elapsed_ms);
+                println!("Verdict: {} ({}/100) · Primary Bottleneck: {}", rep.overall_status, rep.health_score, rep.primary_bottleneck);
+                println!("{}\n", rep.summary);
+                for c in &rep.checks {
+                    println!("  [{:>2}] [{:<7}] {:<18} {}", c.step, c.status, c.command, c.headline);
+                }
+            }
+        }
+        "bench" | "speedtest" | "disk-bench" => {
+            let json = args.iter().any(|a| a == "--json");
+            let mut cfg = ostat_core::disk_bench::DiskBenchConfig::default();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--path" | "-p" if i + 1 < args.len() => { cfg.target_path = args[i + 1].clone(); i += 2; }
+                    "--mode" | "-m" if i + 1 < args.len() => { cfg.mode = args[i + 1].clone(); i += 2; }
+                    "--size" | "--size-mb" if i + 1 < args.len() => { cfg.size_mb = args[i + 1].parse().unwrap_or(256); i += 2; }
+                    "--block" | "--block-kb" if i + 1 < args.len() => { cfg.block_kb = args[i + 1].parse().unwrap_or(1024); i += 2; }
+                    "--cached" => { cfg.direct_io = false; i += 1; }
+                    _ => { i += 1; }
+                }
+            }
+            let res = ostat_core::disk_bench::run_disk_bench(cfg);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res).unwrap_or_else(|_| "{}".into()));
+            } else {
+                println!("OpenStatMenus — Disk Speed Test ({} · {} KB · {} MB)", res.mode.to_uppercase(), res.block_kb, res.size_mb);
+                println!("Volume: {} ({}) · Cache Bypass: {}", res.target_path, res.resolved_dir, if res.cache_bypass_active { "F_NOCACHE" } else if res.direct_io { "fsync" } else { "OS Cache" });
+                println!("Write: {:.1} MB/s ({:.0} IOPS) · Read: {:.1} MB/s ({:.0} IOPS) · p95: {:.2} ms · Grade: {}",
+                    res.write_mb_s, res.write_iops, res.read_mb_s, res.read_iops, res.p95_latency_ms, res.grade);
+                for f in &res.formats {
+                    println!("  {:<24} W:{}  R:{}  ({:.0} MB/s)", f.label, if f.write_ok { "PASS" } else { "SLOW" }, if f.read_ok { "PASS" } else { "SLOW" }, f.req_mb_s);
+                }
+            }
+        }
+        "iperf3" => {
+            let json = args.iter().any(|a| a == "--json");
+            let server_mode = args.iter().any(|a| a == "-s" || a == "--server");
+            let mut cfg = ostat_core::iperf3::Iperf3Config::default();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "-p" | "--port" if i + 1 < args.len() => { cfg.port = args[i + 1].parse().unwrap_or(5201); i += 2; }
+                    "-t" | "--time" if i + 1 < args.len() => { cfg.duration_secs = args[i + 1].parse().unwrap_or(5); i += 2; }
+                    "-P" | "--parallel" if i + 1 < args.len() => { cfg.parallel = args[i + 1].parse().unwrap_or(1); i += 2; }
+                    "-R" | "--reverse" => { cfg.reverse = true; i += 1; }
+                    "-c" | "--client" if i + 1 < args.len() => { cfg.host = args[i + 1].clone(); i += 2; }
+                    s if !s.starts_with('-') => { cfg.host = s.to_string(); i += 1; }
+                    _ => { i += 1; }
+                }
+            }
+            if server_mode {
+                let st = ostat_core::iperf3::start_iperf3_server(cfg.port);
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&st).unwrap_or_else(|_| "{}".into()));
+                } else {
+                    println!("OpenStatMenus iPerf3 Peer Server listening on {} (Ctrl-C to stop)...", st.bind_addr);
+                }
+                if st.running {
+                    loop { thread::sleep(Duration::from_secs(1)); }
+                }
+            } else {
+                let res = ostat_core::iperf3::run_iperf3_client(cfg);
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&res).unwrap_or_else(|_| "{}".into()));
+                } else {
+                    println!("{}", res.summary);
+                    if let Some(err) = &res.error { println!("Error: {err}"); }
+                }
+            }
+        }
         "spacemap" | "treemap" => {
             let json = args.iter().any(|a| a == "--json");
             let root = args.iter().skip(1).find(|a| !a.starts_with('-')).map(|s| s.as_str());

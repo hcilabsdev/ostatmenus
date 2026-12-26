@@ -189,9 +189,20 @@ struct WatchDashboardView: View {
                     Text(top.title)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(t.secondaryText)
-                        .lineLimit(2)
+                        .lineLimit(1)
                         .multilineTextAlignment(.center)
                 }
+                Button {
+                    engine.runFirstFiveMinutesTriage()
+                } label: {
+                    Text(engine.isRunningTriage ? "Running 5m…" : (engine.triageReport.map { "5m: \($0.overall_status) \($0.health_score)" } ?? "▶ 5-Min Triage"))
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(t.accent.opacity(0.28)))
+                        .foregroundStyle(t.primaryText)
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 6)
         }
@@ -318,6 +329,17 @@ struct WatchDashboardView: View {
                 if let vol {
                     watchInfoRow("SSD Free", OStatFmt.bytes(vol.free_bytes))
                 }
+                Button {
+                    engine.runDiskSpeedTest(targetPath: "", mode: "sequential", sizeMb: 32, blockKb: 1024, directIo: true)
+                } label: {
+                    Text(engine.isRunningDiskBench ? "Testing…" : (engine.diskBenchResult.map { String(format: "W %.0f · R %.0f MB/s", $0.write_mb_s, $0.read_mb_s) } ?? "▶ Disk Speed Test"))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color(red: 0.30, green: 0.84, blue: 0.64).opacity(0.26)))
+                        .foregroundStyle(t.primaryText)
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 8)
