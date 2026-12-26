@@ -1,8 +1,12 @@
 import SwiftUI
+#if os(watchOS)
+import WidgetKit
+#endif
 
 #if os(watchOS)
 struct WatchDashboardView: View {
     @ObservedObject var engine: OStatEngine
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let t = engine.theme
@@ -65,6 +69,14 @@ struct WatchDashboardView: View {
         }
         .tabViewStyle(.verticalPage)
         .preferredColorScheme(t.isLight ? .light : .dark)
+        .onAppear {
+            WidgetCenter.shared.reloadTimelines(ofKind: "OpenStatOverviewRingsWidget")
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active || phase == .background {
+                WidgetCenter.shared.reloadTimelines(ofKind: "OpenStatOverviewRingsWidget")
+            }
+        }
     }
 
     // MARK: Page 1 — Hero Triple Concentric Telemetry Rings
