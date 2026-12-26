@@ -133,7 +133,10 @@ class OStatIndicator extends PanelMenu.Button {
             onRangeChange: r => {
                 this._range = r;
                 this._ext.requestHistoryForModule(this._mod.id, r);
-                this.rebuildPopup();
+                GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                    if (this.menu?.isOpen) this.rebuildPopup();
+                    return GLib.SOURCE_REMOVE;
+                });
             },
             onDetach: () => {
                 const [ax, ay] = this.menu.actor.get_transformed_position();
@@ -166,14 +169,13 @@ export default class OStatMenusExtension extends Extension {
     }
 
     disable() {
-        this.hideFlyout();
+        this.hideFlyout(true);
         for (const w of this._detached) {
-            Main.layoutManager.uiGroup.remove_child(w.actor);
-            w.actor.destroy();
+            try { w.actor.destroy(); } catch (_e) {}
         }
         this._detached = [];
         for (const ind of this._indicators.values()) {
-            ind.destroy();
+            try { ind.destroy(); } catch (_e) {}
         }
         this._indicators.clear();
         if (this._cancellable) {
@@ -368,13 +370,21 @@ export default class OStatMenusExtension extends Extension {
             onRangeChange: r => {
                 det.range = r;
                 this.requestHistoryForModule(det.modId, r);
-                this._refreshDetached(det);
+                GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                    if (this._detached.includes(det)) this._refreshDetached(det);
+                    return GLib.SOURCE_REMOVE;
+                });
             },
             onCloseDetached: () => {
                 this.hideFlyout();
-                Main.layoutManager.uiGroup.remove_child(det.actor);
-                det.actor.destroy();
                 this._detached = this._detached.filter(d => d !== det);
+                const actor = det.actor;
+                actor.reactive = false;
+                actor.visible = false;
+                GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                    try { actor.destroy(); } catch (_e) {}
+                    return GLib.SOURCE_REMOVE;
+                });
             },
             anchorActor: det.actor,
         });
@@ -406,15 +416,23 @@ export default class OStatMenusExtension extends Extension {
         this._redrawFlyout();
     }
 
-    hideFlyout() {
-        if (this._flyout) {
-            try {
-                Main.layoutManager.uiGroup.remove_child(this._flyout);
-                this._flyout.destroy();
-            } catch (_e) {}
-            this._flyout = null;
-        }
+    hideFlyout(immediate = false) {
+        const actor = this._flyout;
+        this._flyout = null;
         this._flyoutMeta = null;
+        if (!actor) return;
+        if (immediate) {
+            try { actor.destroy(); } catch (_e) {}
+            return;
+        }
+        try {
+            actor.reactive = false;
+            actor.visible = false;
+        } catch (_e) {}
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            try { actor.destroy(); } catch (_e) {}
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _redrawFlyout() {
@@ -469,10 +487,13 @@ export default class OStatMenusExtension extends Extension {
                     style_class: `ostat-pill ${range === r ? 'ostat-pill-active' : ''}`,
                 });
                 btn.connect('clicked', () => {
-                    this._flyoutMeta.range = r;
+                    if (this._flyoutMeta) this._flyoutMeta.range = r;
                     this.requestHistoryForModule(kind === 'temp' ? 'sensors' : kind, r);
                     if (onRangeSync) onRangeSync(r);
-                    this._redrawFlyout();
+                    GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                        this._redrawFlyout();
+                        return GLib.SOURCE_REMOVE;
+                    });
                 });
                 hdr.add_child(btn);
             }
