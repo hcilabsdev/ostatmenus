@@ -63,7 +63,7 @@ struct WatchDashboardView: View {
 
         return VStack(spacing: 8) {
             HStack {
-                Text("OStatMenus")
+                Text("OpenStatMenus")
                     .font(.system(size: 13, weight: .bold, design: .rounded))
                     .foregroundStyle(t.accent)
                 Spacer()

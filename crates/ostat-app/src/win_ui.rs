@@ -1256,7 +1256,7 @@ impl WinAppState {
         self.hide_popover();
 
         let cls = to_wide("OStatDetachedClass");
-        let title = to_wide("OStatMenus Widget");
+        let title = to_wide("OpenStatMenus Widget");
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -1720,7 +1720,7 @@ impl WinAppState {
                 if let Some(snap) = &self.latest {
                     let ev = AlertEvent {
                         rule_id: "test".into(),
-                        title: "OStatMenus Alert Test".into(),
+                        title: "OpenStatMenus Alert Test".into(),
                         message: format!(
                             "CPU {:.0}% · RAM {:.0}% — Liquid Glass alerts active!",
                             snap.cpu.total_pct, snap.memory.used_pct
@@ -1886,7 +1886,7 @@ unsafe fn run_context_menu_safe(hwnd: HWND) {
     let s3 = to_wide("Reset Taskbar Strip Position");
     let s4 = to_wide(&format!("Theme: {} (Cycle)", theme_name));
     let s5 = to_wide("Launch at Windows Login");
-    let s6 = to_wide("Quit OStatMenus");
+    let s6 = to_wide("Quit OpenStatMenus");
     AppendMenuW(menu, MF_STRING, IDM_SETTINGS, s1.as_ptr());
     AppendMenuW(
         menu,
@@ -2711,10 +2711,10 @@ pub fn run_windows_app(open_settings_on_start: bool) {
     let pop_cls = to_wide("OStatPopoverClass");
     let fly_cls = to_wide("OStatFlyoutClass");
     let set_cls = to_wide("OStatSettingsClass");
-    let bar_title = to_wide("OStatMenus Taskbar");
-    let pop_title = to_wide("OStatMenus Panel");
-    let fly_title = to_wide("OStatMenus Chart Flyout");
-    let set_title = to_wide("OStatMenus Settings Studio");
+    let bar_title = to_wide("OpenStatMenus Taskbar");
+    let pop_title = to_wide("OpenStatMenus Panel");
+    let fly_title = to_wide("OpenStatMenus Chart Flyout");
+    let set_title = to_wide("OpenStatMenus Settings Studio");
 
     let bar_hwnd = unsafe {
         CreateWindowExW(
@@ -2791,7 +2791,7 @@ pub fn run_windows_app(open_settings_on_start: bool) {
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_TRAYICON;
         nid.hIcon = tray_icon;
-        let tip = to_wide("OStatMenus — Liquid Glass System Monitor");
+        let tip = to_wide("OpenStatMenus — Liquid Glass System Monitor");
         for (i, &ch) in tip.iter().take(127).enumerate() {
             nid.szTip[i] = ch;
         }

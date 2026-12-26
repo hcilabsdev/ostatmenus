@@ -248,7 +248,7 @@ fn dispatch_os_notification(title: &str, message: &str) {
     let esc_t = title.replace('"', "\\\"");
     let esc_m = message.replace('"', "\\\"");
     let script = format!(
-        "display notification \"{esc_m}\" with title \"OStatMenus\" subtitle \"{esc_t}\""
+        "display notification \"{esc_m}\" with title \"OpenStatMenus\" subtitle \"{esc_t}\""
     );
     let _ = Command::new("/usr/bin/osascript")
         .args(["-e", &script])
@@ -258,7 +258,7 @@ fn dispatch_os_notification(title: &str, message: &str) {
 #[cfg(target_os = "linux")]
 fn dispatch_os_notification(title: &str, message: &str) {
     let _ = Command::new("notify-send")
-        .args(["--app-name=OStatMenus", title, message])
+        .args(["--app-name=OpenStatMenus", title, message])
         .spawn();
 }
 
@@ -271,10 +271,10 @@ fn dispatch_os_notification(title: &str, message: &str) {
         "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
          $tpl = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
          $nodes = $tpl.GetElementsByTagName('text'); \
-         $nodes.Item(0).AppendChild($tpl.CreateTextNode('OStatMenus — {esc_t}')) | Out-Null; \
+         $nodes.Item(0).AppendChild($tpl.CreateTextNode('OpenStatMenus — {esc_t}')) | Out-Null; \
          $nodes.Item(1).AppendChild($tpl.CreateTextNode('{esc_m}')) | Out-Null; \
          $toast = [Windows.UI.Notifications.ToastNotification]::new($tpl); \
-         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('OStatMenus').Show($toast)"
+         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('OpenStatMenus').Show($toast)"
     );
     let _ = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", &ps])

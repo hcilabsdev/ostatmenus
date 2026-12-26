@@ -547,7 +547,7 @@ fn render_frame(
         "PWR AC".to_string()
     };
     let left_hdr = format!(
-        " ◆ OStatMenus  ·  {}  ·  CPU {:>3.0}%  MEM {:>3.0}%  NET ↓{} ↑{}  {}{}",
+        " ◆ OpenStatMenus  ·  {}  ·  CPU {:>3.0}%  MEM {:>3.0}%  NET ↓{} ↑{}  {}{}",
         snap.cpu.brand,
         snap.cpu.total_pct,
         snap.memory.used_pct,

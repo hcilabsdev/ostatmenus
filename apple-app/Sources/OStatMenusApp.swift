@@ -57,7 +57,7 @@ struct RootShellView: View {
     private var iPhoneLayout: some View {
         VStack(spacing: 8) {
             HStack {
-                Text("OStatMenus")
+                Text("OpenStatMenus")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(engine.theme.primaryText)
                 Spacer()
@@ -140,7 +140,7 @@ struct RootShellView: View {
                 Label(mod.rawValue, systemImage: mod.symbol)
                     .tag(mod)
             }
-            .navigationTitle("OStatMenus")
+            .navigationTitle("OpenStatMenus")
         } detail: {
             VStack(spacing: 10) {
                 LiveTickerStrip(engine: engine, selectedModule: $selectedModule)
@@ -170,7 +170,7 @@ struct RootShellView: View {
                         .font(.system(size: 30, weight: .semibold))
                         .foregroundStyle(engine.theme.accent)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("OStatMenus")
+                        Text("OpenStatMenus")
                             .font(.system(size: 36, weight: .bold, design: .rounded))
                             .foregroundStyle(engine.theme.primaryText)
                         Text(engine.deviceName)
@@ -229,7 +229,7 @@ struct RootShellView: View {
     private var visionOSLayout: some View {
         VStack(spacing: 12) {
             HStack {
-                Label("OStatMenus Spatial", systemImage: "visionpro")
+                Label("OpenStatMenus Spatial", systemImage: "visionpro")
                     .font(.title2.bold())
                 Spacer()
                 RangePillBar(engine: engine)

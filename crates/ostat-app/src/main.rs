@@ -51,7 +51,7 @@ use crate::theme::{Rgba, ThemeId};
 
 fn print_help() {
     println!(
-        "OStatMenus — Pure-Rust System Monitor (Liquid Glass Edition · macOS & GNOME)\n\
+        "OpenStatMenus — Pure-Rust System Monitor (Liquid Glass Edition · macOS, Windows & Linux)\n\
          \n\
          USAGE:\n\
            ostatmenus                              Launch native macOS menu bar app (or GNOME daemon on Linux)\n\

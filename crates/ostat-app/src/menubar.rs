@@ -1613,7 +1613,7 @@ fn create_settings_host(theme: ThemeId) -> SettingsHost {
         let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
         let _: () = msg_send![&*window, setBackgroundColor: clear];
         let _: () = msg_send![&*window, setOpaque: Bool::NO];
-        let title = ns_string("OStatMenus Settings");
+        let title = ns_string("OpenStatMenus Settings");
         let _: () = msg_send![&*window, setTitle: &*title];
         let _: () = msg_send![&*window, setTitlebarAppearsTransparent: Bool::YES];
         let _: () = msg_send![&*window, setTitleVisibility: 1isize]; // NSWindowTitleHidden
@@ -2352,7 +2352,7 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             let _ = std::process::Command::new("/usr/bin/osascript")
                 .args([
                     "-e",
-                    "display notification \"Alerts are active and working.\" with title \"OStatMenus\" subtitle \"Test Notification\"",
+                    "display notification \"Alerts are active and working.\" with title \"OpenStatMenus\" subtitle \"Test Notification\"",
                 ])
                 .spawn();
         }

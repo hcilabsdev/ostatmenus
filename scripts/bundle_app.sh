@@ -30,9 +30,9 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>OStatMenus</string>
+    <string>OpenStatMenus</string>
     <key>CFBundleDisplayName</key>
-    <string>OStatMenus</string>
+    <string>OpenStatMenus</string>
     <key>CFBundleIdentifier</key>
     <string>org.ostatmenus.app</string>
     <key>CFBundleVersion</key>

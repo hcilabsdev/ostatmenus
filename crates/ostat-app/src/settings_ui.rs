@@ -845,7 +845,7 @@ fn draw_general_and_themes_page(
     y -= rh + 10.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Launch OStatMenus at Login", cx + 16.0, y - 21.0, 12.0, true, pal.text_primary);
+    c.draw_text("Launch OpenStatMenus at Login", cx + 16.0, y - 21.0, 12.0, true, pal.text_primary);
     c.draw_text("Registers user LaunchAgent org.ostatmenus.app.", cx + 16.0, y - 37.0, 10.0, false, pal.text_secondary);
     draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 35.0, cfg.launch_at_login, UiAction::ToggleLaunchAtLogin);
 }

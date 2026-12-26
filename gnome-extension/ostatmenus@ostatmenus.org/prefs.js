@@ -362,7 +362,7 @@ function buildStudioCss(themeId) {
 export default class OStatMenusPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         window.set_default_size(980, 700);
-        window.set_title('OStatMenus — Liquid Glass Studio');
+        window.set_title('OpenStatMenus — Liquid Glass Studio');
         if (typeof window.set_search_enabled === 'function')
             window.set_search_enabled(false);
         window.add_css_class('ostat-studio-win');

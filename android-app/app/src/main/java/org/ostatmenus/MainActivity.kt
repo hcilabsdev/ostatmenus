@@ -563,7 +563,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    "OStatMenus",
+                    "OpenStatMenus",
                     color = theme.textPrimary,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
@@ -657,7 +657,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "OStatMenus",
+                    "OpenStatMenus",
                     color = theme.textPrimary,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold

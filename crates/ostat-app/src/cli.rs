@@ -8,7 +8,7 @@ use ostat_history::HistoryStore;
 use crate::config::AppConfig;
 
 pub fn print_snapshot(snap: &TelemetrySnapshot, cfg: &AppConfig) {
-    println!("OStatMenus Telemetry Snapshot ({})", snap.timestamp.format("%Y-%m-%d %H:%M:%S UTC"));
+    println!("OpenStatMenus Telemetry Snapshot ({})", snap.timestamp.format("%Y-%m-%d %H:%M:%S UTC"));
     println!("────────────────────────────────────────────────────────────────────────");
     println!(
         "CPU       : {:5.1}%  (user {:4.1}% | sys {:4.1}% | idle {:4.1}%)  [{}, {}P/{}E, {} logical]",

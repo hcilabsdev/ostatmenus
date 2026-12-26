@@ -33,7 +33,7 @@ if ! command -v cargo >/dev/null 2>&1; then
     source "$HOME/.cargo/env"
 fi
 
-echo "==> Building pure-Rust OStatMenus daemon (release)..."
+echo "==> Building pure-Rust OpenStatMenus daemon (release)..."
 cargo build --release --manifest-path "$ROOT/Cargo.toml"
 
 echo "==> Installing binary to $BIN_DST..."
@@ -57,7 +57,7 @@ if [ -f "$ROOT/assets/ostatmenus-256.png" ]; then
     cp "$ROOT/assets/ostatmenus-256.png" "$HOME/.local/share/icons/hicolor/256x256/apps/ostatmenus.png"
     cat > "$HOME/.local/share/applications/ostatmenus.desktop" <<EOF
 [Desktop Entry]
-Name=OStatMenus
+Name=OpenStatMenus
 Comment=Liquid Glass Hardware & System Monitor
 Exec=gnome-extensions prefs $EXT_UUID
 Icon=ostatmenus
@@ -75,7 +75,7 @@ if command -v gnome-extensions >/dev/null 2>&1; then
 fi
 
 echo ""
-echo "Done! OStatMenus for GNOME is installed."
+echo "Done! OpenStatMenus for GNOME is installed."
 echo "  - Binary:    $BIN_DST"
 echo "  - Extension: $EXT_DST"
 if [ "$ENABLED" -eq 1 ]; then

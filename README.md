@@ -1,16 +1,16 @@
 <p align="center">
-  <img src="assets/logo.png" width="136" height="136" alt="OStatMenus Liquid Glass Logo" />
+  <img src="assets/logo.png" width="136" height="136" alt="OpenStatMenus Liquid Glass Logo" />
 </p>
 
-<h1 align="center">OStatMenus</h1>
+<h1 align="center">OpenStatMenus</h1>
 
 <p align="center">
   <strong>A multi-operating system, 100% pure-Rust, fully free and open-source Liquid Glass system monitor inspired by iStat Menus.</strong>
 </p>
 
-OStatMenus brings real-time hardware telemetry, composable status bar widgets, interactive translucent Liquid Glass dashboards, hover-over-charts expanded history flyouts, detachable floating desktop widgets, a zero-dependency `btop`-style 24-bit Braille terminal console, and 30-day SQLite telemetry recording to **macOS**, **Windows 11**, **Linux (GNOME Shell 45–48)**, **Terminal / SSH (`btop` TUI)**, **iOS**, **iPadOS**, **tvOS (Apple TV 4K)**, **visionOS (Apple Vision Pro)**, **watchOS (Apple Watch)**, **Android (Phones & Pixel Tablet)**, and **Wear OS (Pixel Watch)**—with zero Electron, zero webviews, and zero proprietary runtime dependencies.
+OpenStatMenus brings real-time hardware telemetry, composable status bar widgets, interactive translucent Liquid Glass dashboards, hover-over-charts expanded history flyouts, detachable floating desktop widgets, a zero-dependency `btop`-style 24-bit Braille terminal console, and 30-day SQLite telemetry recording to **macOS**, **Windows 11**, **Linux (GNOME Shell 45–48)**, **Terminal / SSH (`btop` TUI)**, **iOS**, **iPadOS**, **tvOS (Apple TV 4K)**, **visionOS (Apple Vision Pro)**, **watchOS (Apple Watch)**, **Android (Phones & Pixel Tablet)**, and **Wear OS (Pixel Watch)**—with zero Electron, zero webviews, and zero proprietary runtime dependencies.
 
-> **Disclaimer:** OStatMenus is an independent, clean-room, open-source project inspired by iStat Menus. It is not affiliated with, endorsed by, or associated with Bjango Pty Ltd.
+> **Disclaimer:** OpenStatMenus is an independent, clean-room, open-source project inspired by iStat Menus. It is not affiliated with, endorsed by, or associated with Bjango Pty Ltd.
 
 ---
 
