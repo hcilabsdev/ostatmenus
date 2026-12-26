@@ -22,8 +22,10 @@ pub struct BluetoothDeviceBattery {
     pub device_kind: String,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub use crate::linux::sample_bluetooth_batteries;
+#[cfg(any(target_os = "ios", target_os = "visionos"))]
+pub use crate::apple_mobile::sample_bluetooth_batteries;
 #[cfg(target_os = "windows")]
 pub use crate::windows::sample_bluetooth_batteries;
 

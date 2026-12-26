@@ -205,6 +205,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ostat-mobile"
+version = "0.1.0"
+dependencies = [
+ "ostat-core",
+ "ostat-history",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"

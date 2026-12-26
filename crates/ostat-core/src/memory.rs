@@ -42,8 +42,10 @@ pub struct MemoryStats {
     pub pageouts_per_sec: f64,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub use crate::linux::MemoryCollector;
+#[cfg(any(target_os = "ios", target_os = "visionos"))]
+pub use crate::apple_mobile::MemoryCollector;
 #[cfg(target_os = "windows")]
 pub use crate::windows::MemoryCollector;
 

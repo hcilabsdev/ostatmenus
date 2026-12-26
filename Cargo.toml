@@ -4,6 +4,7 @@ members = [
     "crates/ostat-core",
     "crates/ostat-history",
     "crates/ostat-app",
+    "crates/ostat-mobile",
 ]
 
 [workspace.package]

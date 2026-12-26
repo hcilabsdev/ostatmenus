@@ -40,8 +40,10 @@ pub struct BatteryStats {
     pub ups_pct: Option<f64>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub use crate::linux::sample_battery;
+#[cfg(any(target_os = "ios", target_os = "visionos"))]
+pub use crate::apple_mobile::sample_battery;
 #[cfg(target_os = "windows")]
 pub use crate::windows::sample_battery;
 

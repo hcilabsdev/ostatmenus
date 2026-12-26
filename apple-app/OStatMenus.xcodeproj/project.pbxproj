@@ -1,0 +1,237 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		100000010000000000000001 /* OStatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000001 /* OStatModels.swift */; };
+		100000020000000000000001 /* OStatEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000020000000000000001 /* OStatEngine.swift */; };
+		100000030000000000000001 /* LiquidGlassCharts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000030000000000000001 /* LiquidGlassCharts.swift */; };
+		100000040000000000000001 /* DashboardViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000040000000000000001 /* DashboardViews.swift */; };
+		100000050000000000000001 /* OStatMenusApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000050000000000000001 /* OStatMenusApp.swift */; };
+		100000060000000000000001 /* OStatMobile.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 200000060000000000000001 /* OStatMobile.xcframework */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		200000010000000000000001 /* OStatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OStatModels.swift; sourceTree = "<group>"; };
+		200000020000000000000001 /* OStatEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OStatEngine.swift; sourceTree = "<group>"; };
+		200000030000000000000001 /* LiquidGlassCharts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlassCharts.swift; sourceTree = "<group>"; };
+		200000040000000000000001 /* DashboardViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardViews.swift; sourceTree = "<group>"; };
+		200000050000000000000001 /* OStatMenusApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OStatMenusApp.swift; sourceTree = "<group>"; };
+		200000060000000000000001 /* OStatMobile.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = OStatMobile.xcframework; path = Frameworks/OStatMobile.xcframework; sourceTree = "<group>"; };
+		200000070000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		200000080000000000000001 /* OStatMenus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OStatMenus.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		300000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000060000000000000001 /* OStatMobile.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		400000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				400000020000000000000001 /* Sources */,
+				400000030000000000000001 /* Frameworks */,
+				200000070000000000000001 /* Info.plist */,
+				400000040000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		400000020000000000000001 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				200000010000000000000001 /* OStatModels.swift */,
+				200000020000000000000001 /* OStatEngine.swift */,
+				200000030000000000000001 /* LiquidGlassCharts.swift */,
+				200000040000000000000001 /* DashboardViews.swift */,
+				200000050000000000000001 /* OStatMenusApp.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		400000030000000000000001 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				200000060000000000000001 /* OStatMobile.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		400000040000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				200000080000000000000001 /* OStatMenus.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		500000010000000000000001 /* OStatMenus */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 600000020000000000000001 /* Build configuration list for PBXNativeTarget "OStatMenus" */;
+			buildPhases = (
+				700000010000000000000001 /* Sources */,
+				300000010000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OStatMenus;
+			productName = OStatMenus;
+			productReference = 200000080000000000000001 /* OStatMenus.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		800000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 600000010000000000000001 /* Build configuration list for PBXProject "OStatMenus" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 400000010000000000000001;
+			productRefGroup = 400000040000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				500000010000000000000001 /* OStatMenus */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		700000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000010000000000000001 /* OStatModels.swift in Sources */,
+				100000020000000000000001 /* OStatEngine.swift in Sources */,
+				100000030000000000000001 /* LiquidGlassCharts.swift in Sources */,
+				100000040000000000000001 /* DashboardViews.swift in Sources */,
+				100000050000000000000001 /* OStatMenusApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		900000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				XROS_DEPLOYMENT_TARGET = 2.0;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		900000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				XROS_DEPLOYMENT_TARGET = 2.0;
+				SWIFT_VERSION = 5.0;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		900000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.ostatmenus.mobile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2,7";
+			};
+			name = Debug;
+		};
+		900000040000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.ostatmenus.mobile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2,7";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		600000010000000000000001 /* Build configuration list for PBXProject "OStatMenus" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				900000010000000000000001 /* Debug */,
+				900000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		600000020000000000000001 /* Build configuration list for PBXNativeTarget "OStatMenus" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				900000030000000000000001 /* Debug */,
+				900000040000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 800000010000000000000001 /* Project object */;
+}

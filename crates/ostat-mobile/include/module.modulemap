@@ -1,0 +1,4 @@
+module OStatMobile {
+    header "ostat_mobile.h"
+    export *
+}

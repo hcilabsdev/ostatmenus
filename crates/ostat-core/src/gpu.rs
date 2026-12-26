@@ -52,8 +52,10 @@ pub struct GpuStats {
     pub top_processes: Vec<GpuProcessEntry>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub use crate::linux::GpuCollector;
+#[cfg(any(target_os = "ios", target_os = "visionos"))]
+pub use crate::apple_mobile::GpuCollector;
 #[cfg(target_os = "windows")]
 pub use crate::windows::GpuCollector;
 

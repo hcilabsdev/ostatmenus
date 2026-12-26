@@ -1,0 +1,737 @@
+#![cfg(any(target_os = "ios", target_os = "visionos"))]
+#![allow(non_camel_case_types, dead_code)]
+
+use std::collections::HashMap;
+use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
+use std::mem;
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::ptr;
+
+use crate::battery::BatteryStats;
+use crate::bluetooth::BluetoothDeviceBattery;
+use crate::cpu::{CoreUsage, CpuStats};
+use crate::disks::{DiskActivity, DiskStats, DiskVolume};
+use crate::gpu::{GpuDevice, GpuStats};
+use crate::memory::{MemoryStats, PressureLevel};
+use crate::network::{NetworkInterface, NetworkStats, PingStats, WifiStats};
+use crate::processes::ProcessStats;
+use crate::sensors::SensorStats;
+
+// ---------------------------------------------------------------------------
+// App-Store-Safe Public Darwin / Mach / BSD FFI
+// ---------------------------------------------------------------------------
+
+type kern_return_t = c_int;
+type mach_port_t = c_uint;
+type natural_t = c_uint;
+type integer_t = c_int;
+type vm_address_t = usize;
+type vm_size_t = usize;
+
+const KERN_SUCCESS: kern_return_t = 0;
+const PROCESSOR_CPU_LOAD_INFO: c_int = 2;
+const HOST_VM_INFO64: c_int = 4;
+const CPU_STATE_USER: usize = 0;
+const CPU_STATE_SYSTEM: usize = 1;
+const CPU_STATE_IDLE: usize = 2;
+const CPU_STATE_NICE: usize = 3;
+const CPU_STATE_MAX: usize = 4;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct vm_statistics64_data_t {
+    free_count: natural_t,
+    active_count: natural_t,
+    inactive_count: natural_t,
+    wire_count: natural_t,
+    zero_fill_count: u64,
+    reactivations: u64,
+    pageins: u64,
+    pageouts: u64,
+    faults: u64,
+    cow_faults: u64,
+    lookups: u64,
+    hits: u64,
+    purges: u64,
+    purgeable_count: natural_t,
+    speculative_count: natural_t,
+    decompressions: u64,
+    compressions: u64,
+    swapins: u64,
+    swapouts: u64,
+    compressor_page_count: natural_t,
+    throttled_count: natural_t,
+    external_page_count: natural_t,
+    internal_page_count: natural_t,
+    total_uncompressed_pages_in_compressor: u64,
+}
+
+#[repr(C)]
+struct if_data_darwin {
+    ifi_type: u8,
+    ifi_typelen: u8,
+    ifi_physical: u8,
+    ifi_addrlen: u8,
+    ifi_hdrlen: u8,
+    ifi_recvquota: u8,
+    ifi_xmitquota: u8,
+    ifi_unused1: u8,
+    ifi_mtu: u32,
+    ifi_metric: u32,
+    ifi_baudrate: u32,
+    ifi_ipackets: u32,
+    ifi_ierrors: u32,
+    ifi_opackets: u32,
+    ifi_oerrors: u32,
+    ifi_collisions: u32,
+    ifi_ibytes: u32,
+    ifi_obytes: u32,
+    ifi_imcasts: u32,
+    ifi_omcasts: u32,
+    ifi_iqdrops: u32,
+    ifi_noproto: u32,
+    ifi_recvtiming: u32,
+    ifi_xmittiming: u32,
+}
+
+extern "C" {
+    fn mach_host_self() -> mach_port_t;
+    fn mach_task_self() -> mach_port_t;
+    fn host_page_size(host: mach_port_t, page_size: *mut vm_size_t) -> kern_return_t;
+    fn host_processor_info(
+        host: mach_port_t,
+        flavor: c_int,
+        out_processor_count: *mut natural_t,
+        out_processor_info: *mut *mut integer_t,
+        out_processor_info_cnt: *mut natural_t,
+    ) -> kern_return_t;
+    fn host_statistics64(
+        host_priv: mach_port_t,
+        flavor: c_int,
+        host_info64_out: *mut integer_t,
+        host_info64_out_cnt: *mut natural_t,
+    ) -> kern_return_t;
+    fn vm_deallocate(
+        target_task: mach_port_t,
+        address: vm_address_t,
+        size: vm_size_t,
+    ) -> kern_return_t;
+    fn sysctlbyname(
+        name: *const c_char,
+        oldp: *mut c_void,
+        oldlenp: *mut usize,
+        newp: *const c_void,
+        newlen: usize,
+    ) -> c_int;
+    fn getloadavg(loadavg: *mut f64, nelem: c_int) -> c_int;
+}
+
+fn sysctl_u64(name: &str) -> Option<u64> {
+    let cname = CString::new(name).ok()?;
+    let mut val: u64 = 0;
+    let mut len = mem::size_of::<u64>();
+    let rc = unsafe {
+        sysctlbyname(
+            cname.as_ptr(),
+            (&mut val as *mut u64).cast::<c_void>(),
+            &mut len,
+            ptr::null(),
+            0,
+        )
+    };
+    if rc == 0 {
+        Some(val)
+    } else {
+        let mut val32: u32 = 0;
+        let mut len32 = mem::size_of::<u32>();
+        let rc2 = unsafe {
+            sysctlbyname(
+                cname.as_ptr(),
+                (&mut val32 as *mut u32).cast::<c_void>(),
+                &mut len32,
+                ptr::null(),
+                0,
+            )
+        };
+        if rc2 == 0 {
+            Some(val32 as u64)
+        } else {
+            None
+        }
+    }
+}
+
+fn sysctl_string(name: &str) -> Option<String> {
+    let cname = CString::new(name).ok()?;
+    let mut len: usize = 0;
+    if unsafe { sysctlbyname(cname.as_ptr(), ptr::null_mut(), &mut len, ptr::null(), 0) } != 0
+        || len == 0
+    {
+        return None;
+    }
+    let mut buf = vec![0u8; len];
+    if unsafe {
+        sysctlbyname(
+            cname.as_ptr(),
+            buf.as_mut_ptr().cast::<c_void>(),
+            &mut len,
+            ptr::null(),
+            0,
+        )
+    } != 0
+    {
+        return None;
+    }
+    while buf.last() == Some(&0) {
+        buf.pop();
+    }
+    String::from_utf8(buf).ok()
+}
+
+fn read_uptime_secs() -> u64 {
+    let cname = CString::new("kern.boottime").unwrap();
+    let mut tv = libc::timeval {
+        tv_sec: 0,
+        tv_usec: 0,
+    };
+    let mut len = mem::size_of::<libc::timeval>();
+    let rc = unsafe {
+        sysctlbyname(
+            cname.as_ptr(),
+            (&mut tv as *mut libc::timeval).cast::<c_void>(),
+            &mut len,
+            ptr::null(),
+            0,
+        )
+    };
+    if rc == 0 && tv.tv_sec > 0 {
+        let now = unsafe { libc::time(ptr::null_mut()) };
+        (now - tv.tv_sec).max(0) as u64
+    } else {
+        0
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. CPU Collector
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Default)]
+struct CoreTicks {
+    user: u32,
+    system: u32,
+    idle: u32,
+    nice: u32,
+}
+
+pub struct CpuCollector {
+    brand: String,
+    model_id: String,
+    physical_cores: usize,
+    logical_cores: usize,
+    performance_cores: usize,
+    efficiency_cores: usize,
+    prev: Vec<CoreTicks>,
+}
+
+impl CpuCollector {
+    pub fn new() -> Self {
+        let model_id = sysctl_string("hw.machine").unwrap_or_else(|| {
+            if cfg!(target_os = "visionos") {
+                "RealityDevice".to_string()
+            } else {
+                "AppleDevice".to_string()
+            }
+        });
+        let brand = if cfg!(target_os = "visionos") {
+            "Apple Silicon (visionOS)".to_string()
+        } else {
+            format!("Apple Silicon ({model_id})")
+        };
+        let physical_cores = sysctl_u64("hw.physicalcpu").unwrap_or(1).max(1) as usize;
+        let logical_cores = sysctl_u64("hw.ncpu")
+            .or_else(|| sysctl_u64("hw.logicalcpu"))
+            .unwrap_or(physical_cores as u64)
+            .max(1) as usize;
+        let perf0 = sysctl_u64("hw.perflevel0.logicalcpu").unwrap_or(0) as usize;
+        let perf1 = sysctl_u64("hw.perflevel1.logicalcpu").unwrap_or(0) as usize;
+        let (performance_cores, efficiency_cores) = if perf0 > 0 && perf1 > 0 {
+            (perf0, perf1)
+        } else {
+            (logical_cores, 0)
+        };
+        let prev = Self::read_core_ticks();
+        Self {
+            brand,
+            model_id,
+            physical_cores,
+            logical_cores,
+            performance_cores,
+            efficiency_cores,
+            prev,
+        }
+    }
+
+    fn read_core_ticks() -> Vec<CoreTicks> {
+        let mut num_cpus: natural_t = 0;
+        let mut cpu_info: *mut integer_t = ptr::null_mut();
+        let mut num_info: natural_t = 0;
+        let kr = unsafe {
+            host_processor_info(
+                mach_host_self(),
+                PROCESSOR_CPU_LOAD_INFO,
+                &mut num_cpus,
+                &mut cpu_info,
+                &mut num_info,
+            )
+        };
+        if kr != KERN_SUCCESS || cpu_info.is_null() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(num_cpus as usize);
+        unsafe {
+            let slice = std::slice::from_raw_parts(cpu_info, num_info as usize);
+            for i in 0..(num_cpus as usize) {
+                let base = i * CPU_STATE_MAX;
+                if base + CPU_STATE_MAX <= slice.len() {
+                    out.push(CoreTicks {
+                        user: slice[base + CPU_STATE_USER] as u32,
+                        system: slice[base + CPU_STATE_SYSTEM] as u32,
+                        idle: slice[base + CPU_STATE_IDLE] as u32,
+                        nice: slice[base + CPU_STATE_NICE] as u32,
+                    });
+                }
+            }
+            vm_deallocate(
+                mach_task_self(),
+                cpu_info as vm_address_t,
+                (num_info as usize) * mem::size_of::<integer_t>(),
+            );
+        }
+        out
+    }
+
+    pub fn sample(&mut self) -> CpuStats {
+        let cur = Self::read_core_ticks();
+        let mut cores = Vec::with_capacity(cur.len());
+        let mut sum_u = 0.0;
+        let mut sum_s = 0.0;
+        let mut sum_n = 0.0;
+
+        for (i, c) in cur.iter().enumerate() {
+            let p = self.prev.get(i).copied().unwrap_or(*c);
+            let du = c.user.wrapping_sub(p.user) as f64;
+            let ds = c.system.wrapping_sub(p.system) as f64;
+            let dn = c.nice.wrapping_sub(p.nice) as f64;
+            let di = c.idle.wrapping_sub(p.idle) as f64;
+            let tot = du + ds + dn + di;
+            let (u, s, n, id) = if tot > 0.0 {
+                (
+                    (du / tot * 100.0).clamp(0.0, 100.0),
+                    (ds / tot * 100.0).clamp(0.0, 100.0),
+                    (dn / tot * 100.0).clamp(0.0, 100.0),
+                    (di / tot * 100.0).clamp(0.0, 100.0),
+                )
+            } else {
+                (0.0, 0.0, 0.0, 100.0)
+            };
+            sum_u += u;
+            sum_s += s;
+            sum_n += n;
+            cores.push(CoreUsage {
+                index: i,
+                is_efficiency: self.efficiency_cores > 0 && i >= self.performance_cores,
+                user_pct: u,
+                system_pct: s,
+                nice_pct: n,
+                idle_pct: id,
+                total_pct: (u + s + n).clamp(0.0, 100.0),
+            });
+        }
+        self.prev = cur;
+
+        let cnt = cores.len().max(1) as f64;
+        let user_pct = (sum_u / cnt).clamp(0.0, 100.0);
+        let system_pct = (sum_s / cnt).clamp(0.0, 100.0);
+        let nice_pct = (sum_n / cnt).clamp(0.0, 100.0);
+        let total_pct = (user_pct + system_pct + nice_pct).clamp(0.0, 100.0);
+        let idle_pct = (100.0 - total_pct).clamp(0.0, 100.0);
+
+        let mut loads = [0.0f64; 3];
+        unsafe {
+            let _ = getloadavg(loads.as_mut_ptr(), 3);
+        }
+
+        CpuStats {
+            brand: self.brand.clone(),
+            model_id: self.model_id.clone(),
+            physical_cores: self.physical_cores,
+            logical_cores: self.logical_cores,
+            performance_cores: self.performance_cores,
+            efficiency_cores: self.efficiency_cores,
+            user_pct,
+            system_pct,
+            nice_pct,
+            idle_pct,
+            total_pct,
+            cores,
+            load_1m: loads[0],
+            load_5m: loads[1],
+            load_15m: loads[2],
+            uptime_secs: read_uptime_secs(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Memory Collector
+// ---------------------------------------------------------------------------
+
+pub struct MemoryCollector {
+    total_bytes: u64,
+    page_size: u64,
+    prev_pageins: Option<u64>,
+    prev_pageouts: Option<u64>,
+}
+
+impl MemoryCollector {
+    pub fn new() -> Self {
+        let total_bytes = sysctl_u64("hw.memsize").unwrap_or(0);
+        let mut ps: vm_size_t = 16384;
+        unsafe {
+            let _ = host_page_size(mach_host_self(), &mut ps);
+        }
+        Self {
+            total_bytes,
+            page_size: (ps as u64).max(4096),
+            prev_pageins: None,
+            prev_pageouts: None,
+        }
+    }
+
+    pub fn sample(&mut self, dt_secs: f64) -> MemoryStats {
+        let mut vm = vm_statistics64_data_t::default();
+        let mut count = (mem::size_of::<vm_statistics64_data_t>() / mem::size_of::<integer_t>())
+            as natural_t;
+        let kr = unsafe {
+            host_statistics64(
+                mach_host_self(),
+                HOST_VM_INFO64,
+                (&mut vm as *mut vm_statistics64_data_t).cast::<integer_t>(),
+                &mut count,
+            )
+        };
+        if kr != KERN_SUCCESS {
+            return MemoryStats {
+                total_bytes: self.total_bytes,
+                ..Default::default()
+            };
+        }
+
+        let ps = self.page_size;
+        let app_bytes = (vm.internal_page_count.saturating_sub(vm.purgeable_count) as u64) * ps;
+        let wired_bytes = (vm.wire_count as u64) * ps;
+        let compressed_bytes = (vm.compressor_page_count as u64) * ps;
+        let cached_files_bytes =
+            (vm.external_page_count as u64 + vm.purgeable_count as u64) * ps;
+        let used_bytes = app_bytes + wired_bytes + compressed_bytes;
+        let total = self.total_bytes.max(used_bytes + (vm.free_count as u64) * ps);
+        let free_bytes = total.saturating_sub(used_bytes);
+        let used_pct = if total > 0 {
+            (used_bytes as f64 / total as f64 * 100.0).clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        let pressure_pct = ((wired_bytes + compressed_bytes) as f64 / total.max(1) as f64 * 100.0
+            + used_pct * 0.35)
+            .clamp(0.0, 100.0);
+        let pressure_level = if pressure_pct >= 80.0 {
+            PressureLevel::Critical
+        } else if pressure_pct >= 60.0 {
+            PressureLevel::Warning
+        } else {
+            PressureLevel::Normal
+        };
+
+        let dt = dt_secs.max(0.1);
+        let pi_rate = self
+            .prev_pageins
+            .map(|p| vm.pageins.saturating_sub(p) as f64 / dt)
+            .unwrap_or(0.0);
+        let po_rate = self
+            .prev_pageouts
+            .map(|p| vm.pageouts.saturating_sub(p) as f64 / dt)
+            .unwrap_or(0.0);
+        self.prev_pageins = Some(vm.pageins);
+        self.prev_pageouts = Some(vm.pageouts);
+
+        MemoryStats {
+            total_bytes: total,
+            used_bytes,
+            app_bytes,
+            wired_bytes,
+            compressed_bytes,
+            cached_files_bytes,
+            free_bytes,
+            used_pct,
+            pressure_pct,
+            pressure_level,
+            swap_total_bytes: 0,
+            swap_used_bytes: 0,
+            swap_free_bytes: 0,
+            pageins: vm.pageins,
+            pageouts: vm.pageouts,
+            pageins_per_sec: pi_rate,
+            pageouts_per_sec: po_rate,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Disk / Storage Collector (statvfs)
+// ---------------------------------------------------------------------------
+
+pub struct DiskCollector;
+
+impl DiskCollector {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn sample(&mut self, _dt_secs: f64) -> DiskStats {
+        let mut volumes = Vec::new();
+        if let Ok(cpath) = CString::new("/") {
+            let mut st: libc::statvfs = unsafe { mem::zeroed() };
+            if unsafe { libc::statvfs(cpath.as_ptr(), &mut st) } == 0 {
+                let bsize = if st.f_frsize > 0 {
+                    st.f_frsize as u64
+                } else {
+                    st.f_bsize as u64
+                };
+                let total = (st.f_blocks as u64).saturating_mul(bsize);
+                let free = (st.f_bavail as u64).saturating_mul(bsize);
+                let used = total.saturating_sub(free);
+                let used_pct = if total > 0 {
+                    (used as f64 / total as f64 * 100.0).clamp(0.0, 100.0)
+                } else {
+                    0.0
+                };
+                volumes.push(DiskVolume {
+                    name: if cfg!(target_os = "visionos") {
+                        "Apple Vision Storage".to_string()
+                    } else {
+                        "Device Storage".to_string()
+                    },
+                    mount_point: "/".to_string(),
+                    device: "apfs".to_string(),
+                    fs_type: "APFS".to_string(),
+                    total_bytes: total,
+                    used_bytes: used,
+                    free_bytes: free,
+                    used_pct,
+                    is_removable: false,
+                    is_network: false,
+                });
+            }
+        }
+        DiskStats {
+            volumes,
+            activity: DiskActivity::default(),
+            smart_drives: Vec::new(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Network Collector (getifaddrs)
+// ---------------------------------------------------------------------------
+
+pub struct NetworkCollector {
+    prev_if: HashMap<String, (u64, u64)>,
+    ping_host: String,
+}
+
+impl NetworkCollector {
+    pub fn new() -> Self {
+        let mut c = Self {
+            prev_if: HashMap::new(),
+            ping_host: "1.1.1.1".to_string(),
+        };
+        let _ = c.sample(1.0, None);
+        c
+    }
+
+    pub fn set_ping_host(&self, _host: String) {}
+
+    pub fn sample(&mut self, dt_secs: f64, public_ip: Option<String>) -> NetworkStats {
+        let dt = dt_secs.max(0.1);
+        let mut if_map: HashMap<String, NetworkInterface> = HashMap::new();
+        let mut addrs: *mut libc::ifaddrs = ptr::null_mut();
+
+        if unsafe { libc::getifaddrs(&mut addrs) } == 0 && !addrs.is_null() {
+            unsafe {
+                let mut cur = addrs;
+                while !cur.is_null() {
+                    let ifa = &*cur;
+                    if !ifa.ifa_name.is_null() {
+                        let name = CStr::from_ptr(ifa.ifa_name).to_string_lossy().into_owned();
+                        if !name.starts_with("lo")
+                            && !name.starts_with("utun")
+                            && !name.starts_with("awdl")
+                            && !name.starts_with("llw")
+                            && !name.starts_with("anpi")
+                        {
+                            let is_up = (ifa.ifa_flags as i32 & libc::IFF_UP) != 0
+                                && (ifa.ifa_flags as i32 & libc::IFF_RUNNING) != 0;
+                            let entry = if_map.entry(name.clone()).or_insert_with(|| NetworkInterface {
+                                name: name.clone(),
+                                is_primary: false,
+                                is_up,
+                                ipv4: None,
+                                ipv6: None,
+                                rx_bytes_per_sec: 0.0,
+                                tx_bytes_per_sec: 0.0,
+                                total_rx_bytes: 0,
+                                total_tx_bytes: 0,
+                            });
+                            if !ifa.ifa_addr.is_null() {
+                                let fam = (*ifa.ifa_addr).sa_family as i32;
+                                if fam == libc::AF_INET {
+                                    let sin = &*(ifa.ifa_addr.cast::<libc::sockaddr_in>());
+                                    let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+                                    if !ip.is_loopback() && !ip.is_link_local() {
+                                        entry.ipv4 = Some(ip.to_string());
+                                    }
+                                } else if fam == libc::AF_INET6 {
+                                    let sin6 = &*(ifa.ifa_addr.cast::<libc::sockaddr_in6>());
+                                    let ip = Ipv6Addr::from(sin6.sin6_addr.s6_addr);
+                                    if !ip.is_loopback() && !ip.is_unicast_link_local() {
+                                        entry.ipv6 = Some(ip.to_string());
+                                    }
+                                } else if fam == libc::AF_LINK && !ifa.ifa_data.is_null() {
+                                    let data = &*(ifa.ifa_data.cast::<if_data_darwin>());
+                                    entry.total_rx_bytes = data.ifi_ibytes as u64;
+                                    entry.total_tx_bytes = data.ifi_obytes as u64;
+                                }
+                            }
+                        }
+                    }
+                    cur = ifa.ifa_next;
+                }
+                libc::freeifaddrs(addrs);
+            }
+        }
+
+        let mut total_rx = 0.0;
+        let mut total_tx = 0.0;
+        let mut interfaces: Vec<NetworkInterface> = if_map
+            .into_values()
+            .filter(|i| i.is_up && (i.ipv4.is_some() || i.total_rx_bytes > 0))
+            .map(|mut i| {
+                let (prx, ptx) = self
+                    .prev_if
+                    .insert(i.name.clone(), (i.total_rx_bytes, i.total_tx_bytes))
+                    .unwrap_or((i.total_rx_bytes, i.total_tx_bytes));
+                i.rx_bytes_per_sec = i.total_rx_bytes.saturating_sub(prx) as f64 / dt;
+                i.tx_bytes_per_sec = i.total_tx_bytes.saturating_sub(ptx) as f64 / dt;
+                if i.ipv4.is_some() {
+                    total_rx += i.rx_bytes_per_sec;
+                    total_tx += i.tx_bytes_per_sec;
+                }
+                i
+            })
+            .collect();
+
+        interfaces.sort_by(|a, b| {
+            let score = |x: &NetworkInterface| {
+                (x.name == "en0") as u8 * 8
+                    + (x.name.starts_with("pdp_ip")) as u8 * 4
+                    + (x.ipv4.is_some() as u8) * 2
+            };
+            score(b).cmp(&score(a))
+        });
+        let primary = interfaces.first().map(|i| i.name.clone());
+        if let Some(f) = interfaces.first_mut() {
+            f.is_primary = true;
+        }
+
+        NetworkStats {
+            primary_interface: primary,
+            public_ip,
+            ping: PingStats {
+                host: self.ping_host.clone(),
+                latency_ms: None,
+                reachable: !interfaces.is_empty(),
+                history_ms: Vec::new(),
+            },
+            wifi: WifiStats {
+                connected: interfaces.iter().any(|i| i.name == "en0" && i.ipv4.is_some()),
+                interface: "en0".to_string(),
+                ssid: None,
+                rssi_dbm: None,
+                noise_dbm: None,
+                tx_rate_mbps: None,
+                channel: None,
+            },
+            top_processes: Vec::new(),
+            total_rx_bytes_per_sec: total_rx,
+            total_tx_bytes_per_sec: total_tx,
+            interfaces,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. GPU, Sensors, Battery, Bluetooth, Processes (Sandbox-safe; enriched in Swift)
+// ---------------------------------------------------------------------------
+
+pub struct GpuCollector;
+impl GpuCollector {
+    pub fn new() -> Self {
+        Self
+    }
+    pub fn sample(&mut self, _dt_secs: f64) -> GpuStats {
+        GpuStats {
+            devices: vec![GpuDevice {
+                name: "Apple GPU (Metal)".to_string(),
+                ..Default::default()
+            }],
+            primary_utilization_pct: 0.0,
+            top_processes: Vec::new(),
+        }
+    }
+}
+
+pub struct SensorCollector;
+impl SensorCollector {
+    pub fn new() -> Self {
+        Self
+    }
+    pub fn set_fan_preset(&self, _preset: &str) -> Result<String, String> {
+        Err("Fan control not available on mobile/spatial Apple devices".to_string())
+    }
+    pub fn sample(&self) -> SensorStats {
+        SensorStats::default()
+    }
+}
+
+pub fn sample_battery() -> BatteryStats {
+    BatteryStats {
+        power_source: "Battery".to_string(),
+        ..Default::default()
+    }
+}
+
+pub fn sample_bluetooth_batteries() -> Vec<BluetoothDeviceBattery> {
+    Vec::new()
+}
+
+pub struct ProcessCollector;
+impl ProcessCollector {
+    pub fn new() -> Self {
+        Self
+    }
+    pub fn sample(&mut self, _dt_secs: f64, _limit: usize) -> ProcessStats {
+        ProcessStats::default()
+    }
+}

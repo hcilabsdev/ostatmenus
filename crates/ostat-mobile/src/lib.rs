@@ -1,0 +1,278 @@
+//! Pure-Rust C ABI (iOS, iPadOS, visionOS) and Android JNI bridge for OStatMenus.
+
+use std::ffi::{c_char, CStr, CString};
+use std::path::PathBuf;
+use std::ptr;
+use std::sync::{Mutex, OnceLock};
+
+use ostat_core::TelemetryCollector;
+#[cfg(not(target_os = "android"))]
+use ostat_history::{HistoryRange, HistoryStore};
+
+struct MobileEngine {
+    collector: TelemetryCollector,
+    #[cfg(not(target_os = "android"))]
+    history_db: Option<HistoryStore>,
+}
+
+static ENGINE: OnceLock<Mutex<MobileEngine>> = OnceLock::new();
+
+fn ensure_engine(db_path: Option<PathBuf>) -> &'static Mutex<MobileEngine> {
+    ENGINE.get_or_init(|| {
+        let mut collector = TelemetryCollector::new(120);
+        let _ = collector.sample();
+        #[cfg(not(target_os = "android"))]
+        let history_db = db_path.and_then(|p| HistoryStore::open(&p).ok());
+        #[cfg(target_os = "android")]
+        let _ = db_path;
+        Mutex::new(MobileEngine {
+            collector,
+            #[cfg(not(target_os = "android"))]
+            history_db,
+        })
+    })
+}
+
+fn build_sample_json() -> String {
+    let mtx = ensure_engine(None);
+    let Ok(mut eng) = mtx.lock() else {
+        return "{}".to_string();
+    };
+    let snap = eng.collector.sample();
+    #[cfg(not(target_os = "android"))]
+    if let Some(db) = eng.history_db.as_mut() {
+        let _ = db.record_snapshot(&snap, 2);
+    }
+    let h = &eng.collector.history;
+    let payload = serde_json::json!({
+        "snapshot": snap,
+        "history": {
+            "cpu": h.cpu.iter().copied().collect::<Vec<_>>(),
+            "gpu": h.gpu.iter().copied().collect::<Vec<_>>(),
+            "memory_pct": h.memory_pct.iter().copied().collect::<Vec<_>>(),
+            "memory_pressure": h.memory_pressure.iter().copied().collect::<Vec<_>>(),
+            "disk_io": h.disk_io.iter().copied().collect::<Vec<_>>(),
+            "network": h.network.iter().copied().collect::<Vec<_>>(),
+            "cpu_temp_c": h.cpu_temp_c.iter().copied().collect::<Vec<_>>(),
+            "battery_pct": h.battery_pct.iter().copied().collect::<Vec<_>>(),
+        }
+    });
+    serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
+}
+
+fn build_history_json(metric: &str, range: &str, buckets: i32) -> String {
+    let mtx = ensure_engine(None);
+    let Ok(eng) = mtx.lock() else {
+        return "{}".to_string();
+    };
+    let b = buckets.clamp(16, 180) as i64;
+
+    #[cfg(not(target_os = "android"))]
+    if let Some(db) = eng.history_db.as_ref() {
+        let hr = match range {
+            "1h" => HistoryRange::OneHour,
+            "24h" => HistoryRange::TwentyFourHours,
+            "7d" => HistoryRange::SevenDays,
+            "30d" => HistoryRange::ThirtyDays,
+            _ => HistoryRange::Live,
+        };
+        if hr != HistoryRange::Live {
+            let now_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let val = match metric {
+                "cpu" => serde_json::json!({
+                    "metric": "cpu", "range": range,
+                    "series": db.query_cpu_series(hr, now_unix, b)
+                }),
+                "memory" => serde_json::json!({
+                    "metric": "memory", "range": range,
+                    "series": db.query_memory_pressure_series(hr, now_unix, b)
+                }),
+                "network" => serde_json::json!({
+                    "metric": "network", "range": range,
+                    "series": db.query_network_series(hr, now_unix, b)
+                }),
+                "disks" => serde_json::json!({
+                    "metric": "disks", "range": range,
+                    "series": db.query_disk_series(hr, now_unix, b)
+                }),
+                _ => serde_json::json!({ "metric": metric, "range": range, "series": [] }),
+            };
+            return serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
+        }
+    }
+
+    let _ = b;
+    let h = &eng.collector.history;
+    let val = match metric {
+        "cpu" => serde_json::json!({
+            "metric": "cpu", "range": range,
+            "series": h.cpu.iter().copied().collect::<Vec<_>>()
+        }),
+        "memory" => serde_json::json!({
+            "metric": "memory", "range": range,
+            "series": h.memory_pressure.iter().copied().collect::<Vec<_>>()
+        }),
+        "network" => serde_json::json!({
+            "metric": "network", "range": range,
+            "series": h.network.iter().copied().collect::<Vec<_>>()
+        }),
+        "disks" => serde_json::json!({
+            "metric": "disks", "range": range,
+            "series": h.disk_io.iter().copied().collect::<Vec<_>>()
+        }),
+        _ => serde_json::json!({ "metric": metric, "range": range, "series": [] }),
+    };
+    serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string())
+}
+
+// ---------------------------------------------------------------------------
+// C ABI Exports (iOS, iPadOS, visionOS)
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_init(db_path_utf8: *const c_char) -> bool {
+    let path = if !db_path_utf8.is_null() {
+        let s = unsafe { CStr::from_ptr(db_path_utf8) }.to_string_lossy();
+        if s.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(s.into_owned()))
+        }
+    } else {
+        None
+    };
+    let _ = ensure_engine(path);
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_sample_json() -> *mut c_char {
+    let s = build_sample_json();
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_history_json(
+    metric: *const c_char,
+    range: *const c_char,
+    buckets: i32,
+) -> *mut c_char {
+    let m = if !metric.is_null() {
+        unsafe { CStr::from_ptr(metric) }.to_string_lossy().into_owned()
+    } else {
+        "cpu".to_string()
+    };
+    let r = if !range.is_null() {
+        unsafe { CStr::from_ptr(range) }.to_string_lossy().into_owned()
+    } else {
+        "Live".to_string()
+    };
+    let s = build_history_json(&m, &r, buckets);
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_free_string(ptr: *mut c_char) {
+    if !ptr.is_null() {
+        unsafe {
+            let _ = CString::from_raw(ptr);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Crate Raw Android JNI Exports (`org.ostatmenus.OStatBridge`)
+// ---------------------------------------------------------------------------
+
+#[cfg(target_os = "android")]
+#[allow(non_snake_case, non_camel_case_types)]
+mod android_jni {
+    use super::*;
+    use std::ffi::c_void;
+
+    type jclass = *mut c_void;
+    type jstring = *mut c_void;
+    type jint = i32;
+    type jboolean = u8;
+
+    #[repr(C)]
+    pub struct JNINativeInterface {
+        _reserved: [*const c_void; 4],
+        _fn_table_head: [*const c_void; 163],
+        NewStringUTF: unsafe extern "C" fn(*mut *const JNINativeInterface, *const c_char) -> jstring,
+        _mid: [*const c_void; 1],
+        GetStringUTFChars: unsafe extern "C" fn(
+            *mut *const JNINativeInterface,
+            jstring,
+            *mut jboolean,
+        ) -> *const c_char,
+        ReleaseStringUTFChars: unsafe extern "C" fn(
+            *mut *const JNINativeInterface,
+            jstring,
+            *const c_char,
+        ),
+    }
+
+    type JNIEnv = *mut *const JNINativeInterface;
+
+    unsafe fn jstr_to_string(env: JNIEnv, s: jstring) -> String {
+        if env.is_null() || s.is_null() {
+            return String::new();
+        }
+        let vtbl = &**env;
+        let ptr = (vtbl.GetStringUTFChars)(env, s, ptr::null_mut());
+        if ptr.is_null() {
+            return String::new();
+        }
+        let out = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        (vtbl.ReleaseStringUTFChars)(env, s, ptr);
+        out
+    }
+
+    unsafe fn string_to_jstr(env: JNIEnv, s: &str) -> jstring {
+        if env.is_null() {
+            return ptr::null_mut();
+        }
+        let vtbl = &**env;
+        let cs = CString::new(s).unwrap_or_else(|_| CString::new("{}").unwrap());
+        (vtbl.NewStringUTF)(env, cs.as_ptr())
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeInit(
+        env: JNIEnv,
+        _cls: jclass,
+        db_path: jstring,
+    ) -> jboolean {
+        let p = jstr_to_string(env, db_path);
+        let opt = if p.is_empty() { None } else { Some(PathBuf::from(p)) };
+        let _ = ensure_engine(opt);
+        1
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeSampleJson(
+        env: JNIEnv,
+        _cls: jclass,
+    ) -> jstring {
+        let json = build_sample_json();
+        string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeHistoryJson(
+        env: JNIEnv,
+        _cls: jclass,
+        metric: jstring,
+        range: jstring,
+        buckets: jint,
+    ) -> jstring {
+        let m = jstr_to_string(env, metric);
+        let r = jstr_to_string(env, range);
+        let json = build_history_json(&m, &r, buckets);
+        string_to_jstr(env, &json)
+    }
+}

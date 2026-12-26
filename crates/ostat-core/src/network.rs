@@ -80,8 +80,10 @@ pub struct NetworkStats {
     pub interfaces: Vec<NetworkInterface>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub use crate::linux::NetworkCollector;
+#[cfg(any(target_os = "ios", target_os = "visionos"))]
+pub use crate::apple_mobile::NetworkCollector;
 #[cfg(target_os = "windows")]
 pub use crate::windows::NetworkCollector;
 

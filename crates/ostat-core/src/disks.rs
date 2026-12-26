@@ -55,8 +55,10 @@ pub struct DiskStats {
     pub smart_drives: Vec<SmartDriveInfo>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub use crate::linux::DiskCollector;
+#[cfg(any(target_os = "ios", target_os = "visionos"))]
+pub use crate::apple_mobile::DiskCollector;
 #[cfg(target_os = "windows")]
 pub use crate::windows::DiskCollector;
 

@@ -1,0 +1,780 @@
+package org.ostatmenus
+
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.TrafficStats
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.PowerManager
+import android.os.StatFs
+import android.os.SystemClock
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.*
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+// ---------------------------------------------------------------------------
+// Themes & Telemetry Models
+// ---------------------------------------------------------------------------
+
+enum class GlassTheme(
+    val label: String,
+    val isLight: Boolean,
+    val bgTop: Color,
+    val bgBot: Color,
+    val accent: Color,
+    val secondary: Color,
+    val cardBg: Color,
+    val border: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+) {
+    LiquidGlassDark(
+        "Liquid Glass Dark", false,
+        Color(0xFF0D1224), Color(0xFF170F29),
+        Color(0xFF668FFF), Color(0xFFEB669E),
+        Color(0x90161C30), Color(0x38D6E6FF),
+        Color(0xFFFCFDFF), Color(0xFFB5C4E0),
+    ),
+    LiquidGlassLight(
+        "Liquid Glass Light", true,
+        Color(0xFFE3EDFC), Color(0xFFF0F2FC),
+        Color(0xFF296BEB), Color(0xFFE04D87),
+        Color(0xB8FFFFFF), Color(0xCCFFFFFF),
+        Color(0xFF141A29), Color(0xFF52617A),
+    ),
+    MidnightOled(
+        "Midnight OLED", false,
+        Color(0xFF030308), Color(0xFF080A12),
+        Color(0xFF668FFF), Color(0xFFEB669E),
+        Color(0xA60B0E17), Color(0x30C8DCFF),
+        Color(0xFFFFFFFF), Color(0xFFA0AEC8),
+    ),
+    NordFrost(
+        "Nord Frost", false,
+        Color(0xFF1C2636), Color(0xFF263345),
+        Color(0xFF88C0D0), Color(0xFFBF616A),
+        Color(0x902E3440), Color(0x4088C0D0),
+        Color(0xFFECEFF4), Color(0xFFD8DEE9),
+    ),
+    SunsetGlass(
+        "Sunset Glass", false,
+        Color(0xFF260F21), Color(0xFF140D29),
+        Color(0xFFFA8F5C), Color(0xFFF55C94),
+        Color(0x90291426), Color(0x40FFB08C),
+        Color(0xFFFFF8F2), Color(0xFFE3B8C8),
+    )
+}
+
+data class MobileTelemetry(
+    val cpuTotalPct: Double = 0.0,
+    val cpuUserPct: Double = 0.0,
+    val cpuSysPct: Double = 0.0,
+    val cpuCores: Int = Runtime.getRuntime().availableProcessors(),
+    val coreValues: List<Double> = emptyList(),
+    val memUsedBytes: Long = 0L,
+    val memTotalBytes: Long = 1L,
+    val memPct: Double = 0.0,
+    val storageUsedBytes: Long = 0L,
+    val storageTotalBytes: Long = 1L,
+    val storageFreeBytes: Long = 0L,
+    val storagePct: Double = 0.0,
+    val netRxBps: Double = 0.0,
+    val netTxBps: Double = 0.0,
+    val netTotalRx: Long = 0L,
+    val netTotalTx: Long = 0L,
+    val batteryPct: Double = 100.0,
+    val batteryCharging: Boolean = false,
+    val batteryTempC: Double = 28.0,
+    val thermalStatus: String = "Nominal",
+    val thermalFrac: Double = 0.25,
+    val uptimeSecs: Long = 0L,
+    val moonPhase: Double = 0.5,
+    val moonName: String = "Full Moon",
+    val sunrise: String = "--",
+    val sunset: String = "--",
+    val cpuSeries: List<Pair<Double, Double>> = emptyList(),
+    val netSeries: List<Pair<Double, Double>> = emptyList(),
+    val rustEngineActive: Boolean = false,
+)
+
+data class WeatherState(
+    val available: Boolean = false,
+    val city: String = "Local",
+    val tempC: Double = 0.0,
+    val condition: String = "Loading...",
+    val highC: Double = 0.0,
+    val lowC: Double = 0.0,
+    val humidity: Int = 0,
+)
+
+enum class NavTab(val title: String) {
+    Overview("Overview"),
+    Cpu("CPU"),
+    Memory("Memory"),
+    Storage("Storage"),
+    Network("Network"),
+    Thermal("Thermal"),
+    Power("Power"),
+    Weather("Weather"),
+    Astronomy("Sky"),
+    Settings("Settings")
+}
+
+// ---------------------------------------------------------------------------
+// Activity
+// ---------------------------------------------------------------------------
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        OStatBridge.safeInit(filesDir.absolutePath + "/history.sqlite")
+        setContent {
+            OStatMenusAndroidApp(this)
+        }
+    }
+}
+
+@Composable
+fun OStatMenusAndroidApp(context: Context) {
+    var theme by remember { mutableStateOf(GlassTheme.LiquidGlassDark) }
+    var fahrenheit by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(NavTab.Overview) }
+    var telemetry by remember { mutableStateOf(MobileTelemetry()) }
+    var weather by remember { mutableStateOf(WeatherState()) }
+
+    val cpuHist = remember { mutableStateListOf<Pair<Double, Double>>() }
+    val netHist = remember { mutableStateListOf<Pair<Double, Double>>() }
+    var prevRx by remember { mutableLongStateOf(TrafficStats.getTotalRxBytes().coerceAtLeast(0)) }
+    var prevTx by remember { mutableLongStateOf(TrafficStats.getTotalTxBytes().coerceAtLeast(0)) }
+    var prevMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+
+    // Live 2s telemetry loop combining Rust JNI engine + Android hardware APIs
+    LaunchedEffect(Unit) {
+        while (true) {
+            val snap = withContext(Dispatchers.IO) {
+                val nowMs = SystemClock.elapsedRealtime()
+                val dt = max(0.25, (nowMs - prevMs) / 1000.0)
+                val rxNow = TrafficStats.getTotalRxBytes().coerceAtLeast(0)
+                val txNow = TrafficStats.getTotalTxBytes().coerceAtLeast(0)
+                val rxBps = max(0.0, (rxNow - prevRx) / dt)
+                val txBps = max(0.0, (txNow - prevTx) / dt)
+                prevRx = rxNow; prevTx = txNow; prevMs = nowMs
+
+                // Native Android Memory / Storage / Battery / Thermal
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                val mi = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(mi)
+                val memTot = max(1L, mi.totalMem)
+                val memUsed = max(0L, memTot - mi.availMem)
+
+                val statFs = StatFs(Environment.getDataDirectory().path)
+                val sTot = max(1L, statFs.totalBytes)
+                val sFree = statFs.availableBytes
+                val sUsed = max(0L, sTot - sFree)
+
+                val batIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val lvl = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, 100) ?: 100
+                val sc = batIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+                val batPct = (lvl * 100.0 / max(1, sc)).coerceIn(0.0, 100.0)
+                val batStatus = batIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                val charging = batStatus == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    batStatus == BatteryManager.BATTERY_STATUS_FULL
+                val batTempC = (batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 280) ?: 280) / 10.0
+
+                val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                val (thermLabel, thermFrac) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    when (pm.currentThermalStatus) {
+                        PowerManager.THERMAL_STATUS_NONE -> "Nominal" to 0.22
+                        PowerManager.THERMAL_STATUS_LIGHT -> "Light" to 0.40
+                        PowerManager.THERMAL_STATUS_MODERATE -> "Moderate" to 0.60
+                        PowerManager.THERMAL_STATUS_SEVERE -> "Severe" to 0.80
+                        else -> "Critical" to 0.96
+                    }
+                } else {
+                    "Nominal" to 0.25
+                }
+
+                // Pure-Rust JNI snapshot enrichment
+                var cpuTot = 0.0
+                var cpuU = 0.0
+                var cpuS = 0.0
+                var cores = emptyList<Double>()
+                var moonPhase = 0.5
+                var moonName = "Full Moon"
+                var sunrise = "--"
+                var sunset = "--"
+                val rawJson = OStatBridge.safeSampleJson()
+                if (rawJson != null) {
+                    try {
+                        val root = JSONObject(rawJson)
+                        val s = root.optJSONObject("snapshot")
+                        val cpu = s?.optJSONObject("cpu")
+                        if (cpu != null) {
+                            cpuTot = cpu.optDouble("total_pct", 0.0)
+                            cpuU = cpu.optDouble("user_pct", 0.0)
+                            cpuS = cpu.optDouble("system_pct", 0.0)
+                            val arr = cpu.optJSONArray("cores")
+                            if (arr != null) {
+                                cores = (0 until arr.length()).map {
+                                    arr.getJSONObject(it).optDouble("total_pct", 0.0)
+                                }
+                            }
+                        }
+                        val astro = s?.optJSONObject("astronomy")
+                        if (astro != null) {
+                            moonPhase = astro.optDouble("moon_phase", 0.5)
+                            moonName = astro.optString("moon_phase_name", "Moon")
+                            sunrise = astro.optString("sunrise", "--")
+                            sunset = astro.optString("sunset", "--")
+                        }
+                    } catch (_: Throwable) {}
+                }
+
+                MobileTelemetry(
+                    cpuTotalPct = cpuTot,
+                    cpuUserPct = cpuU,
+                    cpuSysPct = cpuS,
+                    coreValues = cores,
+                    memUsedBytes = memUsed,
+                    memTotalBytes = memTot,
+                    memPct = memUsed * 100.0 / memTot,
+                    storageUsedBytes = sUsed,
+                    storageTotalBytes = sTot,
+                    storageFreeBytes = sFree,
+                    storagePct = sUsed * 100.0 / sTot,
+                    netRxBps = rxBps,
+                    netTxBps = txBps,
+                    netTotalRx = rxNow,
+                    netTotalTx = txNow,
+                    batteryPct = batPct,
+                    batteryCharging = charging,
+                    batteryTempC = batTempC,
+                    thermalStatus = thermLabel,
+                    thermalFrac = thermFrac,
+                    uptimeSecs = SystemClock.elapsedRealtime() / 1000L,
+                    moonPhase = moonPhase,
+                    moonName = moonName,
+                    sunrise = sunrise,
+                    sunset = sunset,
+                    rustEngineActive = OStatBridge.isNativeLoaded,
+                )
+            }
+            if (cpuHist.size >= 48) cpuHist.removeAt(0)
+            cpuHist.add(snap.cpuUserPct to snap.cpuSysPct)
+            if (netHist.size >= 48) netHist.removeAt(0)
+            netHist.add(snap.netRxBps to snap.netTxBps)
+            telemetry = snap.copy(cpuSeries = cpuHist.toList(), netSeries = netHist.toList())
+            delay(2000)
+        }
+    }
+
+    // Background Open-Meteo weather fetch
+    LaunchedEffect(Unit) {
+        weather = withContext(Dispatchers.IO) { fetchAndroidWeather() }
+    }
+
+    val isTablet = LocalConfiguration.current.screenWidthDp >= 700
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(theme.bgTop, theme.bgBot)))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Header + Top Liquid Glass Ticker
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "OStatMenus",
+                color = theme.textPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                Build.MODEL,
+                color = theme.textSecondary,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+
+        // Composable Status Strip Pill
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 12.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(99.dp))
+                .background(theme.cardBg)
+                .border(1.dp, theme.border, RoundedCornerShape(99.dp))
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TickerChip("CPU", "${telemetry.cpuTotalPct.toInt()}%", tab == NavTab.Cpu, theme) { tab = NavTab.Cpu }
+            TickerChip("MEM", "${telemetry.memPct.toInt()}%", tab == NavTab.Memory, theme) { tab = NavTab.Memory }
+            TickerChip("SSD", "${telemetry.storagePct.toInt()}%", tab == NavTab.Storage, theme) { tab = NavTab.Storage }
+            TickerChip("NET", "↓${fmtRate(telemetry.netRxBps)}", tab == NavTab.Network, theme) { tab = NavTab.Network }
+            TickerChip("BAT", "${telemetry.batteryPct.toInt()}%", tab == NavTab.Power, theme) { tab = NavTab.Power }
+            if (weather.available) {
+                TickerChip(weather.city, fmtTemp(weather.tempC, fahrenheit), tab == NavTab.Weather, theme) { tab = NavTab.Weather }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Main Content Area
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (tab) {
+                NavTab.Overview -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(if (isTablet) 2 else 1),
+                        contentPadding = PaddingValues(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item { CpuGlassCard(telemetry, theme) }
+                        item { MemoryGlassCard(telemetry, theme) }
+                        item { StorageGlassCard(telemetry, theme) }
+                        item { NetworkGlassCard(telemetry, theme) }
+                        item { ThermalPowerGlassCard(telemetry, theme, fahrenheit) }
+                        item { WeatherAstroGlassCard(telemetry, weather, theme, fahrenheit) }
+                    }
+                }
+                NavTab.Settings -> {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        GlassCardBox("LIQUID GLASS THEME", theme.label, theme) {
+                            GlassTheme.entries.forEach { th ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { theme = th }
+                                        .padding(vertical = 8.dp, horizontal = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(Modifier.size(12.dp).clip(CircleShape).background(th.accent))
+                                    Spacer(Modifier.width(6.dp))
+                                    Box(Modifier.size(12.dp).clip(CircleShape).background(th.secondary))
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(th.label, color = theme.textPrimary, fontSize = 14.sp)
+                                    Spacer(Modifier.weight(1f))
+                                    if (theme == th) {
+                                        Text("✓", color = theme.accent, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                        GlassCardBox("PREFERENCES", "Apache-2.0", theme) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Use Fahrenheit (°F)", color = theme.textPrimary, fontSize = 14.sp)
+                                Spacer(Modifier.weight(1f))
+                                Switch(checked = fahrenheit, onCheckedChange = { fahrenheit = it })
+                            }
+                            InfoRow("Rust JNI Core", if (telemetry.rustEngineActive) "Active (ostat_mobile)" else "Android Native", theme)
+                            InfoRow("Device", "${Build.MANUFACTURER} ${Build.MODEL}", theme)
+                            InfoRow("Android", "API ${Build.VERSION.SDK_INT} (${Build.VERSION.RELEASE})", theme)
+                        }
+                    }
+                }
+                else -> {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        when (tab) {
+                            NavTab.Cpu -> CpuGlassCard(telemetry, theme)
+                            NavTab.Memory -> MemoryGlassCard(telemetry, theme)
+                            NavTab.Storage -> StorageGlassCard(telemetry, theme)
+                            NavTab.Network -> NetworkGlassCard(telemetry, theme)
+                            NavTab.Thermal, NavTab.Power -> ThermalPowerGlassCard(telemetry, theme, fahrenheit)
+                            NavTab.Weather, NavTab.Astronomy -> WeatherAstroGlassCard(telemetry, weather, theme, fahrenheit)
+                            else -> CpuGlassCard(telemetry, theme)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Liquid Glass Navigation Pill
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(99.dp))
+                .background(theme.cardBg)
+                .border(1.dp, theme.border, RoundedCornerShape(99.dp))
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            NavTab.entries.forEach { item ->
+                val active = tab == item
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (active) theme.accent else Color.Transparent)
+                        .clickable { tab = item }
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        item.title,
+                        color = if (active) Color.White else theme.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Liquid Glass Cards & Custom Canvas Charts
+// ---------------------------------------------------------------------------
+
+@Composable
+fun GlassCardBox(
+    title: String,
+    trailing: String,
+    theme: GlassTheme,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(theme.cardBg)
+            .border(1.dp, theme.border, RoundedCornerShape(18.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = theme.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+            Spacer(Modifier.weight(1f))
+            Text(trailing, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+        }
+        content()
+    }
+}
+
+@Composable
+fun TickerChip(label: String, value: String, active: Boolean, theme: GlassTheme, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(99.dp))
+            .background(if (active) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
+            .border(1.dp, if (active) theme.accent else Color.Transparent, RoundedCornerShape(99.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Text(label, color = theme.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text(value, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+fun RingGaugeBox(frac: Double, label: String, value: String, tint: Color, theme: GlassTheme) {
+    Box(modifier = Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+            drawArc(Color.White.copy(alpha = 0.12f), 0f, 360f, false, style = stroke)
+            drawArc(tint, -90f, (frac.coerceIn(0.0, 1.0) * 360.0).toFloat(), false, style = stroke)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(value, color = theme.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+            if (label.isNotEmpty()) {
+                Text(label, color = theme.textSecondary, fontSize = 9.sp)
+            }
+        }
+    }
+}
+
+@Composable
+fun CpuGlassCard(t: MobileTelemetry, theme: GlassTheme) {
+    GlassCardBox("CPU & CORES", "${t.cpuTotalPct.toInt()}% · ${t.cpuCores} Cores", theme) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(82.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black.copy(alpha = if (theme.isLight) 0.06f else 0.28f))
+                .padding(6.dp)
+        ) {
+            val bars = 48
+            val slot = size.width / bars
+            val bw = max(2f, slot - 2f)
+            val data = t.cpuSeries.takeLast(bars)
+            val offset = max(0, bars - data.size)
+            data.forEachIndexed { idx, (u, s) ->
+                val x = (offset + idx) * slot
+                val uh = ((u.coerceIn(0.0, 100.0) / 100.0) * size.height).toFloat()
+                val sh = ((s.coerceIn(0.0, 100.0 - u) / 100.0) * size.height).toFloat()
+                if (uh > 1f) {
+                    drawRoundRect(theme.accent, Offset(x, size.height - uh), Size(bw, uh), CornerRadius(2f, 2f))
+                }
+                if (sh > 1f) {
+                    drawRoundRect(theme.secondary, Offset(x, size.height - uh - sh), Size(bw, sh), CornerRadius(2f, 2f))
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            Text("● User ${"%.1f".format(t.cpuUserPct)}%", color = theme.accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Spacer(Modifier.weight(1f))
+            Text("● System ${"%.1f".format(t.cpuSysPct)}%", color = theme.secondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Spacer(Modifier.weight(1f))
+            Text("Up ${fmtUptime(t.uptimeSecs)}", color = theme.textSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        }
+    }
+}
+
+@Composable
+fun MemoryGlassCard(t: MobileTelemetry, theme: GlassTheme) {
+    GlassCardBox("MEMORY", "${fmtBytes(t.memUsedBytes)} / ${fmtBytes(t.memTotalBytes)}", theme) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            RingGaugeBox(t.memPct / 100.0, "RAM", "${t.memPct.toInt()}%", theme.accent, theme)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                InfoRow("Used", fmtBytes(t.memUsedBytes), theme)
+                InfoRow("Available", fmtBytes(max(0L, t.memTotalBytes - t.memUsedBytes)), theme)
+                InfoRow("Total", fmtBytes(t.memTotalBytes), theme)
+            }
+        }
+    }
+}
+
+@Composable
+fun StorageGlassCard(t: MobileTelemetry, theme: GlassTheme) {
+    GlassCardBox("STORAGE", "${t.storagePct.toInt()}% Used", theme) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            RingGaugeBox(t.storagePct / 100.0, "SSD", "${t.storagePct.toInt()}%", Color(0xFF47D6A3), theme)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                InfoRow("Free", fmtBytes(t.storageFreeBytes), theme)
+                InfoRow("Used", fmtBytes(t.storageUsedBytes), theme)
+                InfoRow("Capacity", fmtBytes(t.storageTotalBytes), theme)
+            }
+        }
+    }
+}
+
+@Composable
+fun NetworkGlassCard(t: MobileTelemetry, theme: GlassTheme) {
+    GlassCardBox("NETWORK", "↓${fmtRate(t.netRxBps)}  ↑${fmtRate(t.netTxBps)}", theme) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(70.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black.copy(alpha = if (theme.isLight) 0.06f else 0.28f))
+                .padding(6.dp)
+        ) {
+            val midY = size.height * 0.5f
+            drawLine(Color.White.copy(alpha = 0.16f), Offset(0f, midY), Offset(size.width, midY), 1f)
+            val data = t.netSeries.takeLast(48)
+            val peak = max(1024.0, data.flatMap { listOf(it.first, it.second) }.maxOrNull() ?: 1024.0)
+            val slot = size.width / 48f
+            val bw = max(2f, slot - 2f)
+            val offset = max(0, 48 - data.size)
+            data.forEachIndexed { idx, (rx, tx) ->
+                val x = (offset + idx) * slot
+                val rh = (min(1.0, rx / peak) * (midY - 2f)).toFloat()
+                val th = (min(1.0, tx / peak) * (midY - 2f)).toFloat()
+                if (rh > 1f) drawRoundRect(theme.accent, Offset(x, midY - rh), Size(bw, rh), CornerRadius(2f, 2f))
+                if (th > 1f) drawRoundRect(theme.secondary, Offset(x, midY + 1f), Size(bw, th), CornerRadius(2f, 2f))
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            Text("Total ↓ ${fmtBytes(t.netTotalRx)}", color = theme.textSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Spacer(Modifier.weight(1f))
+            Text("Total ↑ ${fmtBytes(t.netTotalTx)}", color = theme.textSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        }
+    }
+}
+
+@Composable
+fun ThermalPowerGlassCard(t: MobileTelemetry, theme: GlassTheme, fahrenheit: Boolean) {
+    GlassCardBox("POWER & THERMAL", "${t.thermalStatus} · ${fmtTemp(t.batteryTempC, fahrenheit)}", theme) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            RingGaugeBox(
+                t.batteryPct / 100.0,
+                if (t.batteryCharging) "CHG" else "BAT",
+                "${t.batteryPct.toInt()}%",
+                if (t.batteryPct < 20) Color(0xFFF55770) else Color(0xFF52DB8A),
+                theme
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                InfoRow("Thermal State", t.thermalStatus, theme)
+                InfoRow("Battery Temp", fmtTemp(t.batteryTempC, fahrenheit), theme)
+                InfoRow("Status", if (t.batteryCharging) "Charging / AC" else "Discharging", theme)
+            }
+        }
+    }
+}
+
+@Composable
+fun WeatherAstroGlassCard(t: MobileTelemetry, w: WeatherState, theme: GlassTheme, fahrenheit: Boolean) {
+    GlassCardBox("WEATHER & SKY", "${w.city} · ${t.moonName}", theme) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Canvas(Modifier.size(52.dp)) {
+                val r = size.minDimension * 0.45f
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.5f
+                drawCircle(Color(0xFF23283D), r, Offset(cx, cy))
+                val p = ((t.moonPhase % 1.0) + 1.0) % 1.0
+                val cosP = cos(2.0 * Math.PI * p)
+                val steps = r.toInt().coerceAtLeast(10)
+                for (i in -steps..steps) {
+                    val dy = (i.toDouble() / steps) * r
+                    val hw = sqrt(max(0.0, r * r - dy * dy))
+                    val tx = hw * cosP
+                    val lx = if (p < 0.5) cx + tx else cx - hw
+                    val rx = if (p < 0.5) cx + hw else cx - tx
+                    if (rx > lx) {
+                        drawRect(Color(0xFFFAE69E), Offset(lx.toFloat(), (cy + dy).toFloat()), Size((rx - lx).toFloat(), 1.5f))
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    if (w.available) "${fmtTemp(w.tempC, fahrenheit)} · ${w.condition}" else "Weather syncing...",
+                    color = theme.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold
+                )
+                InfoRow("Sunrise / Sunset", "${t.sunrise} / ${t.sunset}", theme)
+                InfoRow("Local Time", SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()), theme)
+            }
+        }
+    }
+}
+
+@Composable
+fun InfoRow(k: String, v: String, theme: GlassTheme) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(k, color = theme.textSecondary, fontSize = 11.sp)
+        Spacer(Modifier.weight(1f))
+        Text(v, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+    }
+}
+
+private fun fmtBytes(b: Long): String {
+    val d = b.toDouble()
+    return when {
+        d >= 1e12 -> "%.2f TB".format(d / 1e12)
+        d >= 1e9 -> "%.2f GB".format(d / 1e9)
+        d >= 1e6 -> "%.1f MB".format(d / 1e6)
+        d >= 1e3 -> "%.0f KB".format(d / 1e3)
+        else -> "$b B"
+    }
+}
+
+private fun fmtRate(bps: Double): String = when {
+    bps >= 1e9 -> "%.1f GB/s".format(bps / 1e9)
+    bps >= 1e6 -> "%.1f MB/s".format(bps / 1e6)
+    bps >= 1e3 -> "%.0f KB/s".format(bps / 1e3)
+    else -> "%.0f B/s".format(bps)
+}
+
+private fun fmtTemp(c: Double, f: Boolean): String =
+    if (f) "${(c * 9.0 / 5.0 + 32.0).toInt()}°F" else "${c.toInt()}°C"
+
+private fun fmtUptime(s: Long): String {
+    val h = s / 3600
+    val m = (s % 3600) / 60
+    return if (h > 0) "${h}h ${m}m" else "${m}m ${s % 60}s"
+}
+
+private fun fetchAndroidWeather(): WeatherState {
+    return try {
+        val ipConn = URL("https://ipwho.is/").openConnection() as HttpURLConnection
+        ipConn.connectTimeout = 5000; ipConn.readTimeout = 5000
+        val ipObj = JSONObject(ipConn.inputStream.bufferedReader().readText())
+        val city = ipObj.optString("city", "Local")
+        val lat = ipObj.optDouble("latitude", 37.323)
+        val lon = ipObj.optDouble("longitude", -122.032)
+
+        val wUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"
+        val wConn = URL(wUrl).openConnection() as HttpURLConnection
+        wConn.connectTimeout = 5000; wConn.readTimeout = 5000
+        val root = JSONObject(wConn.inputStream.bufferedReader().readText())
+        val cur = root.getJSONObject("current")
+        val daily = root.getJSONObject("daily")
+        val code = cur.optInt("weather_code", 0)
+        val cond = when (code) {
+            0 -> "Clear Sky"
+            1, 2 -> "Partly Cloudy"
+            3 -> "Overcast"
+            in 51..67, in 80..82 -> "Rain"
+            in 71..77 -> "Snow"
+            in 95..99 -> "Thunderstorm"
+            else -> "Cloudy"
+        }
+        WeatherState(
+            available = true,
+            city = city,
+            tempC = cur.optDouble("temperature_2m", 0.0),
+            condition = cond,
+            highC = daily.getJSONArray("temperature_2m_max").optDouble(0, 0.0),
+            lowC = daily.getJSONArray("temperature_2m_min").optDouble(0, 0.0),
+            humidity = cur.optInt("relative_humidity_2m", 0),
+        )
+    } catch (_: Throwable) {
+        WeatherState()
+    }
+}

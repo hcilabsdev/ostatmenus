@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -88,6 +89,7 @@ pub fn wmo_icon_symbol(code: i32, is_day: bool) -> &'static str {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn curl_json(url: &str, timeout_secs: u64) -> Option<serde_json::Value> {
     #[cfg(target_os = "windows")]
     let mut cmd = {
@@ -114,6 +116,11 @@ fn curl_json(url: &str, timeout_secs: u64) -> Option<serde_json::Value> {
         return None;
     }
     serde_json::from_slice(&out.stdout).ok()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn curl_json(_url: &str, _timeout_secs: u64) -> Option<serde_json::Value> {
+    None
 }
 
 pub fn detect_location_via_ip() -> Option<(String, f64, f64, String)> {
