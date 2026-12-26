@@ -14,6 +14,13 @@ struct WatchDashboardView: View {
                     for: .tabView
                 )
 
+            // Page 2: System Health Score & Live Insights
+            watchInsightsPage
+                .containerBackground(
+                    LinearGradient(colors: t.bgGradient, startPoint: .top, endPoint: .bottom),
+                    for: .tabView
+                )
+
             // Page 2: CPU Live Stacked Histogram + Cores
             watchCpuPage
                 .containerBackground(
@@ -112,6 +119,66 @@ struct WatchDashboardView: View {
                 watchMiniPill("MEM", String(format: "%.0f%%", memPct), t.secondary)
                 watchMiniPill("BAT", String(format: "%.0f%%", batPct), Color(red: 0.32, green: 0.86, blue: 0.54))
             }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    // MARK: Page 2 — System Health Score & Live Bottleneck Insights
+
+    private var watchInsightsPage: some View {
+        let t = engine.theme
+        let ins = engine.snapshot?.insights
+        let score = ins?.health_score ?? 100
+        let grade = ins?.grade ?? "Optimal"
+        let bottleneck = ins?.bottleneck ?? "Balanced"
+        let tint: Color = score >= 80
+            ? Color(red: 0.30, green: 0.86, blue: 0.56)
+            : (score >= 58 ? Color(red: 0.99, green: 0.78, blue: 0.28) : Color(red: 0.96, green: 0.36, blue: 0.48))
+
+        return VStack(spacing: 8) {
+            HStack {
+                Text("HEALTH")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(tint)
+                Spacer()
+                Text(grade)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(t.primaryText)
+            }
+            .padding(.horizontal, 6)
+
+            ZStack {
+                watchRing(
+                    fraction: Double(score) / 100.0,
+                    size: 92,
+                    lineWidth: 9,
+                    gradient: [tint, t.accent]
+                )
+                VStack(spacing: 0) {
+                    Text("\(score)")
+                        .font(.system(size: 22, weight: .bold, design: .monospaced))
+                        .foregroundStyle(t.primaryText)
+                    Text("/100")
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(t.secondaryText)
+                }
+            }
+            .frame(height: 96)
+
+            VStack(spacing: 3) {
+                Text(bottleneck)
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(t.primaryText)
+                    .lineLimit(1)
+                if let top = ins?.findings.first {
+                    Text(top.title)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(t.secondaryText)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .padding(.horizontal, 6)
         }
         .padding(.horizontal, 4)
     }

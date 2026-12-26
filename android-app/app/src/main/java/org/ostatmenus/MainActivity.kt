@@ -114,11 +114,19 @@ enum class GlassTheme(
     )
 }
 
+data class InsightRow(
+    val severity: String,
+    val category: String,
+    val title: String,
+    val detail: String,
+)
+
 data class MobileTelemetry(
     val cpuTotalPct: Double = 0.0,
     val cpuUserPct: Double = 0.0,
     val cpuSysPct: Double = 0.0,
     val cpuCores: Int = Runtime.getRuntime().availableProcessors(),
+    val cpuFreqMhz: Double? = null,
     val coreValues: List<Double> = emptyList(),
     val memUsedBytes: Long = 0L,
     val memTotalBytes: Long = 1L,
@@ -131,6 +139,9 @@ data class MobileTelemetry(
     val netTxBps: Double = 0.0,
     val netTotalRx: Long = 0L,
     val netTotalTx: Long = 0L,
+    val tcpEstablished: Int = 0,
+    val tcpListen: Int = 0,
+    val udpSockets: Int = 0,
     val batteryPct: Double = 100.0,
     val batteryCharging: Boolean = false,
     val batteryTempC: Double = 28.0,
@@ -141,6 +152,10 @@ data class MobileTelemetry(
     val moonName: String = "Full Moon",
     val sunrise: String = "--",
     val sunset: String = "--",
+    val healthScore: Int = 100,
+    val healthGrade: String = "Optimal",
+    val bottleneck: String = "Balanced",
+    val insights: List<InsightRow> = emptyList(),
     val cpuSeries: List<Pair<Double, Double>> = emptyList(),
     val netSeries: List<Pair<Double, Double>> = emptyList(),
     val rustEngineActive: Boolean = false,
@@ -262,11 +277,19 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                 var cpuTot = 0.0
                 var cpuU = 0.0
                 var cpuS = 0.0
+                var cpuFreq: Double? = null
                 var cores = emptyList<Double>()
                 var moonPhase = 0.5
                 var moonName = "Full Moon"
                 var sunrise = "--"
                 var sunset = "--"
+                var tcpEst = 0
+                var tcpLis = 0
+                var udpCnt = 0
+                var hScore = 100
+                var hGrade = "Optimal"
+                var bottleneck = "Balanced"
+                var insList = emptyList<InsightRow>()
                 val rawJson = OStatBridge.safeSampleJson()
                 if (rawJson != null) {
                     try {
@@ -277,12 +300,21 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                             cpuTot = cpu.optDouble("total_pct", 0.0)
                             cpuU = cpu.optDouble("user_pct", 0.0)
                             cpuS = cpu.optDouble("system_pct", 0.0)
+                            if (!cpu.isNull("frequency_mhz")) {
+                                cpuFreq = cpu.optDouble("frequency_mhz", 0.0).takeIf { it > 100.0 }
+                            }
                             val arr = cpu.optJSONArray("cores")
                             if (arr != null) {
                                 cores = (0 until arr.length()).map {
                                     arr.getJSONObject(it).optDouble("total_pct", 0.0)
                                 }
                             }
+                        }
+                        val netObj = s?.optJSONObject("network")?.optJSONObject("sockets")
+                        if (netObj != null) {
+                            tcpEst = netObj.optInt("tcp_established", 0)
+                            tcpLis = netObj.optInt("tcp_listen", 0)
+                            udpCnt = netObj.optInt("udp_sockets", 0)
                         }
                         val astro = s?.optJSONObject("astronomy")
                         if (astro != null) {
@@ -291,6 +323,24 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                             sunrise = astro.optString("sunrise", "--")
                             sunset = astro.optString("sunset", "--")
                         }
+                        val insObj = s?.optJSONObject("insights")
+                        if (insObj != null) {
+                            hScore = insObj.optInt("health_score", 100)
+                            hGrade = insObj.optString("grade", "Optimal")
+                            bottleneck = insObj.optString("bottleneck", "Balanced")
+                            val farr = insObj.optJSONArray("findings")
+                            if (farr != null) {
+                                insList = (0 until farr.length()).map { idx ->
+                                    val o = farr.getJSONObject(idx)
+                                    InsightRow(
+                                        severity = o.optString("severity", "Info"),
+                                        category = o.optString("category", "System"),
+                                        title = o.optString("title", ""),
+                                        detail = o.optString("detail", ""),
+                                    )
+                                }
+                            }
+                        }
                     } catch (_: Throwable) {}
                 }
 
@@ -298,6 +348,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     cpuTotalPct = cpuTot,
                     cpuUserPct = cpuU,
                     cpuSysPct = cpuS,
+                    cpuFreqMhz = cpuFreq,
                     coreValues = cores,
                     memUsedBytes = memUsed,
                     memTotalBytes = memTot,
@@ -310,6 +361,9 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     netTxBps = txBps,
                     netTotalRx = rxNow,
                     netTotalTx = txNow,
+                    tcpEstablished = tcpEst,
+                    tcpListen = tcpLis,
+                    udpSockets = udpCnt,
                     batteryPct = batPct,
                     batteryCharging = charging,
                     batteryTempC = batTempC,
@@ -320,6 +374,10 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     moonName = moonName,
                     sunrise = sunrise,
                     sunset = sunset,
+                    healthScore = hScore,
+                    healthGrade = hGrade,
+                    bottleneck = bottleneck,
+                    insights = insList,
                     rustEngineActive = OStatBridge.isNativeLoaded,
                 )
             }
@@ -393,6 +451,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    item { InsightsGlassCard(telemetry, theme) }
                     item { CpuGlassCard(telemetry, theme, timeframe, { timeframe = it }) { tab = NavTab.Cpu } }
                     item { MemoryGlassCard(telemetry, theme) { tab = NavTab.Memory } }
                     item { StorageGlassCard(telemetry, theme) { tab = NavTab.Storage } }
@@ -800,6 +859,8 @@ fun WearOsWatchDashboard(
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("♥ ${telemetry.healthScore}", color = Color(0xFF47D6A3), fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                Text("·", color = theme.textSecondary, fontSize = 10.sp)
                                 Text("M ${telemetry.memPct.toInt()}%", color = theme.secondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                                 Text("·", color = theme.textSecondary, fontSize = 10.sp)
                                 Text("B ${telemetry.batteryPct.toInt()}%", color = Color(0xFF47D6A3), fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
@@ -1092,6 +1153,44 @@ fun PerCoreGlassCard(t: MobileTelemetry, theme: GlassTheme) {
                         tint = tint,
                         theme = theme,
                         sizeDp = 64
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun InsightsGlassCard(t: MobileTelemetry, theme: GlassTheme) {
+    val ringCol = when {
+        t.healthScore >= 80 -> Color(0xFF47D6A3)
+        t.healthScore >= 58 -> Color(0xFFFACA48)
+        else -> Color(0xFFF55770)
+    }
+    GlassCardBox("SYSTEM HEALTH & INSIGHTS", t.healthGrade, theme) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            RingGaugeBox(t.healthScore / 100.0, "HEALTH", "${t.healthScore}", ringCol, theme)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                InfoRow("Constraint", t.bottleneck, theme)
+                t.cpuFreqMhz?.let { mhz ->
+                    InfoRow("CPU Clock", String.format(Locale.US, "%.2f GHz", mhz / 1000.0), theme)
+                }
+                if (t.tcpEstablished > 0 || t.tcpListen > 0) {
+                    InfoRow("Sockets", "TCP ${t.tcpEstablished}/${t.tcpListen} · UDP ${t.udpSockets}", theme)
+                }
+                t.insights.firstOrNull()?.let { f ->
+                    Text(
+                        "● ${f.title}",
+                        color = theme.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        f.detail,
+                        color = theme.textSecondary,
+                        fontSize = 10.sp,
+                        maxLines = 2
                     )
                 }
             }

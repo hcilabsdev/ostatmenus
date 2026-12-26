@@ -667,12 +667,28 @@ fn render_cpu_panel(
     y -= load_h + 8.0;
 
     c.draw_glass_card(10.0, y - uptime_h, w - 20.0, uptime_h, 9.0, pal.card_bg, pal.border, pal.specular);
+    let freq_tag = snap
+        .cpu
+        .frequency_mhz
+        .map(|m| format!(" · {:.2} GHz", m / 1000.0))
+        .unwrap_or_default();
     c.draw_text("UPTIME", 22.0, y - 21.0, 10.2, true, pal.text_muted);
+    let up_detail = if snap.processes.total_threads > 0 {
+        format!(
+            "{} · {}p/{}t{}",
+            format_uptime(snap.cpu.uptime_secs),
+            snap.processes.total_processes,
+            snap.processes.total_threads,
+            freq_tag
+        )
+    } else {
+        format!("{}{}", format_uptime(snap.cpu.uptime_secs), freq_tag)
+    };
     c.draw_text_right(
-        &format_uptime(snap.cpu.uptime_secs),
+        &up_detail,
         w - 22.0,
         y - 21.0,
-        10.8,
+        10.2,
         false,
         true,
         pal.text_primary,
@@ -973,11 +989,24 @@ fn render_disks_panel(
         false,
         pal.text_secondary,
     );
-    c.draw_text_right(
-        &format!(
+    let avg_lat = snap
+        .disks
+        .activity
+        .read_latency_ms
+        .max(snap.disks.activity.write_latency_ms);
+    let iops_str = if avg_lat > 0.05 {
+        format!(
+            "IOPS R:{:.0} W:{:.0} · {:.1}ms",
+            snap.disks.activity.read_iops, snap.disks.activity.write_iops, avg_lat
+        )
+    } else {
+        format!(
             "IOPS R:{:.0} W:{:.0}",
             snap.disks.activity.read_iops, snap.disks.activity.write_iops
-        ),
+        )
+    };
+    c.draw_text_right(
+        &iops_str,
         w - 22.0,
         y - wave_h + 8.0,
         9.0,
@@ -1045,7 +1074,10 @@ fn render_network_panel(
     let wave_h = 138.0;
     let wifi_h = if snap.network.wifi.connected { 46.0 } else { 0.0 };
     let ip_h = 74.0;
-    let ping_h = 36.0;
+    let has_sockets = snap.network.sockets.tcp_established > 0
+        || snap.network.sockets.tcp_listen > 0
+        || snap.network.sockets.udp_sockets > 0;
+    let ping_h = if has_sockets { 52.0 } else { 36.0 };
     let iface_n = snap.network.interfaces.len().min(3);
     let iface_h = 26.0 + iface_n.max(1) as f64 * 20.0 + 6.0;
     let proc_n = snap.network.top_processes.len().min(3);
@@ -1168,8 +1200,10 @@ fn render_network_panel(
             let bh = 4.0 + b as f64 * 2.6;
             c.fill_rounded_rect(bx, y - 20.0, 3.2, bh, 1.2, if b < bars { pal.good } else { pal.well_bg });
         }
+        let noise = wf.noise_dbm.unwrap_or(-90);
+        let snr = rssi - noise;
         c.draw_mono(
-            &format!("{} dBm · Noise {} dBm · {:.0} Mbps", rssi, wf.noise_dbm.unwrap_or(-90), wf.tx_rate_mbps.unwrap_or(0.0)),
+            &format!("{} dBm · SNR {} dB · {:.0} Mbps", rssi, snr, wf.tx_rate_mbps.unwrap_or(0.0)),
             22.0,
             y - 36.0,
             9.0,
@@ -1198,7 +1232,7 @@ fn render_network_panel(
     }
     y -= ip_h + 8.0;
 
-    // 4. PING Row (Screenshot 5!)
+    // 4. PING + Jitter + Active Sockets Row
     c.draw_glass_card(10.0, y - ping_h, w - 20.0, ping_h, 9.0, pal.card_bg, pal.border, pal.specular);
     let lat_col = match snap.network.ping.latency_ms {
         Some(ms) if ms < 40.0 => pal.good,
@@ -1209,8 +1243,25 @@ fn render_network_panel(
     c.draw_text("PING", 22.0, y - 22.0, 9.8, true, pal.text_muted);
     c.fill_circle(64.0, y - 18.5, 4.0, lat_col);
     c.draw_mono(&snap.network.ping.host, 75.0, y - 22.0, 10.4, false, pal.text_primary);
-    let lat_str = snap.network.ping.latency_ms.map(|m| format!("{:.1} ms", m)).unwrap_or_else(|| "—".into());
-    c.draw_text_right(&lat_str, w - 22.0, y - 22.0, 10.8, true, true, lat_col);
+    let lat_str = match (snap.network.ping.latency_ms, snap.network.ping.jitter_ms) {
+        (Some(m), Some(j)) if j >= 0.1 => format!("{:.1} ms ±{:.1}", m, j),
+        (Some(m), _) => format!("{:.1} ms", m),
+        _ => "—".into(),
+    };
+    c.draw_text_right(&lat_str, w - 22.0, y - 22.0, 10.4, true, true, lat_col);
+    if has_sockets {
+        let sk = &snap.network.sockets;
+        c.draw_text("SOCKETS", 22.0, y - 40.0, 8.8, true, pal.text_muted);
+        c.draw_text_right(
+            &format!("TCP {} est · {} listen · {} UDP", sk.tcp_established, sk.tcp_listen, sk.udp_sockets),
+            w - 22.0,
+            y - 40.0,
+            9.0,
+            true,
+            false,
+            pal.text_secondary,
+        );
+    }
     y -= ping_h + 8.0;
 
     // 5. Interfaces Card
@@ -1970,7 +2021,10 @@ fn render_combined_panel(
 ) -> Option<RenderedPanel> {
     let w = PANEL_WIDTH;
     let has = |k: &str| cfg.combined_sections.iter().any(|s| s == k);
-    let mut total_h = 12.0;
+    let ins = &snap.insights;
+    let ins_rows = ins.findings.len().min(2);
+    let ins_h = 48.0 + ins_rows as f64 * 17.0;
+    let mut total_h = 12.0 + ins_h + 8.0;
     if has("cpu") { total_h += 90.0 + 8.0; }
     if has("memory") { total_h += 102.0 + 8.0; }
     if has("disks") { total_h += 44.0 + 8.0; }
@@ -1984,6 +2038,49 @@ fn render_combined_panel(
     let mut flyouts = Vec::new();
     draw_panel_shell(&c, pal, w, total_h);
     let mut y = total_h - 12.0;
+
+    // 0. SYSTEM HEALTH & INSIGHTS Card
+    c.draw_glass_card(10.0, y - ins_h, w - 20.0, ins_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    let hcol = if ins.health_score >= 80 {
+        pal.good
+    } else if ins.health_score >= 58 {
+        pal.warn
+    } else {
+        pal.crit
+    };
+    let r_cy = y - 24.0;
+    c.draw_ring_gauge(34.0, r_cy, 15.0, 3.0, ins.health_score as f64 / 100.0, pal.well_bg, hcol);
+    c.draw_text_center(&format!("{}", ins.health_score), 34.0, r_cy - 3.5, 9.6, true, true, pal.text_primary);
+    c.draw_text("SYSTEM INSIGHTS", 58.0, y - 18.0, 9.6, true, pal.text_muted);
+    c.draw_text_right(&ins.grade, w - 22.0, y - 18.0, 10.2, false, true, hcol);
+    c.draw_text(
+        &format!("Constraint: {}", ins.bottleneck),
+        58.0,
+        y - 33.0,
+        9.6,
+        false,
+        pal.text_secondary,
+    );
+    for (idx, f) in ins.findings.iter().take(2).enumerate() {
+        let fy = y - 50.0 - idx as f64 * 17.0;
+        let fcol = match f.severity {
+            ostat_core::insights::InsightSeverity::Critical => pal.crit,
+            ostat_core::insights::InsightSeverity::Warning => pal.warn,
+            ostat_core::insights::InsightSeverity::Watch => pal.cpu_user,
+            ostat_core::insights::InsightSeverity::Info => pal.good,
+        };
+        c.fill_circle(24.0, fy + 3.5, 3.0, fcol);
+        let line = format!("{} — {}", f.title, f.detail);
+        c.draw_text(
+            &line.chars().take(50).collect::<String>(),
+            33.0,
+            fy,
+            8.7,
+            false,
+            pal.text_primary,
+        );
+    }
+    y -= ins_h + 8.0;
 
     if has("cpu") {
         let ch = 90.0;

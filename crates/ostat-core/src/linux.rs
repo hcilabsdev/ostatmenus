@@ -16,7 +16,9 @@ use crate::cpu::{CoreUsage, CpuStats};
 use crate::disks::{DiskActivity, DiskStats, DiskVolume, SmartDriveInfo};
 use crate::gpu::{GpuDevice, GpuStats};
 use crate::memory::{MemoryStats, PressureLevel};
-use crate::network::{NetworkInterface, NetworkStats, PingStats, WifiStats};
+use crate::network::{
+    compute_jitter_ms, NetworkInterface, NetworkStats, PingStats, SocketStats, WifiStats,
+};
 use crate::processes::{ProcessEntry, ProcessStats};
 use crate::sensors::{FanReading, SensorKind, SensorReading, SensorStats};
 
@@ -451,6 +453,26 @@ impl CpuCollector {
         #[cfg(target_os = "android")]
         let loads: Vec<f64> = Vec::new();
 
+        let mut freq_sum_khz = 0.0f64;
+        let mut freq_cnt = 0usize;
+        for cidx in 0..self.logical_cores.min(64) {
+            if let Ok(s) = fs::read_to_string(format!(
+                "/sys/devices/system/cpu/cpu{cidx}/cpufreq/scaling_cur_freq"
+            )) {
+                if let Ok(khz) = s.trim().parse::<f64>() {
+                    if khz > 10_000.0 {
+                        freq_sum_khz += khz;
+                        freq_cnt += 1;
+                    }
+                }
+            }
+        }
+        let frequency_mhz = if freq_cnt > 0 {
+            Some((freq_sum_khz / freq_cnt as f64) / 1000.0)
+        } else {
+            None
+        };
+
         CpuStats {
             brand: self.brand.clone(),
             model_id: self.model_id.clone(),
@@ -468,6 +490,7 @@ impl CpuCollector {
             load_5m: *loads.get(1).unwrap_or(&0.0),
             load_15m: *loads.get(2).unwrap_or(&0.0),
             uptime_secs,
+            frequency_mhz,
         }
     }
 }
@@ -657,6 +680,8 @@ struct LinuxDiskIo {
     write_bytes: u64,
     read_ops: u64,
     write_ops: u64,
+    read_ms: u64,
+    write_ms: u64,
 }
 
 pub struct DiskCollector {
@@ -691,8 +716,10 @@ impl DiskCollector {
             }
             let read_ops = p[3].parse::<u64>().unwrap_or(0);
             let read_sectors = p[5].parse::<u64>().unwrap_or(0);
+            let read_ms = p[6].parse::<u64>().unwrap_or(0);
             let write_ops = p[7].parse::<u64>().unwrap_or(0);
             let write_sectors = p[9].parse::<u64>().unwrap_or(0);
+            let write_ms = p.get(10).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
             map.insert(
                 dev.to_string(),
                 LinuxDiskIo {
@@ -700,6 +727,8 @@ impl DiskCollector {
                     write_bytes: write_sectors.saturating_mul(512),
                     read_ops,
                     write_ops,
+                    read_ms,
+                    write_ms,
                 },
             );
         }
@@ -801,6 +830,8 @@ impl DiskCollector {
         let mut d_wb = 0u64;
         let mut d_ro = 0u64;
         let mut d_wo = 0u64;
+        let mut d_rms = 0u64;
+        let mut d_wms = 0u64;
         let mut tot_rb = 0u64;
         let mut tot_wb = 0u64;
         for (dev, c) in &curr {
@@ -811,6 +842,8 @@ impl DiskCollector {
                 d_wb = d_wb.saturating_add(c.write_bytes.saturating_sub(p.write_bytes));
                 d_ro = d_ro.saturating_add(c.read_ops.saturating_sub(p.read_ops));
                 d_wo = d_wo.saturating_add(c.write_ops.saturating_sub(p.write_ops));
+                d_rms = d_rms.saturating_add(c.read_ms.saturating_sub(p.read_ms));
+                d_wms = d_wms.saturating_add(c.write_ms.saturating_sub(p.write_ms));
             }
         }
         self.prev = curr;
@@ -823,6 +856,8 @@ impl DiskCollector {
                 write_iops: d_wo as f64 / dt_secs,
                 total_read_bytes: tot_rb,
                 total_write_bytes: tot_wb,
+                read_latency_ms: if d_ro > 0 { d_rms as f64 / d_ro as f64 } else { 0.0 },
+                write_latency_ms: if d_wo > 0 { d_wms as f64 / d_wo as f64 } else { 0.0 },
             }
         } else {
             DiskActivity {
@@ -998,7 +1033,9 @@ impl NetworkCollector {
                             .chars()
                             .take_while(|c| c.is_ascii_digit() || *c == '.')
                             .collect();
-                        num.parse::<f64>().ok()
+                        num.parse::<f64>()
+                            .ok()
+                            .filter(|&ms| ms.is_finite() && ms > 0.0 && ms < 10_000.0)
                     });
                 if let Ok(mut g) = aux.lock() {
                     g.ping_in_flight = false;
@@ -1091,17 +1128,22 @@ impl NetworkCollector {
             .aux
             .lock()
             .map(|g| {
+                let hist: Vec<f64> = g.history.iter().copied().collect();
+                let jitter_ms = compute_jitter_ms(&hist);
                 (
                     PingStats {
                         host: g.host.clone(),
                         latency_ms: g.latency_ms,
+                        jitter_ms,
                         reachable: g.reachable,
-                        history_ms: g.history.iter().copied().collect(),
+                        history_ms: hist,
                     },
                     g.wifi.clone(),
                 )
             })
             .unwrap_or_default();
+
+        let sockets = read_linux_sockets();
 
         NetworkStats {
             primary_interface: primary,
@@ -1112,8 +1154,33 @@ impl NetworkCollector {
             total_rx_bytes_per_sec: tot_rx,
             total_tx_bytes_per_sec: tot_tx,
             interfaces,
+            sockets,
         }
     }
+}
+
+fn read_linux_sockets() -> SocketStats {
+    let mut s = SocketStats::default();
+    for path in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        if let Ok(txt) = fs::read_to_string(path) {
+            for line in txt.lines().skip(1) {
+                if let Some(st) = line.split_whitespace().nth(3) {
+                    match st {
+                        "01" => s.tcp_established += 1,
+                        "0A" => s.tcp_listen += 1,
+                        "06" => s.tcp_time_wait += 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    for path in ["/proc/net/udp", "/proc/net/udp6"] {
+        if let Ok(txt) = fs::read_to_string(path) {
+            s.udp_sockets += txt.lines().skip(1).count();
+        }
+    }
+    s
 }
 
 // ---------------------------------------------------------------------------
@@ -1491,6 +1558,7 @@ impl ProcessCollector {
             }
             let utime = rest[11].parse::<u64>().unwrap_or(0);
             let stime = rest[12].parse::<u64>().unwrap_or(0);
+            let threads = rest[17].parse::<u32>().unwrap_or(1);
             let rss_pages = rest[21].parse::<u64>().unwrap_or(0);
             let cpu_ticks = utime.saturating_add(stime);
             let mem_bytes = rss_pages.saturating_mul(self.page_size);
@@ -1534,11 +1602,13 @@ impl ProcessCollector {
                 disk_read_bytes_per_sec: dr_s,
                 disk_write_bytes_per_sec: dw_s,
                 idle_wakeups_per_sec: 0.0,
+                threads,
             });
         }
 
         self.prev = next_prev;
         let total_processes = entries.len();
+        let total_threads: usize = entries.iter().map(|e| e.threads as usize).sum();
 
         let mut by_cpu = entries.clone();
         by_cpu.sort_by(|a, b| b.cpu_pct.partial_cmp(&a.cpu_pct).unwrap_or(std::cmp::Ordering::Equal));
@@ -1560,6 +1630,7 @@ impl ProcessCollector {
 
         ProcessStats {
             total_processes,
+            total_threads,
             top_cpu: by_cpu,
             top_memory: by_mem,
             top_disk: by_disk,

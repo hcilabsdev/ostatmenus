@@ -6,6 +6,7 @@ pub mod cpu;
 pub mod disks;
 pub mod format;
 pub mod gpu;
+pub mod insights;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod linux;
 #[cfg(any(target_os = "ios", target_os = "visionos", target_os = "tvos", target_os = "watchos"))]
@@ -30,6 +31,7 @@ use bluetooth::{sample_bluetooth_batteries, BluetoothDeviceBattery};
 use cpu::{CpuCollector, CpuStats};
 use disks::{DiskCollector, DiskStats};
 use gpu::{GpuCollector, GpuStats};
+use insights::{analyze_snapshot, SystemInsights};
 use memory::{MemoryCollector, MemoryStats};
 use network::{NetworkCollector, NetworkStats};
 use processes::{ProcessCollector, ProcessStats};
@@ -50,6 +52,8 @@ pub struct TelemetrySnapshot {
     pub weather: WeatherStats,
     pub astronomy: AstronomyInfo,
     pub processes: ProcessStats,
+    #[serde(default)]
+    pub insights: SystemInsights,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -191,7 +195,7 @@ impl TelemetryCollector {
         };
         let astronomy = compute_astronomy(lat, lon);
 
-        let snap = TelemetrySnapshot {
+        let mut snap = TelemetrySnapshot {
             timestamp: Utc::now(),
             cpu: self.cpu.sample(),
             gpu: self.gpu.sample(dt),
@@ -204,7 +208,9 @@ impl TelemetryCollector {
             weather,
             astronomy,
             processes: self.processes.sample(dt, 6),
+            insights: SystemInsights::default(),
         };
+        snap.insights = analyze_snapshot(&snap);
         self.history.record(&snap);
         snap
     }

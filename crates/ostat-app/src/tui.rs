@@ -489,6 +489,7 @@ enum ProcSort {
     Cpu,
     Mem,
     Disk,
+    Energy,
 }
 
 impl ProcSort {
@@ -496,7 +497,8 @@ impl ProcSort {
         match self {
             ProcSort::Cpu => ProcSort::Mem,
             ProcSort::Mem => ProcSort::Disk,
-            ProcSort::Disk => ProcSort::Cpu,
+            ProcSort::Disk => ProcSort::Energy,
+            ProcSort::Energy => ProcSort::Cpu,
         }
     }
     fn label(self) -> &'static str {
@@ -504,6 +506,7 @@ impl ProcSort {
             ProcSort::Cpu => "CPU",
             ProcSort::Mem => "MEM",
             ProcSort::Disk => "DISK",
+            ProcSort::Energy => "ENERGY",
         }
     }
 }
@@ -515,6 +518,10 @@ struct TuiState {
     fahrenheit: bool,
     paused: bool,
     selected_proc: usize,
+    show_insights: bool,
+    inspect_proc: bool,
+    filtering: bool,
+    filter: String,
 }
 
 fn render_frame(
@@ -546,9 +553,12 @@ fn render_frame(
     } else {
         "PWR AC".to_string()
     };
+    let ins = &snap.insights;
+    let health_badge = format!("♥ {} {}", ins.health_score, ins.grade);
     let left_hdr = format!(
-        " ◆ OpenStatMenus  ·  {}  ·  CPU {:>3.0}%  MEM {:>3.0}%  NET ↓{} ↑{}  {}{}",
+        " ◆ OpenStatMenus  ·  {}  ·  {}  ·  CPU {:>3.0}%  MEM {:>3.0}%  NET ↓{} ↑{}  {}{}",
         snap.cpu.brand,
+        health_badge,
         snap.cpu.total_pct,
         snap.memory.used_pct,
         fmt_rate(snap.network.total_rx_bytes_per_sec),
@@ -560,7 +570,6 @@ fn render_frame(
             String::new()
         }
     );
-    g.put_str(0, 0, &left_hdr, pal.text, pal.panel_bg, true, w.saturating_sub(26));
     let right_hdr = format!(
         "[{}] [{}]{} {} ",
         theme.name(),
@@ -568,6 +577,8 @@ fn render_frame(
         if st.paused { " [PAUSED]" } else { "" },
         now_str
     );
+    let max_left = w.saturating_sub(right_hdr.chars().count() + 2);
+    g.put_str(0, 0, &left_hdr, pal.text, pal.panel_bg, true, max_left);
     g.put_str_right(w, 0, &right_hdr, pal.accent, pal.panel_bg, true);
 
     if h < 16 || w < 60 {
@@ -590,16 +601,24 @@ fn render_frame(
         .cpu_temp_c
         .map(|c| format!(" · {}", fmt_temp(c, st.fahrenheit)))
         .unwrap_or_default();
+    let freq_str = snap
+        .cpu
+        .frequency_mhz
+        .map(|m| format!(" · {:.2}GHz", m / 1000.0))
+        .unwrap_or_default();
     let cpu_right = format!(
-        "{:.1}% (U {:.1}% · S {:.1}%){} · Load {:.2} {:.2} {:.2} · Up {}",
+        "{:.1}% (U {:.1}% · S {:.1}%){}{} · Load {:.2} {:.2} {:.2} · Up {} · {}p/{}t",
         snap.cpu.total_pct,
         snap.cpu.user_pct,
         snap.cpu.system_pct,
         cpu_temp_str,
+        freq_str,
         snap.cpu.load_1m,
         snap.cpu.load_5m,
         snap.cpu.load_15m,
-        fmt_uptime(snap.cpu.uptime_secs)
+        fmt_uptime(snap.cpu.uptime_secs),
+        snap.processes.total_processes,
+        snap.processes.total_threads
     );
     g.draw_box(0, 1, w, cpu_h, "1 CPU & GPU", &cpu_right, &pal);
 
@@ -773,12 +792,23 @@ fn render_frame(
         g.put_str(15 + vbar_w, row, &vstat, pal.subtext, pal.panel_bg, false, mw.saturating_sub(13 + vbar_w));
         row += 1;
     }
+    let max_lat = snap
+        .disks
+        .activity
+        .read_latency_ms
+        .max(snap.disks.activity.write_latency_ms);
+    let lat_part = if max_lat > 0.05 {
+        format!(" · {:.1}ms", max_lat)
+    } else {
+        String::new()
+    };
     let disk_io = format!(
-        "Disk I/O  R {}  W {}  (IOPS R:{:.0} W:{:.0})",
+        "Disk I/O  R {}  W {}  (IOPS R:{:.0} W:{:.0}{})",
         fmt_rate(snap.disks.activity.read_bytes_per_sec),
         fmt_rate(snap.disks.activity.write_bytes_per_sec),
         snap.disks.activity.read_iops,
-        snap.disks.activity.write_iops
+        snap.disks.activity.write_iops,
+        lat_part
     );
     g.put_str(2, mid_y + mid_h - 2, &disk_io, pal.accent, pal.panel_bg, false, mw);
 
@@ -826,16 +856,21 @@ fn render_frame(
             .find(|i| i.ipv4.is_some())
             .and_then(|i| i.ipv4.as_deref())
             .unwrap_or("--");
-        let ping_s = snap
-            .network
-            .ping
-            .latency_ms
-            .map(|ms| format!("{ms:.1}ms"))
-            .unwrap_or_else(|| "--".into());
+        let ping_s = match (snap.network.ping.latency_ms, snap.network.ping.jitter_ms) {
+            (Some(ms), Some(j)) if j >= 0.1 => format!("{ms:.1}ms ±{j:.1}"),
+            (Some(ms), _) => format!("{ms:.1}ms"),
+            _ => "--".into(),
+        };
+        let sk = &snap.network.sockets;
+        let sock_s = if sk.tcp_established > 0 || sk.tcp_listen > 0 {
+            format!("  TCP {}/{}  UDP {}", sk.tcp_established, sk.tcp_listen, sk.udp_sockets)
+        } else {
+            String::new()
+        };
         g.put_str(
             right_x + 2,
             ny,
-            &format!("Iface {iface}  IP {ip}  Ping {ping_s}"),
+            &format!("Iface {iface}  IP {ip}  Ping {ping_s}{sock_s}"),
             pal.subtext,
             pal.panel_bg,
             false,
@@ -893,20 +928,39 @@ fn render_frame(
     }
 
     // -----------------------------------------------------------------------
-    // 4. Bottom Full-Width: PROCESSES (btop interactive sortable table)
+    // 4. Bottom Full-Width: PROCESSES (btop++ interactive filterable & inspectable table)
     // -----------------------------------------------------------------------
-    let procs = match st.sort {
+    let base_procs = match st.sort {
         ProcSort::Cpu => &snap.processes.top_cpu,
         ProcSort::Mem => &snap.processes.top_memory,
         ProcSort::Disk => &snap.processes.top_disk,
+        ProcSort::Energy => &snap.processes.top_energy,
     };
-    let proc_right = format!("Sort: {}  ({} shown)", st.sort.label(), procs.len());
+    let needle = st.filter.to_lowercase();
+    let procs: Vec<_> = base_procs
+        .iter()
+        .filter(|p| needle.is_empty() || p.name.to_lowercase().contains(&needle))
+        .collect();
+    let filter_tag = if st.filtering {
+        format!("  Filter: /{}█", st.filter)
+    } else if !st.filter.is_empty() {
+        format!("  Filter: /{}", st.filter)
+    } else {
+        String::new()
+    };
+    let proc_right = format!(
+        "Sort: {}  ({}/{} shown){}",
+        st.sort.label(),
+        procs.len(),
+        snap.processes.total_processes,
+        filter_tag
+    );
     g.draw_box(0, proc_y, w, proc_h, "4 PROCESSES", &proc_right, &pal);
 
     let pw = w.saturating_sub(4);
     let hdr = format!(
-        "{:<8} {:<28} {:>8} {:>11} {:>12}   {}",
-        "PID", "NAME", "CPU %", "MEMORY", "DISK I/O", "ACTIVITY"
+        "{:<8} {:<24} {:>4} {:>8} {:>11} {:>12}   {}",
+        "PID", "NAME", "THR", "CPU %", "MEMORY", "DISK I/O", "ACTIVITY"
     );
     g.put_str(2, proc_y + 1, &hdr, pal.muted, pal.panel_bg, true, pw);
 
@@ -918,12 +972,13 @@ fn render_frame(
         if selected {
             g.fill_rect(1, ry, w.saturating_sub(2), 1, row_bg);
         }
-        let name: String = p.name.chars().take(27).collect();
+        let name: String = p.name.chars().take(23).collect();
         let disk_tot = p.disk_read_bytes_per_sec + p.disk_write_bytes_per_sec;
         let line = format!(
-            "{:<8} {:<28} {:>7.1}% {:>11} {:>12}",
+            "{:<8} {:<24} {:>4} {:>7.1}% {:>11} {:>12}",
             p.pid,
             name,
+            p.threads,
             p.cpu_pct,
             fmt_bytes(p.memory_bytes),
             fmt_rate(disk_tot)
@@ -935,15 +990,102 @@ fn render_frame(
         } else {
             pal.subtext
         };
-        g.put_str(2, ry, &line, col, row_bg, selected, pw.min(72));
-        if pw > 76 {
-            let bar_w = (pw - 75).min(28);
+        g.put_str(2, ry, &line, col, row_bg, selected, pw.min(74));
+        if pw > 78 {
+            let bar_w = (pw - 77).min(28);
             let frac = match st.sort {
                 ProcSort::Cpu => (p.cpu_pct / 100.0).clamp(0.0, 1.0),
                 ProcSort::Mem => (p.memory_bytes as f64 / snap.memory.total_bytes.max(1) as f64 * 4.0).clamp(0.0, 1.0),
                 ProcSort::Disk => (disk_tot / 50_000_000.0).clamp(0.0, 1.0),
+                ProcSort::Energy => ((p.cpu_pct + p.idle_wakeups_per_sec * 0.05) / 100.0).clamp(0.0, 1.0),
             };
-            g.draw_bar(75, ry, bar_w, frac, pal.user, pal.sys, pal.border, row_bg);
+            g.draw_bar(77, ry, bar_w, frac, pal.user, pal.sys, pal.border, row_bg);
+        }
+    }
+
+    // Optional Interactive Insights Overlay (`i`)
+    if st.show_insights && w >= 66 && h >= 18 {
+        let ow = (w * 72 / 100).clamp(60, 96);
+        let oh = (5 + ins.findings.len().min(5) * 2).min(h.saturating_sub(4));
+        let ox = (w - ow) / 2;
+        let oy = (h - oh) / 2;
+        g.draw_box(
+            ox,
+            oy,
+            ow,
+            oh,
+            "SYSTEM INSIGHTS & HEALTH",
+            &format!("Score {}/100 · {} · [i] Close", ins.health_score, ins.grade),
+            &pal,
+        );
+        let score_col = if ins.health_score >= 80 {
+            pal.good
+        } else if ins.health_score >= 58 {
+            pal.warn
+        } else {
+            pal.sys
+        };
+        g.put_str(
+            ox + 2,
+            oy + 1,
+            &format!("Constraint: {}  —  {}", ins.bottleneck, ins.summary),
+            score_col,
+            pal.panel_bg,
+            true,
+            ow.saturating_sub(4),
+        );
+        g.draw_bar(
+            ox + 2,
+            oy + 2,
+            ow.saturating_sub(4),
+            ins.health_score as f64 / 100.0,
+            score_col,
+            pal.accent,
+            pal.border,
+            pal.panel_bg,
+        );
+        for (i, f) in ins.findings.iter().take(5).enumerate() {
+            let fy = oy + 4 + i * 2;
+            if fy + 1 >= oy + oh - 1 {
+                break;
+            }
+            let fc = match f.severity {
+                ostat_core::insights::InsightSeverity::Critical => pal.sys,
+                ostat_core::insights::InsightSeverity::Warning => pal.warn,
+                ostat_core::insights::InsightSeverity::Watch => pal.accent,
+                ostat_core::insights::InsightSeverity::Info => pal.good,
+            };
+            g.put_str(
+                ox + 2,
+                fy,
+                &format!("● [{}] {}", f.category, f.title),
+                fc,
+                pal.panel_bg,
+                true,
+                ow.saturating_sub(4),
+            );
+            g.put_str(
+                ox + 4,
+                fy + 1,
+                &f.detail,
+                pal.subtext,
+                pal.panel_bg,
+                false,
+                ow.saturating_sub(6),
+            );
+        }
+    } else if st.inspect_proc && w >= 60 && h >= 16 {
+        if let Some(p) = procs.get(st.selected_proc) {
+            let ow = 58.min(w.saturating_sub(4));
+            let oh = 9;
+            let ox = (w - ow) / 2;
+            let oy = (h - oh) / 2;
+            g.draw_box(ox, oy, ow, oh, "PROCESS INSPECTOR", "[Enter/Esc] Close", &pal);
+            g.put_str(ox + 2, oy + 1, &format!("Name    : {} (PID {})", p.name, p.pid), pal.text, pal.panel_bg, true, ow - 4);
+            g.put_str(ox + 2, oy + 2, &format!("CPU     : {:.1}%  ·  Threads: {}", p.cpu_pct, p.threads), pal.accent, pal.panel_bg, false, ow - 4);
+            g.put_str(ox + 2, oy + 3, &format!("Memory  : {}", fmt_bytes(p.memory_bytes)), pal.user, pal.panel_bg, false, ow - 4);
+            g.put_str(ox + 2, oy + 4, &format!("Disk IO : R {}  ·  W {}", fmt_rate(p.disk_read_bytes_per_sec), fmt_rate(p.disk_write_bytes_per_sec)), pal.good, pal.panel_bg, false, ow - 4);
+            g.put_str(ox + 2, oy + 5, &format!("Wakeups : {:.1} /s (Energy Impact)", p.idle_wakeups_per_sec), pal.warn, pal.panel_bg, false, ow - 4);
         }
     }
 
@@ -951,7 +1093,7 @@ fn render_frame(
     // Footer Keybind Strip
     // -----------------------------------------------------------------------
     g.fill_rect(0, h - 1, w, 1, pal.panel_bg);
-    let keys = " [t] Theme   [1-5] Range (Live/1h/24h/7d/30d)   [s] Sort   [f] °C/°F   [↑/↓] Select   [p] Pause   [q] Quit ";
+    let keys = " [t] Theme  [1-5] Range  [s] Sort  [/] Filter  [i] Insights  [Enter] Inspect  [f] °C/°F  [p] Pause  [q] Quit ";
     g.put_str(0, h - 1, keys, pal.subtext, pal.panel_bg, false, w);
 
     g
@@ -1146,6 +1288,10 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
         fahrenheit: cfg.fahrenheit,
         paused: false,
         selected_proc: 0,
+        show_insights: false,
+        inspect_proc: false,
+        filtering: false,
+        filter: String::new(),
     };
 
     // Warm up a few live samples so Braille graphs immediately look rich
@@ -1197,8 +1343,60 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
         }
 
         if let Some(k) = term::poll_key(80) {
+            if st.filtering {
+                match k {
+                    0x1b => {
+                        st.filtering = false;
+                        st.filter.clear();
+                        st.selected_proc = 0;
+                        dirty = true;
+                    }
+                    b'\r' | b'\n' => {
+                        st.filtering = false;
+                        dirty = true;
+                    }
+                    0x7f | 0x08 => {
+                        st.filter.pop();
+                        st.selected_proc = 0;
+                        dirty = true;
+                    }
+                    b if (0x20..=0x7e).contains(&b) && st.filter.len() < 24 => {
+                        st.filter.push(b as char);
+                        st.selected_proc = 0;
+                        dirty = true;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             match k {
-                b'q' | b'Q' | 0x03 | 0x1b => break,
+                b'q' | b'Q' | 0x03 => break,
+                0x1b => {
+                    if st.show_insights || st.inspect_proc || !st.filter.is_empty() {
+                        st.show_insights = false;
+                        st.inspect_proc = false;
+                        st.filter.clear();
+                        dirty = true;
+                    } else {
+                        break;
+                    }
+                }
+                b'/' => {
+                    st.filtering = true;
+                    st.show_insights = false;
+                    st.inspect_proc = false;
+                    dirty = true;
+                }
+                b'i' | b'I' => {
+                    st.show_insights = !st.show_insights;
+                    st.inspect_proc = false;
+                    dirty = true;
+                }
+                b'\r' | b'\n' => {
+                    st.inspect_proc = !st.inspect_proc;
+                    st.show_insights = false;
+                    dirty = true;
+                }
                 b't' | b'T' => {
                     st.theme_idx = (st.theme_idx + 1) % ThemeId::ALL.len();
                     dirty = true;

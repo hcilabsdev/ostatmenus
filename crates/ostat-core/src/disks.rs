@@ -38,6 +38,10 @@ pub struct DiskActivity {
     pub write_iops: f64,
     pub total_read_bytes: u64,
     pub total_write_bytes: u64,
+    #[serde(default)]
+    pub read_latency_ms: f64,
+    #[serde(default)]
+    pub write_latency_ms: f64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -69,6 +73,8 @@ struct RawIoCounters {
     write_bytes: u64,
     read_ops: u64,
     write_ops: u64,
+    read_time_ns: u64,
+    write_time_ns: u64,
 }
 
 #[cfg(target_os = "macos")]
@@ -145,6 +151,10 @@ impl DiskCollector {
                     cf_dict_get_i64(stats, "Operations (Read)").unwrap_or(0).max(0) as u64;
                 let write_ops =
                     cf_dict_get_i64(stats, "Operations (Write)").unwrap_or(0).max(0) as u64;
+                let read_time_ns =
+                    cf_dict_get_i64(stats, "Total Time (Read)").unwrap_or(0).max(0) as u64;
+                let write_time_ns =
+                    cf_dict_get_i64(stats, "Total Time (Write)").unwrap_or(0).max(0) as u64;
 
                 map.insert(
                     key,
@@ -153,6 +163,8 @@ impl DiskCollector {
                         write_bytes,
                         read_ops,
                         write_ops,
+                        read_time_ns,
+                        write_time_ns,
                     },
                 );
             }
@@ -250,6 +262,8 @@ impl DiskCollector {
         let mut d_write_bytes: u64 = 0;
         let mut d_read_ops: u64 = 0;
         let mut d_write_ops: u64 = 0;
+        let mut d_read_ns: u64 = 0;
+        let mut d_write_ns: u64 = 0;
         let mut total_read_bytes: u64 = 0;
         let mut total_write_bytes: u64 = 0;
 
@@ -262,11 +276,24 @@ impl DiskCollector {
                     d_write_bytes.saturating_add(c.write_bytes.saturating_sub(p.write_bytes));
                 d_read_ops = d_read_ops.saturating_add(c.read_ops.saturating_sub(p.read_ops));
                 d_write_ops = d_write_ops.saturating_add(c.write_ops.saturating_sub(p.write_ops));
+                d_read_ns = d_read_ns.saturating_add(c.read_time_ns.saturating_sub(p.read_time_ns));
+                d_write_ns =
+                    d_write_ns.saturating_add(c.write_time_ns.saturating_sub(p.write_time_ns));
             }
         }
         self.prev_counters = curr;
 
         let activity = if dt_secs > 0.05 {
+            let read_latency_ms = if d_read_ops > 0 {
+                (d_read_ns as f64 / d_read_ops as f64) / 1_000_000.0
+            } else {
+                0.0
+            };
+            let write_latency_ms = if d_write_ops > 0 {
+                (d_write_ns as f64 / d_write_ops as f64) / 1_000_000.0
+            } else {
+                0.0
+            };
             DiskActivity {
                 read_bytes_per_sec: d_read_bytes as f64 / dt_secs,
                 write_bytes_per_sec: d_write_bytes as f64 / dt_secs,
@@ -274,6 +301,8 @@ impl DiskCollector {
                 write_iops: d_write_ops as f64 / dt_secs,
                 total_read_bytes,
                 total_write_bytes,
+                read_latency_ms,
+                write_latency_ms,
             }
         } else {
             DiskActivity {

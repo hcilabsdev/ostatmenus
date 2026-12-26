@@ -16,7 +16,9 @@ use crate::cpu::{CoreUsage, CpuStats};
 use crate::disks::{DiskActivity, DiskStats, DiskVolume, SmartDriveInfo};
 use crate::gpu::{GpuDevice, GpuStats};
 use crate::memory::{MemoryStats, PressureLevel};
-use crate::network::{NetworkInterface, NetworkStats, PingStats, WifiStats};
+use crate::network::{
+    compute_jitter_ms, NetworkInterface, NetworkStats, PingStats, SocketStats, WifiStats,
+};
 use crate::processes::{ProcessEntry, ProcessStats};
 use crate::sensors::{SensorKind, SensorReading, SensorStats};
 
@@ -695,6 +697,7 @@ impl CpuCollector {
             load_5m: self.load_5m,
             load_15m: self.load_15m,
             uptime_secs,
+            frequency_mhz: None,
         }
     }
 }
@@ -1036,6 +1039,8 @@ impl DiskCollector {
                 write_iops: d_wo as f64 / dt,
                 total_read_bytes: cur_io.read_bytes,
                 total_write_bytes: cur_io.write_bytes,
+                read_latency_ms: 0.0,
+                write_latency_ms: 0.0,
             },
             smart_drives: self.smart_drives.clone(),
         }
@@ -1343,12 +1348,15 @@ impl NetworkCollector {
         }
 
         let (ping, wifi) = if let Ok(g) = self.bg.lock() {
+            let hist: Vec<f64> = g.history.iter().copied().collect();
+            let jitter_ms = compute_jitter_ms(&hist);
             (
                 PingStats {
                     host: g.host.clone(),
                     latency_ms: g.latency_ms,
+                    jitter_ms,
                     reachable: g.reachable,
-                    history_ms: g.history.iter().copied().collect(),
+                    history_ms: hist,
                 },
                 g.wifi.clone(),
             )
@@ -1365,6 +1373,7 @@ impl NetworkCollector {
             total_rx_bytes_per_sec: total_rx,
             total_tx_bytes_per_sec: total_tx,
             interfaces,
+            sockets: SocketStats::default(),
         }
     }
 }
@@ -1709,6 +1718,7 @@ impl ProcessCollector {
                                 disk_read_bytes_per_sec: r_bps,
                                 disk_write_bytes_per_sec: w_bps,
                                 idle_wakeups_per_sec: cpu_pct * 3.5,
+                                threads: pe.cntThreads,
                             });
                         }
                     }
@@ -1738,8 +1748,10 @@ impl ProcessCollector {
 
         let top_energy = top_cpu.clone();
 
+        let total_threads: usize = entries.iter().map(|e| e.threads as usize).sum();
         ProcessStats {
             total_processes,
+            total_threads,
             top_cpu,
             top_memory,
             top_disk,

@@ -40,6 +40,8 @@ pub struct CpuStats {
     pub load_5m: f64,
     pub load_15m: f64,
     pub uptime_secs: u64,
+    #[serde(default)]
+    pub frequency_mhz: Option<f64>,
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -230,6 +232,10 @@ impl CpuCollector {
 
         let (load_1m, load_5m, load_15m) = Self::read_loadavg();
         let uptime_secs = Self::read_uptime_secs();
+        let frequency_mhz = sysctl_u64("hw.cpufrequency")
+            .or_else(|| sysctl_u64("hw.cpufrequency_max"))
+            .filter(|&hz| hz > 1_000_000)
+            .map(|hz| hz as f64 / 1_000_000.0);
 
         CpuStats {
             brand: self.brand.clone(),
@@ -248,6 +254,7 @@ impl CpuCollector {
             load_5m,
             load_15m,
             uptime_secs,
+            frequency_mhz,
         }
     }
 }

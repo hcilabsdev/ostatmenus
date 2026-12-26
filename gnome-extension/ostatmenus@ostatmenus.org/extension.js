@@ -629,6 +629,16 @@ export default class OStatMenusExtension extends Extension {
             card.add_child(hdr);
         };
 
+        if (modId === 'combined' && snap.insights) {
+            const ins = snap.insights;
+            const ci = mkCard();
+            addHeader(ci, `SYSTEM INSIGHTS · ${ins.grade.toUpperCase()}`, `${ins.health_score}/100`);
+            addRow(ci, 'Primary Constraint', ins.bottleneck || 'Balanced');
+            for (const f of (ins.findings || []).slice(0, 2)) {
+                addRow(ci, `● ${f.title}`, f.category, false);
+            }
+        }
+
         if (modId === 'cpu' || modId === 'combined') {
             const c1 = mkCard('cpu');
             addHeader(c1, `CPU  ${formatTemp(snap.sensors.cpu_temp_c, cfg.fahrenheit)}`, null, true);
@@ -662,7 +672,9 @@ export default class OStatMenusExtension extends Extension {
                 });
                 c2.add_child(rings);
                 addRow(c2, `Performance Cores (${snap.cpu.performance_cores})`, `${Math.round(snap.cpu.total_pct)}%`);
-                addRow(c2, `Load · Uptime`, `${snap.cpu.load_1m.toFixed(2)} · ${formatUptime(snap.cpu.uptime_secs)}`);
+                const freqPart = snap.cpu.frequency_mhz ? ` · ${(snap.cpu.frequency_mhz / 1000).toFixed(2)} GHz` : '';
+                const thrPart = snap.processes.total_threads ? ` · ${snap.processes.total_threads} thr` : '';
+                addRow(c2, `Load · Uptime`, `${snap.cpu.load_1m.toFixed(2)} · ${formatUptime(snap.cpu.uptime_secs)}${freqPart}${thrPart}`);
 
                 const c3 = mkCard();
                 addHeader(c3, 'CPU PROCESSES');
@@ -718,6 +730,12 @@ export default class OStatMenusExtension extends Extension {
                 cr.$dispose();
             });
             c2.add_child(canvas);
+            const maxLat = Math.max(snap.disks.activity.read_latency_ms || 0, snap.disks.activity.write_latency_ms || 0);
+            addRow(
+                c2,
+                `IOPS R:${Math.round(snap.disks.activity.read_iops)} W:${Math.round(snap.disks.activity.write_iops)}`,
+                maxLat > 0.05 ? `Lat ${maxLat.toFixed(1)} ms` : 'Healthy'
+            );
         }
 
         if (modId === 'network' || modId === 'combined') {
@@ -739,7 +757,16 @@ export default class OStatMenusExtension extends Extension {
                 const prim = snap.network.interfaces.find(i => i.is_primary) || snap.network.interfaces[0];
                 addRow(c2, 'Public IP', snap.network.public_ip || 'Detecting…');
                 addRow(c2, 'Local IPv4', prim?.ipv4 || '—');
-                addRow(c2, `Ping (${snap.network.ping.host})`, snap.network.ping.latency_ms ? `${snap.network.ping.latency_ms.toFixed(1)} ms` : '—');
+                const pingVal = snap.network.ping.latency_ms
+                    ? (snap.network.ping.jitter_ms >= 0.1
+                        ? `${snap.network.ping.latency_ms.toFixed(1)} ms ±${snap.network.ping.jitter_ms.toFixed(1)}`
+                        : `${snap.network.ping.latency_ms.toFixed(1)} ms`)
+                    : '—';
+                addRow(c2, `Ping (${snap.network.ping.host})`, pingVal);
+                const sk = snap.network.sockets;
+                if (sk && (sk.tcp_established > 0 || sk.tcp_listen > 0 || sk.udp_sockets > 0)) {
+                    addRow(c2, 'Active Sockets', `TCP ${sk.tcp_established}/${sk.tcp_listen} · UDP ${sk.udp_sockets}`);
+                }
             }
         }
 

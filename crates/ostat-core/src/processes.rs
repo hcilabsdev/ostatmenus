@@ -42,11 +42,15 @@ pub struct ProcessEntry {
     pub disk_read_bytes_per_sec: f64,
     pub disk_write_bytes_per_sec: f64,
     pub idle_wakeups_per_sec: f64,
+    #[serde(default)]
+    pub threads: u32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProcessStats {
     pub total_processes: usize,
+    #[serde(default)]
+    pub total_threads: usize,
     pub top_cpu: Vec<ProcessEntry>,
     pub top_memory: Vec<ProcessEntry>,
     pub top_disk: Vec<ProcessEntry>,
@@ -190,11 +194,13 @@ impl ProcessCollector {
                 disk_read_bytes_per_sec: disk_r_rate,
                 disk_write_bytes_per_sec: disk_w_rate,
                 idle_wakeups_per_sec: wakeup_rate,
+                threads: info.ptinfo.pti_threadnum.max(0) as u32,
             });
         }
 
         self.prev = next_prev;
         let total_processes = entries.len();
+        let total_threads: usize = entries.iter().map(|e| e.threads as usize).sum();
 
         let mut top_cpu = entries.clone();
         top_cpu.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct));
@@ -220,6 +226,7 @@ impl ProcessCollector {
 
         ProcessStats {
             total_processes,
+            total_threads,
             top_cpu,
             top_memory,
             top_disk,

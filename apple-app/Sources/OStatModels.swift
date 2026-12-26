@@ -30,6 +30,23 @@ struct TelemetrySnapshot: Decodable {
     let battery: BatteryStats
     let weather: WeatherStats
     let astronomy: AstronomyInfo
+    let insights: SystemInsights?
+}
+
+struct InsightItem: Decodable, Identifiable {
+    var id: String { "\(category)-\(title)" }
+    let severity: String
+    let category: String
+    let title: String
+    let detail: String
+}
+
+struct SystemInsights: Decodable {
+    let health_score: Int
+    let grade: String
+    let bottleneck: String
+    let summary: String
+    let findings: [InsightItem]
 }
 
 struct CoreUsage: Decodable, Identifiable {
@@ -59,6 +76,7 @@ struct CpuStats: Decodable {
     let load_5m: Double
     let load_15m: Double
     let uptime_secs: UInt64
+    let frequency_mhz: Double?
 }
 
 struct GpuDevice: Decodable {

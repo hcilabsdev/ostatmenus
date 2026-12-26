@@ -11,6 +11,13 @@ pub fn print_snapshot(snap: &TelemetrySnapshot, cfg: &AppConfig) {
     println!("OpenStatMenus Telemetry Snapshot ({})", snap.timestamp.format("%Y-%m-%d %H:%M:%S UTC"));
     println!("────────────────────────────────────────────────────────────────────────");
     println!(
+        "Health    : {}/100 [{}]  Bottleneck: {}",
+        snap.insights.health_score, snap.insights.grade, snap.insights.bottleneck
+    );
+    for f in snap.insights.findings.iter().take(3) {
+        println!("  Insight : [{}] {} — {}", f.category, f.title, f.detail);
+    }
+    println!(
         "CPU       : {:5.1}%  (user {:4.1}% | sys {:4.1}% | idle {:4.1}%)  [{}, {}P/{}E, {} logical]",
         snap.cpu.total_pct,
         snap.cpu.user_pct,
@@ -21,12 +28,20 @@ pub fn print_snapshot(snap: &TelemetrySnapshot, cfg: &AppConfig) {
         snap.cpu.efficiency_cores,
         snap.cpu.logical_cores
     );
+    let freq_str = snap
+        .cpu
+        .frequency_mhz
+        .map(|m| format!("  Freq: {:.2} GHz", m / 1000.0))
+        .unwrap_or_default();
     println!(
-        "Load/Up   : {:.2} / {:.2} / {:.2}   Uptime: {}",
+        "Load/Up   : {:.2} / {:.2} / {:.2}   Uptime: {}   Procs: {} ({} threads){}",
         snap.cpu.load_1m,
         snap.cpu.load_5m,
         snap.cpu.load_15m,
-        format_uptime(snap.cpu.uptime_secs)
+        format_uptime(snap.cpu.uptime_secs),
+        snap.processes.total_processes,
+        snap.processes.total_threads,
+        freq_str
     );
     if let Some(gpu) = snap.gpu.devices.first() {
         println!(
@@ -50,11 +65,13 @@ pub fn print_snapshot(snap: &TelemetrySnapshot, cfg: &AppConfig) {
         format_bytes(snap.memory.swap_used_bytes),
     );
     println!(
-        "Disk I/O  : Read {:>10} ({:.0} IOPS) | Write {:>10} ({:.0} IOPS)",
+        "Disk I/O  : Read {:>10} ({:.0} IOPS, {:.1}ms) | Write {:>10} ({:.0} IOPS, {:.1}ms)",
         format_rate(snap.disks.activity.read_bytes_per_sec),
         snap.disks.activity.read_iops,
+        snap.disks.activity.read_latency_ms,
         format_rate(snap.disks.activity.write_bytes_per_sec),
         snap.disks.activity.write_iops,
+        snap.disks.activity.write_latency_ms,
     );
     for v in snap.disks.volumes.iter().take(4) {
         println!(
@@ -66,11 +83,15 @@ pub fn print_snapshot(snap: &TelemetrySnapshot, cfg: &AppConfig) {
             v.fs_type
         );
     }
+    let sk = &snap.network.sockets;
     println!(
-        "Network   : ▼ {:>10} | ▲ {:>10}  (primary: {})",
+        "Network   : ▼ {:>10} | ▲ {:>10}  (primary: {}, TCP {} est / {} listen, {} UDP)",
         format_rate(snap.network.total_rx_bytes_per_sec),
         format_rate(snap.network.total_tx_bytes_per_sec),
-        snap.network.primary_interface.as_deref().unwrap_or("none")
+        snap.network.primary_interface.as_deref().unwrap_or("none"),
+        sk.tcp_established,
+        sk.tcp_listen,
+        sk.udp_sockets
     );
     for iface in snap.network.interfaces.iter().take(3) {
         println!(

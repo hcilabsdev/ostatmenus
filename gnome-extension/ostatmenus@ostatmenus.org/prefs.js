@@ -655,6 +655,9 @@ export default class OStatMenusPrefs extends ExtensionPreferences {
                     drawStackedHistogram(cr, aw, ah, history.cpu, pal, 48);
                 }));
                 addKv('User / System', `${snapshot.cpu.user_pct.toFixed(1)}%  ·  ${snapshot.cpu.system_pct.toFixed(1)}%`);
+                if (snapshot.insights) {
+                    addKv(`Health (${snapshot.insights.grade})`, `${snapshot.insights.health_score}/100 · ${snapshot.insights.bottleneck}`);
+                }
                 preview.append(makeCairoPreview(326, 48, (cr, aw, ah) => {
                     drawCoreBars(cr, aw, ah, snapshot.cpu.cores || [], pal);
                 }));

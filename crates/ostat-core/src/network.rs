@@ -33,8 +33,37 @@ extern "C" {
 pub struct PingStats {
     pub host: String,
     pub latency_ms: Option<f64>,
+    #[serde(default)]
+    pub jitter_ms: Option<f64>,
     pub reachable: bool,
     pub history_ms: Vec<f64>,
+}
+
+/// Computes rolling ping jitter (mean absolute consecutive delta in ms).
+pub fn compute_jitter_ms(history: &[f64]) -> Option<f64> {
+    let valid: Vec<f64> = history
+        .iter()
+        .copied()
+        .filter(|&v| v.is_finite() && v > 0.0 && v < 10_000.0)
+        .collect();
+    if valid.len() < 2 {
+        return None;
+    }
+    let start = valid.len().saturating_sub(12);
+    let slice = &valid[start..];
+    let mut sum = 0.0;
+    for w in slice.windows(2) {
+        sum += (w[1] - w[0]).abs();
+    }
+    Some(sum / (slice.len() - 1) as f64)
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SocketStats {
+    pub tcp_established: usize,
+    pub tcp_listen: usize,
+    pub tcp_time_wait: usize,
+    pub udp_sockets: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -78,6 +107,8 @@ pub struct NetworkStats {
     pub total_rx_bytes_per_sec: f64,
     pub total_tx_bytes_per_sec: f64,
     pub interfaces: Vec<NetworkInterface>,
+    #[serde(default)]
+    pub sockets: SocketStats,
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -112,6 +143,10 @@ struct BgNetAuxState {
     top_processes: Vec<NetworkProcessEntry>,
     last_nettop: Option<Instant>,
     nettop_in_flight: bool,
+
+    sockets: SocketStats,
+    last_sockets: Option<Instant>,
+    sockets_in_flight: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -140,6 +175,9 @@ impl NetworkCollector {
                 top_processes: Vec::new(),
                 last_nettop: None,
                 nettop_in_flight: false,
+                sockets: SocketStats::default(),
+                last_sockets: None,
+                sockets_in_flight: false,
             })),
         };
         let (_, counters) = Self::read_ifaddrs();
@@ -157,10 +195,15 @@ impl NetworkCollector {
         }
     }
 
-    fn poll_background(&self) -> (PingStats, WifiStats, Vec<NetworkProcessEntry>) {
-        let (spawn_ping, spawn_wifi, spawn_nettop) = {
+    fn poll_background(&self) -> (PingStats, WifiStats, Vec<NetworkProcessEntry>, SocketStats) {
+        let (spawn_ping, spawn_wifi, spawn_nettop, spawn_sockets) = {
             let Ok(mut g) = self.aux.lock() else {
-                return (PingStats::default(), WifiStats::default(), Vec::new());
+                return (
+                    PingStats::default(),
+                    WifiStats::default(),
+                    Vec::new(),
+                    SocketStats::default(),
+                );
             };
             let ping_host = if !g.ping_in_flight
                 && g.last_ping
@@ -192,7 +235,17 @@ impl NetworkCollector {
             } else {
                 false
             };
-            (ping_host, wifi, nettop)
+            let sockets = if !g.sockets_in_flight
+                && g.last_sockets
+                    .map(|t| t.elapsed() >= Duration::from_secs(6))
+                    .unwrap_or(true)
+            {
+                g.sockets_in_flight = true;
+                true
+            } else {
+                false
+            };
+            (ping_host, wifi, nettop, sockets)
         };
 
         if let Some(host) = spawn_ping {
@@ -267,19 +320,40 @@ impl NetworkCollector {
             });
         }
 
+        if spawn_sockets {
+            let st = Arc::clone(&self.aux);
+            std::thread::spawn(move || {
+                let s = sample_macos_sockets();
+                if let Ok(mut g) = st.lock() {
+                    g.sockets = s;
+                    g.last_sockets = Some(Instant::now());
+                    g.sockets_in_flight = false;
+                }
+            });
+        }
+
         if let Ok(g) = self.aux.lock() {
+            let hist: Vec<f64> = g.history.iter().copied().collect();
+            let jitter_ms = compute_jitter_ms(&hist);
             (
                 PingStats {
                     host: g.host.clone(),
                     latency_ms: g.latency_ms,
+                    jitter_ms,
                     reachable: g.reachable,
-                    history_ms: g.history.iter().copied().collect(),
+                    history_ms: hist,
                 },
                 g.wifi.clone(),
                 g.top_processes.clone(),
+                g.sockets.clone(),
             )
         } else {
-            (PingStats::default(), WifiStats::default(), Vec::new())
+            (
+                PingStats::default(),
+                WifiStats::default(),
+                Vec::new(),
+                SocketStats::default(),
+            )
         }
     }
 
@@ -404,7 +478,7 @@ impl NetworkCollector {
                 .then_with(|| a.name.cmp(&b.name))
         });
 
-        let (ping, wifi, top_processes) = self.poll_background();
+        let (ping, wifi, top_processes, sockets) = self.poll_background();
 
         NetworkStats {
             primary_interface: primary,
@@ -415,8 +489,31 @@ impl NetworkCollector {
             total_rx_bytes_per_sec: total_rx_rate,
             total_tx_bytes_per_sec: total_tx_rate,
             interfaces: list,
+            sockets,
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn sample_macos_sockets() -> SocketStats {
+    let mut s = SocketStats::default();
+    if let Ok(out) = Command::new("/usr/sbin/netstat").args(["-an", "-p", "tcp"]).output() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            if line.contains("ESTABLISHED") {
+                s.tcp_established += 1;
+            } else if line.contains("LISTEN") {
+                s.tcp_listen += 1;
+            } else if line.contains("TIME_WAIT") {
+                s.tcp_time_wait += 1;
+            }
+        }
+    }
+    if let Ok(out) = Command::new("/usr/sbin/netstat").args(["-an", "-p", "udp"]).output() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        s.udp_sockets = text.lines().filter(|l| l.starts_with("udp")).count();
+    }
+    s
 }
 
 #[cfg(target_os = "macos")]

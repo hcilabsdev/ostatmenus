@@ -250,6 +250,7 @@ struct ModuleDetailView: View {
         let cols = [GridItem(.adaptive(minimum: 310), spacing: 14, alignment: .top)]
         #endif
         return LazyVGrid(columns: cols, spacing: 14) {
+            insightsCard
             cpuCard
             memoryCard
             storageCard
@@ -258,6 +259,77 @@ struct ModuleDetailView: View {
             powerCard
             weatherCard
             astronomyCard
+        }
+    }
+
+    // MARK: System Health & Bottleneck Insights
+
+    private var insightsCard: some View {
+        let ins = engine.snapshot?.insights
+        let score = ins?.health_score ?? 100
+        let grade = ins?.grade ?? "Optimal"
+        let bottleneck = ins?.bottleneck ?? "Balanced"
+        let findings = ins?.findings ?? []
+        let tint: Color = score >= 80
+            ? Color(red: 0.30, green: 0.86, blue: 0.56)
+            : (score >= 58 ? Color(red: 0.99, green: 0.78, blue: 0.28) : Color(red: 0.96, green: 0.36, blue: 0.48))
+
+        return GlassCard(theme: engine.theme, title: "System Health & Insights", trailing: grade) {
+            HStack(spacing: 16) {
+                RingGauge(
+                    fraction: Double(score) / 100.0,
+                    lineWidth: 8,
+                    tint: tint,
+                    track: Color.white.opacity(0.10),
+                    valueText: "\(score)",
+                    label: "HEALTH",
+                    textColor: engine.theme.primaryText
+                )
+                .frame(width: 72, height: 72)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    infoRow("Constraint", bottleneck)
+                    if let first = findings.first {
+                        HStack(alignment: .top, spacing: 6) {
+                            Circle()
+                                .fill(severityColor(first.severity))
+                                .frame(width: 7, height: 7)
+                                .padding(.top, 5)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(first.title)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(engine.theme.primaryText)
+                                    .lineLimit(1)
+                                Text(first.detail)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+                    if findings.count > 1 {
+                        let second = findings[1]
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(severityColor(second.severity))
+                                .frame(width: 6, height: 6)
+                            Text("\(second.title)")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(engine.theme.secondaryText)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func severityColor(_ sev: String) -> Color {
+        switch sev {
+        case "Critical": return Color(red: 0.96, green: 0.36, blue: 0.48)
+        case "Warning": return Color(red: 0.99, green: 0.74, blue: 0.26)
+        case "Watch": return engine.theme.accent
+        default: return Color(red: 0.30, green: 0.86, blue: 0.56)
         }
     }
 

@@ -13,7 +13,7 @@ use crate::cpu::{CoreUsage, CpuStats};
 use crate::disks::{DiskActivity, DiskStats, DiskVolume};
 use crate::gpu::{GpuDevice, GpuStats};
 use crate::memory::{MemoryStats, PressureLevel};
-use crate::network::{NetworkInterface, NetworkStats, PingStats, WifiStats};
+use crate::network::{NetworkInterface, NetworkStats, PingStats, SocketStats, WifiStats};
 use crate::processes::ProcessStats;
 use crate::sensors::SensorStats;
 
@@ -379,6 +379,7 @@ impl CpuCollector {
             load_5m: loads[1],
             load_15m: loads[2],
             uptime_secs: read_uptime_secs(),
+            frequency_mhz: None,
         }
     }
 }
@@ -661,6 +662,7 @@ impl NetworkCollector {
             ping: PingStats {
                 host: self.ping_host.clone(),
                 latency_ms: None,
+                jitter_ms: None,
                 reachable: !interfaces.is_empty(),
                 history_ms: Vec::new(),
             },
@@ -677,6 +679,7 @@ impl NetworkCollector {
             total_rx_bytes_per_sec: total_rx,
             total_tx_bytes_per_sec: total_tx,
             interfaces,
+            sockets: SocketStats::default(),
         }
     }
 }
