@@ -2808,6 +2808,10 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
+        UiAction::CancelSpeedTest => {
+            ostat_core::net_analyzer::cancel_speed_test();
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
         UiAction::SelectSpeedTestMode(m) => {
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {

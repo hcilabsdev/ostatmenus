@@ -10,8 +10,10 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.telephony.TelephonyManager
+import java.io.File
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -3122,6 +3124,52 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
                         cm?.setPrimaryClip(ClipData.newPlainText("path", p))
                         copiedToast = "Copied"
                     }
+                    fun openContainingFolderInFiles(path: String, isDir: Boolean) {
+                        val dirPath = if (isDir) path else (File(path).parent ?: path)
+                        val extRoot = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
+                        val rel = when {
+                            dirPath == extRoot || dirPath == "/storage/emulated/0" -> ""
+                            dirPath.startsWith("$extRoot/") -> dirPath.removePrefix("$extRoot/")
+                            dirPath.startsWith("/storage/emulated/0/") -> dirPath.removePrefix("/storage/emulated/0/")
+                            else -> null
+                        }
+                        if (rel != null) {
+                            val docId = "primary:$rel"
+                            val docUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
+                            val opened = runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                ctx.startActivity(intent)
+                                true
+                            }.getOrDefault(false)
+                            if (opened) return
+
+                            val openedTree = runCatching {
+                                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        putExtra(DocumentsContract.EXTRA_INITIAL_URI, docUri)
+                                    }
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                ctx.startActivity(intent)
+                                true
+                            }.getOrDefault(false)
+                            if (openedTree) return
+                        }
+                        // Fallback for system/sandboxed dirs: open DocumentsUI or copy path
+                        val fallbackOk = runCatching {
+                            val docUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:")
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            ctx.startActivity(intent)
+                            true
+                        }.getOrDefault(false)
+                        if (!fallbackOk) copyPath(dirPath)
+                    }
 
                     spaceMap?.rootPath?.takeIf { it.isNotBlank() }?.let { rp ->
                         Row(
@@ -3141,11 +3189,20 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(99.dp))
+                                    .background(Color(0xFF42DB8F).copy(alpha = 0.22f))
+                                    .clickable { openContainingFolderInFiles(rp, true) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("Open Files", color = Color(0xFF42DB8F), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
                                     .background(Color.White.copy(alpha = 0.10f))
                                     .clickable { copyPath(rp) }
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
-                                Text(copiedToast ?: "Copy Path", color = theme.textPrimary, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                Text(copiedToast ?: "Copy", color = theme.textPrimary, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -3190,30 +3247,20 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(99.dp))
-                                        .background(Color.White.copy(alpha = 0.12f))
-                                        .clickable { copyPath(sel.path) }
+                                        .background(Color(0xFF42DB8F).copy(alpha = 0.24f))
+                                        .clickable { openContainingFolderInFiles(sel.path, sel.isDir) }
                                         .padding(horizontal = 10.dp, vertical = 5.dp)
                                 ) {
-                                    Text("Copy Path", color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    Text("Open Files", color = Color(0xFF42DB8F), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(99.dp))
                                         .background(Color.White.copy(alpha = 0.12f))
-                                        .clickable {
-                                            runCatching {
-                                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                                    setDataAndType(Uri.parse("file://${sel.path}"), "resource/folder")
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                }
-                                                ctx.startActivity(intent)
-                                            }.onFailure {
-                                                copyPath(sel.path)
-                                            }
-                                        }
+                                        .clickable { copyPath(sel.path) }
                                         .padding(horizontal = 10.dp, vertical = 5.dp)
                                 ) {
-                                    Text("Open Files", color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    Text("Copy Path", color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -3230,8 +3277,13 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
                                 detectTapGestures { pos ->
                                     val nx = pos.x / max(1f, size.width.toFloat())
                                     val ny = pos.y / max(1f, size.height.toFloat())
-                                    selectedTile = tiles.firstOrNull {
+                                    val hit = tiles.firstOrNull {
                                         nx >= it.x && nx <= it.x + it.w && ny >= it.y && ny <= it.y + it.h
+                                    }
+                                    if (hit != null && selectedTile?.path == hit.path) {
+                                        openContainingFolderInFiles(hit.path, hit.isDir)
+                                    } else {
+                                        selectedTile = hit
                                     }
                                 }
                             }
@@ -3667,7 +3719,20 @@ fun AndroidUnifiedSpeedStudio(
     var isRunningIperf by remember { mutableStateOf(false) }
     var iperfProg by remember { mutableStateOf<JSONObject?>(null) }
     var iperfRes by remember { mutableStateOf<JSONObject?>(null) }
+    var internetProg by remember { mutableStateOf<JSONObject?>(null) }
     var serverOn by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isRunningInternet) {
+        if (!isRunningInternet) {
+            internetProg = null
+            return@LaunchedEffect
+        }
+        while (isRunningInternet) {
+            delay(200)
+            val pStr = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("speed_progress") }
+            if (pStr != null) internetProg = runCatching { JSONObject(pStr) }.getOrNull()
+        }
+    }
 
     val isLan = testMode == 1
     val isRunning = if (isLan) isRunningIperf else isRunningInternet
@@ -3682,33 +3747,40 @@ fun AndroidUnifiedSpeedStudio(
     val activeDlMbps: Double? = if (isLan) {
         val src = if (isRunningIperf) iperfProg else iperfRes
         if (src != null && !src.isNull("download_mbps")) src.optDouble("download_mbps") else null
+    } else if (isRunningInternet) {
+        internetProg?.optDouble("current_down_mbps", 0.0)?.takeIf { it > 0.0 }
     } else {
         if (speedJson != null && !speedJson.isNull("download_mbps")) speedJson.optDouble("download_mbps") else null
     }
     val activeUlMbps: Double? = if (isLan) {
         val src = if (isRunningIperf) iperfProg else iperfRes
         if (src != null && !src.isNull("upload_mbps")) src.optDouble("upload_mbps") else null
+    } else if (isRunningInternet) {
+        internetProg?.optDouble("current_up_mbps", 0.0)?.takeIf { it > 0.0 }
     } else {
         if (speedJson != null && !speedJson.isNull("upload_mbps")) speedJson.optDouble("upload_mbps") else null
     }
     val activeDlSamples = if (isLan) {
         jsonDoubleList(if (isRunningIperf) iperfProg else iperfRes, "download_samples_mbps")
     } else {
-        jsonDoubleList(speedJson, "download_samples_mbps")
+        jsonDoubleList(if (isRunningInternet) internetProg else speedJson, "download_samples_mbps")
     }
     val activeUlSamples = if (isLan) {
         jsonDoubleList(if (isRunningIperf) iperfProg else iperfRes, "upload_samples_mbps")
     } else {
-        jsonDoubleList(speedJson, "upload_samples_mbps")
+        jsonDoubleList(if (isRunningInternet) internetProg else speedJson, "upload_samples_mbps")
     }
     val activeLatency: Double? = if (isLan) {
         val src = if (isRunningIperf) iperfProg else iperfRes
         if (src != null && !src.isNull("latency_ms")) src.optDouble("latency_ms") else null
     } else {
-        if (speedJson != null && !speedJson.isNull("latency_ms")) speedJson.optDouble("latency_ms") else null
+        val src = if (isRunningInternet) internetProg else speedJson
+        if (src != null && !src.isNull("latency_ms")) src.optDouble("latency_ms") else null
     }
     val activeGrade = if (isLan) {
         iperfRes?.optString("grade")?.takeIf { it.isNotBlank() && it != "—" } ?: if (isRunningIperf) "LIVE" else "—"
+    } else if (isRunningInternet) {
+        "LIVE"
     } else {
         val d = activeDlMbps ?: 0.0
         when { d >= 500 -> "S+"; d >= 200 -> "A+"; d >= 80 -> "A"; d >= 25 -> "B"; d > 0 -> "C"; else -> "—" }
@@ -3724,8 +3796,8 @@ fun AndroidUnifiedSpeedStudio(
         // 1. Unified Mode Switcher & Test Controls
         GlassCardBox(
             if (isLan) "SPEED TEST · LAN / IPERF3" else "SPEED TEST · INTERNET",
-            if (isRunning) (if (isLan) "${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${iperfProg?.optString("phase", "")}" else "Testing…")
-            else (if (isLan) "$host:$port" else (speedJson?.optString("server")?.takeIf { it.isNotBlank() } ?: "Cloudflare Edge")),
+            if (isRunning) (if (isLan) "${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${iperfProg?.optString("phase", "")}" else "${internetProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${internetProg?.optString("phase", "testing")}")
+            else (if (isLan) "$host:$port" else (speedJson?.optString("server")?.takeIf { it.isNotBlank() } ?: "Cloudflare 4x TCP · 8s")),
             theme
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3824,7 +3896,7 @@ fun AndroidUnifiedSpeedStudio(
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf("both" to "Both ↓↑", "download" to "↓ Down", "upload" to "↑ Up").forEach { (mk, ml) ->
+                    listOf("both" to "Both ↓↑", "download" to "-R Rev ↓", "upload" to "↑ Send").forEach { (mk, ml) ->
                         val active = iperfMode == mk
                         Box(
                             modifier = Modifier
@@ -3834,7 +3906,7 @@ fun AndroidUnifiedSpeedStudio(
                                 .clickable { iperfMode = mk }
                                 .padding(vertical = 6.dp),
                             contentAlignment = Alignment.Center
-                        ) { Text(ml, color = if (active) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                        ) { Text(ml, color = if (active) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                     }
                     listOf(1, 2, 4).forEach { p ->
                         val active = parallel == p
@@ -3854,7 +3926,7 @@ fun AndroidUnifiedSpeedStudio(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(99.dp))
-                    .background(if (isRunning && isLan) ulCol else dlCol)
+                    .background(if (isRunning) ulCol else dlCol)
                     .clickable {
                         if (isLan) {
                             if (isRunningIperf) {
@@ -3879,15 +3951,19 @@ fun AndroidUnifiedSpeedStudio(
                                 }
                             }
                         } else {
-                            onRunInternet()
+                            if (isRunningInternet) {
+                                scope.launch(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("speed_cancel") }
+                            } else {
+                                onRunInternet()
+                            }
                         }
                     }
                     .padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    if (isRunning) (if (isLan) "■ Stop iPerf3 (${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${iperfProg?.optString("phase", "")})" else "Running Internet Speed Test…")
-                    else (if (isLan) "⚡ Start iPerf3 Speed Test" else "▶ Start Internet Speed Test"),
+                    if (isRunning) (if (isLan) "■ Stop iPerf3 (${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${iperfProg?.optString("phase", "")})" else "■ Stop Speed Test (${internetProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${internetProg?.optString("phase", "starting")})")
+                    else (if (isLan) "⚡ Start iPerf3 Speed Test" else "▶ Start Internet Speed Test (4x TCP · 8s)"),
                     color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold

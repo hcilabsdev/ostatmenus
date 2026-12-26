@@ -346,6 +346,9 @@ export default class OStatMenusExtension extends Extension {
             } else if (msg.action === 'iperf3_progress') {
                 this.state.iperf3Progress = msg.data || null;
                 this._repaintLiveCanvases();
+            } else if (msg.action === 'speed_progress') {
+                this.state.speedProgress = msg.data || null;
+                this._repaintLiveCanvases();
             } else if (msg.action === 'lan') {
                 this.state.lanScan = msg.data || null;
                 this.state.lanProgress = null;
@@ -361,6 +364,7 @@ export default class OStatMenusExtension extends Extension {
                 this._refreshOpenPanelsIdle();
             } else if (msg.action === 'speed') {
                 this.state.speedTest = msg.data || null;
+                this.state.speedProgress = null;
                 this.state.speedBusy = false;
                 this._refreshOpenPanelsIdle();
             } else if (msg.action === 'iperf3') {
@@ -424,6 +428,7 @@ export default class OStatMenusExtension extends Extension {
             if (this.state.toolBusy && this.state.netToolAction === 'ports') this.sendCommand({cmd: 'net_analyzer', action: 'port_progress'});
             if (this.state.toolBusy && this.state.netToolAction === 'ping') this.sendCommand({cmd: 'net_analyzer', action: 'ping_progress'});
             if (this.state.iperf3Busy) this.sendCommand({cmd: 'net_analyzer', action: 'iperf3_progress'});
+            if (this.state.speedBusy) this.sendCommand({cmd: 'net_analyzer', action: 'speed_progress'});
             this._repaintLiveCanvases();
             return GLib.SOURCE_CONTINUE;
         });
@@ -1791,11 +1796,16 @@ export default class OStatMenusExtension extends Extension {
                     }
                     cs.add_child(pRow);
 
-                    const actRow = new St.BoxLayout({style_class: 'ostat-row'});
+                    const dirRow = new St.BoxLayout({style_class: 'ostat-row'});
                     const ipMode = this.state.iperf3Mode || 0;
-                    const modeLbl = ipMode === 1 ? '↓ Down' : (ipMode === 2 ? '↑ Up' : 'Both ↓↑');
-                    const dBtn = new St.Button({label: modeLbl, style_class: 'ostat-pill ostat-pill-active'});
-                    dBtn.connect('clicked', () => { this.state.iperf3Mode = (ipMode + 1) % 3; this._refreshOpenPanelsIdle(); });
+                    for (const [m, ml] of [[0, 'Both ↓↑'], [1, '-R Rev ↓'], [2, '↑ Send']]) {
+                        const db = new St.Button({label: ml, x_expand: true, style_class: `ostat-pill ${ipMode === m ? 'ostat-pill-active' : ''}`});
+                        db.connect('clicked', () => { this.state.iperf3Mode = m; this._refreshOpenPanelsIdle(); });
+                        dirRow.add_child(db);
+                    }
+                    cs.add_child(dirRow);
+
+                    const actRow = new St.BoxLayout({style_class: 'ostat-row'});
                     const stCount = this.state.iperf3Streams || 2;
                     const stBtn = new St.Button({label: `${stCount}P`, style_class: 'ostat-pill'});
                     stBtn.connect('clicked', () => { this.state.iperf3Streams = stCount === 1 ? 2 : (stCount === 2 ? 4 : 1); this._refreshOpenPanelsIdle(); });
@@ -1803,7 +1813,7 @@ export default class OStatMenusExtension extends Extension {
                     srvBtn.connect('clicked', () => {
                         this.sendCommand({cmd: 'net_analyzer', action: srvOn ? 'iperf3_server_stop' : 'iperf3_server_start', arg1: '5201'});
                     });
-                    actRow.add_child(dBtn); actRow.add_child(stBtn); actRow.add_child(srvBtn);
+                    actRow.add_child(stBtn); actRow.add_child(srvBtn);
                     if (spRunning) {
                         const stopBtn = new St.Button({label: '■ Stop', x_expand: true, style_class: 'ostat-pill ostat-pill-danger'});
                         stopBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'iperf3_cancel'}));
@@ -1826,17 +1836,30 @@ export default class OStatMenusExtension extends Extension {
                     cs.add_child(actRow);
                 } else {
                     const actRow = new St.BoxLayout({style_class: 'ostat-row'});
-                    const runSpBtn = new St.Button({
-                        label: spRunning ? 'Testing Cloudflare Edge…' : '▶ Run Internet Speed Test',
-                        x_expand: true,
-                        style_class: `ostat-pill ${spRunning ? '' : 'ostat-pill-active'}`,
-                    });
-                    runSpBtn.connect('clicked', () => {
-                        this.state.speedBusy = true;
-                        this.sendCommand({cmd: 'net_analyzer', action: 'speed'});
-                        this._refreshOpenPanelsIdle();
-                    });
-                    actRow.add_child(runSpBtn);
+                    if (spRunning) {
+                        const stopSpBtn = new St.Button({
+                            label: '■ Stop Speed Test',
+                            x_expand: true,
+                            style_class: 'ostat-pill ostat-pill-danger',
+                        });
+                        stopSpBtn.connect('clicked', () => {
+                            this.sendCommand({cmd: 'net_analyzer', action: 'speed_cancel'});
+                        });
+                        actRow.add_child(stopSpBtn);
+                    } else {
+                        const runSpBtn = new St.Button({
+                            label: '▶ Run Internet Speed Test (4x TCP · 8s)',
+                            x_expand: true,
+                            style_class: 'ostat-pill ostat-pill-active',
+                        });
+                        runSpBtn.connect('clicked', () => {
+                            this.state.speedBusy = true;
+                            this.state.speedProgress = {running: true, phase: 'ping', pct: 2, current_down_mbps: 0, current_up_mbps: 0, download_samples_mbps: [], upload_samples_mbps: []};
+                            this.sendCommand({cmd: 'net_analyzer', action: 'speed'});
+                            this._refreshOpenPanelsIdle();
+                        });
+                        actRow.add_child(runSpBtn);
+                    }
                     cs.add_child(actRow);
                 }
 
@@ -1846,13 +1869,14 @@ export default class OStatMenusExtension extends Extension {
                     const cr = a.get_context();
                     const [w, h] = a.get_surface_size();
                     const ip = this.state.iperf3Progress;
+                    const sp = this.state.speedProgress;
                     const isRun = isLanSp ? !!this.state.iperf3Busy : !!this.state.speedBusy;
                     const obj = isLanSp ? this.state.iperf3Result : this.state.speedTest;
-                    const dlM = isLanSp && isRun
-                        ? (ip?.download_mbps ?? (ip?.phase === 'download' ? (ip?.current_mbps || 0) : 0))
+                    const dlM = isRun
+                        ? (isLanSp ? (ip?.download_mbps ?? (ip?.phase === 'download' ? (ip?.current_mbps || 0) : 0)) : (sp?.current_down_mbps || 0))
                         : (obj?.download_mbps || 0);
-                    const ulM = isLanSp && isRun
-                        ? (ip?.upload_mbps ?? (ip?.phase === 'upload' ? (ip?.current_mbps || 0) : 0))
+                    const ulM = isRun
+                        ? (isLanSp ? (ip?.upload_mbps ?? (ip?.phase === 'upload' ? (ip?.current_mbps || 0) : 0)) : (sp?.current_up_mbps || 0))
                         : (obj?.upload_mbps || 0);
                     const fmtSp = v => v >= 1000 ? [(v / 1000).toFixed(1), 'Gbps'] : [`${Math.round(v)}`, 'Mbps'];
                     const [dlV, dlU] = fmtSp(dlM);
@@ -1886,7 +1910,15 @@ export default class OStatMenusExtension extends Extension {
                             const pCol = ph === 'upload' ? pal.cpuSys : pal.good;
                             drawProgressBar(cr, w, h, pct > 0 ? pct / 100 : null, pCol, lbl, right, this.state.animTick, pal);
                         } else {
-                            drawProgressBar(cr, w, h, null, pal.good, 'Measuring Cloudflare Edge ↓/↑…', 'Live', this.state.animTick, pal);
+                            const sp = this.state.speedProgress;
+                            const ph = sp?.phase || 'ping';
+                            const lbl = ph === 'download' ? 'Downloading (4x TCP · 8s)…'
+                                : (ph === 'upload' ? 'Uploading (4x TCP · 8s)…' : 'Measuring latency to Cloudflare…');
+                            const pct = sp?.pct || 0;
+                            const cur = ph === 'upload' ? (sp?.current_up_mbps || 0) : (sp?.current_down_mbps || 0);
+                            const right = cur > 0.5 ? `${Math.round(pct)}% · ${Math.round(cur)} Mbps` : `${Math.round(pct)}%`;
+                            const pCol = ph === 'upload' ? pal.cpuSys : pal.good;
+                            drawProgressBar(cr, w, h, pct > 0 ? pct / 100 : null, pCol, lbl, right, this.state.animTick, pal);
                         }
                         cr.$dispose();
                     });
@@ -1899,7 +1931,9 @@ export default class OStatMenusExtension extends Extension {
                     const cr = a.get_context();
                     const [w, h] = a.get_surface_size();
                     const isRun = isLanSp ? !!this.state.iperf3Busy : !!this.state.speedBusy;
-                    const src = isLanSp ? (isRun ? this.state.iperf3Progress : this.state.iperf3Result) : this.state.speedTest;
+                    const src = isLanSp
+                        ? (isRun ? this.state.iperf3Progress : this.state.iperf3Result)
+                        : (isRun ? this.state.speedProgress : this.state.speedTest);
                     const dlS = src?.download_samples_mbps || [];
                     const ulS = src?.upload_samples_mbps || [];
                     const empty = src?.error

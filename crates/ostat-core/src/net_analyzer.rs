@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -4682,19 +4682,119 @@ pub struct SpeedTestResult {
     pub error: Option<String>,
 }
 
-/// Runs a fast (~2-3s) on-demand throughput & latency test via Cloudflare Speed endpoint.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SpeedTestProgress {
+    pub running: bool,
+    pub cancelled: bool,
+    pub phase: String, // "ping" | "download" | "upload" | "done"
+    pub pct: f64,
+    pub elapsed_secs: f64,
+    pub latency_ms: Option<f64>,
+    pub jitter_ms: Option<f64>,
+    pub current_down_mbps: f64,
+    pub current_up_mbps: f64,
+    pub bytes_transferred: u64,
+    #[serde(default)]
+    pub download_samples_mbps: Vec<f64>,
+    #[serde(default)]
+    pub upload_samples_mbps: Vec<f64>,
+}
+
+static SPEED_CANCEL: AtomicBool = AtomicBool::new(false);
+static SPEED_PROGRESS: OnceLock<Mutex<SpeedTestProgress>> = OnceLock::new();
+
+fn update_speed_progress<F: FnOnce(&mut SpeedTestProgress)>(f: F) {
+    if let Ok(mut g) = SPEED_PROGRESS
+        .get_or_init(|| Mutex::new(SpeedTestProgress::default()))
+        .lock()
+    {
+        f(&mut g);
+    }
+}
+
+pub fn get_speed_test_progress() -> SpeedTestProgress {
+    SPEED_PROGRESS
+        .get_or_init(|| Mutex::new(SpeedTestProgress::default()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+pub fn cancel_speed_test() {
+    SPEED_CANCEL.store(true, Ordering::SeqCst);
+    update_speed_progress(|p| p.cancelled = true);
+}
+
+/// Runs a sustained, multi-stream (4 parallel TCP streams) Internet speed test
+/// against Cloudflare Edge (8s Download + 8s Upload with 1.5s TCP slow-start warm-up
+/// excluded from steady-state average, live 250ms streaming samples, and instant cancel).
 pub fn run_speed_test() -> SpeedTestResult {
+    run_speed_test_with_duration(8)
+}
+
+pub fn run_speed_test_with_duration(phase_secs: u32) -> SpeedTestResult {
+    let phase_secs = phase_secs.clamp(3, 20);
+    let streams = 4usize;
     let t0 = Instant::now();
-    let ping = run_ping_tool("speed.cloudflare.com", 4);
+    SPEED_CANCEL.store(false, Ordering::SeqCst);
+    update_speed_progress(|p| {
+        *p = SpeedTestProgress {
+            running: true,
+            cancelled: false,
+            phase: "ping".into(),
+            pct: 2.0,
+            elapsed_secs: 0.0,
+            ..Default::default()
+        };
+    });
 
-    // Download 6 MB over plain HTTP/1.1 with rolling interval samples for live chart
-    let (download_mbps, dl_bps, dl_samples) =
-        measure_http_download("speed.cloudflare.com", 80, "/__down?bytes=6000000");
-    // Upload 1.5 MB with rolling interval samples for live chart
-    let (upload_mbps, ul_bps, ul_samples) =
-        measure_http_upload("speed.cloudflare.com", 80, "/__up", 1_500_000);
+    // Phase 1: Latency & Jitter (6 probes)
+    let ping = run_ping_tool("speed.cloudflare.com", 6);
+    update_speed_progress(|p| {
+        p.latency_ms = ping.avg_ms;
+        p.jitter_ms = ping.jitter_ms;
+        p.pct = 8.0;
+        p.elapsed_secs = t0.elapsed().as_secs_f64();
+        p.phase = "download".into();
+    });
 
-    let err = if download_mbps.is_none() && upload_mbps.is_none() {
+    // Phase 2: Sustained 4-stream Download (phase_secs seconds)
+    let (download_mbps, dl_bps, dl_samples, dl_bytes) = if SPEED_CANCEL.load(Ordering::Relaxed) {
+        (None, 0.0, Vec::new(), 0)
+    } else {
+        measure_http_download_sustained("speed.cloudflare.com", 80, streams, phase_secs, t0)
+    };
+
+    // Phase 3: Sustained 4-stream Upload (phase_secs seconds)
+    update_speed_progress(|p| {
+        p.phase = "upload".into();
+        p.pct = 54.0;
+        p.elapsed_secs = t0.elapsed().as_secs_f64();
+    });
+    let (upload_mbps, ul_bps, ul_samples, _ul_bytes) = if SPEED_CANCEL.load(Ordering::Relaxed) {
+        (None, 0.0, Vec::new(), 0)
+    } else {
+        measure_http_upload_sustained("speed.cloudflare.com", 80, streams, phase_secs, dl_bytes, t0)
+    };
+
+    let was_cancelled = SPEED_CANCEL.load(Ordering::Relaxed);
+    update_speed_progress(|p| {
+        p.running = false;
+        p.cancelled = was_cancelled;
+        p.phase = "done".into();
+        p.pct = 100.0;
+        p.elapsed_secs = t0.elapsed().as_secs_f64();
+        if let Some(d) = download_mbps {
+            p.current_down_mbps = d;
+        }
+        if let Some(u) = upload_mbps {
+            p.current_up_mbps = u;
+        }
+    });
+
+    let err = if was_cancelled {
+        Some("Speed test cancelled".to_string())
+    } else if download_mbps.is_none() && upload_mbps.is_none() {
         Some("Unable to reach speed.cloudflare.com".to_string())
     } else {
         None
@@ -4709,113 +4809,303 @@ pub fn run_speed_test() -> SpeedTestResult {
         upload_bytes_per_sec: ul_bps,
         download_samples_mbps: dl_samples,
         upload_samples_mbps: ul_samples,
-        server: "Cloudflare Edge (speed.cloudflare.com)".to_string(),
+        server: format!("Cloudflare Edge ({streams}x TCP · {phase_secs}s/phase)"),
         elapsed_ms: t0.elapsed().as_millis() as u64,
         error: err,
     }
 }
 
-fn measure_http_download(host: &str, port: u16, path: &str) -> (Option<f64>, f64, Vec<f64>) {
+fn measure_http_download_sustained(
+    host: &str,
+    port: u16,
+    streams: usize,
+    duration_secs: u32,
+    test_t0: Instant,
+) -> (Option<f64>, f64, Vec<f64>, u64) {
     let Some(addr) = (host, port).to_socket_addrs().ok().and_then(|mut i| i.next()) else {
-        return (None, 0.0, Vec::new());
+        return (None, 0.0, Vec::new(), 0);
     };
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(3000)) else {
-        return (None, 0.0, Vec::new());
-    };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(5000)));
-    let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: OpenStatMenus/0.2\r\nConnection: close\r\n\r\n"
-    );
-    let start = Instant::now();
-    if stream.write_all(req.as_bytes()).is_err() {
-        return (None, 0.0, Vec::new());
-    }
-    let mut total_bytes: u64 = 0;
-    let mut win_bytes: u64 = 0;
-    let mut win_start = Instant::now();
-    let mut samples = Vec::new();
-    let mut buf = [0u8; 32768];
-    loop {
-        match stream.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                total_bytes += n as u64;
-                win_bytes += n as u64;
-                let dt = win_start.elapsed().as_secs_f64();
-                if dt >= 0.06 {
-                    let mbps = (win_bytes as f64 * 8.0) / (dt * 1_000_000.0);
-                    samples.push((mbps * 10.0).round() / 10.0);
-                    win_bytes = 0;
-                    win_start = Instant::now();
+    let host_owned = host.to_string();
+    let stop = Arc::new(AtomicBool::new(false));
+    let total_bytes = Arc::new(AtomicU64::new(0));
+    let mut handles = Vec::with_capacity(streams);
+
+    let phase_start = Instant::now();
+    for _ in 0..streams {
+        let stop_c = Arc::clone(&stop);
+        let bytes_c = Arc::clone(&total_bytes);
+        let h_c = host_owned.clone();
+        handles.push(thread::spawn(move || {
+            let req = format!(
+                "GET /__down?bytes=25000000 HTTP/1.1\r\nHost: {h_c}\r\nUser-Agent: OpenStatMenus/0.2\r\nConnection: close\r\n\r\n"
+            );
+            let mut buf = vec![0u8; 65536];
+            while !stop_c.load(Ordering::Relaxed) && !SPEED_CANCEL.load(Ordering::Relaxed) {
+                let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(2500)) else {
+                    thread::sleep(Duration::from_millis(120));
+                    continue;
+                };
+                let _ = stream.set_nodelay(true);
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(2000)));
+                if stream.write_all(req.as_bytes()).is_err() {
+                    continue;
                 }
+                let mut hdr_done = false;
+                let mut hdr_tail: Vec<u8> = Vec::with_capacity(512);
+                while !stop_c.load(Ordering::Relaxed) && !SPEED_CANCEL.load(Ordering::Relaxed) {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            if hdr_done {
+                                bytes_c.fetch_add(n as u64, Ordering::Relaxed);
+                            } else {
+                                let prev_len = hdr_tail.len();
+                                hdr_tail.extend_from_slice(&buf[..n]);
+                                if let Some(pos) = hdr_tail.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    hdr_done = true;
+                                    let body_in_chunk = hdr_tail.len().saturating_sub(pos + 4);
+                                    if body_in_chunk > 0 {
+                                        bytes_c.fetch_add(body_in_chunk as u64, Ordering::Relaxed);
+                                    }
+                                    hdr_tail.clear();
+                                } else if prev_len > 8192 {
+                                    // Unlikely huge header: treat as body
+                                    hdr_done = true;
+                                    bytes_c.fetch_add(n as u64, Ordering::Relaxed);
+                                    hdr_tail.clear();
+                                }
+                            }
+                        }
+                        Err(ref e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                || e.kind() == std::io::ErrorKind::TimedOut =>
+                        {
+                            continue;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let _ = stream.shutdown(std::net::Shutdown::Both);
             }
-            Err(_) => break,
-        }
-        if start.elapsed() > Duration::from_secs(6) {
+        }));
+    }
+
+    let total_ticks = (duration_secs as usize) * 4;
+    let warmup_ticks = 6usize; // 1.5s TCP slow-start warm-up excluded from steady-state average
+    let mut samples = Vec::with_capacity(total_ticks);
+    let mut prev_b = 0u64;
+    let mut prev_t = Instant::now();
+    let mut steady_start_b = 0u64;
+    let mut steady_start_t: Option<Instant> = None;
+
+    for tick in 1..=total_ticks {
+        if SPEED_CANCEL.load(Ordering::Relaxed) {
             break;
         }
+        thread::sleep(Duration::from_millis(250));
+        let now = Instant::now();
+        let dt = now.duration_since(prev_t).as_secs_f64().max(0.05);
+        prev_t = now;
+        let cur_b = total_bytes.load(Ordering::Relaxed);
+        let delta = cur_b.saturating_sub(prev_b);
+        prev_b = cur_b;
+
+        if tick == warmup_ticks {
+            steady_start_b = cur_b;
+            steady_start_t = Some(now);
+        }
+
+        let inst_mbps = ((delta as f64 * 8.0) / (dt * 1_000_000.0) * 10.0).round() / 10.0;
+        samples.push(inst_mbps);
+
+        let cur_avg = if let Some(st) = steady_start_t {
+            let sdt = now.duration_since(st).as_secs_f64();
+            if sdt >= 0.45 && cur_b > steady_start_b {
+                ((cur_b - steady_start_b) as f64 * 8.0) / (sdt * 1_000_000.0)
+            } else {
+                (cur_b as f64 * 8.0) / (phase_start.elapsed().as_secs_f64().max(0.05) * 1_000_000.0)
+            }
+        } else {
+            (cur_b as f64 * 8.0) / (phase_start.elapsed().as_secs_f64().max(0.05) * 1_000_000.0)
+        };
+
+        let pct = 8.0 + (tick as f64 / total_ticks.max(1) as f64) * 46.0;
+        update_speed_progress(|p| {
+            p.pct = pct.min(54.0);
+            p.elapsed_secs = test_t0.elapsed().as_secs_f64();
+            p.current_down_mbps = (cur_avg * 100.0).round() / 100.0;
+            p.bytes_transferred = cur_b;
+            p.download_samples_mbps.push(inst_mbps);
+        });
     }
-    let secs = start.elapsed().as_secs_f64();
-    if total_bytes < 4096 || secs <= 0.001 {
-        return (None, 0.0, samples);
+
+    stop.store(true, Ordering::SeqCst);
+    for h in handles {
+        let _ = h.join();
     }
-    let bps = total_bytes as f64 / secs;
+
+    let final_b = total_bytes.load(Ordering::Relaxed);
+    let total_secs = phase_start.elapsed().as_secs_f64().max(0.05);
+    if final_b < 4096 {
+        return (None, 0.0, samples, final_b);
+    }
+    let bps = if let Some(st) = steady_start_t {
+        let sdt = st.elapsed().as_secs_f64();
+        if sdt >= 1.0 && final_b > steady_start_b + 8192 {
+            (final_b - steady_start_b) as f64 / sdt
+        } else {
+            final_b as f64 / total_secs
+        }
+    } else {
+        final_b as f64 / total_secs
+    };
     let mbps = (bps * 8.0 / 1_000_000.0 * 100.0).round() / 100.0;
     if samples.is_empty() {
         samples.push(mbps);
     }
-    (Some(mbps), bps, samples)
+    (Some(mbps), bps, samples, final_b)
 }
 
-fn measure_http_upload(host: &str, port: u16, path: &str, size_bytes: usize) -> (Option<f64>, f64, Vec<f64>) {
+fn measure_http_upload_sustained(
+    host: &str,
+    port: u16,
+    streams: usize,
+    duration_secs: u32,
+    prior_bytes: u64,
+    test_t0: Instant,
+) -> (Option<f64>, f64, Vec<f64>, u64) {
     let Some(addr) = (host, port).to_socket_addrs().ok().and_then(|mut i| i.next()) else {
-        return (None, 0.0, Vec::new());
+        return (None, 0.0, Vec::new(), 0);
     };
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(3000)) else {
-        return (None, 0.0, Vec::new());
-    };
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(5000)));
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(3000)));
-    let hdr = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {size_bytes}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n"
-    );
-    let chunk = vec![0x5Au8; 32768];
-    let start = Instant::now();
-    if stream.write_all(hdr.as_bytes()).is_err() {
-        return (None, 0.0, Vec::new());
+    let host_owned = host.to_string();
+    let stop = Arc::new(AtomicBool::new(false));
+    let total_bytes = Arc::new(AtomicU64::new(0));
+    let mut handles = Vec::with_capacity(streams);
+
+    let phase_start = Instant::now();
+    for _ in 0..streams {
+        let stop_c = Arc::clone(&stop);
+        let bytes_c = Arc::clone(&total_bytes);
+        let h_c = host_owned.clone();
+        handles.push(thread::spawn(move || {
+            let chunk_total: usize = 10_000_000;
+            let hdr = format!(
+                "POST /__up HTTP/1.1\r\nHost: {h_c}\r\nUser-Agent: OpenStatMenus/0.2\r\nContent-Length: {chunk_total}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n"
+            );
+            let buf = vec![0x5Au8; 65536];
+            while !stop_c.load(Ordering::Relaxed) && !SPEED_CANCEL.load(Ordering::Relaxed) {
+                let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(2500)) else {
+                    thread::sleep(Duration::from_millis(120));
+                    continue;
+                };
+                let _ = stream.set_nodelay(true);
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
+                if stream.write_all(hdr.as_bytes()).is_err() {
+                    continue;
+                }
+                let mut sent = 0usize;
+                while sent < chunk_total
+                    && !stop_c.load(Ordering::Relaxed)
+                    && !SPEED_CANCEL.load(Ordering::Relaxed)
+                {
+                    let to_send = (chunk_total - sent).min(buf.len());
+                    match stream.write(&buf[..to_send]) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            sent += n;
+                            bytes_c.fetch_add(n as u64, Ordering::Relaxed);
+                        }
+                        Err(ref e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                || e.kind() == std::io::ErrorKind::TimedOut =>
+                        {
+                            continue;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+        }));
     }
-    let mut sent = 0usize;
-    let mut win_bytes = 0usize;
-    let mut win_start = Instant::now();
-    let mut samples = Vec::new();
-    while sent < size_bytes {
-        let to_send = (size_bytes - sent).min(chunk.len());
-        if stream.write_all(&chunk[..to_send]).is_err() {
+
+    let total_ticks = (duration_secs as usize) * 4;
+    let warmup_ticks = 6usize; // 1.5s TCP slow-start warm-up excluded from steady-state average
+    let mut samples = Vec::with_capacity(total_ticks);
+    let mut prev_b = 0u64;
+    let mut prev_t = Instant::now();
+    let mut steady_start_b = 0u64;
+    let mut steady_start_t: Option<Instant> = None;
+
+    for tick in 1..=total_ticks {
+        if SPEED_CANCEL.load(Ordering::Relaxed) {
             break;
         }
-        sent += to_send;
-        win_bytes += to_send;
-        let dt = win_start.elapsed().as_secs_f64();
-        if dt >= 0.05 {
-            let mbps = (win_bytes as f64 * 8.0) / (dt * 1_000_000.0);
-            samples.push((mbps * 10.0).round() / 10.0);
-            win_bytes = 0;
-            win_start = Instant::now();
+        thread::sleep(Duration::from_millis(250));
+        let now = Instant::now();
+        let dt = now.duration_since(prev_t).as_secs_f64().max(0.05);
+        prev_t = now;
+        let cur_b = total_bytes.load(Ordering::Relaxed);
+        let delta = cur_b.saturating_sub(prev_b);
+        prev_b = cur_b;
+
+        if tick == warmup_ticks {
+            steady_start_b = cur_b;
+            steady_start_t = Some(now);
         }
+
+        let inst_mbps = ((delta as f64 * 8.0) / (dt * 1_000_000.0) * 10.0).round() / 10.0;
+        samples.push(inst_mbps);
+
+        let cur_avg = if let Some(st) = steady_start_t {
+            let sdt = now.duration_since(st).as_secs_f64();
+            if sdt >= 0.45 && cur_b > steady_start_b {
+                ((cur_b - steady_start_b) as f64 * 8.0) / (sdt * 1_000_000.0)
+            } else {
+                (cur_b as f64 * 8.0) / (phase_start.elapsed().as_secs_f64().max(0.05) * 1_000_000.0)
+            }
+        } else {
+            (cur_b as f64 * 8.0) / (phase_start.elapsed().as_secs_f64().max(0.05) * 1_000_000.0)
+        };
+
+        let pct = 54.0 + (tick as f64 / total_ticks.max(1) as f64) * 45.0;
+        update_speed_progress(|p| {
+            p.pct = pct.min(99.0);
+            p.elapsed_secs = test_t0.elapsed().as_secs_f64();
+            p.current_up_mbps = (cur_avg * 100.0).round() / 100.0;
+            p.bytes_transferred = prior_bytes.saturating_add(cur_b);
+            p.upload_samples_mbps.push(inst_mbps);
+        });
     }
-    let _ = stream.flush();
-    let mut resp = [0u8; 256];
-    let _ = stream.read(&mut resp);
-    let secs = start.elapsed().as_secs_f64();
-    if sent < 4096 || secs <= 0.001 {
-        return (None, 0.0, samples);
+
+    stop.store(true, Ordering::SeqCst);
+    for h in handles {
+        let _ = h.join();
     }
-    let bps = sent as f64 / secs;
+
+    let final_b = total_bytes.load(Ordering::Relaxed);
+    let total_secs = phase_start.elapsed().as_secs_f64().max(0.05);
+    if final_b < 4096 {
+        return (None, 0.0, samples, final_b);
+    }
+    let bps = if let Some(st) = steady_start_t {
+        let sdt = st.elapsed().as_secs_f64();
+        if sdt >= 1.0 && final_b > steady_start_b + 8192 {
+            (final_b - steady_start_b) as f64 / sdt
+        } else {
+            final_b as f64 / total_secs
+        }
+    } else {
+        final_b as f64 / total_secs
+    };
     let mbps = (bps * 8.0 / 1_000_000.0 * 100.0).round() / 100.0;
     if samples.is_empty() {
         samples.push(mbps);
     }
-    (Some(mbps), bps, samples)
+    (Some(mbps), bps, samples, final_b)
 }
 
 /// Unified JSON dispatcher for FFI (iOS/macOS/Android), GNOME daemon, and CLI.
@@ -4910,7 +5200,18 @@ pub fn dispatch_net_analyzer_json(action: &str, arg1: &str, arg2: &str, arg3: &s
         "whois" => serde_json::to_string(&run_whois(arg1)),
         "route" | "traceroute" => serde_json::to_string(&run_traceroute(arg1)),
         "geo" | "ipgeo" => serde_json::to_string(&lookup_ip_geo(arg1)),
-        "speed" | "speedtest" => serde_json::to_string(&run_speed_test()),
+        "speed" | "speedtest" => {
+            if let Ok(sec) = arg1.trim().parse::<u32>() {
+                serde_json::to_string(&run_speed_test_with_duration(sec))
+            } else {
+                serde_json::to_string(&run_speed_test())
+            }
+        }
+        "speed_progress" => serde_json::to_string(&get_speed_test_progress()),
+        "speed_cancel" => {
+            cancel_speed_test();
+            serde_json::to_string(&get_speed_test_progress())
+        }
         "iperf3" => {
             // arg1: "host" or "host:port", arg2: "secs|parallel|mode" (mode: "both"|"download"|"upload"|"true"|"false"), arg3: optional port
             let (host, parsed_port) = if let Some((h, p)) = arg1.trim().rsplit_once(':') {

@@ -1453,6 +1453,15 @@ struct ModuleDetailView: View {
                             Spacer()
                             #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
                             Button {
+                                openInFilesApp(path: sm.root_path, isDir: true)
+                            } label: {
+                                Image(systemName: "folder")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .padding(6)
+                                    .background(Circle().fill(Color.white.opacity(0.10)))
+                            }
+                            .buttonStyle(.plain)
+                            Button {
                                 UIPasteboard.general.string = sm.root_path
                                 copiedHint = "Copied path"
                             } label: {
@@ -1564,11 +1573,26 @@ struct ModuleDetailView: View {
                             }
                             #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
                             Button {
+                                openInFilesApp(path: sel.path, isDir: sel.is_dir)
+                            } label: {
+                                Label("Open Files", systemImage: "folder.badge.gearshape")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(Color(red: 0.28, green: 0.86, blue: 0.56).opacity(0.24)))
+                                    .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                            }
+                            .buttonStyle(.plain)
+                            Button {
                                 UIPasteboard.general.string = sel.path
                                 copiedHint = "Copied path"
                             } label: {
-                                Label("Copy Path", systemImage: "doc.on.doc")
+                                Label("Copy", systemImage: "doc.on.doc")
                                     .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
                                     .background(Capsule().fill(Color.white.opacity(0.12)))
@@ -1577,9 +1601,9 @@ struct ModuleDetailView: View {
                             .buttonStyle(.plain)
                             if !sel.is_dir {
                                 ShareLink(item: URL(fileURLWithPath: sel.path)) {
-                                    Label("Share", systemImage: "square.and.arrow.up")
+                                    Image(systemName: "square.and.arrow.up")
                                         .font(.system(size: 11, weight: .semibold))
-                                        .padding(.horizontal, 10)
+                                        .padding(.horizontal, 9)
                                         .padding(.vertical, 6)
                                         .background(Capsule().fill(Color.white.opacity(0.12)))
                                         .foregroundStyle(engine.theme.primaryText)
@@ -1598,7 +1622,12 @@ struct ModuleDetailView: View {
                     rects: sm?.rects ?? [],
                     theme: engine.theme,
                     height: 244,
-                    selectedRect: $selectedTreemapRect
+                    selectedRect: $selectedTreemapRect,
+                    onOpenTile: { tile in
+                        #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
+                        openInFilesApp(path: tile.path, isDir: tile.is_dir)
+                        #endif
+                    }
                 )
 
                 // Category Color Legend
@@ -1682,15 +1711,48 @@ struct ModuleDetailView: View {
                         rects: engine.spaceMap?.rects ?? [],
                         theme: engine.theme,
                         height: 440,
-                        selectedRect: $selectedTreemapRect
+                        selectedRect: $selectedTreemapRect,
+                        onOpenTile: { tile in
+                            #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
+                            openInFilesApp(path: tile.path, isDir: tile.is_dir)
+                            #endif
+                        }
                     )
                     if let sel = selectedTreemapRect {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 6) {
                             Text(sel.name).font(.headline)
                             Text(sel.path).font(.caption2.monospaced()).foregroundStyle(engine.theme.secondaryText)
                             Text("\(OStatFmt.bytes(sel.bytes)) · \(String(format: "%.1f%%", sel.pct)) · \(sel.category)")
                                 .font(.caption.monospaced())
                                 .foregroundStyle(engine.theme.accent)
+                            #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
+                            HStack(spacing: 8) {
+                                Button {
+                                    openInFilesApp(path: sel.path, isDir: sel.is_dir)
+                                } label: {
+                                    Label("Open in Files", systemImage: "folder.fill")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(Capsule().fill(engine.theme.accent))
+                                        .foregroundStyle(.white)
+                                }
+                                .buttonStyle(.plain)
+                                Button {
+                                    UIPasteboard.general.string = sel.path
+                                    copiedHint = "Copied path"
+                                } label: {
+                                    Label("Copy Path", systemImage: "doc.on.doc")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                                        .foregroundStyle(engine.theme.primaryText)
+                                }
+                                .buttonStyle(.plain)
+                                Spacer()
+                            }
+                            #endif
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
@@ -1712,6 +1774,28 @@ struct ModuleDetailView: View {
             }
         }
     }
+
+    #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
+    /// Opens Apple's native Files.app directly to the folder containing `path`
+    /// (or `path` itself when it is a directory) via `shareddocuments://`.
+    private func openInFilesApp(path: String, isDir: Bool) {
+        let dirPath = isDir ? path : (path as NSString).deletingLastPathComponent
+        let cleanDir = dirPath.isEmpty ? "/" : dirPath
+        let fileUrl = URL(fileURLWithPath: cleanDir)
+        let sharedStr = "shareddocuments://" + fileUrl.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!
+        if let url = URL(string: sharedStr) {
+            UIApplication.shared.open(url) { ok in
+                if !ok {
+                    UIPasteboard.general.string = cleanDir
+                    copiedHint = "Copied folder path"
+                }
+            }
+        } else {
+            UIPasteboard.general.string = cleanDir
+            copiedHint = "Copied folder path"
+        }
+    }
+    #endif
 
     private func fullscreenSankeySheet(mode: Int) -> some View {
         let flows: [SankeyFlow] = {
@@ -3479,6 +3563,7 @@ struct ModuleDetailView: View {
     private var networkSpeedTestView: some View {
         let isLan = speedTestMode == 1
         let st = engine.speedTest
+        let spProg = engine.speedTestProgress
         let ipRes = engine.iperf3Result
         let ipProg = engine.iperf3Progress
         let srvOn = engine.iperf3Server?.running == true
@@ -3490,28 +3575,28 @@ struct ModuleDetailView: View {
         // Dynamically drive BOTH speedometer gauges and BOTH live area charts from the active test!
         let activeDlMbps: Double? = isLan
             ? (engine.isRunningIperf3 ? ipProg?.download_mbps : ipRes?.download_mbps)
-            : st?.download_mbps
+            : (engine.isRunningSpeedTest ? (spProg.map { $0.current_down_mbps > 0 ? $0.current_down_mbps : nil } ?? nil) : st?.download_mbps)
         let activeUlMbps: Double? = isLan
             ? (engine.isRunningIperf3 ? ipProg?.upload_mbps : ipRes?.upload_mbps)
-            : st?.upload_mbps
+            : (engine.isRunningSpeedTest ? (spProg.map { $0.current_up_mbps > 0 ? $0.current_up_mbps : nil } ?? nil) : st?.upload_mbps)
         let activeDlBps: Double = isLan
             ? ((activeDlMbps ?? 0) * 125_000.0)
-            : (st?.download_bytes_per_sec ?? 0)
+            : (engine.isRunningSpeedTest ? ((activeDlMbps ?? 0) * 125_000.0) : (st?.download_bytes_per_sec ?? 0))
         let activeUlBps: Double = isLan
             ? ((activeUlMbps ?? 0) * 125_000.0)
-            : (st?.upload_bytes_per_sec ?? 0)
+            : (engine.isRunningSpeedTest ? ((activeUlMbps ?? 0) * 125_000.0) : (st?.upload_bytes_per_sec ?? 0))
         let activeDlSamples: [Double] = isLan
             ? (engine.isRunningIperf3 ? (ipProg?.download_samples_mbps ?? []) : (ipRes?.download_samples_mbps ?? []))
-            : (st?.download_samples_mbps ?? [])
+            : (engine.isRunningSpeedTest ? (spProg?.download_samples_mbps ?? []) : (st?.download_samples_mbps ?? []))
         let activeUlSamples: [Double] = isLan
             ? (engine.isRunningIperf3 ? (ipProg?.upload_samples_mbps ?? []) : (ipRes?.upload_samples_mbps ?? []))
-            : (st?.upload_samples_mbps ?? [])
+            : (engine.isRunningSpeedTest ? (spProg?.upload_samples_mbps ?? []) : (st?.upload_samples_mbps ?? []))
         let activeLatency: Double? = isLan
             ? (engine.isRunningIperf3 ? ipProg?.latency_ms : ipRes?.latency_ms)
-            : st?.latency_ms
+            : (engine.isRunningSpeedTest ? spProg?.latency_ms : st?.latency_ms)
         let activeGrade: String = isLan
             ? (ipRes?.grade ?? (isRunning ? "LIVE" : "—"))
-            : {
+            : (engine.isRunningSpeedTest ? "LIVE" : {
                 let d = activeDlMbps ?? 0
                 if d >= 500 { return "S+" }
                 if d >= 200 { return "A+" }
@@ -3519,7 +3604,7 @@ struct ModuleDetailView: View {
                 if d >= 25 { return "B" }
                 if d > 0 { return "C" }
                 return "—"
-            }()
+            }())
         let gaugeScale: Double = max(isLan ? 1000.0 : 500.0, max(activeDlMbps ?? 0, activeUlMbps ?? 0) * 1.15)
         let activeError: String? = isLan ? ipRes?.error : st?.error
         let gwIp = engine.netInfo?.connection.default_gateway_v4
@@ -3531,8 +3616,10 @@ struct ModuleDetailView: View {
                 theme: engine.theme,
                 title: isLan ? "Speed Test · LAN / iPerf3" : "Speed Test · Internet",
                 trailing: isRunning
-                    ? (isLan ? "\(Int(ipProg?.pct ?? 0))% \(ipProg?.phase.capitalized ?? "")" : "Testing…")
-                    : (isLan ? "\(iperfHost):\(iperfPort)" : (st?.server ?? "Cloudflare Edge"))
+                    ? (isLan
+                        ? "\(Int(ipProg?.pct ?? 0))% \(ipProg?.phase.capitalized ?? "")"
+                        : "\(Int(spProg?.pct ?? 0))% \(spProg?.phase.capitalized ?? "Testing")")
+                    : (isLan ? "\(iperfHost):\(iperfPort)" : (st?.server ?? "Cloudflare 4x TCP · 8s"))
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     // Segmented Switcher: Internet vs LAN / iPerf3
@@ -3631,13 +3718,14 @@ struct ModuleDetailView: View {
                                 .foregroundStyle(dlCol)
                         }
 
-                        // Direction (Both | Download | Upload) + Parallel Streams (1P/2P/4P)
+                        // Direction (Both | -R Reverse | ↑ Send) + Parallel Streams (1P/2P/4P)
                         HStack(spacing: 5) {
-                            ForEach([("both", "Both ↓↑"), ("download", "↓ Down"), ("upload", "↑ Up")], id: \.0) { mk, ml in
+                            ForEach([("both", "Both ↓↑"), ("download", "-R Rev ↓"), ("upload", "↑ Send")], id: \.0) { mk, ml in
                                 let active = iperfMode == mk
                                 Button { iperfMode = mk } label: {
                                     Text(ml)
-                                        .font(.system(size: 11, weight: .bold))
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .lineLimit(1)
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 6)
                                         .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
@@ -3671,7 +3759,11 @@ struct ModuleDetailView: View {
                                 )
                             }
                         } else {
-                            engine.runInternetSpeedTest()
+                            if engine.isRunningSpeedTest {
+                                engine.cancelInternetSpeedTest()
+                            } else {
+                                engine.runInternetSpeedTest()
+                            }
                         }
                     } label: {
                         HStack(spacing: 8) {
@@ -3682,14 +3774,16 @@ struct ModuleDetailView: View {
                             }
                             Text(
                                 isRunning
-                                    ? (isLan ? "Stop iPerf3 (\(Int(ipProg?.pct ?? 0))% · \(ipProg?.phase.capitalized ?? ""))" : "Running Internet Speed Test…")
-                                    : (isLan ? "Start iPerf3 Speed Test" : "Start Internet Speed Test")
+                                    ? (isLan
+                                        ? "Stop iPerf3 (\(Int(ipProg?.pct ?? 0))% · \(ipProg?.phase.capitalized ?? ""))"
+                                        : "Stop Speed Test (\(Int(spProg?.pct ?? 0))% · \(spProg?.phase.capitalized ?? "Starting"))")
+                                    : (isLan ? "Start iPerf3 Speed Test" : "Start Internet Speed Test (4x TCP · 8s)")
                             )
                             .font(.system(size: 13, weight: .bold))
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(Capsule().fill(isRunning && isLan ? ulCol : dlCol))
+                        .background(Capsule().fill(isRunning ? ulCol : dlCol))
                         .foregroundStyle(.white)
                     }
                     #if os(tvOS)
@@ -3702,6 +3796,9 @@ struct ModuleDetailView: View {
                     if isLan && engine.isRunningIperf3, let p = ipProg {
                         ProgressView(value: p.pct, total: 100.0)
                             .tint(p.phase == "upload" ? ulCol : dlCol)
+                    } else if !isLan && engine.isRunningSpeedTest {
+                        ProgressView(value: spProg?.pct ?? 2.0, total: 100.0)
+                            .tint(spProg?.phase == "upload" ? ulCol : dlCol)
                     }
 
                     if let err = activeError {

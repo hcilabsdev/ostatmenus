@@ -2071,6 +2071,10 @@ impl WinAppState {
                 });
                 if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
+            UiAction::CancelSpeedTest => {
+                ostat_core::net_analyzer::cancel_speed_test();
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
             UiAction::SelectSpeedTestMode(m) => {
                 if let Some(k) = detached_key {
                     if let Some(dw) = self.detached.get_mut(&k) { dw.ui.speed_test_mode = m; }

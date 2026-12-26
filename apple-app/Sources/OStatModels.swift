@@ -708,6 +708,21 @@ struct SpeedTestResult: Decodable {
     let error: String?
 }
 
+struct SpeedTestProgress: Decodable {
+    let running: Bool
+    let cancelled: Bool
+    let phase: String
+    let pct: Double
+    let elapsed_secs: Double
+    let latency_ms: Double?
+    let jitter_ms: Double?
+    let current_down_mbps: Double
+    let current_up_mbps: Double
+    let bytes_transferred: UInt64
+    let download_samples_mbps: [Double]?
+    let upload_samples_mbps: [Double]?
+}
+
 // MARK: - Themes & Navigation
 
 enum OStatTheme: String, CaseIterable, Identifiable {

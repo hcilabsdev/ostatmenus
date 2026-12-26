@@ -97,6 +97,7 @@ pub enum UiAction {
     FetchExternalIps,
     ScanLan,
     RunSpeedTest,
+    CancelSpeedTest,
     SelectSpeedTestMode(usize),
     RunIperf3,
     CancelIperf3,
@@ -3563,8 +3564,10 @@ fn render_network_info_panel(
 
     let is_lan = ui.speed_test_mode == 1;
     let iprog = ostat_core::iperf3::get_iperf3_progress();
+    let sprog = ostat_core::net_analyzer::get_speed_test_progress();
     let iperf_running = ui.busy_iperf3 || iprog.running;
-    let speed_running = if is_lan { iperf_running } else { ui.busy_speed };
+    let internet_running = ui.busy_speed || sprog.running;
+    let speed_running = if is_lan { iperf_running } else { internet_running };
 
     let conn_h = if ui.busy_ext_ip { 164.0 } else { 138.0 };
     let geo_h = if ui.public_ip_geo.is_some() { 172.0 } else { 0.0 };
@@ -3756,30 +3759,31 @@ fn render_network_info_panel(
         }
         sy -= 23.0;
 
-        // Row 2: Mode | Streams | Peer Server :5201 | Run / Stop
-        let dir_lbl = match ui.iperf3_mode { 1 => "↓ Down", 2 => "↑ Up", _ => "Both ↓↑" };
-        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, sy, 62.0, 18.0), dir_lbl, true, UiAction::SelectIperf3Mode((ui.iperf3_mode + 1) % 3));
+        // Row 2: Explicit Both | -R Rev | ↑ Send | Streams | Peer Server :5201 | Run/Stop
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, sy, 52.0, 18.0), "Both ↓↑", ui.iperf3_mode == 0, UiAction::SelectIperf3Mode(0));
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(75.0, sy, 52.0, 18.0), "-R Rev", ui.iperf3_mode == 1, UiAction::SelectIperf3Mode(1));
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(130.0, sy, 48.0, 18.0), "↑ Send", ui.iperf3_mode == 2, UiAction::SelectIperf3Mode(2));
         let next_streams = match ui.iperf3_streams { 1 => 2, 2 => 4, _ => 1 };
-        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(86.0, sy, 42.0, 18.0), &format!("{}P", ui.iperf3_streams.max(1)), false, UiAction::SelectIperf3Streams(next_streams));
-        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(132.0, sy, 86.0, 18.0), if ui.iperf3_server_on { "● Srv :5201" } else { "Host :5201" }, ui.iperf3_server_on, UiAction::ToggleIperf3Server);
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(181.0, sy, 32.0, 18.0), &format!("{}P", ui.iperf3_streams.max(1)), false, UiAction::SelectIperf3Streams(next_streams));
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(216.0, sy, 54.0, 18.0), if ui.iperf3_server_on { "● Srv" } else { "Host" }, ui.iperf3_server_on, UiAction::ToggleIperf3Server);
         if iperf_running {
-            draw_danger_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 102.0, sy, 82.0, 18.0), "■ Stop", UiAction::CancelIperf3);
+            draw_danger_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 94.0, sy, 74.0, 18.0), "■ Stop", UiAction::CancelIperf3);
         } else {
-            draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 102.0, sy, 82.0, 18.0), "⚡ Run iPerf3", true, UiAction::RunIperf3);
+            draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 94.0, sy, 74.0, 18.0), "⚡ Run", true, UiAction::RunIperf3);
         }
         sy -= 10.0;
     } else {
-        c.draw_mono(
-            &ui.speed_test.as_ref().and_then(|s| s.latency_ms).map(|l| format!("Cloudflare Edge · {l:.1} ms RTT")).unwrap_or_else(|| "Cloudflare Edge · 0% idle".into()),
-            22.0, sy + 4.0, 8.4, false, pal.text_secondary,
-        );
-        draw_pill_button(
-            &c, &mut hits, ui, pal,
-            CGRect::new(w - 106.0, sy, 86.0, 18.5),
-            if ui.busy_speed { "Testing…" } else { "▶ Run Test" },
-            !ui.busy_speed,
-            UiAction::RunSpeedTest,
-        );
+        let lat_txt = if internet_running {
+            sprog.latency_ms.map(|l| format!("Cloudflare 4x TCP · {l:.1} ms")).unwrap_or_else(|| "Cloudflare 4x TCP · 8s/phase".into())
+        } else {
+            ui.speed_test.as_ref().and_then(|s| s.latency_ms).map(|l| format!("Cloudflare 4x TCP · {l:.1} ms RTT")).unwrap_or_else(|| "Cloudflare 4x TCP · 8s/phase".into())
+        };
+        c.draw_mono(&lat_txt, 22.0, sy + 4.0, 8.3, false, pal.text_secondary);
+        if internet_running {
+            draw_danger_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 106.0, sy, 86.0, 18.5), "■ Stop", UiAction::CancelSpeedTest);
+        } else {
+            draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 106.0, sy, 86.0, 18.5), "▶ Run Test", true, UiAction::RunSpeedTest);
+        }
         sy -= 10.0;
     }
 
@@ -3805,6 +3809,17 @@ fn render_network_info_panel(
         } else {
             (0.0, 0.0, Vec::new(), Vec::new(), "—".into(), None, 0, None)
         }
+    } else if internet_running {
+        (
+            sprog.current_down_mbps,
+            sprog.current_up_mbps,
+            sprog.download_samples_mbps.clone(),
+            sprog.upload_samples_mbps.clone(),
+            "LIVE".into(),
+            sprog.latency_ms,
+            sprog.bytes_transferred,
+            None,
+        )
     } else if let Some(ref st) = ui.speed_test {
         let d = st.download_mbps.unwrap_or(0.0);
         let gr = if d >= 500.0 { "S+" } else if d >= 200.0 { "A+" } else if d >= 80.0 { "A" } else if d >= 25.0 { "B" } else if d > 0.0 { "C" } else { "—" };
@@ -3869,7 +3884,21 @@ fn render_network_info_panel(
             };
             draw_progress_bar(&c, pal, 20.0, prog_top - 18.0, w - 40.0, frac, pcol, &phase_lbl, &right, ui.anim_tick);
         } else {
-            draw_progress_bar(&c, pal, 20.0, prog_top - 18.0, w - 40.0, None, pal.good, "Measuring Cloudflare Edge ↓/↑…", "Live", ui.anim_tick);
+            let phase_lbl = match sprog.phase.as_str() {
+                "ping" => "Measuring latency to Cloudflare…",
+                "download" => "Downloading (4x TCP · 8s)…",
+                "upload" => "Uploading (4x TCP · 8s)…",
+                _ => "Running Cloudflare speed test…",
+            };
+            let pcol = if sprog.phase == "upload" { pal.cpu_sys } else { pal.good };
+            let frac = if sprog.pct > 0.0 { Some((sprog.pct / 100.0).clamp(0.0, 1.0)) } else { None };
+            let cur = if sprog.phase == "upload" { sprog.current_up_mbps } else { sprog.current_down_mbps };
+            let right = if cur > 0.5 {
+                format!("{:.0}% · {:.0} Mbps", sprog.pct, cur)
+            } else {
+                format!("{:.0}%", sprog.pct)
+            };
+            draw_progress_bar(&c, pal, 20.0, prog_top - 18.0, w - 40.0, frac, pcol, phase_lbl, &right, ui.anim_tick);
         }
     }
 

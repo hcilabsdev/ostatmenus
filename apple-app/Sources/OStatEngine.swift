@@ -105,6 +105,7 @@ final class OStatEngine: ObservableObject {
     @Published var portScanCurrent: Int = 0
     @Published var portScanLiveOpen: [ScannedPort] = []
     @Published var speedTest: SpeedTestResult? = nil
+    @Published var speedTestProgress: SpeedTestProgress? = nil
     @Published var isRunningSpeedTest: Bool = false
     @Published var netToolHistory: [String] = ["1.1.1.1", "8.8.8.8", "cloudflare.com", "apple.com"]
     @Published var starredNetTargets: Set<String> = ["1.1.1.1"]
@@ -827,14 +828,37 @@ final class OStatEngine: ObservableObject {
     func runInternetSpeedTest() {
         guard !isRunningSpeedTest else { return }
         isRunningSpeedTest = true
+        speedTestProgress = nil
+        let pollTask = Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                if let p: SpeedTestProgress = Self.callNetAnalyzerRaw("speed_progress").flatMap({
+                    try? JSONDecoder().decode(SpeedTestProgress.self, from: $0)
+                }) {
+                    await MainActor.run {
+                        if self.isRunningSpeedTest {
+                            self.speedTestProgress = p
+                        }
+                    }
+                }
+            }
+        }
         Task.detached(priority: .userInitiated) {
             let r: SpeedTestResult? = Self.callNetAnalyzerRaw("speed").flatMap {
                 try? JSONDecoder().decode(SpeedTestResult.self, from: $0)
             }
+            pollTask.cancel()
             await MainActor.run {
                 self.speedTest = r
+                self.speedTestProgress = nil
                 self.isRunningSpeedTest = false
             }
+        }
+    }
+
+    func cancelInternetSpeedTest() {
+        Task.detached(priority: .userInitiated) {
+            _ = Self.callNetAnalyzerRaw("speed_cancel")
         }
     }
 

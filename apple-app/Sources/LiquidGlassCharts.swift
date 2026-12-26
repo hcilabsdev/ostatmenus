@@ -707,6 +707,7 @@ struct SpaceTreemapView: View {
     let theme: OStatTheme
     var height: CGFloat = 250
     @Binding var selectedRect: TreemapRect?
+    var onOpenTile: ((TreemapRect) -> Void)? = nil
 
     var body: some View {
         if rects.isEmpty {
@@ -785,8 +786,12 @@ struct SpaceTreemapView: View {
                         let nx = Double(location.x / max(1, sz.width))
                         let ny = Double(location.y / max(1, sz.height))
                         if let hit = rects.first(where: { nx >= $0.x && nx <= $0.x + $0.w && ny >= $0.y && ny <= $0.y + $0.h }) {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                selectedRect = hit
+                            if selectedRect?.path == hit.path, let onOpenTile {
+                                onOpenTile(hit)
+                            } else {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    selectedRect = hit
+                                }
                             }
                         }
                     }
