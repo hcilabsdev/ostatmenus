@@ -2989,50 +2989,372 @@ const COMMON_PORTS: &[(u16, &str)] = &[
     (9100, "JetDirect Print"), (27017, "MongoDB"), (62078, "Apple lockdownd"),
 ];
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PortScanProgress {
+    pub running: bool,
+    pub host: String,
+    pub done: u32,
+    pub total: u32,
+    pub current_port: u32,
+    pub open_count: u32,
+    pub open_ports: Vec<ScannedPort>,
+    pub cancelled: bool,
+}
+
+static PORT_SCAN_RUNNING: AtomicBool = AtomicBool::new(false);
+static PORT_SCAN_CANCEL: AtomicBool = AtomicBool::new(false);
+static PORT_SCAN_DONE: AtomicU32 = AtomicU32::new(0);
+static PORT_SCAN_TOTAL: AtomicU32 = AtomicU32::new(0);
+static PORT_SCAN_CURRENT_PORT: AtomicU32 = AtomicU32::new(0);
+static PORT_SCAN_HOST: OnceLock<Mutex<String>> = OnceLock::new();
+static PORT_SCAN_OPEN_LIVE: OnceLock<Mutex<Vec<ScannedPort>>> = OnceLock::new();
+
+pub fn get_port_scan_progress() -> PortScanProgress {
+    let host = PORT_SCAN_HOST
+        .get_or_init(|| Mutex::new(String::new()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let open_ports = PORT_SCAN_OPEN_LIVE
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    PortScanProgress {
+        running: PORT_SCAN_RUNNING.load(Ordering::Relaxed),
+        host,
+        done: PORT_SCAN_DONE.load(Ordering::Relaxed),
+        total: PORT_SCAN_TOTAL.load(Ordering::Relaxed),
+        current_port: PORT_SCAN_CURRENT_PORT.load(Ordering::Relaxed),
+        open_count: open_ports.len() as u32,
+        open_ports,
+        cancelled: PORT_SCAN_CANCEL.load(Ordering::Relaxed),
+    }
+}
+
+pub fn cancel_port_scan() {
+    PORT_SCAN_CANCEL.store(true, Ordering::Relaxed);
+}
+
+fn service_name_for_port(port: u16) -> &'static str {
+    for &(p, name) in COMMON_PORTS {
+        if p == port {
+            return name;
+        }
+    }
+    match port {
+        81 => "HTTP Alt",
+        465 => "SMTPS",
+        514 => "Syslog",
+        515 => "LPD Print",
+        636 => "LDAPS",
+        853 => "DoT DNS",
+        1080 => "SOCKS",
+        1194 => "OpenVPN",
+        2049 => "NFS",
+        2375 => "Docker",
+        2376 => "Docker TLS",
+        3128 => "Squid Proxy",
+        5001 => "Synology/iPerf",
+        5060 => "SIP",
+        5433 => "Postgres Alt",
+        7001 => "WebLogic",
+        8081 => "HTTP Alt",
+        8123 => "Home Assistant",
+        8200 => "DLNA",
+        8883 => "MQTTS",
+        9090 => "Prometheus",
+        9443 => "HTTPS Alt",
+        32400 => "Plex",
+        49152 => "UPnP Dyn",
+        51820 => "WireGuard",
+        _ => "TCP",
+    }
+}
+
+#[cfg(unix)]
+fn scan_ports_batch_unix(
+    ip: IpAddr,
+    ports: &[u16],
+    batch_timeout_ms: u64,
+    out_open: &mut Vec<ScannedPort>,
+) {
+    struct Pending {
+        fd: libc::c_int,
+        port: u16,
+        started: Instant,
+    }
+    let mut pending: Vec<Pending> = Vec::with_capacity(ports.len());
+    for &port in ports {
+        if PORT_SCAN_CANCEL.load(Ordering::Relaxed) {
+            break;
+        }
+        let family = match ip {
+            IpAddr::V4(_) => libc::AF_INET,
+            IpAddr::V6(_) => libc::AF_INET6,
+        };
+        let fd = unsafe { libc::socket(family, libc::SOCK_STREAM, 0) };
+        if fd < 0 {
+            continue;
+        }
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL, 0);
+            libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+        let started = Instant::now();
+        let rc = match ip {
+            IpAddr::V4(v4) => unsafe {
+                let mut sa: libc::sockaddr_in = std::mem::zeroed();
+                #[cfg(any(
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "tvos",
+                    target_os = "visionos",
+                    target_os = "watchos"
+                ))]
+                {
+                    sa.sin_len = std::mem::size_of::<libc::sockaddr_in>() as u8;
+                }
+                sa.sin_family = libc::AF_INET as _;
+                sa.sin_port = port.to_be();
+                sa.sin_addr = libc::in_addr {
+                    s_addr: u32::from_ne_bytes(v4.octets()),
+                };
+                libc::connect(
+                    fd,
+                    (&sa as *const libc::sockaddr_in).cast(),
+                    std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+                )
+            },
+            IpAddr::V6(v6) => unsafe {
+                let mut sa: libc::sockaddr_in6 = std::mem::zeroed();
+                #[cfg(any(
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "tvos",
+                    target_os = "visionos",
+                    target_os = "watchos"
+                ))]
+                {
+                    sa.sin6_len = std::mem::size_of::<libc::sockaddr_in6>() as u8;
+                }
+                sa.sin6_family = libc::AF_INET6 as _;
+                sa.sin6_port = port.to_be();
+                sa.sin6_addr = libc::in6_addr {
+                    s6_addr: v6.octets(),
+                };
+                libc::connect(
+                    fd,
+                    (&sa as *const libc::sockaddr_in6).cast(),
+                    std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
+                )
+            },
+        };
+        if rc == 0 {
+            let ms = (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+            let sp = ScannedPort {
+                port,
+                service: service_name_for_port(port).to_string(),
+                latency_ms: ms,
+            };
+            out_open.push(sp.clone());
+            if let Ok(mut g) = PORT_SCAN_OPEN_LIVE.get_or_init(|| Mutex::new(Vec::new())).lock() {
+                g.push(sp);
+            }
+            unsafe { libc::close(fd) };
+        } else {
+            let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+            if err == libc::EINPROGRESS {
+                pending.push(Pending { fd, port, started });
+            } else {
+                unsafe { libc::close(fd) };
+            }
+        }
+    }
+
+    let deadline = Instant::now() + Duration::from_millis(batch_timeout_ms);
+    while !pending.is_empty() && !PORT_SCAN_CANCEL.load(Ordering::Relaxed) {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            break;
+        }
+        let mut pfds: Vec<libc::pollfd> = pending
+            .iter()
+            .map(|p| libc::pollfd {
+                fd: p.fd,
+                events: libc::POLLOUT,
+                revents: 0,
+            })
+            .collect();
+        let wait_ms = rem.as_millis().clamp(1, 50) as libc::c_int;
+        let ready = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as _, wait_ms) };
+        if ready <= 0 {
+            continue;
+        }
+        let mut still = Vec::with_capacity(pending.len());
+        for (p, pfd) in pending.into_iter().zip(pfds.into_iter()) {
+            if pfd.revents == 0 {
+                still.push(p);
+                continue;
+            }
+            let mut so_err: libc::c_int = 0;
+            let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+            let gok = unsafe {
+                libc::getsockopt(
+                    p.fd,
+                    libc::SOL_SOCKET,
+                    libc::SO_ERROR,
+                    (&mut so_err as *mut libc::c_int).cast(),
+                    &mut len,
+                )
+            };
+            if gok == 0 && so_err == 0 && (pfd.revents & libc::POLLOUT) != 0 {
+                let ms = (p.started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+                let sp = ScannedPort {
+                    port: p.port,
+                    service: service_name_for_port(p.port).to_string(),
+                    latency_ms: ms,
+                };
+                out_open.push(sp.clone());
+                if let Ok(mut g) = PORT_SCAN_OPEN_LIVE.get_or_init(|| Mutex::new(Vec::new())).lock() {
+                    g.push(sp);
+                }
+            }
+            unsafe { libc::close(p.fd) };
+        }
+        pending = still;
+    }
+
+    // Always close any timed-out or cancelled fds
+    for p in pending {
+        unsafe { libc::close(p.fd) };
+    }
+}
+
 pub fn run_port_scan(host: &str) -> PortScanResult {
+    run_port_scan_mode(host, "common")
+}
+
+pub fn run_port_scan_mode(host: &str, mode: &str) -> PortScanResult {
     let t0 = Instant::now();
     let target = host.trim().to_string();
     let resolved = (target.as_str(), 80u16)
         .to_socket_addrs()
         .ok()
-        .and_then(|mut it| it.next())
-        .map(|s| s.ip());
+        .and_then(|it| {
+            let all: Vec<SocketAddr> = it.collect();
+            all.iter()
+                .find(|a| a.is_ipv4())
+                .or_else(|| all.first())
+                .map(|s| s.ip())
+        });
     let Some(ip) = resolved else {
         return PortScanResult { host: target, ..Default::default() };
     };
 
-    let open: Arc<Mutex<Vec<ScannedPort>>> = Arc::new(Mutex::new(Vec::new()));
-    let mut handles = Vec::new();
-    for chunk in COMMON_PORTS.chunks(8) {
-        let items: Vec<(u16, &'static str)> = chunk.to_vec();
-        let open_cl = Arc::clone(&open);
-        handles.push(thread::spawn(move || {
-            let timeout = Duration::from_millis(220);
-            for (port, svc) in items {
-                let s = Instant::now();
-                if TcpStream::connect_timeout(&SocketAddr::new(ip, port), timeout).is_ok() {
-                    let ms = (s.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
-                    if let Ok(mut g) = open_cl.lock() {
-                        g.push(ScannedPort {
-                            port,
-                            service: svc.to_string(),
-                            latency_ms: ms,
-                        });
-                    }
-                }
+    let m = mode.trim().to_ascii_lowercase();
+    let ports_to_scan: Vec<u16> = if m == "all" || m == "full" || m == "65535" {
+        (1u16..=65535u16).collect()
+    } else if let Some((a, b)) = m.split_once('-') {
+        let start = a.trim().parse::<u16>().unwrap_or(1).max(1);
+        let end = b.trim().parse::<u16>().unwrap_or(1024).max(start);
+        (start..=end).collect()
+    } else {
+        COMMON_PORTS.iter().map(|&(p, _)| p).collect()
+    };
+
+    let total = ports_to_scan.len() as u32;
+    PORT_SCAN_CANCEL.store(false, Ordering::Relaxed);
+    PORT_SCAN_DONE.store(0, Ordering::Relaxed);
+    PORT_SCAN_TOTAL.store(total, Ordering::Relaxed);
+    PORT_SCAN_CURRENT_PORT.store(0, Ordering::Relaxed);
+    if let Ok(mut g) = PORT_SCAN_HOST.get_or_init(|| Mutex::new(String::new())).lock() {
+        *g = target.clone();
+    }
+    if let Ok(mut g) = PORT_SCAN_OPEN_LIVE.get_or_init(|| Mutex::new(Vec::new())).lock() {
+        g.clear();
+    }
+    PORT_SCAN_RUNNING.store(true, Ordering::Relaxed);
+
+    let is_lan = is_non_public_ip_str(&ip.to_string());
+    let mut out: Vec<ScannedPort> = Vec::new();
+    let mut scanned_count: usize = 0;
+
+    #[cfg(unix)]
+    {
+        let batch_size: usize = if cfg!(any(target_os = "ios", target_os = "tvos", target_os = "visionos", target_os = "watchos")) {
+            128
+        } else {
+            192
+        };
+        let batch_timeout_ms: u64 = if total > 200 {
+            if is_lan { 115 } else { 220 }
+        } else {
+            if is_lan { 180 } else { 280 }
+        };
+        for chunk in ports_to_scan.chunks(batch_size) {
+            if PORT_SCAN_CANCEL.load(Ordering::Relaxed) {
+                break;
             }
-        }));
+            if let Some(&last_p) = chunk.last() {
+                PORT_SCAN_CURRENT_PORT.store(last_p as u32, Ordering::Relaxed);
+            }
+            scan_ports_batch_unix(ip, chunk, batch_timeout_ms, &mut out);
+            scanned_count += chunk.len();
+            PORT_SCAN_DONE.store(scanned_count as u32, Ordering::Relaxed);
+        }
     }
-    for h in handles {
-        let _ = h.join();
+
+    #[cfg(not(unix))]
+    {
+        let open: Arc<Mutex<Vec<ScannedPort>>> = Arc::new(Mutex::new(Vec::new()));
+        let timeout = Duration::from_millis(if is_lan { 120 } else { 220 });
+        let workers = 64usize.min(ports_to_scan.len().max(1));
+        let chunk_sz = (ports_to_scan.len() + workers - 1) / workers;
+        let mut handles = Vec::new();
+        for ch in ports_to_scan.chunks(chunk_sz) {
+            let items = ch.to_vec();
+            let open_cl = Arc::clone(&open);
+            handles.push(thread::spawn(move || {
+                for port in items {
+                    if PORT_SCAN_CANCEL.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    PORT_SCAN_CURRENT_PORT.store(port as u32, Ordering::Relaxed);
+                    let s = Instant::now();
+                    if TcpStream::connect_timeout(&SocketAddr::new(ip, port), timeout).is_ok() {
+                        let ms = (s.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+                        let sp = ScannedPort {
+                            port,
+                            service: service_name_for_port(port).to_string(),
+                            latency_ms: ms,
+                        };
+                        if let Ok(mut g) = open_cl.lock() {
+                            g.push(sp.clone());
+                        }
+                        if let Ok(mut g) = PORT_SCAN_OPEN_LIVE.get_or_init(|| Mutex::new(Vec::new())).lock() {
+                            g.push(sp);
+                        }
+                    }
+                    PORT_SCAN_DONE.fetch_add(1, Ordering::Relaxed);
+                }
+            }));
+        }
+        for h in handles {
+            let _ = h.join();
+        }
+        out = open.lock().map(|g| g.clone()).unwrap_or_default();
+        scanned_count = PORT_SCAN_DONE.load(Ordering::Relaxed) as usize;
     }
-    let mut out = open.lock().map(|g| g.clone()).unwrap_or_default();
+
     out.sort_by_key(|p| p.port);
+    out.dedup_by_key(|p| p.port);
+    PORT_SCAN_RUNNING.store(false, Ordering::Relaxed);
 
     PortScanResult {
         host: target,
         resolved_ip: Some(ip.to_string()),
-        scanned_count: COMMON_PORTS.len(),
+        scanned_count,
         scan_ms: t0.elapsed().as_millis() as u64,
         open_ports: out,
     }
@@ -3874,7 +4196,12 @@ pub fn dispatch_net_analyzer_json(action: &str, arg1: &str, arg2: &str, arg3: &s
             let srv = if arg3.trim().is_empty() { None } else { Some(arg3.trim()) };
             serde_json::to_string(&run_dns_lookup(arg1, rt, srv))
         }
-        "ports" | "portscan" => serde_json::to_string(&run_port_scan(arg1)),
+        "ports" | "portscan" => serde_json::to_string(&run_port_scan_mode(arg1, arg2)),
+        "port_progress" => serde_json::to_string(&get_port_scan_progress()),
+        "port_cancel" => {
+            cancel_port_scan();
+            serde_json::to_string(&serde_json::json!({ "cancelled": true }))
+        }
         "whois" => serde_json::to_string(&run_whois(arg1)),
         "route" | "traceroute" => serde_json::to_string(&run_traceroute(arg1)),
         "geo" | "ipgeo" => serde_json::to_string(&lookup_ip_geo(arg1)),

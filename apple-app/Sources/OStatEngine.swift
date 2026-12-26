@@ -79,6 +79,11 @@ final class OStatEngine: ObservableObject {
     @Published var whoisResult: WhoisResult? = nil
     @Published var tracerouteResult: TracerouteResult? = nil
     @Published var isRunningNetTool: Bool = false
+    @Published var isScanningPorts: Bool = false
+    @Published var portScanDone: Int = 0
+    @Published var portScanTotal: Int = 44
+    @Published var portScanCurrent: Int = 0
+    @Published var portScanLiveOpen: [ScannedPort] = []
     @Published var speedTest: SpeedTestResult? = nil
     @Published var isRunningSpeedTest: Bool = false
     @Published var netToolHistory: [String] = ["1.1.1.1", "8.8.8.8", "cloudflare.com", "apple.com"]
@@ -523,11 +528,63 @@ final class OStatEngine: ObservableObject {
         if netToolHistory.count > 12 { netToolHistory.removeLast() }
     }
 
-    func runNetDiagnosticTool(kind: Int, host: String, dnsType: String = "ALL", dnsServer: String = "") {
+    func cancelPortScan() {
+        Task.detached(priority: .userInitiated) {
+            _ = Self.callNetAnalyzerRaw("port_cancel")
+        }
+    }
+
+    func runNetDiagnosticTool(kind: Int, host: String, dnsType: String = "ALL", dnsServer: String = "", portMode: String = "common") {
         let target = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == 2 && isScanningPorts {
+            cancelPortScan()
+            return
+        }
         guard !target.isEmpty, !isRunningNetTool else { return }
         recordNetTarget(target)
         isRunningNetTool = true
+
+        if kind == 2 {
+            isScanningPorts = true
+            portScanDone = 0
+            portScanTotal = (portMode == "all") ? 65535 : 44
+            portScanCurrent = 0
+            portScanLiveOpen = []
+
+            let pollTask = Task {
+                struct PortProgDTO: Decodable {
+                    let done: Int?
+                    let total: Int?
+                    let current_port: Int?
+                    let open_ports: [ScannedPort]?
+                }
+                while !Task.isCancelled && self.isScanningPorts {
+                    if let raw = Self.callNetAnalyzerRaw("port_progress"),
+                       let p = try? JSONDecoder().decode(PortProgDTO.self, from: raw) {
+                        self.portScanDone = p.done ?? self.portScanDone
+                        self.portScanTotal = max(1, p.total ?? self.portScanTotal)
+                        self.portScanCurrent = p.current_port ?? self.portScanCurrent
+                        if let open = p.open_ports { self.portScanLiveOpen = open }
+                    }
+                    try? await Task.sleep(nanoseconds: 140_000_000)
+                }
+            }
+
+            Task.detached(priority: .userInitiated) {
+                let r: PortScanResult? = Self.callNetAnalyzerRaw("ports", target, portMode).flatMap {
+                    try? JSONDecoder().decode(PortScanResult.self, from: $0)
+                }
+                await MainActor.run {
+                    pollTask.cancel()
+                    self.portScan = r
+                    self.portScanDone = self.portScanTotal
+                    self.isScanningPorts = false
+                    self.isRunningNetTool = false
+                }
+            }
+            return
+        }
+
         Task.detached(priority: .userInitiated) {
             switch kind {
             case 0: // Ping
@@ -536,9 +593,6 @@ final class OStatEngine: ObservableObject {
             case 1: // Route
                 let r: TracerouteResult? = Self.callNetAnalyzerRaw("route", target).flatMap { try? JSONDecoder().decode(TracerouteResult.self, from: $0) }
                 await MainActor.run { self.tracerouteResult = r; self.isRunningNetTool = false }
-            case 2: // Ports
-                let r: PortScanResult? = Self.callNetAnalyzerRaw("ports", target).flatMap { try? JSONDecoder().decode(PortScanResult.self, from: $0) }
-                await MainActor.run { self.portScan = r; self.isRunningNetTool = false }
             case 3: // Whois
                 let r: WhoisResult? = Self.callNetAnalyzerRaw("whois", target).flatMap { try? JSONDecoder().decode(WhoisResult.self, from: $0) }
                 await MainActor.run { self.whoisResult = r; self.isRunningNetTool = false }

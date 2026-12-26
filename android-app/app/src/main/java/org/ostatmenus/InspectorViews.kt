@@ -617,6 +617,79 @@ private fun LanCapBadge(label: String, color: Color) {
 }
 
 @Composable
+private fun PortScanLiveProgressBox(
+    done: Int,
+    total: Int,
+    currentPort: Int,
+    elapsedMs: Long,
+    liveOpen: List<Pair<Int, String>>,
+    theme: GlassTheme,
+    onStop: () -> Unit,
+) {
+    val safeTot = max(1, total)
+    val frac = (done.toFloat() / safeTot.toFloat()).coerceIn(0.02f, 1f)
+    val pct = ((done * 100L) / safeTot).toInt().coerceIn(0, 100)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.07f))
+            .padding(9.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(Color.White.copy(alpha = 0.12f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(frac)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFFFAAD42), Color(0xFF38C77A))))
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                "Port ${if (currentPort > 0) currentPort else done} / $safeTot · ${"%.1f".format(elapsedMs / 1000.0)}s",
+                color = theme.textPrimary,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "$pct% · ${liveOpen.size} open",
+                color = Color(0xFF47DB8F),
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        if (liveOpen.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                liveOpen.takeLast(12).forEach { (pn, svc) ->
+                    Box(Modifier.clip(RoundedCornerShape(7.dp)).background(Color(0xFF38C77A).copy(alpha = 0.18f)).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                        Text(":$pn $svc", color = Color(0xFF47DB8F), fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var subTab by remember { mutableIntStateOf(0) } // 0 Traffic, 1 Info, 2 LAN, 3 Tools, 4 Speed, 5 Ports
     var inspector by remember { mutableStateOf<InspectorData?>(null) }
@@ -644,6 +717,12 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var hostFilter by remember { mutableStateOf("") }
     var hostPortScans by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
     var hostScanningIp by remember { mutableStateOf<String?>(null) }
+    var portScanMode by remember { mutableStateOf("common") } // "common" or "all"
+    var portScanDone by remember { mutableIntStateOf(0) }
+    var portScanTotal by remember { mutableIntStateOf(44) }
+    var portScanCurrent by remember { mutableIntStateOf(0) }
+    var portScanLiveOpen by remember { mutableStateOf<List<Pair<Int, String>>>(emptyList()) }
+    var portScanElapsedMs by remember { mutableLongStateOf(0L) }
     var toolKind by remember { mutableIntStateOf(0) } // 0 Ping, 1 Route, 2 Ports, 3 Whois, 4 DNS, 5 MAC, 6 IPCalc
     var toolInput by remember { mutableStateOf("1.1.1.1") }
     var dnsType by remember { mutableStateOf("ALL") }
@@ -857,21 +936,70 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
         }
     }
 
-    fun runFullHostPortScan(ip: String) {
-        if (hostScanningIp != null) return
+    fun stopPortScan() {
+        scope.launch(Dispatchers.IO) {
+            OStatBridge.safeNetAnalyzerJson("port_cancel")
+        }
+    }
+
+    fun runFullHostPortScan(ip: String, mode: String = "common", alsoUpdateTools: Boolean = false) {
+        if (hostScanningIp != null) {
+            stopPortScan()
+            return
+        }
         hostScanningIp = ip
+        portScanDone = 0
+        portScanTotal = if (mode == "all") 65535 else 44
+        portScanCurrent = 0
+        portScanLiveOpen = emptyList()
+        val tStart = System.currentTimeMillis()
+        portScanElapsedMs = 0L
+
+        val pollJob = scope.launch {
+            while (hostScanningIp != null) {
+                portScanElapsedMs = System.currentTimeMillis() - tStart
+                val prog = withContext(Dispatchers.IO) {
+                    OStatBridge.safeNetAnalyzerJson("port_progress")?.let { runCatching { JSONObject(it) }.getOrNull() }
+                }
+                if (prog != null) {
+                    portScanDone = prog.optInt("done", portScanDone)
+                    portScanTotal = max(1, prog.optInt("total", portScanTotal))
+                    portScanCurrent = prog.optInt("current_port", portScanCurrent)
+                    val arr = prog.optJSONArray("open_ports")
+                    if (arr != null) {
+                        val live = mutableListOf<Pair<Int, String>>()
+                        for (i in 0 until arr.length()) {
+                            val po = arr.getJSONObject(i)
+                            val pn = po.optInt("port")
+                            if (pn > 0) live.add(pn to po.optClean("service").ifBlank { lanPortLabel(pn) })
+                        }
+                        portScanLiveOpen = live
+                    }
+                }
+                delay(140)
+            }
+        }
+
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                OStatBridge.safeNetAnalyzerJson("ports", ip)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                OStatBridge.safeNetAnalyzerJson("ports", ip, mode)?.let { runCatching { JSONObject(it) }.getOrNull() }
             }
+            pollJob.cancel()
             if (res != null) {
                 hostPortScans = hostPortScans + (ip to res)
+                if (alsoUpdateTools) toolOutJson = res
             }
+            portScanDone = portScanTotal
             hostScanningIp = null
         }
     }
 
     fun runTool() {
+        if (toolKind == 2) {
+            if (toolInput.isBlank()) return
+            runFullHostPortScan(toolInput.trim(), portScanMode, alsoUpdateTools = true)
+            return
+        }
         if (busy || toolInput.isBlank()) return
         busy = true
         scope.launch {
@@ -879,7 +1007,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                 val raw = when (toolKind) {
                     0 -> OStatBridge.safeNetAnalyzerJson("ping", toolInput, "4")
                     1 -> OStatBridge.safeNetAnalyzerJson("route", toolInput)
-                    2 -> OStatBridge.safeNetAnalyzerJson("ports", toolInput)
+                    2 -> OStatBridge.safeNetAnalyzerJson("ports", toolInput, portScanMode)
                     3 -> OStatBridge.safeNetAnalyzerJson("whois", toolInput)
                     4 -> OStatBridge.safeNetAnalyzerJson("dns", toolInput, dnsType)
                     5 -> OStatBridge.safeNetAnalyzerJson("mac", toolInput)
@@ -1402,27 +1530,58 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                                 )
                                             }
 
-                                            // Action buttons: Inline Full Port Scan + Ping / Route / DNS / MAC
+                                            // Inline Port Scan Progress Bar (live streaming open ports!)
+                                            val scanningThis = hostScanningIp == ip
+                                            if (scanningThis) {
+                                                PortScanLiveProgressBox(
+                                                    done = portScanDone,
+                                                    total = portScanTotal,
+                                                    currentPort = portScanCurrent,
+                                                    elapsedMs = portScanElapsedMs,
+                                                    liveOpen = portScanLiveOpen,
+                                                    theme = theme,
+                                                    onStop = { stopPortScan() }
+                                                )
+                                            }
+
+                                            // Action buttons: Common (44) + All 65,535 + Ping / Route / DNS / MAC
                                             Row(
                                                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                val scanningThis = hostScanningIp == ip
                                                 Box(
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(99.dp))
-                                                        .background(Color(0xFF38C77A))
-                                                        .clickable { runFullHostPortScan(ip) }
+                                                        .background(if (scanningThis) Color(0xFFE55365) else Color(0xFF38C77A))
+                                                        .clickable { runFullHostPortScan(ip, "common") }
                                                         .padding(horizontal = 10.dp, vertical = 6.dp)
                                                 ) {
                                                     Text(
-                                                        if (scanningThis) "Scanning 44 ports…" else "⚡ Full Port Scan",
+                                                        if (scanningThis) "■ Stop" else "⚡ Common (44)",
                                                         color = Color.White,
                                                         fontSize = 10.5.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
                                                         softWrap = false
                                                     )
+                                                }
+                                                if (!scanningThis) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(99.dp))
+                                                            .background(Color(0xFFFAAD42).copy(alpha = 0.24f))
+                                                            .clickable { runFullHostPortScan(ip, "all") }
+                                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    ) {
+                                                        Text(
+                                                            "🔥 All 65,535",
+                                                            color = Color(0xFFFAAD42),
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
                                                 }
                                                 Box(
                                                     modifier = Modifier
@@ -1583,11 +1742,30 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                                                 }
                                                             }
                                                         }
+                                                        if (scanningThis) {
+                                                            PortScanLiveProgressBox(
+                                                                done = portScanDone,
+                                                                total = portScanTotal,
+                                                                currentPort = portScanCurrent,
+                                                                elapsedMs = portScanElapsedMs,
+                                                                liveOpen = portScanLiveOpen,
+                                                                theme = theme,
+                                                                onStop = { stopPortScan() }
+                                                            )
+                                                        }
                                                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                             Box(
-                                                                Modifier.clip(RoundedCornerShape(99.dp)).background(Color(0xFF38C77A))
-                                                                    .clickable { runFullHostPortScan(hip) }.padding(horizontal = 9.dp, vertical = 5.dp)
-                                                            ) { Text(if (scanningThis) "Scanning…" else "⚡ Full Port Scan", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                                Modifier.clip(RoundedCornerShape(99.dp))
+                                                                    .background(if (scanningThis) Color(0xFFE55365) else Color(0xFF38C77A))
+                                                                    .clickable { runFullHostPortScan(hip, "common") }.padding(horizontal = 9.dp, vertical = 5.dp)
+                                                            ) { Text(if (scanningThis) "■ Stop" else "⚡ Common", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                            if (!scanningThis) {
+                                                                Box(
+                                                                    Modifier.clip(RoundedCornerShape(99.dp))
+                                                                        .background(Color(0xFFFAAD42).copy(alpha = 0.24f))
+                                                                        .clickable { runFullHostPortScan(hip, "all") }.padding(horizontal = 9.dp, vertical = 5.dp)
+                                                                ) { Text("🔥 65k Ports", color = Color(0xFFFAAD42), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                            }
                                                             Box(
                                                                 Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent.copy(alpha = 0.22f))
                                                                     .clickable { toolKind = 0; toolInput = hip; subTab = 3; runTool() }.padding(horizontal = 9.dp, vertical = 5.dp)
@@ -1732,12 +1910,31 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                                 }
                                             }
 
+                                            if (scanningThis) {
+                                                PortScanLiveProgressBox(
+                                                    done = portScanDone,
+                                                    total = portScanTotal,
+                                                    currentPort = portScanCurrent,
+                                                    elapsedMs = portScanElapsedMs,
+                                                    liveOpen = portScanLiveOpen,
+                                                    theme = theme,
+                                                    onStop = { stopPortScan() }
+                                                )
+                                            }
                                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 if (ip.isNotBlank()) {
                                                     Box(
-                                                        Modifier.clip(RoundedCornerShape(99.dp)).background(Color(0xFF38C77A))
-                                                            .clickable { runFullHostPortScan(ip) }.padding(horizontal = 10.dp, vertical = 6.dp)
-                                                    ) { Text(if (scanningThis) "Scanning 44 ports…" else "⚡ Full Port Scan", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                        Modifier.clip(RoundedCornerShape(99.dp))
+                                                            .background(if (scanningThis) Color(0xFFE55365) else Color(0xFF38C77A))
+                                                            .clickable { runFullHostPortScan(ip, "common") }.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    ) { Text(if (scanningThis) "■ Stop" else "⚡ Common (44)", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                    if (!scanningThis) {
+                                                        Box(
+                                                            Modifier.clip(RoundedCornerShape(99.dp))
+                                                                .background(Color(0xFFFAAD42).copy(alpha = 0.24f))
+                                                                .clickable { runFullHostPortScan(ip, "all") }.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                        ) { Text("🔥 All 65,535", color = Color(0xFFFAAD42), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                    }
                                                     Box(
                                                         Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent.copy(alpha = 0.22f))
                                                             .clickable { toolKind = 0; toolInput = ip; subTab = 3; runTool() }.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -1791,9 +1988,44 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                             textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                         )
                         Box(
-                            Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent)
+                            Modifier.clip(RoundedCornerShape(99.dp))
+                                .background(if (toolKind == 2 && hostScanningIp != null) Color(0xFFE55365) else theme.accent)
                                 .clickable { runTool() }.padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) { Text(if (busy) "…" else "Run", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        ) {
+                            Text(
+                                if (toolKind == 2 && hostScanningIp != null) "■ Stop" else if (busy) "…" else "Run",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    if (toolKind == 2) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("common" to "Common (44)", "all" to "All 65,535 Ports").forEach { (mode, lbl) ->
+                                val act = portScanMode == mode
+                                Box(
+                                    Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
+                                        .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
+                                        .clickable { if (hostScanningIp == null) portScanMode = mode }
+                                        .padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) { Text(lbl, color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                            }
+                        }
+                        if (hostScanningIp != null) {
+                            PortScanLiveProgressBox(
+                                done = portScanDone,
+                                total = portScanTotal,
+                                currentPort = portScanCurrent,
+                                elapsedMs = portScanElapsedMs,
+                                liveOpen = portScanLiveOpen,
+                                theme = theme,
+                                onStop = { stopPortScan() }
+                            )
+                        }
                     }
                     if (toolKind == 4) {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

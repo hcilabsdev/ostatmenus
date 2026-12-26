@@ -221,6 +221,7 @@ struct ModuleDetailView: View {
     @State private var networkSubTab: Int = 0 // 0 = Traffic, 1 = Info, 2 = LAN, 3 = Tools, 4 = Speed, 5 = Open Ports
     @State private var lanSubMode: Int = 0 // 0 = Hosts, 1 = Bonjour, 2 = UPnP
     @State private var netToolKind: Int = 0 // 0 = Ping, 1 = Route, 2 = Ports, 3 = Whois, 4 = DNS
+    @State private var portScanMode: String = "common" // "common" or "all"
     @State private var netToolHost: String = "1.1.1.1"
     @State private var dnsRecordType: String = "ALL"
     @State private var dnsServerInput: String = ""
@@ -1951,14 +1952,29 @@ struct ModuleDetailView: View {
                                                 Button {
                                                     netToolHost = h.ip
                                                     netToolKind = 2
+                                                    portScanMode = "common"
                                                     networkSubTab = 3
-                                                    engine.runNetDiagnosticTool(kind: 2, host: h.ip)
+                                                    engine.runNetDiagnosticTool(kind: 2, host: h.ip, portMode: "common")
                                                 } label: {
-                                                    Text("Port Scan")
+                                                    Text("Common (44)")
                                                         .font(.caption2.bold())
-                                                        .padding(.horizontal, 10).padding(.vertical, 5)
-                                                        .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
-                                                        .foregroundStyle(engine.theme.accent)
+                                                        .padding(.horizontal, 9).padding(.vertical, 5)
+                                                        .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48).opacity(0.24)))
+                                                        .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                                                }.buttonStyle(.plain)
+
+                                                Button {
+                                                    netToolHost = h.ip
+                                                    netToolKind = 2
+                                                    portScanMode = "all"
+                                                    networkSubTab = 3
+                                                    engine.runNetDiagnosticTool(kind: 2, host: h.ip, portMode: "all")
+                                                } label: {
+                                                    Text("All 65,535")
+                                                        .font(.caption2.bold())
+                                                        .padding(.horizontal, 9).padding(.vertical, 5)
+                                                        .background(Capsule().fill(Color.orange.opacity(0.24)))
+                                                        .foregroundStyle(.orange)
                                                 }.buttonStyle(.plain)
 
                                                 if let mac = h.mac {
@@ -2049,14 +2065,24 @@ struct ModuleDetailView: View {
                                                             .font(.caption.monospaced().bold())
                                                         Spacer()
                                                         Button {
-                                                            netToolHost = hip; netToolKind = 2; networkSubTab = 3
-                                                            engine.runNetDiagnosticTool(kind: 2, host: hip)
+                                                            netToolHost = hip; netToolKind = 2; portScanMode = "common"; networkSubTab = 3
+                                                            engine.runNetDiagnosticTool(kind: 2, host: hip, portMode: "common")
                                                         } label: {
-                                                            Text("Port Scan")
+                                                            Text("44")
                                                                 .font(.caption2.bold())
-                                                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                                                .padding(.horizontal, 7).padding(.vertical, 4)
                                                                 .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48).opacity(0.24)))
                                                                 .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                                                        }.buttonStyle(.plain)
+                                                        Button {
+                                                            netToolHost = hip; netToolKind = 2; portScanMode = "all"; networkSubTab = 3
+                                                            engine.runNetDiagnosticTool(kind: 2, host: hip, portMode: "all")
+                                                        } label: {
+                                                            Text("65k")
+                                                                .font(.caption2.bold())
+                                                                .padding(.horizontal, 7).padding(.vertical, 4)
+                                                                .background(Capsule().fill(Color.orange.opacity(0.24)))
+                                                                .foregroundStyle(.orange)
                                                         }.buttonStyle(.plain)
                                                         Button {
                                                             netToolHost = hip; netToolKind = 0; networkSubTab = 3
@@ -2136,14 +2162,24 @@ struct ModuleDetailView: View {
                                             }
                                             HStack(spacing: 8) {
                                                 Button {
-                                                    netToolHost = d.ip; netToolKind = 2; networkSubTab = 3
-                                                    engine.runNetDiagnosticTool(kind: 2, host: d.ip)
+                                                    netToolHost = d.ip; netToolKind = 2; portScanMode = "common"; networkSubTab = 3
+                                                    engine.runNetDiagnosticTool(kind: 2, host: d.ip, portMode: "common")
                                                 } label: {
-                                                    Text("Port Scan")
+                                                    Text("Common (44)")
                                                         .font(.caption2.bold())
-                                                        .padding(.horizontal, 10).padding(.vertical, 5)
+                                                        .padding(.horizontal, 9).padding(.vertical, 5)
                                                         .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48).opacity(0.24)))
                                                         .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                                                }.buttonStyle(.plain)
+                                                Button {
+                                                    netToolHost = d.ip; netToolKind = 2; portScanMode = "all"; networkSubTab = 3
+                                                    engine.runNetDiagnosticTool(kind: 2, host: d.ip, portMode: "all")
+                                                } label: {
+                                                    Text("All 65,535")
+                                                        .font(.caption2.bold())
+                                                        .padding(.horizontal, 9).padding(.vertical, 5)
+                                                        .background(Capsule().fill(Color.orange.opacity(0.24)))
+                                                        .foregroundStyle(.orange)
                                                 }.buttonStyle(.plain)
                                                 Button {
                                                     netToolHost = d.ip; netToolKind = 0; networkSubTab = 3
@@ -2226,10 +2262,10 @@ struct ModuleDetailView: View {
                             .font(.system(size: 14, design: .monospaced))
                             .submitLabel(.go)
                             .onSubmit {
-                                engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput)
+                                engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode)
                             }
                         Button {
-                            engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput)
+                            engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode)
                         } label: {
                             Text(engine.isRunningNetTool ? "…" : "Start")
                                 .font(.system(size: 12.5, weight: .bold))
@@ -2262,6 +2298,74 @@ struct ModuleDetailView: View {
                                     .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                             }
                             .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Port Scan Range Selector & Live Progress Bar when Ports tool selected
+                    if netToolKind == 2 {
+                        HStack(spacing: 8) {
+                            ForEach([("common", "Common (44)"), ("all", "All 65,535 Ports")], id: \.0) { mode, lbl in
+                                let act = portScanMode == mode
+                                Button {
+                                    if !engine.isScanningPorts { portScanMode = mode }
+                                } label: {
+                                    Text(lbl)
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 7)
+                                        .background(Capsule().fill(act ? engine.theme.accent : Color.white.opacity(0.08)))
+                                        .foregroundStyle(act ? .white : engine.theme.primaryText)
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                        if engine.isScanningPorts {
+                            let tot = max(1, engine.portScanTotal)
+                            let frac = min(1.0, max(0.02, Double(engine.portScanDone) / Double(tot)))
+                            VStack(alignment: .leading, spacing: 6) {
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.white.opacity(0.12))
+                                        Capsule()
+                                            .fill(LinearGradient(colors: [.orange, Color(red: 0.22, green: 0.78, blue: 0.48)], startPoint: .leading, endPoint: .trailing))
+                                            .frame(width: max(8, geo.size.width * frac))
+                                            .animation(.easeOut(duration: 0.14), value: frac)
+                                    }
+                                }.frame(height: 6)
+                                HStack {
+                                    Text("Port \(engine.portScanCurrent > 0 ? engine.portScanCurrent : engine.portScanDone) / \(tot)")
+                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(engine.theme.primaryText)
+                                    Spacer()
+                                    Text("\(Int(frac * 100))% · \(engine.portScanLiveOpen.count) open")
+                                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                                    Button {
+                                        engine.cancelPortScan()
+                                    } label: {
+                                        Text("Stop")
+                                            .font(.caption2.bold())
+                                            .padding(.horizontal, 8).padding(.vertical, 3)
+                                            .background(Capsule().fill(Color.red.opacity(0.85)))
+                                            .foregroundStyle(.white)
+                                    }.buttonStyle(.plain)
+                                }
+                                if !engine.portScanLiveOpen.isEmpty {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 5) {
+                                            ForEach(engine.portScanLiveOpen.suffix(12)) { sp in
+                                                Text(":\(sp.port) \(sp.service)")
+                                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                                    .padding(.horizontal, 7).padding(.vertical, 3)
+                                                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(red: 0.22, green: 0.78, blue: 0.48).opacity(0.20)))
+                                                    .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
                         }
                     }
 
