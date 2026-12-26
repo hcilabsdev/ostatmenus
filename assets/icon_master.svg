@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#101524"/>
+      <stop offset="100%" stop-color="#171F35"/>
+    </linearGradient>
+    <linearGradient id="arcGrad" x1="208" y1="512" x2="816" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F8BFF"/>
+      <stop offset="50%" stop-color="#9B6CFF"/>
+      <stop offset="100%" stop-color="#F55B94"/>
+    </linearGradient>
+  </defs>
+
+  <g id="Background">
+    <rect x="0" y="0" width="1024" height="1024" fill="url(#bgGrad)"/>
+  </g>
+
+  <g id="Foreground">
+    <!-- Subtle flat inner disc grounding the telemetry waveform -->
+    <g id="InnerWell">
+      <circle cx="512" cy="512" r="224" fill="#182038"/>
+    </g>
+
+    <!-- Flat circular gauge track -->
+    <g id="GaugeTrack">
+      <circle cx="512" cy="512" r="304" fill="none" stroke="#25304D" stroke-width="64"/>
+    </g>
+
+    <!-- Crisp 272-degree radial gauge arc (134 deg to 46 deg clockwise over top) -->
+    <g id="GaugeArc">
+      <path d="M 300.8 730.7 A 304 304 0 1 1 723.2 730.7"
+            fill="none"
+            stroke="url(#arcGrad)"
+            stroke-width="64"
+            stroke-linecap="round"/>
+    </g>
+
+    <!-- 5 Bold Flat Stacked Telemetry Bars (centered visually at y=512; Rose System top + Blue User bottom) -->
+    <g id="TelemetryBars">
+      <!-- Bar 1 (cx=384, total height 136: y 444..580) -->
+      <rect x="365" y="444" width="38" height="44" rx="19" fill="#F55B94"/>
+      <rect x="365" y="502" width="38" height="78" rx="19" fill="#4F8BFF"/>
+
+      <!-- Bar 2 (cx=448, total height 216: y 404..620) -->
+      <rect x="429" y="404" width="38" height="72" rx="19" fill="#F55B94"/>
+      <rect x="429" y="490" width="38" height="130" rx="19" fill="#4F8BFF"/>
+
+      <!-- Bar 3 Center (cx=512, total height 296: y 364..660) -->
+      <rect x="493" y="364" width="38" height="100" rx="19" fill="#F55B94"/>
+      <rect x="493" y="478" width="38" height="182" rx="19" fill="#4F8BFF"/>
+
+      <!-- Bar 4 (cx=576, total height 216: y 404..620) -->
+      <rect x="557" y="404" width="38" height="72" rx="19" fill="#F55B94"/>
+      <rect x="557" y="490" width="38" height="130" rx="19" fill="#4F8BFF"/>
+
+      <!-- Bar 5 (cx=640, total height 136: y 444..580) -->
+      <rect x="621" y="444" width="38" height="44" rx="19" fill="#F55B94"/>
+      <rect x="621" y="502" width="38" height="78" rx="19" fill="#4F8BFF"/>
+    </g>
+  </g>
+</svg>
