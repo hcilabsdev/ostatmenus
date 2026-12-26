@@ -145,6 +145,22 @@ data class MobileTelemetry(
     val memUsedBytes: Long = 0L,
     val memTotalBytes: Long = 1L,
     val memPct: Double = 0.0,
+    val memAppBytes: Long = 0L,
+    val memWiredBytes: Long = 0L,
+    val memCachedBytes: Long = 0L,
+    val memCompressedBytes: Long = 0L,
+    val memSwapUsedBytes: Long = 0L,
+    val memSwapTotalBytes: Long = 0L,
+    val memSwapFreeBytes: Long = 0L,
+    val memPressurePct: Double = 0.0,
+    val memPressureLevel: String = "Normal",
+    val memPageinsPerSec: Double = 0.0,
+    val memPageoutsPerSec: Double = 0.0,
+    val memPageinsTotal: Long = 0L,
+    val memPageoutsTotal: Long = 0L,
+    val memThresholdBytes: Long = 0L,
+    val memLowMemory: Boolean = false,
+    val memSeries: List<Pair<Double, Double>> = emptyList(),
     val storageUsedBytes: Long = 0L,
     val storageTotalBytes: Long = 1L,
     val storageFreeBytes: Long = 0L,
@@ -251,6 +267,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
     }
 
     val cpuHist = remember { mutableStateListOf<Pair<Double, Double>>() }
+    val memHist = remember { mutableStateListOf<Pair<Double, Double>>() }
     val netHist = remember { mutableStateListOf<Pair<Double, Double>>() }
     var prevRx by remember { mutableLongStateOf(TrafficStats.getTotalRxBytes().coerceAtLeast(0)) }
     var prevTx by remember { mutableLongStateOf(TrafficStats.getTotalTxBytes().coerceAtLeast(0)) }
@@ -274,6 +291,8 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                 am.getMemoryInfo(mi)
                 val memTot = max(1L, mi.totalMem)
                 val memUsed = max(0L, memTot - mi.availMem)
+                val memThresh = mi.threshold.coerceAtLeast(0L)
+                val memLow = mi.lowMemory
 
                 val statFs = StatFs(Environment.getDataDirectory().path)
                 val sTot = max(1L, statFs.totalBytes)
@@ -337,11 +356,40 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                 var totalProcs = 0
                 var totalThrs = 0
                 var procRows = emptyList<ProcessRow>()
+                var memApp = 0L
+                var memWired = 0L
+                var memCached = 0L
+                var memComp = 0L
+                var memSwapUsed = 0L
+                var memSwapTot = 0L
+                var memSwapFree = 0L
+                var memPressPct = (memUsed * 100.0 / memTot) * 0.72
+                var memPressLvl = if (memPressPct >= 85.0) "Critical" else if (memPressPct >= 65.0) "Warning" else "Normal"
+                var memPginRate = 0.0
+                var memPgoutRate = 0.0
+                var memPginTot = 0L
+                var memPgoutTot = 0L
                 val rawJson = OStatBridge.safeSampleJson()
                 if (rawJson != null) {
                     try {
                         val root = JSONObject(rawJson)
                         val s = root.optJSONObject("snapshot")
+                        val memObj = s?.optJSONObject("memory")
+                        if (memObj != null) {
+                            memApp = memObj.optLong("app_bytes", 0L)
+                            memWired = memObj.optLong("wired_bytes", 0L)
+                            memCached = memObj.optLong("cached_files_bytes", 0L)
+                            memComp = memObj.optLong("compressed_bytes", 0L)
+                            memSwapUsed = memObj.optLong("swap_used_bytes", 0L)
+                            memSwapTot = memObj.optLong("swap_total_bytes", 0L)
+                            memSwapFree = memObj.optLong("swap_free_bytes", 0L)
+                            memPressPct = memObj.optDouble("pressure_pct", memPressPct)
+                            memPressLvl = memObj.optString("pressure_level", memPressLvl).ifBlank { memPressLvl }
+                            memPginRate = memObj.optDouble("pageins_per_sec", 0.0)
+                            memPgoutRate = memObj.optDouble("pageouts_per_sec", 0.0)
+                            memPginTot = memObj.optLong("pageins", 0L)
+                            memPgoutTot = memObj.optLong("pageouts", 0L)
+                        }
                         val cpu = s?.optJSONObject("cpu")
                         if (cpu != null) {
                             cpuTot = cpu.optDouble("total_pct", 0.0)
@@ -428,6 +476,21 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     memUsedBytes = memUsed,
                     memTotalBytes = memTot,
                     memPct = memUsed * 100.0 / memTot,
+                    memAppBytes = if (memApp > 0L) memApp else max(0L, memUsed - memWired),
+                    memWiredBytes = memWired,
+                    memCachedBytes = memCached,
+                    memCompressedBytes = memComp,
+                    memSwapUsedBytes = memSwapUsed,
+                    memSwapTotalBytes = memSwapTot,
+                    memSwapFreeBytes = memSwapFree,
+                    memPressurePct = memPressPct,
+                    memPressureLevel = memPressLvl,
+                    memPageinsPerSec = memPginRate,
+                    memPageoutsPerSec = memPgoutRate,
+                    memPageinsTotal = memPginTot,
+                    memPageoutsTotal = memPgoutTot,
+                    memThresholdBytes = memThresh,
+                    memLowMemory = memLow,
                     storageUsedBytes = sUsed,
                     storageTotalBytes = sTot,
                     storageFreeBytes = sFree,
@@ -467,9 +530,17 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
             }
             if (cpuHist.size >= 48) cpuHist.removeAt(0)
             cpuHist.add(snap.cpuUserPct to snap.cpuSysPct)
+            if (memHist.size >= 48) memHist.removeAt(0)
+            val appPct = (snap.memAppBytes * 100.0 / max(1L, snap.memTotalBytes)).coerceIn(0.0, 100.0)
+            val wiredPct = (snap.memWiredBytes * 100.0 / max(1L, snap.memTotalBytes)).coerceIn(0.0, 100.0 - appPct)
+            memHist.add(appPct to wiredPct)
             if (netHist.size >= 48) netHist.removeAt(0)
             netHist.add(snap.netRxBps to snap.netTxBps)
-            telemetry = snap.copy(cpuSeries = cpuHist.toList(), netSeries = netHist.toList())
+            telemetry = snap.copy(
+                cpuSeries = cpuHist.toList(),
+                memSeries = memHist.toList(),
+                netSeries = netHist.toList()
+            )
             delay(2000)
         }
     }
@@ -681,7 +752,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     when (tab) {
-                        NavTab.Memory -> MemoryGlassCard(telemetry, theme)
+                        NavTab.Memory -> AndroidMemorySection(telemetry, theme)
                         NavTab.Storage -> AndroidStorageSection(telemetry, theme)
                         NavTab.Network -> AndroidNetworkSection(telemetry, theme)
                         NavTab.Thermal, NavTab.Power -> ThermalPowerGlassCard(telemetry, theme, fahrenheit)

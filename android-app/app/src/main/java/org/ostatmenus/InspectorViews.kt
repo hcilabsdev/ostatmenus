@@ -1743,3 +1743,271 @@ fun PowerPrivilegesCard(theme: GlassTheme) {
         statusMsg?.let { Text(it, color = Color(0xFFFAAD42), fontSize = 10.sp) }
     }
 }
+
+@Composable
+fun AndroidMemorySection(t: MobileTelemetry, theme: GlassTheme) {
+    val ctx = LocalContext.current
+    val total = max(1L, t.memTotalBytes).toDouble()
+    val avail = max(0L, t.memTotalBytes - t.memUsedBytes)
+    val pressColor = when (t.memPressureLevel) {
+        "Critical" -> Color(0xFFF55770)
+        "Warning" -> Color(0xFFFAAD42)
+        else -> Color(0xFF47D6A3)
+    }
+    var memEscMsg by remember { mutableStateOf<String?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 1. Overview Ring + Composition Bar + Live Memory History
+        GlassCardBox("MEMORY & PRESSURE", "${t.memPct.toInt()}% · ${t.memPressureLevel}", theme) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                RingGaugeBox(
+                    frac = t.memPct / 100.0,
+                    label = "RAM",
+                    value = "${t.memPct.toInt()}%",
+                    tint = pressColor,
+                    theme = theme,
+                    sizeDp = 76
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                    InfoRow("Used / Total", "${fmtBytesPublic(t.memUsedBytes)} / ${fmtBytesPublic(t.memTotalBytes)}", theme)
+                    InfoRow("Available", fmtBytesPublic(avail), theme)
+                    InfoRow("Pressure", "${"%.0f".format(t.memPressurePct)}% (${t.memPressureLevel})", theme)
+                    if (t.memThresholdBytes > 0L) {
+                        InfoRow("LMK Threshold", "${fmtBytesPublic(t.memThresholdBytes)} · ${if (t.memLowMemory) "Low" else "OK"}", theme)
+                    }
+                }
+            }
+
+            // Segmented Memory Composition Bar
+            val segs = listOf(
+                Triple("App", t.memAppBytes, theme.accent),
+                Triple("Kernel / Wired", t.memWiredBytes, theme.secondary),
+                Triple("Cache / Buf", t.memCachedBytes, Color(0xFF47D6A3)),
+                Triple("Compressed", t.memCompressedBytes, Color(0xFFFAAD42)),
+            ).filter { it.second > 0L }
+            val segSum = max(total, segs.sumOf { it.second }.toDouble())
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.10f))
+            ) {
+                var x = 2f
+                val usable = max(10f, size.width - 4f)
+                segs.forEach { (_, bytes, col) ->
+                    val bw = max(3f, (bytes / segSum).toFloat() * usable - 2f)
+                    if (x + bw <= size.width - 2f) {
+                        drawRoundRect(
+                            color = col,
+                            topLeft = Offset(x, 2f),
+                            size = Size(bw, max(4f, size.height - 4f)),
+                            cornerRadius = CornerRadius(4f, 4f)
+                        )
+                        x += bw + 2f
+                    }
+                }
+            }
+
+            // 2-column legend for segments
+            segs.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pair.forEach { (lbl, bytes, col) ->
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(col))
+                            Spacer(Modifier.width(6.dp))
+                            Text(lbl, color = theme.textPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(fmtBytesPublic(bytes), color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+
+            // Live 48-sample Memory History Stacked Graph
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(74.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = if (theme.isLight) 0.06f else 0.28f))
+                    .padding(6.dp)
+            ) {
+                val bars = 48
+                val slot = size.width / bars
+                val bw = max(2f, slot - 2f)
+                val data = t.memSeries.takeLast(bars)
+                val offset = max(0, bars - data.size)
+                data.forEachIndexed { idx, (appP, wiredP) ->
+                    val x = (offset + idx) * slot
+                    val ah = ((appP.coerceIn(0.0, 100.0) / 100.0) * size.height).toFloat()
+                    val wh = ((wiredP.coerceIn(0.0, 100.0 - appP) / 100.0) * size.height).toFloat()
+                    if (ah > 1f) {
+                        drawRoundRect(theme.accent, Offset(x, size.height - ah), Size(bw, ah), CornerRadius(2f, 2f))
+                    }
+                    if (wh > 1f) {
+                        drawRoundRect(theme.secondary, Offset(x, size.height - ah - wh), Size(bw, wh), CornerRadius(2f, 2f))
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("● App ${"%.0f".format(t.memAppBytes * 100.0 / total)}%", color = theme.accent, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                Spacer(Modifier.weight(1f))
+                Text("● Kernel ${"%.0f".format(t.memWiredBytes * 100.0 / total)}%", color = theme.secondary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                Spacer(Modifier.weight(1f))
+                Text("● Cache ${"%.0f".format(t.memCachedBytes * 100.0 / total)}%", color = Color(0xFF47D6A3), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+            }
+        }
+
+        // 2. Detailed Kernel Breakdown (/proc/meminfo)
+        GlassCardBox("MEMORY BREAKDOWN", "/proc/meminfo", theme) {
+            InfoRow("App Memory (Anon)", fmtBytesPublic(t.memAppBytes), theme)
+            InfoRow("Kernel / Wired (Slab)", fmtBytesPublic(t.memWiredBytes), theme)
+            InfoRow("Page Cache & Buffers", fmtBytesPublic(t.memCachedBytes), theme)
+            if (t.memCompressedBytes > 0L) {
+                InfoRow("Compressed (Zswap)", fmtBytesPublic(t.memCompressedBytes), theme)
+            }
+            InfoRow("Available RAM", fmtBytesPublic(avail), theme)
+            InfoRow("Physical Capacity", fmtBytesPublic(t.memTotalBytes), theme)
+        }
+
+        // 3. Swap / ZRAM & Paging Activity
+        val swapPct = if (t.memSwapTotalBytes > 0L) (t.memSwapUsedBytes * 100.0 / t.memSwapTotalBytes).coerceIn(0.0, 100.0) else 0.0
+        GlassCardBox(
+            "SWAP / ZRAM & PAGING",
+            if (t.memSwapTotalBytes > 0L) "${swapPct.toInt()}% used" else "No Swap",
+            theme
+        ) {
+            if (t.memSwapTotalBytes > 0L) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.10f))
+                ) {
+                    val fillW = max(4f, (swapPct / 100.0).toFloat() * size.width)
+                    drawRoundRect(
+                        color = if (swapPct >= 80.0) Color(0xFFF55770) else Color(0xFFFAAD42),
+                        topLeft = Offset.Zero,
+                        size = Size(fillW, size.height),
+                        cornerRadius = CornerRadius(5f, 5f)
+                    )
+                }
+                InfoRow("Swap / ZRAM Used", fmtBytesPublic(t.memSwapUsedBytes), theme)
+                InfoRow("Swap Free", fmtBytesPublic(t.memSwapFreeBytes), theme)
+                InfoRow("Swap Capacity", fmtBytesPublic(t.memSwapTotalBytes), theme)
+            }
+            InfoRow("Pageins / sec", "${"%.1f".format(t.memPageinsPerSec)} KB/s", theme)
+            InfoRow("Pageouts / sec", "${"%.1f".format(t.memPageoutsPerSec)} KB/s", theme)
+            if (t.memPageinsTotal > 0L || t.memPageoutsTotal > 0L) {
+                InfoRow("Boot Paging (In / Out)", "${fmtBytesPublic(t.memPageinsTotal * 1024L)} / ${fmtBytesPublic(t.memPageoutsTotal * 1024L)}", theme)
+            }
+        }
+
+        // 4. Top Memory Consumers (Apps / Processes)
+        val topMem = remember(t.processes) {
+            t.processes.filter { it.memoryBytes > 0L }.sortedByDescending { it.memoryBytes }.take(14)
+        }
+        val maxMemRow = max(1L, topMem.firstOrNull()?.memoryBytes ?: 1L).toDouble()
+        val isUsage = t.processMode == "usage"
+        val modeLbl = when (t.processMode) {
+            "root" -> "Root · RSS"
+            "shizuku" -> "Shizuku · RSS"
+            "usage" -> "Usage · Footprint"
+            else -> "App Sandbox"
+        }
+        GlassCardBox("TOP MEMORY CONSUMERS", modeLbl, theme) {
+            if (BuildConfig.IS_POWER_EDITION && t.processMode != "root" && t.processMode != "shizuku") {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (t.processMode == "sandbox") {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(Color(0xFFFAAD42).copy(alpha = 0.20f))
+                                .clickable { AndroidPowerTelemetry.openUsageAccessSettings(ctx) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text("Unlock Usage Access →", color = Color(0xFFFAAD42), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(theme.accent.copy(alpha = 0.18f))
+                            .clickable {
+                                val (_, msg) = PowerPrivilegeBridge.requestEscalation(ctx)
+                                memEscMsg = msg
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            if (PowerPrivilegeBridge.isShizukuRunning()) "⚡ Authorize Shizuku" else "⚡ Escalate (Root / Shizuku)",
+                            color = theme.accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                memEscMsg?.let { Text(it, color = Color(0xFFFAAD42), fontSize = 10.sp) }
+            }
+            if (topMem.isEmpty()) {
+                Text("Memory breakdown reflects processes visible to the current privilege tier.", color = theme.textSecondary, fontSize = 11.sp)
+            } else {
+                topMem.forEach { p ->
+                    val frac = (p.memoryBytes.toDouble() / maxMemRow).coerceIn(0.05, 1.0).toFloat()
+                    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                p.name,
+                                color = theme.textPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                if (isUsage && !p.name.contains("(Live)")) "UID ${p.pid} · " else "PID ${p.pid} · ",
+                                color = theme.textSecondary,
+                                fontSize = 9.5.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                fmtBytesPublic(p.memoryBytes),
+                                color = theme.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color.White.copy(alpha = if (theme.isLight) 0.25f else 0.08f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(frac)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Brush.horizontalGradient(listOf(theme.accent, theme.secondary)))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
