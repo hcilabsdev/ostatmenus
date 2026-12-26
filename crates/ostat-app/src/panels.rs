@@ -77,6 +77,8 @@ pub enum UiAction {
     SelectNetworkTab(usize),
     SelectTrafficSankeyMode(usize),
     SelectLanMode(usize),
+    SelectLanSubnet(Option<String>),
+    PromptCustomLanSubnet,
     SelectLanHost(Option<String>),
     SelectBonjourService(Option<String>),
     SelectUpnpDevice(Option<String>),
@@ -173,6 +175,7 @@ pub struct PanelUiState {
     pub net_info: Option<ostat_core::net_analyzer::NetworkAnalyzerInfo>,
     pub public_ip_geo: Option<ostat_core::net_analyzer::IpGeoInfo>,
     pub lan_mode: usize,
+    pub lan_subnet: Option<String>,
     pub lan_scan: Option<ostat_core::net_analyzer::LanScanResult>,
     pub bonjour_scan: Option<ostat_core::net_analyzer::BonjourScanResult>,
     pub upnp_scan: Option<ostat_core::net_analyzer::UpnpScanResult>,
@@ -245,6 +248,7 @@ impl Default for PanelUiState {
             net_info: None,
             public_ip_geo: None,
             lan_mode: 0,
+            lan_subnet: None,
             lan_scan: None,
             bonjour_scan: None,
             upnp_scan: None,
@@ -3970,7 +3974,8 @@ fn render_network_lan_panel(
 ) -> Option<RenderedPanel> {
     let lprog = ostat_core::net_analyzer::get_lan_scan_progress();
     let scanning = ui.busy_lan || lprog.running;
-    let hdr_h = if scanning { 88.0 } else { 58.0 };
+    let range_bar_h = if ui.lan_mode == 0 { 24.0 } else { 0.0 };
+    let hdr_h = (if scanning { 88.0 } else { 58.0 }) + range_bar_h;
     let list_h = 428.0;
     let h = 12.0 + tab_bar_h + 6.0 + hdr_h + 8.0 + list_h + 12.0 + 38.0;
 
@@ -4027,6 +4032,47 @@ fn render_network_lan_panel(
             if ui.busy_lan { "Scanning" } else { "↻ Scan" },
             !ui.busy_lan,
             UiAction::ScanLan,
+        );
+    }
+    if ui.lan_mode == 0 {
+        let range_y = mode_y - 23.0;
+        let cur_sub = ui.lan_subnet.as_deref().unwrap_or("");
+        let presets: &[(&str, Option<&str>, f64)] = &[
+            ("Auto", None, 40.0),
+            ("192.168.1/24", Some("192.168.1.0/24"), 76.0),
+            ("10.0.0/24", Some("10.0.0.0/24"), 64.0),
+            ("172.16/24", Some("172.16.0.0/24"), 64.0),
+        ];
+        let mut rx = 20.0;
+        let mut matched_preset = cur_sub.is_empty();
+        for &(lbl, val, pw) in presets {
+            let act = match val {
+                None => cur_sub.is_empty(),
+                Some(v) => cur_sub == v,
+            };
+            if act {
+                matched_preset = true;
+            }
+            draw_pill_button(
+                &c, &mut hits, ui, pal,
+                CGRect::new(rx, range_y, pw, 17.5),
+                lbl,
+                act,
+                UiAction::SelectLanSubnet(val.map(|s| s.to_string())),
+            );
+            rx += pw + 4.0;
+        }
+        let custom_lbl = if !matched_preset && !cur_sub.is_empty() {
+            trunc_label(cur_sub, 11)
+        } else {
+            "Custom…".into()
+        };
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(rx, range_y, (w - 20.0 - rx).max(58.0), 17.5),
+            &custom_lbl,
+            !matched_preset && !cur_sub.is_empty(),
+            UiAction::PromptCustomLanSubnet,
         );
     }
     if scanning {

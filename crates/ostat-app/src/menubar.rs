@@ -2773,8 +2773,48 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
+        UiAction::SelectLanSubnet(sub) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.lan_subnet = sub; }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::PromptCustomLanSubnet => {
+            let default_val = STATE.with(|cell| {
+                cell.borrow().as_ref().and_then(|st| {
+                    let ui = if let Some(id) = detached_id { st.detached.iter().find(|d| d.id == id).map(|d| &d.ui) } else { Some(&st.popover.ui) };
+                    ui.and_then(|u| u.lan_subnet.clone())
+                }).unwrap_or_else(|| "10.0.0.0/24".into())
+            });
+            let escaped = default_val.replace('\\', "\\\\").replace('"', "\\\"");
+            let script = format!(
+                "text returned of (display dialog \"Enter LAN CIDR or IP range (e.g. 10.0.0.0/24, 192.168.1.1-50, 10.0.0.0/22):\" default answer \"{escaped}\" with title \"OpenStatMenus — Custom LAN Range\")"
+            );
+            if let Ok(out) = std::process::Command::new("osascript").args(["-e", &script]).output() {
+                if out.status.success() {
+                    let entered = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    let sub_opt = if entered.is_empty() { None } else { Some(entered) };
+                    STATE.with(|cell| {
+                        if let Some(st) = cell.borrow_mut().as_mut() {
+                            let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                            if let Some(ui) = ui {
+                                ui.lan_subnet = sub_opt.clone();
+                                ui.busy_lan = true;
+                            }
+                        }
+                    });
+                    spawn_bg(detached_id, move || {
+                        AsyncPayload::LanScan(ostat_core::net_analyzer::scan_lan_devices(sub_opt.as_deref()))
+                    });
+                }
+            }
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
         UiAction::ScanLan => {
-            let mode = STATE.with(|cell| {
+            let (mode, sub_opt) = STATE.with(|cell| {
                 cell.borrow_mut().as_mut().map(|st| {
                     let ui = if let Some(id) = detached_id {
                         st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
@@ -2783,14 +2823,14 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     };
                     if let Some(ui) = ui {
                         ui.busy_lan = true;
-                        ui.lan_mode
+                        (ui.lan_mode, ui.lan_subnet.clone())
                     } else {
-                        0
+                        (0, None)
                     }
-                }).unwrap_or(0)
+                }).unwrap_or((0, None))
             });
             spawn_bg(detached_id, move || match mode {
-                0 => AsyncPayload::LanScan(ostat_core::net_analyzer::scan_lan_devices(None)),
+                0 => AsyncPayload::LanScan(ostat_core::net_analyzer::scan_lan_devices(sub_opt.as_deref())),
                 1 => AsyncPayload::BonjourScan(ostat_core::net_analyzer::discover_bonjour_services(1400)),
                 _ => AsyncPayload::UpnpScan(ostat_core::net_analyzer::discover_upnp_devices(1500)),
             });

@@ -300,6 +300,11 @@ def check_parity_matrix() -> Tuple[str, str]:
             ["desktop", "gnome", "apple", "android"],
             r"SelectTreemapTile|_openInFiles|UIPasteboard\.general\.string = sel\.path|Open Files",
         ),
+        (
+            "Custom LAN Subnet / CIDR / IP Range Scanner",
+            ["rust_core", "desktop", "gnome", "apple", "android"],
+            r"parse_lan_scan_targets|SelectLanSubnet|lanSubnetInput|lanSubnet",
+        ),
     ]
 
     cache = {}

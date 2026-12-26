@@ -2048,13 +2048,41 @@ impl WinAppState {
                 });
                 if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
+            UiAction::SelectLanSubnet(sub) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.lan_subnet = sub; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.lan_subnet = sub;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::PromptCustomLanSubnet => {
+                let extra_presets = ["192.168.0.0/24", "192.168.2.0/24", "10.0.1.0/24", "172.16.1.0/24"];
+                let cur = if let Some(k) = detached_key {
+                    self.detached.get(&k).and_then(|d| d.ui.lan_subnet.clone())
+                } else {
+                    self.pop_ui.lan_subnet.clone()
+                };
+                let next = match cur.as_deref().and_then(|c| extra_presets.iter().position(|&p| p == c)) {
+                    Some(i) => extra_presets[(i + 1) % extra_presets.len()].to_string(),
+                    None => extra_presets[0].to_string(),
+                };
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.lan_subnet = Some(next); }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.lan_subnet = Some(next);
+                    self.render_popover(false);
+                }
+            }
             UiAction::ScanLan => {
-                let mode = {
+                let (mode, sub_opt) = {
                     let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|d| &mut d.ui) } else { Some(&mut self.pop_ui) };
-                    if let Some(ui) = ui { ui.busy_lan = true; ui.lan_mode } else { 0 }
+                    if let Some(ui) = ui { ui.busy_lan = true; (ui.lan_mode, ui.lan_subnet.clone()) } else { (0, None) }
                 };
                 self.spawn_bg(detached_key, move || match mode {
-                    0 => WinAsyncPayload::LanScan(ostat_core::net_analyzer::scan_lan_devices(None)),
+                    0 => WinAsyncPayload::LanScan(ostat_core::net_analyzer::scan_lan_devices(sub_opt.as_deref())),
                     1 => WinAsyncPayload::BonjourScan(ostat_core::net_analyzer::discover_bonjour_services(1400)),
                     _ => WinAsyncPayload::UpnpScan(ostat_core::net_analyzer::discover_upnp_devices(1500)),
                 });

@@ -230,6 +230,7 @@ struct ModuleDetailView: View {
     @State private var networkSubTab: Int = 0 // 0 = Traffic, 1 = Info, 2 = LAN, 3 = Tools, 4 = Speed, 5 = Open Ports
     @State private var trafficSankeyMode: Int = 0 // 0 Hosts (Default), 1 Interfaces (Boot), 2 Live Rate
     @State private var lanSubMode: Int = 0 // 0 = Hosts, 1 = Bonjour, 2 = UPnP
+    @State private var lanSubnetInput: String = ""
     @State private var netToolKind: Int = 0 // 0 = Ping, 1 = Route, 2 = Ports, 3 = Whois, 4 = DNS
     @State private var portScanMode: String = "common" // "common" or "all"
     @State private var pingProtocol: String = "ICMP"
@@ -2620,9 +2621,67 @@ struct ModuleDetailView: View {
                         }
                     }
 
+                    // Row 1b: Custom LAN Range / CIDR Input + Quick-Pick Subnets (Hosts mode)
+                    if lanSubMode == 0 {
+                        HStack(spacing: 6) {
+                            Image(systemName: "network")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(engine.theme.secondaryText)
+                            TextField("Auto (/24) or CIDR/Range (e.g. 10.0.0.0/24)", text: $lanSubnetInput)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(engine.theme.primaryText)
+                                #if os(iOS)
+                                .keyboardType(.numbersAndPunctuation)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                #endif
+                            if !lanSubnetInput.isEmpty {
+                                Button {
+                                    lanSubnetInput = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(engine.theme.secondaryText)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach([
+                                    ("Auto", ""),
+                                    ("192.168.1.0/24", "192.168.1.0/24"),
+                                    ("192.168.0.0/24", "192.168.0.0/24"),
+                                    ("10.0.0.0/24", "10.0.0.0/24"),
+                                    ("172.16.0.0/24", "172.16.0.0/24"),
+                                ], id: \.0) { lbl, val in
+                                    let active = lanSubnetInput.trimmingCharacters(in: .whitespaces) == val
+                                    Button {
+                                        lanSubnetInput = val
+                                    } label: {
+                                        Text(lbl)
+                                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(Capsule().fill(active ? engine.theme.accent.opacity(0.32) : Color.white.opacity(0.08)))
+                                            .foregroundStyle(active ? engine.theme.accent : engine.theme.primaryText)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
                     // Row 2: Dedicated full-width Scan / Stop action pill
                     Button {
-                        engine.runLanDiscovery(mode: lanSubMode)
+                        engine.runLanDiscovery(mode: lanSubMode, subnet: lanSubnetInput)
                     } label: {
                         HStack(spacing: 7) {
                             if engine.isScanningLan {

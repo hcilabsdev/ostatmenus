@@ -607,17 +607,20 @@ final class OStatEngine: ObservableObject {
         }
     }
 
-    func runLanDiscovery(mode: Int) {
+    func runLanDiscovery(mode: Int, subnet: String = "") {
         if isScanningLan {
             cancelLanDiscovery()
             return
         }
+        let cleanSub = subnet.trimmingCharacters(in: .whitespacesAndNewlines)
         isScanningLan = true
         lanProgressDone = 0
         lanProgressTotal = mode == 0 ? 254 : 100
         lanProgressFound = 0
         lanProgressIp = ""
-        lanProgressStage = mode == 0 ? "Sweeping local /24 subnet…" : (mode == 1 ? "Listening for Bonjour / mDNS…" : "Discovering UPnP / SSDP & XML…")
+        lanProgressStage = mode == 0
+            ? (cleanSub.isEmpty ? "Sweeping local /24 subnet…" : "Sweeping \(cleanSub)…")
+            : (mode == 1 ? "Listening for Bonjour / mDNS…" : "Discovering UPnP / SSDP & XML…")
 
         let startAt = Date()
         let pollTask = Task {
@@ -650,7 +653,7 @@ final class OStatEngine: ObservableObject {
 
         Task.detached(priority: .userInitiated) {
             if mode == 0 {
-                let res: LanScanResult? = Self.callNetAnalyzerRaw("lan").flatMap {
+                let res: LanScanResult? = Self.callNetAnalyzerRaw("lan", cleanSub).flatMap {
                     try? JSONDecoder().decode(LanScanResult.self, from: $0)
                 }
                 await MainActor.run {

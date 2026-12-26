@@ -1942,6 +1942,134 @@ pub struct LanScanResult {
     pub hosts: Vec<LanHost>,
 }
 
+/// Parses arbitrary IPv4 LAN scan specifications into a deduplicated target list (capped at 4094 hosts):
+/// - Auto (None/empty): local interface `/24`
+/// - Any IPv4 CIDR: `192.168.1.0/24`, `10.0.0.0/22`, `172.16.1.0/26`, `10.0.0.1/32`
+/// - IPv4 ranges: `192.168.1.10-192.168.1.100`, `192.168.1.10-50`
+/// - Bare IP or 3-octet prefix: `10.0.50.1`, `10.0.50`, `192.168.88.` -> `.1..=.254`
+/// - Comma-separated combinations: `192.168.1.0/24, 10.0.0.0/24`
+pub fn parse_lan_scan_targets(
+    subnet_override: Option<&str>,
+    fallback_ip: Option<&str>,
+) -> (Vec<Ipv4Addr>, String) {
+    const MAX_HOSTS: usize = 4094;
+    let mut out: Vec<Ipv4Addr> = Vec::new();
+    let mut seen: HashSet<Ipv4Addr> = HashSet::new();
+    let mut labels: Vec<String> = Vec::new();
+
+    let mut push_ip = |ip: Ipv4Addr| -> bool {
+        if out.len() >= MAX_HOSTS {
+            return false;
+        }
+        if seen.insert(ip) {
+            out.push(ip);
+        }
+        out.len() < MAX_HOSTS
+    };
+
+    let raw = subnet_override.unwrap_or("").trim();
+    if !raw.is_empty() {
+        for part_raw in raw.split([',', ';']).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            if let Some((lhs, rhs)) = part_raw.split_once('-') {
+                let lhs = lhs.trim();
+                let rhs = rhs.trim();
+                if let Ok(start_ip) = lhs.parse::<Ipv4Addr>() {
+                    let end_ip = if let Ok(e) = rhs.parse::<Ipv4Addr>() {
+                        Some(e)
+                    } else if let Ok(last_oct) = rhs.parse::<u8>() {
+                        let o = start_ip.octets();
+                        Some(Ipv4Addr::new(o[0], o[1], o[2], last_oct))
+                    } else {
+                        None
+                    };
+                    if let Some(end_ip) = end_ip {
+                        let a = u32::from(start_ip);
+                        let b = u32::from(end_ip);
+                        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                        for v in lo..=hi {
+                            if !push_ip(Ipv4Addr::from(v)) {
+                                break;
+                            }
+                        }
+                        labels.push(format!("{start_ip}-{end_ip}"));
+                        continue;
+                    }
+                }
+            }
+            if let Some((ip_s, pfx_s)) = part_raw.split_once('/') {
+                if let (Ok(v4), Ok(pfx)) = (ip_s.trim().parse::<Ipv4Addr>(), pfx_s.trim().parse::<u8>()) {
+                    let pfx = pfx.clamp(20, 32);
+                    let mask = if pfx == 0 { 0u32 } else { !0u32 << (32 - pfx) };
+                    let net = u32::from(v4) & mask;
+                    let bcast = net | !mask;
+                    if pfx >= 31 {
+                        for v in net..=bcast {
+                            if !push_ip(Ipv4Addr::from(v)) {
+                                break;
+                            }
+                        }
+                    } else {
+                        for v in (net + 1)..bcast {
+                            if !push_ip(Ipv4Addr::from(v)) {
+                                break;
+                            }
+                        }
+                    }
+                    labels.push(format!("{}/{pfx}", Ipv4Addr::from(net)));
+                    continue;
+                }
+            }
+            // Bare 3-octet prefix like "10.0.50" or "10.0.50."
+            let trimmed_dot = part_raw.trim_end_matches('.');
+            let octs: Vec<u8> = trimmed_dot
+                .split('.')
+                .filter_map(|o| o.parse::<u8>().ok())
+                .collect();
+            if octs.len() == 3 {
+                for last in 1..=254u8 {
+                    if !push_ip(Ipv4Addr::new(octs[0], octs[1], octs[2], last)) {
+                        break;
+                    }
+                }
+                labels.push(format!("{}.{}.{}.0/24", octs[0], octs[1], octs[2]));
+                continue;
+            }
+            // Bare IPv4 address -> expand to its /24
+            if let Ok(v4) = part_raw.parse::<Ipv4Addr>() {
+                let o = v4.octets();
+                for last in 1..=254u8 {
+                    if !push_ip(Ipv4Addr::new(o[0], o[1], o[2], last)) {
+                        break;
+                    }
+                }
+                labels.push(format!("{}.{}.{}.0/24", o[0], o[1], o[2]));
+            }
+        }
+    }
+    drop(push_ip);
+
+    if out.is_empty() {
+        let base = fallback_ip
+            .and_then(|s| s.parse::<Ipv4Addr>().ok())
+            .map(|v4| {
+                let o = v4.octets();
+                [o[0], o[1], o[2]]
+            })
+            .unwrap_or([192, 168, 1]);
+        for last in 1..=254u8 {
+            out.push(Ipv4Addr::new(base[0], base[1], base[2], last));
+        }
+        return (out, format!("{}.{}.{}.0/24", base[0], base[1], base[2]));
+    }
+
+    let label = if labels.is_empty() {
+        raw.to_string()
+    } else {
+        labels.join(", ")
+    };
+    (out, label)
+}
+
 /// Fast concurrent LAN subnet discovery (0% idle cost, strictly on-demand).
 pub fn scan_lan_devices(subnet_override: Option<&str>) -> LanScanResult {
     let t0 = Instant::now();
@@ -1954,28 +2082,13 @@ pub fn scan_lan_devices(subnet_override: Option<&str>) -> LanScanResult {
     });
     let gw_ip_s = info.connection.default_gateway_v4.clone();
 
-    let (base_net, prefix_cidr) = if let Some(ov) = subnet_override.filter(|s| !s.trim().is_empty()) {
-        if let Some((IpAddr::V4(v4), _)) = parse_ip_and_prefix(ov) {
-            let o = v4.octets();
-            ([o[0], o[1], o[2]], format!("{}.{}.{}.0/24", o[0], o[1], o[2]))
-        } else {
-            ([192, 168, 1], "192.168.1.0/24".to_string())
-        }
-    } else if let Some(ref sip) = self_ip_s {
-        if let Ok(v4) = sip.parse::<Ipv4Addr>() {
-            let o = v4.octets();
-            ([o[0], o[1], o[2]], format!("{}.{}.{}.0/24", o[0], o[1], o[2]))
-        } else {
-            ([192, 168, 1], "192.168.1.0/24".to_string())
-        }
-    } else {
-        ([192, 168, 1], "192.168.1.0/24".to_string())
-    };
+    let (target_ips, prefix_cidr) = parse_lan_scan_targets(subnet_override, self_ip_s.as_deref());
+    let target_set: HashSet<Ipv4Addr> = target_ips.iter().copied().collect();
 
     // Initialize live atomic progress state
     LAN_SCAN_CANCEL.store(false, Ordering::Relaxed);
     LAN_SCAN_DONE.store(0, Ordering::Relaxed);
-    LAN_SCAN_TOTAL.store(254, Ordering::Relaxed);
+    LAN_SCAN_TOTAL.store(target_ips.len() as u32, Ordering::Relaxed);
     LAN_SCAN_FOUND.store(0, Ordering::Relaxed);
     LAN_SCAN_RUNNING.store(true, Ordering::Relaxed);
     set_lan_progress_text(Some(&format!("Sweeping {prefix_cidr}")), Some(""));
@@ -1983,20 +2096,17 @@ pub fn scan_lan_devices(subnet_override: Option<&str>) -> LanScanResult {
     // Read OS ARP table before & after probe
     let mut arp_map = read_arp_table();
 
-    // Fast 2-phase concurrent TCP sweep across .1..=.254 (32 worker threads):
+    // Fast 2-phase concurrent TCP sweep across target_ips (32-48 worker threads):
     // Phase 1 probes 3 core ports (80, 443, 62078) at 110ms -> ~2.6s worst-case full /24!
     // Phase 2 fingerprints service ports only on hosts that responded (Open or RST).
     let fast_ports: &[u16] = &[80, 443, 62078];
     let extra_ports: &[u16] = &[22, 53, 445, 548, 8008, 8009, 9100];
     let found: Arc<Mutex<HashMap<Ipv4Addr, (f64, Vec<u16>)>>> = Arc::new(Mutex::new(HashMap::new()));
     let mut handles = Vec::new();
-    let chunk_size = 8usize;
-    let all_hosts: Vec<u8> = (1..=254u8).collect();
-    for chunk in all_hosts.chunks(chunk_size) {
-        let ips: Vec<Ipv4Addr> = chunk
-            .iter()
-            .map(|&last| Ipv4Addr::new(base_net[0], base_net[1], base_net[2], last))
-            .collect();
+    let worker_count = if target_ips.len() > 260 { 48 } else { 32 };
+    let chunk_size = (target_ips.len() / worker_count).max(1);
+    for chunk in target_ips.chunks(chunk_size) {
+        let ips: Vec<Ipv4Addr> = chunk.to_vec();
         let found_cl = Arc::clone(&found);
         handles.push(thread::spawn(move || {
             let fast_to = Duration::from_millis(110);
@@ -2070,20 +2180,23 @@ pub fn scan_lan_devices(subnet_override: Option<&str>) -> LanScanResult {
     }
     for ip_s in arp_map.keys() {
         if let Ok(v4) = ip_s.parse::<Ipv4Addr>() {
-            let o = v4.octets();
-            if o[0] == base_net[0] && o[1] == base_net[1] && o[2] == base_net[2] && o[3] != 255 {
+            if target_set.contains(&v4) {
                 host_ips.insert(v4);
             }
         }
     }
     if let Some(ref s) = self_ip_s {
         if let Ok(v4) = s.parse::<Ipv4Addr>() {
-            host_ips.insert(v4);
+            if target_set.contains(&v4) {
+                host_ips.insert(v4);
+            }
         }
     }
     if let Some(ref g) = gw_ip_s {
         if let Ok(v4) = g.parse::<Ipv4Addr>() {
-            host_ips.insert(v4);
+            if target_set.contains(&v4) {
+                host_ips.insert(v4);
+            }
         }
     }
 
@@ -5354,5 +5467,29 @@ mod tests {
             let parsed: serde_json::Value = serde_json::from_str(&out).expect("valid port action json");
             assert!(parsed.get("error").is_none(), "action {act} returned error: {out}");
         }
+    }
+
+    #[test]
+    fn parses_custom_lan_cidrs_and_ip_ranges() {
+        let (ips26, lbl26) = parse_lan_scan_targets(Some("10.0.1.0/26"), None);
+        assert_eq!(ips26.len(), 62);
+        assert_eq!(lbl26, "10.0.1.0/26");
+        assert_eq!(ips26[0], Ipv4Addr::new(10, 0, 1, 1));
+        assert_eq!(*ips26.last().unwrap(), Ipv4Addr::new(10, 0, 1, 62));
+
+        let (ips22, _) = parse_lan_scan_targets(Some("10.0.0.0/22"), None);
+        assert_eq!(ips22.len(), 1022);
+
+        let (ips_rng, _) = parse_lan_scan_targets(Some("192.168.1.10-50"), None);
+        assert_eq!(ips_rng.len(), 41);
+        assert_eq!(ips_rng[0], Ipv4Addr::new(192, 168, 1, 10));
+        assert_eq!(*ips_rng.last().unwrap(), Ipv4Addr::new(192, 168, 1, 50));
+
+        let (ips_multi, _) = parse_lan_scan_targets(Some("192.168.1.1-5, 10.0.0.1-3"), None);
+        assert_eq!(ips_multi.len(), 8);
+
+        let (ips_pfx, lbl_pfx) = parse_lan_scan_targets(Some("172.16.50"), None);
+        assert_eq!(ips_pfx.len(), 254);
+        assert_eq!(lbl_pfx, "172.16.50.0/24");
     }
 }

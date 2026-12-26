@@ -1984,12 +1984,45 @@ export default class OStatMenusExtension extends Extension {
                     scanBtn.connect('clicked', () => {
                         const act = lmode === 1 ? 'bonjour' : (lmode === 2 ? 'upnp' : 'lan');
                         this.state.lanBusy = true;
-                        this.sendCommand({cmd: 'net_analyzer', action: act});
+                        this.sendCommand({cmd: 'net_analyzer', action: act, arg1: lmode === 0 ? (this.state.lanSubnet || '') : ''});
                         this._refreshOpenPanelsIdle();
                     });
                     mRow.add_child(scanBtn);
                 }
                 cl.add_child(mRow);
+                if (lmode === 0) {
+                    const entry = new St.Entry({
+                        text: this.state.lanSubnet || '',
+                        hint_text: 'Auto (/24) or CIDR/range (e.g. 10.0.0.0/24)',
+                        can_focus: true,
+                        x_expand: true,
+                        style_class: 'ostat-pill',
+                    });
+                    entry.clutter_text.connect('text-changed', () => {
+                        this.state.lanSubnet = entry.get_text().trim();
+                    });
+                    entry.clutter_text.connect('activate', () => {
+                        this.state.lanSubnet = entry.get_text().trim();
+                        this.state.lanBusy = true;
+                        this.sendCommand({cmd: 'net_analyzer', action: 'lan', arg1: this.state.lanSubnet || ''});
+                        this._refreshOpenPanelsIdle();
+                    });
+                    cl.add_child(entry);
+                    const subRow = new St.BoxLayout({style_class: 'ostat-row'});
+                    for (const [sl, sv] of [['Auto', ''], ['192.168.1/24', '192.168.1.0/24'], ['10.0.0/24', '10.0.0.0/24'], ['172.16/24', '172.16.0.0/24']]) {
+                        const sb = new St.Button({
+                            label: sl,
+                            x_expand: true,
+                            style_class: `ostat-pill ${(this.state.lanSubnet || '') === sv ? 'ostat-pill-active' : ''}`,
+                        });
+                        sb.connect('clicked', () => {
+                            this.state.lanSubnet = sv;
+                            this._refreshOpenPanelsIdle();
+                        });
+                        subRow.add_child(sb);
+                    }
+                    cl.add_child(subRow);
+                }
                 if (scanning) {
                     const lpBar = this._registerLiveCanvas(new St.DrawingArea({width: 324, height: 28}));
                     lpBar.connect('repaint', a => {

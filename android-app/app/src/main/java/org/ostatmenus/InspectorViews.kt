@@ -850,6 +850,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var loadingGeo by remember { mutableStateOf(false) }
     var selectedRouteHop by remember { mutableStateOf<String?>(null) }
     var lanMode by remember { mutableIntStateOf(0) }
+    var lanSubnet by remember { mutableStateOf("") }
     var lanJson by remember { mutableStateOf<JSONObject?>(null) }
     var bonjourJson by remember { mutableStateOf<JSONObject?>(null) }
     var upnpJson by remember { mutableStateOf<JSONObject?>(null) }
@@ -1076,7 +1077,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     }.getOrNull()
                 } else null
                 try {
-                    OStatBridge.safeNetAnalyzerJson(action)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    OStatBridge.safeNetAnalyzerJson(action, if (lanMode == 0) lanSubnet.trim() else "")?.let { runCatching { JSONObject(it) }.getOrNull() }
                 } finally {
                     runCatching { if (mlock?.isHeld == true) mlock.release() }
                 }
@@ -1640,6 +1641,59 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                 maxLines = 1,
                                 softWrap = false
                             )
+                        }
+                    }
+
+                    // Custom LAN Range / CIDR input & quick-pick presets (Hosts mode)
+                    if (lanMode == 0) {
+                        OutlinedTextField(
+                            value = lanSubnet,
+                            onValueChange = { lanSubnet = it },
+                            singleLine = true,
+                            placeholder = {
+                                Text(
+                                    "Auto (/24) or CIDR / range (e.g. 10.0.0.0/24, 192.168.1.1-50)",
+                                    color = theme.textSecondary,
+                                    fontSize = 11.sp
+                                )
+                            },
+                            textStyle = LocalTextStyle.current.copy(
+                                color = theme.textPrimary,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "Auto" to "",
+                                "192.168.1.0/24" to "192.168.1.0/24",
+                                "192.168.0.0/24" to "192.168.0.0/24",
+                                "10.0.0.0/24" to "10.0.0.0/24",
+                                "172.16.0.0/24" to "172.16.0.0/24",
+                            ).forEach { (lbl, valStr) ->
+                                val active = lanSubnet.trim() == valStr
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(if (active) theme.accent.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f))
+                                        .clickable { lanSubnet = valStr }
+                                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        lbl,
+                                        color = if (active) theme.accent else theme.textPrimary,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
 
