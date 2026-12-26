@@ -509,12 +509,22 @@ struct LanScanResult: Decodable {
     let hosts: [LanHost]
 }
 
+struct BonjourHostDetail: Decodable, Identifiable {
+    var id: String { ip }
+    let ip: String
+    let hostname: String?
+    let mac: String?
+    let vendor: String?
+    let port: UInt16?
+}
+
 struct BonjourService: Decodable, Identifiable {
     var id: String { service_type }
     let service_type: String
     let description: String
     let instances: [String]
     let host_ips: [String]
+    let hosts: [BonjourHostDetail]?
 }
 
 struct BonjourScanResult: Decodable {

@@ -2219,11 +2219,26 @@ fn reverse_dns_lookup(_ip: IpAddr) -> Option<String> {
 // --- Bonjour / mDNS Service Discovery (Pure Rust UDP 224.0.0.251:5353) ---
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BonjourHostDetail {
+    pub ip: String,
+    #[serde(default)]
+    pub hostname: Option<String>,
+    #[serde(default)]
+    pub mac: Option<String>,
+    #[serde(default)]
+    pub vendor: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BonjourService {
     pub service_type: String,
     pub description: String,
     pub instances: Vec<String>,
     pub host_ips: Vec<String>,
+    #[serde(default)]
+    pub hosts: Vec<BonjourHostDetail>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -2270,6 +2285,8 @@ fn describe_bonjour_service(stype: &str) -> &'static str {
 pub fn discover_bonjour_services(timeout_ms: u64) -> BonjourScanResult {
     let t0 = Instant::now();
     let mut svc_map: BTreeMap<String, (Vec<String>, Vec<String>)> = BTreeMap::new();
+    let mut mdns_ip_hosts: HashMap<String, String> = HashMap::new();
+    let mut svc_ip_ports: HashMap<(String, String), u16> = HashMap::new();
 
     if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
         let _ = sock.set_read_timeout(Some(Duration::from_millis(250)));
@@ -2322,7 +2339,31 @@ pub fn discover_bonjour_services(timeout_ms: u64) -> BonjourScanResult {
                     let src_ip = src.ip().to_string();
                     let recs = parse_dns_response(&buf[..n]);
                     for r in recs {
-                        if r.rtype == "PTR" {
+                        if r.rtype == "A" && r.value.parse::<Ipv4Addr>().is_ok() {
+                            let h = r.name.trim_end_matches('.').to_string();
+                            if !h.is_empty() {
+                                mdns_ip_hosts.entry(r.value.clone()).or_insert(h);
+                            }
+                        } else if r.rtype == "SRV" {
+                            // Format from parse_dns_response: "prio weight port target"
+                            let parts: Vec<&str> = r.value.split_whitespace().collect();
+                            if parts.len() >= 4 {
+                                let port = parts[2].parse::<u16>().ok();
+                                let tgt = parts[3].trim_end_matches('.').to_string();
+                                if !tgt.is_empty() {
+                                    mdns_ip_hosts.entry(src_ip.clone()).or_insert(tgt);
+                                }
+                                if let Some(p) = port {
+                                    if let Some(pos) = r.name.find("._tcp").or_else(|| r.name.find("._udp")) {
+                                        let prefix = &r.name[..pos];
+                                        if let Some(dot) = prefix.rfind('.') {
+                                            let st = format!("{}.", &r.name[dot + 1..].trim_end_matches('.').trim_end_matches(".local"));
+                                            svc_ip_ports.insert((st, src_ip.clone()), p);
+                                        }
+                                    }
+                                }
+                            }
+                        } else if r.rtype == "PTR" {
                             let val = r.value.trim_end_matches('.');
                             if r.name.starts_with("_services._dns-sd._udp") {
                                 let clean = val.strip_suffix(".local").unwrap_or(val).to_string() + ".";
@@ -2353,15 +2394,84 @@ pub fn discover_bonjour_services(timeout_ms: u64) -> BonjourScanResult {
         }
     }
 
+    // Collect all unique responder IPs and enrich in parallel with rDNS + ARP MAC + OUI Vendor!
+    let mut unique_ips: Vec<String> = Vec::new();
+    let mut seen_ips: HashSet<String> = HashSet::new();
+    for (_, (_, ips)) in &svc_map {
+        for ip in ips {
+            if seen_ips.insert(ip.clone()) {
+                unique_ips.push(ip.clone());
+            }
+        }
+    }
+
+    let arp_map = read_arp_table();
+    let info = collect_network_info();
+    let self_ip = info.wifi.ipv4.clone();
+    let gw_ip = info.connection.default_gateway_v4.clone();
+
+    let rdns_map: Arc<Mutex<HashMap<String, Option<String>>>> = Arc::new(Mutex::new(HashMap::new()));
+    let mut rdns_handles = Vec::new();
+    for ip_s in unique_ips {
+        let rm = Arc::clone(&rdns_map);
+        rdns_handles.push(thread::spawn(move || {
+            let h = ip_s.parse::<IpAddr>().ok().and_then(reverse_dns_lookup);
+            if let Ok(mut g) = rm.lock() {
+                g.insert(ip_s, h);
+            }
+        }));
+    }
+    for h in rdns_handles {
+        let _ = h.join();
+    }
+    let resolved_rdns = rdns_map.lock().map(|g| g.clone()).unwrap_or_default();
+
     let services = svc_map
         .into_iter()
         .map(|(stype, (instances, host_ips))| {
             let desc = describe_bonjour_service(&stype).to_string();
+            let hosts: Vec<BonjourHostDetail> = host_ips
+                .iter()
+                .map(|ip_s| {
+                    let hostname = resolved_rdns
+                        .get(ip_s)
+                        .cloned()
+                        .flatten()
+                        .or_else(|| mdns_ip_hosts.get(ip_s).cloned());
+                    let mac = if self_ip.as_deref() == Some(ip_s.as_str()) {
+                        info.interfaces
+                            .iter()
+                            .find(|i| i.ipv4.as_deref() == Some(ip_s.as_str()))
+                            .and_then(|i| i.mac.clone())
+                    } else if gw_ip.as_deref() == Some(ip_s.as_str()) {
+                        arp_map.get(ip_s).cloned().or_else(|| info.wifi.bssid.clone())
+                    } else {
+                        arp_map.get(ip_s).cloned()
+                    };
+                    let vendor = mac.as_deref().and_then(|m| {
+                        let lk = lookup_mac(m);
+                        if lk.vendor != "Unknown Vendor" {
+                            Some(lk.vendor)
+                        } else {
+                            None
+                        }
+                    });
+                    let port = svc_ip_ports.get(&(stype.clone(), ip_s.clone())).copied();
+                    BonjourHostDetail {
+                        ip: ip_s.clone(),
+                        hostname,
+                        mac,
+                        vendor,
+                        port,
+                    }
+                })
+                .collect();
             BonjourService {
                 service_type: stype,
                 description: desc,
                 instances,
                 host_ips,
+                hosts,
             }
         })
         .collect();

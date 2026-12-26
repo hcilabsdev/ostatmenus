@@ -1716,9 +1716,20 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                                     Text("• $inst", color = theme.textPrimary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 }
                                             }
-                                            if (ips.isNotEmpty()) {
-                                                Text("HOST ADDRESSES (${ips.size})", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-                                                ips.take(10).forEach { hip ->
+                                            val hostsDetailArr = s.optJSONArray("hosts")
+                                            val hostDetails: List<JSONObject> = if (hostsDetailArr != null && hostsDetailArr.length() > 0) {
+                                                (0 until hostsDetailArr.length()).map { hostsDetailArr.getJSONObject(it) }
+                                            } else {
+                                                ips.map { hip -> JSONObject().put("ip", hip) }
+                                            }
+                                            if (hostDetails.isNotEmpty()) {
+                                                Text("HOST ADDRESSES (${hostDetails.size})", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                                hostDetails.take(12).forEach { hd ->
+                                                    val hip = hd.optClean("ip")
+                                                    val hname = hd.optClean("hostname")
+                                                    val hmac = hd.optClean("mac")
+                                                    val hvendor = hd.optClean("vendor")
+                                                    val hport = if (!hd.isNull("port")) hd.optInt("port", 0).takeIf { it > 0 } else null
                                                     val fullScan = hostPortScans[hip]
                                                     val scanningThis = hostScanningIp == hip
                                                     Column(
@@ -1728,7 +1739,38 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                                             .padding(8.dp),
                                                         verticalArrangement = Arrangement.spacedBy(5.dp)
                                                     ) {
-                                                        Text(hip, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                                Text(
+                                                                    hname.ifBlank { hip },
+                                                                    color = theme.textPrimary,
+                                                                    fontSize = 11.5.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                val meta = listOfNotNull(
+                                                                    hip.takeIf { it.isNotBlank() },
+                                                                    hvendor.takeIf { it.isNotBlank() }
+                                                                ).joinToString(" · ")
+                                                                Text(
+                                                                    meta,
+                                                                    color = theme.textSecondary,
+                                                                    fontSize = 9.5.sp,
+                                                                    fontFamily = FontFamily.Monospace,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                                if (hport != null) {
+                                                                    LanCapBadge(":$hport", Color(0xFF28B5D9))
+                                                                }
+                                                                if (hmac.isNotBlank()) {
+                                                                    Text(hmac, color = theme.textSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                                                                }
+                                                            }
+                                                        }
                                                         val fpArr = fullScan?.optJSONArray("open_ports")
                                                         if (fpArr != null && fpArr.length() > 0) {
                                                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -1776,8 +1818,14 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                                             ) { Text("Route", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                                                             Box(
                                                                 Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent.copy(alpha = 0.22f))
-                                                                    .clickable { toolKind = 4; toolInput = hip; subTab = 3; runTool() }.padding(horizontal = 9.dp, vertical = 5.dp)
+                                                                    .clickable { toolKind = 4; toolInput = hname.ifBlank { hip }; subTab = 3; runTool() }.padding(horizontal = 9.dp, vertical = 5.dp)
                                                             ) { Text("DNS", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                            if (hmac.isNotBlank()) {
+                                                                Box(
+                                                                    Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent.copy(alpha = 0.22f))
+                                                                        .clickable { toolKind = 5; toolInput = hmac; subTab = 3; runTool() }.padding(horizontal = 9.dp, vertical = 5.dp)
+                                                                ) { Text("MAC", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                            }
                                                         }
                                                     }
                                                 }

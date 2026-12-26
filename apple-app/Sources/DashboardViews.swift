@@ -2055,46 +2055,70 @@ struct ModuleDetailView: View {
                                                         .foregroundStyle(engine.theme.primaryText)
                                                 }
                                             }
-                                            if !s.host_ips.isEmpty {
-                                                Text("Hosts (\(s.host_ips.count))")
+                                            let resolvedHosts: [BonjourHostDetail] = (s.hosts?.isEmpty == false)
+                                                ? (s.hosts ?? [])
+                                                : s.host_ips.map { BonjourHostDetail(ip: $0, hostname: nil, mac: nil, vendor: nil, port: nil) }
+                                            if !resolvedHosts.isEmpty {
+                                                Text("Hosts (\(resolvedHosts.count))")
                                                     .font(.caption2.bold())
                                                     .foregroundStyle(engine.theme.accent)
-                                                ForEach(s.host_ips.prefix(8), id: \.self) { hip in
-                                                    HStack(spacing: 6) {
-                                                        Text(hip)
-                                                            .font(.caption.monospaced().bold())
-                                                        Spacer()
-                                                        Button {
-                                                            netToolHost = hip; netToolKind = 2; portScanMode = "common"; networkSubTab = 3
-                                                            engine.runNetDiagnosticTool(kind: 2, host: hip, portMode: "common")
-                                                        } label: {
-                                                            Text("44")
-                                                                .font(.caption2.bold())
-                                                                .padding(.horizontal, 7).padding(.vertical, 4)
-                                                                .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48).opacity(0.24)))
-                                                                .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
-                                                        }.buttonStyle(.plain)
-                                                        Button {
-                                                            netToolHost = hip; netToolKind = 2; portScanMode = "all"; networkSubTab = 3
-                                                            engine.runNetDiagnosticTool(kind: 2, host: hip, portMode: "all")
-                                                        } label: {
-                                                            Text("65k")
-                                                                .font(.caption2.bold())
-                                                                .padding(.horizontal, 7).padding(.vertical, 4)
-                                                                .background(Capsule().fill(Color.orange.opacity(0.24)))
-                                                                .foregroundStyle(.orange)
-                                                        }.buttonStyle(.plain)
-                                                        Button {
-                                                            netToolHost = hip; netToolKind = 0; networkSubTab = 3
-                                                            engine.runNetDiagnosticTool(kind: 0, host: hip)
-                                                        } label: {
-                                                            Text("Ping")
-                                                                .font(.caption2.bold())
-                                                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                                                .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
-                                                                .foregroundStyle(engine.theme.accent)
-                                                        }.buttonStyle(.plain)
+                                                ForEach(resolvedHosts.prefix(10)) { hd in
+                                                    VStack(alignment: .leading, spacing: 4) {
+                                                        HStack(alignment: .center, spacing: 6) {
+                                                            VStack(alignment: .leading, spacing: 1) {
+                                                                Text(hd.hostname ?? hd.ip)
+                                                                    .font(.caption.bold())
+                                                                    .lineLimit(1)
+                                                                Text([hd.ip, hd.vendor].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                                                    .font(.system(size: 10, design: .monospaced))
+                                                                    .foregroundStyle(engine.theme.secondaryText)
+                                                                    .lineLimit(1)
+                                                            }
+                                                            Spacer()
+                                                            if let p = hd.port {
+                                                                lanBadge(":\(p)", color: .cyan)
+                                                            }
+                                                            if let mac = hd.mac {
+                                                                Text(mac)
+                                                                    .font(.system(size: 9.5, design: .monospaced))
+                                                                    .foregroundStyle(engine.theme.secondaryText)
+                                                            }
+                                                        }
+                                                        HStack(spacing: 6) {
+                                                            Button {
+                                                                netToolHost = hd.ip; netToolKind = 2; portScanMode = "common"; networkSubTab = 3
+                                                                engine.runNetDiagnosticTool(kind: 2, host: hd.ip, portMode: "common")
+                                                            } label: {
+                                                                Text("Common (44)")
+                                                                    .font(.caption2.bold())
+                                                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                                                    .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48).opacity(0.24)))
+                                                                    .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                                                            }.buttonStyle(.plain)
+                                                            Button {
+                                                                netToolHost = hd.ip; netToolKind = 2; portScanMode = "all"; networkSubTab = 3
+                                                                engine.runNetDiagnosticTool(kind: 2, host: hd.ip, portMode: "all")
+                                                            } label: {
+                                                                Text("All 65,535")
+                                                                    .font(.caption2.bold())
+                                                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                                                    .background(Capsule().fill(Color.orange.opacity(0.24)))
+                                                                    .foregroundStyle(.orange)
+                                                            }.buttonStyle(.plain)
+                                                            Button {
+                                                                netToolHost = hd.ip; netToolKind = 0; networkSubTab = 3
+                                                                engine.runNetDiagnosticTool(kind: 0, host: hd.ip)
+                                                            } label: {
+                                                                Text("Ping")
+                                                                    .font(.caption2.bold())
+                                                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                                                    .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
+                                                                    .foregroundStyle(engine.theme.accent)
+                                                            }.buttonStyle(.plain)
+                                                        }
                                                     }
+                                                    .padding(6)
+                                                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.04)))
                                                 }
                                             }
                                         }
