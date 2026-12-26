@@ -22,7 +22,9 @@
     <string>2</string>
     <key>WKApplication</key>
     <true/>
-    <key>WKWatchOnly</key>
+    <key>WKCompanionAppBundleIdentifier</key>
+    <string>org.ostatmenus.mobile</string>
+    <key>WKRunsIndependentlyOfCompanionApp</key>
     <true/>
 </dict>
 </plist>
