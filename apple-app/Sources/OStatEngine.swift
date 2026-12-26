@@ -60,6 +60,8 @@ final class OStatEngine: ObservableObject {
     @Published var netInfo: NetworkAnalyzerInfo? = nil
     @Published var isLoadingNetInfo: Bool = false
     @Published var isFetchingExtIp: Bool = false
+    @Published var publicIpGeo: IpGeoInfo? = nil
+    @Published var isFetchingGeo: Bool = false
     @Published var macLookup: MacLookupResult? = nil
     @Published var ipCalc: IpCalcResult? = nil
     @Published var lanScan: LanScanResult? = nil
@@ -336,6 +338,20 @@ final class OStatEngine: ObservableObject {
                     self.runMacLookup(finalInfo.wifi.bssid ?? "00:00:5e:00:53:01")
                 }
                 self.isLoadingNetInfo = false
+            }
+        }
+    }
+
+    func lookupIpGeo(_ ip: String) {
+        guard !isFetchingGeo else { return }
+        isFetchingGeo = true
+        Task.detached(priority: .userInitiated) {
+            let res: IpGeoInfo? = Self.callNetAnalyzerRaw("geo", ip).flatMap {
+                try? JSONDecoder().decode(IpGeoInfo.self, from: $0)
+            }
+            await MainActor.run {
+                self.publicIpGeo = res
+                self.isFetchingGeo = false
             }
         }
     }

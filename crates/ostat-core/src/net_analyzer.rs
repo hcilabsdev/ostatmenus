@@ -3128,15 +3128,284 @@ pub fn run_whois(query: &str) -> WhoisResult {
 pub struct TraceHop {
     pub hop: u8,
     pub ip: String,
+    #[serde(default)]
+    pub hostname: Option<String>,
     pub latency_ms: Option<f64>,
+    #[serde(default)]
+    pub city: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
+    #[serde(default)]
+    pub country: Option<String>,
+    #[serde(default)]
+    pub country_code: Option<String>,
+    #[serde(default)]
+    pub isp: Option<String>,
+    #[serde(default)]
+    pub asn: Option<String>,
+    #[serde(default)]
+    pub lat: Option<f64>,
+    #[serde(default)]
+    pub lon: Option<f64>,
+    #[serde(default)]
+    pub is_private: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct IpGeoInfo {
+    pub ip: String,
+    pub hostname: Option<String>,
+    pub city: Option<String>,
+    pub region: Option<String>,
+    pub country: Option<String>,
+    pub country_code: Option<String>,
+    pub isp: Option<String>,
+    pub org: Option<String>,
+    pub asn: Option<String>,
+    pub timezone: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub is_private: bool,
+    pub elapsed_ms: u64,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TracerouteResult {
     pub host: String,
+    #[serde(default)]
+    pub resolved_ip: Option<String>,
     pub elapsed_ms: u64,
     pub hops: Vec<TraceHop>,
     pub note: Option<String>,
+}
+
+fn is_non_public_ip_str(ip_s: &str) -> bool {
+    let Ok(ip) = ip_s.parse::<IpAddr>() else { return true };
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || (o[0] == 100 && (o[1] & 0xC0) == 64) // CGNAT 100.64.0.0/10
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+fn http_post_json(host: &str, port: u16, path: &str, body: &str) -> Option<String> {
+    let addrs: Vec<SocketAddr> = (host, port).to_socket_addrs().ok()?.collect();
+    let addr = addrs.into_iter().find(|a| a.is_ipv4())?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(2400)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(2800)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1800)));
+    let req = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: OpenStatMenus/0.2\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut buf = Vec::with_capacity(8192);
+    let _ = stream.take(131072).read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    let idx = text.find("\r\n\r\n")?;
+    let raw_body = text[idx + 4..].trim();
+    // Handle HTTP chunked transfer encoding if present
+    if raw_body.starts_with('[') || raw_body.starts_with('{') {
+        Some(raw_body.to_string())
+    } else if let Some(pos) = raw_body.find(|c| c == '[' || c == '{') {
+        let end = raw_body.rfind(|c| c == ']' || c == '}').map(|e| e + 1).unwrap_or(raw_body.len());
+        Some(raw_body[pos..end].to_string())
+    } else {
+        None
+    }
+}
+
+/// On-demand GeoIP + GPS + Reverse DNS lookup for a single IP (e.g. clicking your Public IP).
+pub fn lookup_ip_geo(ip_input: &str) -> IpGeoInfo {
+    let t0 = Instant::now();
+    let mut ip_s = ip_input.trim().to_string();
+    if ip_s.is_empty() {
+        if let Some(ext) = fetch_external_ips().ipv4 {
+            ip_s = ext;
+        }
+    }
+    if ip_s.is_empty() {
+        return IpGeoInfo {
+            error: Some("No IP address provided".into()),
+            elapsed_ms: t0.elapsed().as_millis() as u64,
+            ..Default::default()
+        };
+    }
+    let resolved_ip = if ip_s.parse::<IpAddr>().is_ok() {
+        ip_s.clone()
+    } else {
+        (ip_s.as_str(), 80)
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut it| it.next())
+            .map(|a| a.ip().to_string())
+            .unwrap_or_else(|| ip_s.clone())
+    };
+
+    let is_priv = is_non_public_ip_str(&resolved_ip);
+    let hostname = resolved_ip.parse::<IpAddr>().ok().and_then(reverse_dns_lookup);
+    if is_priv {
+        return IpGeoInfo {
+            ip: resolved_ip,
+            hostname,
+            city: Some("Local Network".into()),
+            is_private: true,
+            elapsed_ms: t0.elapsed().as_millis() as u64,
+            ..Default::default()
+        };
+    }
+
+    let path = format!(
+        "/json/{resolved_ip}?fields=status,message,country,countryCode,regionName,city,lat,lon,timezone,isp,org,as,query"
+    );
+    if let Some(body) = http_get_plain_body("ip-api.com", 80, &path, false) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
+            if v.get("status").and_then(|s| s.as_str()) == Some("success") {
+                let s = |k: &str| {
+                    v.get(k)
+                        .and_then(|x| x.as_str())
+                        .map(|x| x.trim().to_string())
+                        .filter(|x| !x.is_empty())
+                };
+                return IpGeoInfo {
+                    ip: s("query").unwrap_or(resolved_ip),
+                    hostname,
+                    city: s("city"),
+                    region: s("regionName"),
+                    country: s("country"),
+                    country_code: s("countryCode"),
+                    isp: s("isp"),
+                    org: s("org"),
+                    asn: s("as"),
+                    timezone: s("timezone"),
+                    lat: v.get("lat").and_then(|x| x.as_f64()),
+                    lon: v.get("lon").and_then(|x| x.as_f64()),
+                    is_private: false,
+                    elapsed_ms: t0.elapsed().as_millis() as u64,
+                    error: None,
+                };
+            }
+        }
+    }
+
+    IpGeoInfo {
+        ip: resolved_ip,
+        hostname,
+        is_private: false,
+        elapsed_ms: t0.elapsed().as_millis() as u64,
+        error: Some("GeoIP lookup timed out".into()),
+        ..Default::default()
+    }
+}
+
+fn batch_lookup_geo(public_ips: &[String]) -> HashMap<String, IpGeoInfo> {
+    let mut out = HashMap::new();
+    if public_ips.is_empty() {
+        return out;
+    }
+    let payload: Vec<serde_json::Value> = public_ips
+        .iter()
+        .take(32)
+        .map(|ip| {
+            serde_json::json!({
+                "query": ip,
+                "fields": "status,country,countryCode,regionName,city,lat,lon,isp,org,as,query"
+            })
+        })
+        .collect();
+    let Ok(body_req) = serde_json::to_string(&payload) else {
+        return out;
+    };
+    let Some(resp) = http_post_json("ip-api.com", 80, "/batch", &body_req) else {
+        return out;
+    };
+    let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&resp) else {
+        return out;
+    };
+    for v in arr {
+        if v.get("status").and_then(|s| s.as_str()) != Some("success") {
+            continue;
+        }
+        let s = |k: &str| {
+            v.get(k)
+                .and_then(|x| x.as_str())
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+        };
+        if let Some(q) = s("query") {
+            out.insert(
+                q.clone(),
+                IpGeoInfo {
+                    ip: q,
+                    city: s("city"),
+                    region: s("regionName"),
+                    country: s("country"),
+                    country_code: s("countryCode"),
+                    isp: s("isp"),
+                    org: s("org"),
+                    asn: s("as"),
+                    lat: v.get("lat").and_then(|x| x.as_f64()),
+                    lon: v.get("lon").and_then(|x| x.as_f64()),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "android")]
+fn parse_android_ping_hop(stdout: &str, elapsed_ms: f64) -> Option<(String, Option<f64>, bool)> {
+    // 1. Target reply: "64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=17.2 ms"
+    for line in stdout.lines() {
+        let low = line.to_ascii_lowercase();
+        if let Some(idx) = low.find("bytes from ") {
+            let after = &line[idx + 11..];
+            let ip = after
+                .split(|c: char| c == ':' || c.is_whitespace() || c == '(' || c == ')')
+                .find(|tok| tok.parse::<IpAddr>().is_ok())
+                .map(|s| s.to_string());
+            let ms = low
+                .find("time=")
+                .and_then(|ti| {
+                    line[ti + 5..]
+                        .split_whitespace()
+                        .next()
+                        .and_then(|v| v.parse::<f64>().ok())
+                })
+                .or(Some((elapsed_ms * 10.0).round() / 10.0));
+            if let Some(ip_s) = ip {
+                return Some((ip_s, ms, true));
+            }
+        }
+        // 2. Intermediate hop: "From 192.168.2.1: icmp_seq=1 Time to live exceeded"
+        if low.starts_with("from ") && low.contains("exceeded") {
+            let after = &line[5..];
+            let ip = after
+                .split(|c: char| c == ':' || c.is_whitespace() || c == '(' || c == ')')
+                .find(|tok| tok.parse::<IpAddr>().is_ok())
+                .map(|s| s.to_string());
+            if let Some(ip_s) = ip {
+                return Some((ip_s, Some((elapsed_ms * 10.0).round() / 10.0), false));
+            }
+        }
+    }
+    None
 }
 
 pub fn run_traceroute(host: &str) -> TracerouteResult {
@@ -3145,13 +3414,105 @@ pub fn run_traceroute(host: &str) -> TracerouteResult {
     if target.is_empty() {
         return TracerouteResult { host: target, ..Default::default() };
     }
-    let mut hops = Vec::new();
+    let resolved_ip = if target.parse::<IpAddr>().is_ok() {
+        Some(target.clone())
+    } else {
+        (target.as_str(), 80)
+            .to_socket_addrs()
+            .ok()
+            .and_then(|it| {
+                let all: Vec<SocketAddr> = it.collect();
+                all.iter()
+                    .find(|a| a.is_ipv4())
+                    .or_else(|| all.first())
+                    .map(|a| a.ip().to_string())
+            })
+    };
+    let probe_target = resolved_ip.clone().unwrap_or_else(|| target.clone());
+    let mut hops: Vec<TraceHop> = Vec::new();
     let mut note = None;
+
+    #[cfg(target_os = "android")]
+    {
+        // Stock non-rooted Android has /system/bin/ping with -t <TTL> support!
+        // Run TTL 1..=18 in parallel threads -> full multi-hop traceroute in ~1.2s!
+        let max_ttl: u8 = 18;
+        let results: Arc<Mutex<Vec<(u8, Option<(String, Option<f64>, bool)>)>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let mut handles = Vec::new();
+        for ttl in 1..=max_ttl {
+            let tgt = probe_target.clone();
+            let res_cl = Arc::clone(&results);
+            handles.push(thread::spawn(move || {
+                let p0 = Instant::now();
+                let parsed = std::process::Command::new("/system/bin/ping")
+                    .args(["-n", "-c", "1", "-t", &ttl.to_string(), "-W", "1", &tgt])
+                    .output()
+                    .ok()
+                    .and_then(|out| {
+                        let combined = format!(
+                            "{}\n{}",
+                            String::from_utf8_lossy(&out.stdout),
+                            String::from_utf8_lossy(&out.stderr)
+                        );
+                        parse_android_ping_hop(&combined, p0.elapsed().as_secs_f64() * 1000.0)
+                    });
+                if let Ok(mut g) = res_cl.lock() {
+                    g.push((ttl, parsed));
+                }
+            }));
+        }
+        for h in handles {
+            let _ = h.join();
+        }
+        let mut rows = results.lock().map(|g| g.clone()).unwrap_or_default();
+        rows.sort_by_key(|r| r.0);
+
+        // Find the earliest hop that reached the destination IP
+        let dest_ttl = rows
+            .iter()
+            .find(|(_, opt)| {
+                opt.as_ref()
+                    .map(|(ip, _, reached)| *reached || ip == &probe_target)
+                    .unwrap_or(false)
+            })
+            .map(|(ttl, _)| *ttl);
+
+        // Trim trailing silent hops if destination wasn't reached
+        let last_active_ttl = dest_ttl.unwrap_or_else(|| {
+            rows.iter()
+                .rev()
+                .find(|(_, opt)| opt.is_some())
+                .map(|(ttl, _)| *ttl)
+                .unwrap_or(0)
+        });
+
+        for (ttl, opt) in rows {
+            if ttl > last_active_ttl {
+                break;
+            }
+            if let Some((ip, ms, _)) = opt {
+                hops.push(TraceHop {
+                    hop: ttl,
+                    ip,
+                    latency_ms: ms,
+                    ..Default::default()
+                });
+            } else {
+                hops.push(TraceHop {
+                    hop: ttl,
+                    ip: "*".to_string(),
+                    latency_ms: None,
+                    ..Default::default()
+                });
+            }
+        }
+    }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         if let Ok(out) = std::process::Command::new("traceroute")
-            .args(["-n", "-q", "1", "-w", "1", "-m", "16", &target])
+            .args(["-n", "-q", "1", "-w", "1", "-m", "18", &probe_target])
             .output()
         {
             for line in String::from_utf8_lossy(&out.stdout).lines().skip(1) {
@@ -3160,16 +3521,22 @@ pub fn run_traceroute(host: &str) -> TracerouteResult {
                     if let Ok(hop_n) = cols[0].parse::<u8>() {
                         let ip = cols[1].to_string();
                         let ms = cols.get(2).and_then(|s| s.parse::<f64>().ok());
-                        hops.push(TraceHop { hop: hop_n, ip, latency_ms: ms });
+                        hops.push(TraceHop {
+                            hop: hop_n,
+                            ip,
+                            latency_ms: ms,
+                            ..Default::default()
+                        });
                     }
                 }
             }
         }
     }
+
     #[cfg(target_os = "windows")]
     {
         if let Ok(out) = std::process::Command::new("tracert")
-            .args(["-d", "-h", "16", "-w", "900", &target])
+            .args(["-d", "-h", "18", "-w", "900", &probe_target])
             .output()
         {
             for line in String::from_utf8_lossy(&out.stdout).lines() {
@@ -3178,31 +3545,106 @@ pub fn run_traceroute(host: &str) -> TracerouteResult {
                     if let Ok(hop_n) = cols[0].parse::<u8>() {
                         let ip = cols.last().copied().unwrap_or("*").to_string();
                         let ms = cols[1].trim_end_matches("ms").parse::<f64>().ok();
-                        hops.push(TraceHop { hop: hop_n, ip, latency_ms: ms });
+                        hops.push(TraceHop {
+                            hop: hop_n,
+                            ip,
+                            latency_ms: ms,
+                            ..Default::default()
+                        });
                     }
                 }
             }
         }
     }
 
-    // Mobile / sandbox fallback: show Gateway -> Target direct reachability
+    // Mobile sandbox fallback (e.g. iOS where raw ICMP / /system/bin/ping is unavailable):
+    // Show Gateway -> Public ISP Edge -> Target endpoint so the GPS map still renders a real route!
     if hops.is_empty() {
         let info = collect_network_info();
         if let Some(gw) = info.connection.default_gateway_v4 {
             let p1 = run_ping_tool(&gw, 1);
-            hops.push(TraceHop { hop: 1, ip: gw, latency_ms: p1.avg_ms });
+            hops.push(TraceHop {
+                hop: 1,
+                ip: gw,
+                latency_ms: p1.avg_ms,
+                ..Default::default()
+            });
         }
-        let pt = run_ping_tool(&target, 1);
+        if let Some(ext4) = fetch_external_ips().ipv4 {
+            hops.push(TraceHop {
+                hop: (hops.len() + 1) as u8,
+                ip: ext4,
+                latency_ms: None,
+                ..Default::default()
+            });
+        }
+        let pt = run_ping_tool(&probe_target, 1);
         hops.push(TraceHop {
             hop: (hops.len() + 1) as u8,
-            ip: pt.resolved_ip.unwrap_or_else(|| target.clone()),
+            ip: pt.resolved_ip.unwrap_or_else(|| probe_target.clone()),
             latency_ms: pt.avg_ms,
+            ..Default::default()
         });
-        note = Some("Mobile sandbox restricts raw ICMP TTL sockets; showing Gateway → Endpoint hop latency.".to_string());
+        note = Some("Sandbox restricts raw ICMP TTL sockets; showing Gateway → Public Edge → Endpoint.".to_string());
+    }
+
+    // Enrich ALL hops with parallel Reverse DNS + single-request Batch GeoIP GPS!
+    let unique_ips: Vec<String> = {
+        let mut seen = HashSet::new();
+        hops.iter()
+            .filter(|h| h.ip != "*" && h.ip.parse::<IpAddr>().is_ok())
+            .filter(|h| seen.insert(h.ip.clone()))
+            .map(|h| h.ip.clone())
+            .collect()
+    };
+    let public_ips: Vec<String> = unique_ips
+        .iter()
+        .filter(|ip| !is_non_public_ip_str(ip))
+        .cloned()
+        .collect();
+
+    // Run batch GeoIP in parallel with reverse DNS threads!
+    let pub_cl = public_ips.clone();
+    let geo_handle = thread::spawn(move || batch_lookup_geo(&pub_cl));
+
+    let rdns_map: Arc<Mutex<HashMap<String, Option<String>>>> = Arc::new(Mutex::new(HashMap::new()));
+    let mut rdns_handles = Vec::new();
+    for ip_s in unique_ips {
+        let rm = Arc::clone(&rdns_map);
+        rdns_handles.push(thread::spawn(move || {
+            let host = ip_s.parse::<IpAddr>().ok().and_then(reverse_dns_lookup);
+            if let Ok(mut g) = rm.lock() {
+                g.insert(ip_s, host);
+            }
+        }));
+    }
+    for h in rdns_handles {
+        let _ = h.join();
+    }
+    let geo_map = geo_handle.join().unwrap_or_default();
+    let rdns = rdns_map.lock().map(|g| g.clone()).unwrap_or_default();
+
+    for hop in &mut hops {
+        if hop.ip == "*" {
+            continue;
+        }
+        hop.is_private = is_non_public_ip_str(&hop.ip);
+        hop.hostname = rdns.get(&hop.ip).cloned().flatten();
+        if let Some(g) = geo_map.get(&hop.ip) {
+            hop.city = g.city.clone();
+            hop.region = g.region.clone();
+            hop.country = g.country.clone();
+            hop.country_code = g.country_code.clone();
+            hop.isp = g.isp.clone();
+            hop.asn = g.asn.clone();
+            hop.lat = g.lat;
+            hop.lon = g.lon;
+        }
     }
 
     TracerouteResult {
         host: target,
+        resolved_ip,
         elapsed_ms: t0.elapsed().as_millis() as u64,
         hops,
         note,
@@ -3435,6 +3877,7 @@ pub fn dispatch_net_analyzer_json(action: &str, arg1: &str, arg2: &str, arg3: &s
         "ports" | "portscan" => serde_json::to_string(&run_port_scan(arg1)),
         "whois" => serde_json::to_string(&run_whois(arg1)),
         "route" | "traceroute" => serde_json::to_string(&run_traceroute(arg1)),
+        "geo" | "ipgeo" => serde_json::to_string(&lookup_ip_geo(arg1)),
         "speed" | "speedtest" => serde_json::to_string(&run_speed_test()),
         other => Ok(serde_json::json!({ "error": format!("Unknown net analyzer action: {other}") }).to_string()),
     }

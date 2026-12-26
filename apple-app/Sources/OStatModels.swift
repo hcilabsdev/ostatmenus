@@ -601,11 +601,40 @@ struct TraceHop: Decodable, Identifiable {
     var id: UInt8 { hop }
     let hop: UInt8
     let ip: String
+    let hostname: String?
     let latency_ms: Double?
+    let city: String?
+    let region: String?
+    let country: String?
+    let country_code: String?
+    let isp: String?
+    let asn: String?
+    let lat: Double?
+    let lon: Double?
+    let is_private: Bool?
+}
+
+struct IpGeoInfo: Decodable {
+    let ip: String
+    let hostname: String?
+    let city: String?
+    let region: String?
+    let country: String?
+    let country_code: String?
+    let isp: String?
+    let org: String?
+    let asn: String?
+    let timezone: String?
+    let lat: Double?
+    let lon: Double?
+    let is_private: Bool?
+    let elapsed_ms: UInt64?
+    let error: String?
 }
 
 struct TracerouteResult: Decodable {
     let host: String
+    let resolved_ip: String?
     let elapsed_ms: UInt64
     let hops: [TraceHop]
     let note: String?

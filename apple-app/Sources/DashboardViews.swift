@@ -232,6 +232,7 @@ struct ModuleDetailView: View {
     @State private var ipCalcSupernetOther: String = ""
     @State private var ipCalcMemberTest: String = ""
     @State private var expandedLanHostIp: String? = nil
+    @State private var selectedRouteHopId: String? = nil
     @State private var storageSubTab: Int = 0 // 0 = Overview, 1 = Space Map, 2 = File Locks
     @State private var cpuSubTab: Int = 0 // 0 = Overview, 1 = Activity Monitor
     @State private var procSort: Int = 0 // 0 = CPU, 1 = Size, 2 = Threads, 3 = Time
@@ -1637,11 +1638,29 @@ struct ModuleDetailView: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: 4)
-                        Text(conn.external_ipv4 ?? "N/A")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(engine.theme.primaryText)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                        if let ext4 = conn.external_ipv4, !ext4.isEmpty {
+                            Button {
+                                engine.lookupIpGeo(ext4)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(ext4)
+                                        .font(.caption.monospaced().bold())
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                    Image(systemName: "mappin.and.ellipse")
+                                        .font(.system(size: 10, weight: .bold))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(engine.theme.accent.opacity(0.18)))
+                                .foregroundStyle(engine.theme.accent)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text("N/A")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(engine.theme.primaryText)
+                        }
                         Button {
                             engine.fetchExternalIps()
                         } label: {
@@ -1681,6 +1700,27 @@ struct ModuleDetailView: View {
                             .font(.caption)
                             .foregroundStyle(engine.theme.secondaryText)
                     }
+                }
+            }
+
+            // Public IP Geolocation & GPS Card (opened by tapping External IP)
+            if let geo = engine.publicIpGeo {
+                let loc = [geo.city, geo.region, geo.country_code ?? geo.country].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+                GlassCard(theme: engine.theme, title: "Public IP · GPS & rDNS", trailing: geo.ip) {
+                    if let lat = geo.lat, let lon = geo.lon {
+                        GeoWorldRouteMapView(
+                            pins: [GeoMapPinDTO(id: geo.ip, label: geo.hostname ?? geo.ip, subtitle: loc.isEmpty ? (geo.isp ?? geo.ip) : loc, lat: lat, lon: lon, hopNum: nil)],
+                            selectedId: geo.ip,
+                            theme: engine.theme,
+                            onSelect: { _ in }
+                        )
+                        infoRow("Coordinates", String(format: "%.4f° %@, %.4f° %@", abs(lat), lat >= 0 ? "N" : "S", abs(lon), lon >= 0 ? "E" : "W"))
+                    }
+                    if let host = geo.hostname, !host.isEmpty { infoRow("Reverse DNS", host) }
+                    if !loc.isEmpty { infoRow("Location", loc) }
+                    if let isp = geo.isp, !isp.isEmpty { infoRow("ISP", isp) }
+                    if let asn = geo.asn, !asn.isEmpty { infoRow("ASN", asn) }
+                    if let tz = geo.timezone, !tz.isEmpty { infoRow("Timezone", tz) }
                 }
             }
 
@@ -2215,20 +2255,70 @@ struct ModuleDetailView: View {
                     }
                 }
             } else if netToolKind == 1, let tr = engine.tracerouteResult {
+                let geoPins: [GeoMapPinDTO] = tr.hops.compactMap { hop in
+                    guard let lat = hop.lat, let lon = hop.lon else { return nil }
+                    let loc = [hop.city, hop.country_code].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+                    return GeoMapPinDTO(
+                        id: "\(hop.hop):\(hop.ip)",
+                        label: "#\(hop.hop) · \(hop.hostname ?? hop.ip)",
+                        subtitle: loc.isEmpty ? (hop.isp ?? hop.ip) : loc,
+                        lat: lat,
+                        lon: lon,
+                        hopNum: Int(hop.hop)
+                    )
+                }
                 GlassCard(theme: engine.theme, title: "Route · \(tr.host)", trailing: "\(tr.hops.count) hops · \(tr.elapsed_ms) ms") {
+                    if !geoPins.isEmpty {
+                        GeoWorldRouteMapView(
+                            pins: geoPins,
+                            selectedId: selectedRouteHopId,
+                            theme: engine.theme,
+                            onSelect: { selectedRouteHopId = $0.id }
+                        )
+                    }
                     ForEach(tr.hops) { hop in
-                        HStack {
-                            Text("#\(hop.hop)")
-                                .font(.caption.monospaced().bold())
-                                .foregroundStyle(engine.theme.accent)
-                                .frame(width: 28, alignment: .leading)
-                            Text(hop.ip)
-                                .font(.caption.monospaced())
-                            Spacer()
-                            Text(hop.latency_ms.map { String(format: "%.1f ms", $0) } ?? "*")
-                                .font(.caption.monospaced())
-                                .foregroundStyle(engine.theme.secondaryText)
+                        let key = "\(hop.hop):\(hop.ip)"
+                        let sel = selectedRouteHopId == key
+                        let loc = [hop.city, hop.region, hop.country_code].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+                        Button {
+                            if hop.lat != nil && hop.lon != nil { selectedRouteHopId = key }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text("#\(hop.hop)")
+                                        .font(.caption.monospaced().bold())
+                                        .foregroundStyle(sel ? Color.orange : engine.theme.accent)
+                                        .frame(width: 28, alignment: .leading)
+                                    Text(hop.ip)
+                                        .font(.caption.monospaced().bold())
+                                        .foregroundStyle(engine.theme.primaryText)
+                                    Spacer()
+                                    Text(hop.latency_ms.map { String(format: "%.1f ms", $0) } ?? "*")
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(engine.theme.secondaryText)
+                                }
+                                if let host = hop.hostname, !host.isEmpty, host != hop.ip {
+                                    Text(host)
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(engine.theme.secondaryText)
+                                        .lineLimit(1)
+                                }
+                                if !loc.isEmpty {
+                                    Text("📍 \(loc)" + (hop.isp.map { " · \($0)" } ?? ""))
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                                        .lineLimit(1)
+                                } else if hop.is_private == true {
+                                    Text("Local / Private Network")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(engine.theme.secondaryText)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                            .padding(.horizontal, 6)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(sel ? Color.orange.opacity(0.14) : Color.white.opacity(0.03)))
                         }
+                        .buttonStyle(.plain)
                     }
                     if let note = tr.note {
                         Text(note).font(.caption2).foregroundStyle(engine.theme.secondaryText)
@@ -3290,6 +3380,158 @@ struct ModuleDetailView: View {
                 .foregroundStyle(engine.theme.primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+        }
+    }
+}
+
+struct GeoMapPinDTO: Identifiable {
+    let id: String
+    let label: String
+    let subtitle: String
+    let lat: Double
+    let lon: Double
+    let hopNum: Int?
+}
+
+struct GeoWorldRouteMapView: View {
+    let pins: [GeoMapPinDTO]
+    let selectedId: String?
+    let theme: OStatTheme
+    let onSelect: (GeoMapPinDTO) -> Void
+    @State private var globalView: Bool = false
+
+    private static let continents: [[(Double, Double)]] = [
+        [(-166,60),(-162,70),(-135,69),(-110,70),(-82,63),(-60,53),(-66,44),(-76,35),(-81,25),(-83,30),(-97,26),(-96,19),(-87,21),(-83,10),(-78,8),(-85,10),(-93,15),(-105,20),(-112,24),(-117,32),(-124,41),(-125,49),(-138,59),(-152,60)],
+        [(-52,60),(-42,60),(-22,71),(-20,81),(-45,83),(-68,77),(-56,68)],
+        [(-78,9),(-70,12),(-52,4),(-35,-6),(-39,-18),(-48,-26),(-58,-38),(-68,-55),(-75,-48),(-72,-32),(-71,-18),(-81,-5),(-78,3)],
+        [(-9,37),(-9,43),(-2,43),(-4,48),(2,51),(9,54),(10,58),(5,61),(18,70),(30,70),(42,66),(48,56),(40,47),(29,41),(23,37),(16,40),(12,44),(5,43),(-5,36)],
+        [(-6,50),(2,51),(0,58),(-6,57)],
+        [(-17,15),(-6,35),(10,37),(33,31),(43,12),(51,11),(41,-2),(40,-15),(33,-26),(20,-35),(14,-22),(9,4),(-8,5)],
+        [(28,41),(42,42),(50,55),(68,70),(105,75),(142,72),(175,66),(162,55),(141,53),(130,42),(122,38),(121,23),(108,15),(103,2),(97,16),(88,22),(77,8),(68,23),(56,26),(48,30),(36,36)],
+        [(130,31),(140,35),(145,44),(140,42),(136,36)],
+        [(114,-22),(129,-14),(142,-11),(153,-27),(149,-37),(136,-35),(115,-34)],
+        [(167,-46),(174,-41),(178,-37),(173,-35),(171,-43)]
+    ]
+
+    private var bounds: (Double, Double, Double, Double) {
+        if globalView || pins.isEmpty { return (-180, 180, -58, 78) }
+        if pins.count == 1, let p = pins.first {
+            return (max(-180, p.lon - 36), min(180, p.lon + 36), max(-58, p.lat - 20), min(78, p.lat + 20))
+        }
+        let loMin0 = pins.map(\.lon).min() ?? -180
+        let loMax0 = pins.map(\.lon).max() ?? 180
+        let laMin0 = pins.map(\.lat).min() ?? -58
+        let laMax0 = pins.map(\.lat).max() ?? 78
+        let dLo = max(24.0, (loMax0 - loMin0) * 0.28)
+        let dLa = max(14.0, (laMax0 - laMin0) * 0.32)
+        var loMin = max(-180.0, loMin0 - dLo)
+        var loMax = min(180.0, loMax0 + dLo)
+        let laMin = max(-58.0, laMin0 - dLa)
+        let laMax = min(78.0, laMax0 + dLa)
+        if (loMax - loMin) < (laMax - laMin) * 1.6 {
+            let pad = ((laMax - laMin) * 1.6 - (loMax - loMin)) * 0.5
+            loMin = max(-180.0, loMin - pad)
+            loMax = min(180.0, loMax + pad)
+        }
+        return (loMin, loMax, laMin, laMax)
+    }
+
+    var body: some View {
+        let active = pins.first(where: { $0.id == selectedId }) ?? pins.last
+        let b = bounds
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottomLeading) {
+                Canvas { ctx, sz in
+                    let lonSpan = max(1.0, b.1 - b.0)
+                    let latSpan = max(1.0, b.3 - b.2)
+                    func proj(_ lon: Double, _ lat: Double) -> CGPoint {
+                        CGPoint(x: (lon - b.0) / lonSpan * sz.width, y: (b.3 - lat) / latSpan * sz.height)
+                    }
+                    // Continents
+                    for poly in Self.continents {
+                        var p = Path()
+                        for (i, pt) in poly.enumerated() {
+                            let cg = proj(pt.0, pt.1)
+                            if i == 0 { p.move(to: cg) } else { p.addLine(to: cg) }
+                        }
+                        p.closeSubpath()
+                        ctx.fill(p, with: .color(Color(red: 0.14, green: 0.21, blue: 0.36).opacity(0.85)))
+                        ctx.stroke(p, with: .color(Color(red: 0.35, green: 0.49, blue: 0.77).opacity(0.45)), lineWidth: 1)
+                    }
+                    // Route arcs
+                    if pins.count > 1 {
+                        for i in 0..<(pins.count - 1) {
+                            let pa = proj(pins[i].lon, pins[i].lat)
+                            let pb = proj(pins[i + 1].lon, pins[i + 1].lat)
+                            let dist = hypot(pb.x - pa.x, pb.y - pa.y)
+                            guard dist >= 2 else { continue }
+                            let ctrl = CGPoint(x: (pa.x + pb.x) * 0.5, y: (pa.y + pb.y) * 0.5 - min(42, dist * 0.22))
+                            var arc = Path()
+                            arc.move(to: pa)
+                            arc.addQuadCurve(to: pb, control: ctrl)
+                            ctx.stroke(arc, with: .color(Color.cyan.opacity(0.28)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                            ctx.stroke(arc, with: .color(Color(red: 0.28, green: 0.86, blue: 0.56)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        }
+                    }
+                    // Pins
+                    for (idx, pin) in pins.enumerated() {
+                        let pt = proj(pin.lon, pin.lat)
+                        let isSel = pin.id == active?.id
+                        let col: Color = isSel ? .orange : (idx == 0 ? .cyan : (idx == pins.count - 1 ? Color(red: 0.28, green: 0.86, blue: 0.56) : theme.accent))
+                        let hr: CGFloat = isSel ? 12 : 7
+                        ctx.fill(Path(ellipseIn: CGRect(x: pt.x - hr, y: pt.y - hr, width: hr * 2, height: hr * 2)), with: .color(col.opacity(0.32)))
+                        let cr: CGFloat = isSel ? 4.5 : 3.5
+                        ctx.fill(Path(ellipseIn: CGRect(x: pt.x - cr, y: pt.y - cr, width: cr * 2, height: cr * 2)), with: .color(.white))
+                        let ir: CGFloat = isSel ? 3.0 : 2.2
+                        ctx.fill(Path(ellipseIn: CGRect(x: pt.x - ir, y: pt.y - ir, width: ir * 2, height: ir * 2)), with: .color(col))
+                    }
+                }
+                .frame(height: 176)
+                .background(LinearGradient(colors: [Color(red: 0.04, green: 0.07, blue: 0.16), Color(red: 0.06, green: 0.10, blue: 0.22)], startPoint: .top, endPoint: .bottom))
+
+                if let active {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(active.label).font(.system(size: 10.5, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                            Text(String(format: "%@ · %.4f° %@, %.4f° %@", active.subtitle, abs(active.lat), active.lat >= 0 ? "N" : "S", abs(active.lon), active.lon >= 0 ? "E" : "W"))
+                                .font(.system(size: 9.5, design: .monospaced)).foregroundStyle(Color(red: 0.72, green: 0.81, blue: 0.98)).lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Button {
+                            globalView.toggle()
+                        } label: {
+                            Text(globalView ? "Focus" : "World")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Capsule().fill(Color.white.opacity(0.18)))
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .background(Color.black.opacity(0.54))
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.14), lineWidth: 1))
+
+            if pins.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(pins) { pin in
+                            let act = pin.id == active?.id
+                            Button { onSelect(pin) } label: {
+                                Text(pin.hopNum.map { "#\($0)" } ?? pin.label)
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(Capsule().fill(act ? Color.orange.opacity(0.26) : Color.white.opacity(0.08)))
+                                    .foregroundStyle(act ? Color.orange : theme.secondaryText)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
         }
     }
 }

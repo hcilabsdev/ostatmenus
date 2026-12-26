@@ -624,6 +624,9 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var portsEscMsg by remember { mutableStateOf<String?>(null) }
     val privGen by PowerPrivilegeBridge.privilegeGen
     var netInfoJson by remember { mutableStateOf<JSONObject?>(null) }
+    var publicIpGeoJson by remember { mutableStateOf<JSONObject?>(null) }
+    var loadingGeo by remember { mutableStateOf(false) }
+    var selectedRouteHop by remember { mutableStateOf<String?>(null) }
     var lanMode by remember { mutableIntStateOf(0) }
     var lanJson by remember { mutableStateOf<JSONObject?>(null) }
     var bonjourJson by remember { mutableStateOf<JSONObject?>(null) }
@@ -732,6 +735,17 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     LaunchedEffect(privGen) {
         if (privGen > 0 && subTab == 5 && PowerPrivilegeBridge.activeBackend() != EscalationBackend.NONE) {
             runInspect(elevated = false)
+        }
+    }
+
+    fun runPublicIpGeo(ip: String) {
+        if (loadingGeo) return
+        loadingGeo = true
+        scope.launch {
+            publicIpGeoJson = withContext(Dispatchers.IO) {
+                OStatBridge.safeNetAnalyzerJson("geo", ip)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            }
+            loadingGeo = false
         }
     }
 
@@ -951,11 +965,113 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     if (conn != null) {
                         val dns4 = (0 until (conn.optJSONArray("dns_servers_v4")?.length() ?: 0))
                             .mapNotNull { conn.optJSONArray("dns_servers_v4")?.optString(it) }.joinToString(", ").ifBlank { "N/A" }
+                        val ext4 = conn.optClean("external_ipv4")
+                        val ext6 = conn.optClean("external_ipv6")
                         InfoRow("Default Gateway IP", conn.optClean("default_gateway_v4").ifBlank { "N/A" }, theme)
                         InfoRow("DNS Server IP", dns4, theme)
-                        InfoRow("External IPv4", conn.optClean("external_ipv4").ifBlank { "Tap Refresh" }, theme)
+                        // Clickable External IPv4 -> opens Public IP Geo / GPS Map card!
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("External IPv4", color = theme.textSecondary, fontSize = 11.sp)
+                            Spacer(Modifier.weight(1f))
+                            if (ext4.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(theme.accent.copy(alpha = 0.20f))
+                                        .clickable { runPublicIpGeo(ext4) }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        if (loadingGeo) "$ext4 · Locating…" else "$ext4 📍",
+                                        color = theme.accent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .clickable {
+                                            runNetInfo(fetchExt = true)
+                                            runPublicIpGeo("")
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Tap to Fetch & Locate 📍", color = theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                        if (ext6.isNotBlank()) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("External IPv6", color = theme.textSecondary, fontSize = 11.sp)
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    "$ext6 📍",
+                                    color = theme.accent,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clickable { runPublicIpGeo(ext6) }
+                                )
+                            }
+                        }
                         InfoRow("Gateway IPv6", conn.optClean("default_gateway_v6").ifBlank { "N/A" }, theme)
                         InfoRow("HTTP Proxy", conn.optClean("http_proxy").ifBlank { "N/A" }, theme)
+                    }
+                }
+                // Public IP Geolocation & GPS Map Card (opened by clicking External IP!)
+                publicIpGeoJson?.let { geo ->
+                    val gIp = geo.optClean("ip")
+                    val gHost = geo.optClean("hostname")
+                    val gCity = geo.optClean("city")
+                    val gRegion = geo.optClean("region")
+                    val gCountry = geo.optClean("country")
+                    val gCc = geo.optClean("country_code")
+                    val gIsp = geo.optClean("isp")
+                    val gAsn = geo.optClean("asn")
+                    val gTz = geo.optClean("timezone")
+                    val locStr = listOf(gCity, gRegion, gCc.ifBlank { gCountry }).filter { it.isNotBlank() }.joinToString(", ")
+                    GlassCardBox("PUBLIC IP · GPS & REVERSE DNS", gIp.ifBlank { "GeoIP" }, theme) {
+                        if (!geo.isNull("lat") && !geo.isNull("lon")) {
+                            val lat = geo.optDouble("lat")
+                            val lon = geo.optDouble("lon")
+                            GeoRouteMapCanvas(
+                                pins = listOf(
+                                    GeoMapPin(
+                                        id = gIp,
+                                        label = gHost.ifBlank { gIp },
+                                        subtitle = locStr.ifBlank { gIsp.ifBlank { gIp } },
+                                        lat = lat,
+                                        lon = lon
+                                    )
+                                ),
+                                selectedId = gIp,
+                                theme = theme
+                            )
+                            InfoRow("Coordinates", formatGpsCoord(lat, lon), theme)
+                        }
+                        if (gHost.isNotBlank()) InfoRow("Reverse DNS", gHost, theme)
+                        if (locStr.isNotBlank()) InfoRow("Location", locStr, theme)
+                        if (gIsp.isNotBlank()) InfoRow("ISP", gIsp, theme)
+                        if (gAsn.isNotBlank()) InfoRow("ASN", gAsn, theme)
+                        if (gTz.isNotBlank()) InfoRow("Timezone", gTz, theme)
+                        val err = geo.optClean("error")
+                        if (err.isNotBlank()) Text(err, color = Color(0xFFFAAD42), fontSize = 10.sp)
                     }
                 }
                 if (wifi != null) {
@@ -1448,9 +1564,85 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                             }
                             1 -> {
                                 val hops = res.optJSONArray("hops")
-                                if (hops != null) for (i in 0 until hops.length()) {
-                                    val h = hops.getJSONObject(i)
-                                    InfoRow("#${h.optInt("hop")} ${h.optString("ip")}", if (h.isNull("latency_ms")) "*" else "${String.format("%.1f", h.optDouble("latency_ms"))} ms", theme)
+                                val hopObjs = (0 until (hops?.length() ?: 0)).map { hops!!.getJSONObject(it) }
+                                val pins = hopObjs.mapNotNull { h ->
+                                    if (!h.isNull("lat") && !h.isNull("lon")) {
+                                        val num = h.optInt("hop")
+                                        val ip = h.optClean("ip")
+                                        val host = h.optClean("hostname")
+                                        val loc = listOf(h.optClean("city"), h.optClean("country_code")).filter { it.isNotBlank() }.joinToString(", ")
+                                        GeoMapPin(
+                                            id = "$num:$ip",
+                                            label = "#$num · ${host.ifBlank { ip }}",
+                                            subtitle = loc.ifBlank { h.optClean("isp").ifBlank { ip } },
+                                            lat = h.optDouble("lat"),
+                                            lon = h.optDouble("lon"),
+                                            hopNum = num
+                                        )
+                                    } else null
+                                }
+                                Text(
+                                    "${hopObjs.size} hops · ${res.optLong("elapsed_ms")} ms · ${pins.size} GPS geolocated",
+                                    color = theme.accent,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (pins.isNotEmpty()) {
+                                    GeoRouteMapCanvas(
+                                        pins = pins,
+                                        selectedId = selectedRouteHop,
+                                        theme = theme,
+                                        onSelectPin = { selectedRouteHop = it.id }
+                                    )
+                                }
+                                hopObjs.forEach { h ->
+                                    val num = h.optInt("hop")
+                                    val ip = h.optClean("ip").ifBlank { "*" }
+                                    val key = "$num:$ip"
+                                    val host = h.optClean("hostname")
+                                    val isPriv = h.optBoolean("is_private")
+                                    val latVal = if (!h.isNull("lat")) h.optDouble("lat") else null
+                                    val lonVal = if (!h.isNull("lon")) h.optDouble("lon") else null
+                                    val loc = listOf(h.optClean("city"), h.optClean("region"), h.optClean("country_code"))
+                                        .filter { it.isNotBlank() }.joinToString(", ")
+                                    val isp = h.optClean("isp")
+                                    val msTxt = if (h.isNull("latency_ms")) "*" else "${String.format("%.1f", h.optDouble("latency_ms"))} ms"
+                                    val sel = selectedRouteHop == key
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (sel) Color(0xFFFAAD42).copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
+                                            .clickable { if (latVal != null && lonVal != null) selectedRouteHop = key }
+                                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("#$num", color = if (sel) Color(0xFFFAAD42) else theme.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(30.dp))
+                                            Text(ip, color = theme.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(msTxt, color = theme.textSecondary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                                        }
+                                        if (host.isNotBlank() && host != ip) {
+                                            Text(host, color = theme.textSecondary, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        val geoLine = when {
+                                            loc.isNotBlank() && isp.isNotBlank() -> "📍 $loc · $isp"
+                                            loc.isNotBlank() -> "📍 $loc"
+                                            isPriv -> "Local / Private Network"
+                                            else -> ""
+                                        }
+                                        if (geoLine.isNotBlank()) {
+                                            Text(geoLine, color = if (loc.isNotBlank()) Color(0xFF47DB8F) else theme.textSecondary, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        if (sel && latVal != null && lonVal != null) {
+                                            Text(formatGpsCoord(latVal, lonVal), color = Color(0xFFFAAD42), fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                                        }
+                                    }
+                                }
+                                val note = res.optClean("note")
+                                if (note.isNotBlank()) {
+                                    Text(note, color = theme.textSecondary, fontSize = 10.sp)
                                 }
                             }
                             2 -> {
