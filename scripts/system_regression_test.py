@@ -310,7 +310,7 @@ def check_parity_matrix() -> Tuple[str, str]:
     cache = {}
     for pname, files in platforms.items():
         cache[pname] = "\n".join(
-            (ROOT / f).read_text(errors="ignore") for f in files if (ROOT / f).exists()
+            (ROOT / f).read_text(encoding="utf-8", errors="ignore") for f in files if (ROOT / f).exists()
         )
 
     failures = []
@@ -334,7 +334,7 @@ def check_parity_matrix() -> Tuple[str, str]:
         ("crates/ostat-app/src/tui.rs", r"net_sub_mode:\s*0"),
     ]
     for rel, pat in defaults_checks:
-        txt = (ROOT / rel).read_text(errors="ignore")
+        txt = (ROOT / rel).read_text(encoding="utf-8", errors="ignore")
         if not re.search(pat, txt):
             failures.append(f"DEFAULT SANKEY != HOSTS (0) in {rel}")
 
@@ -356,7 +356,7 @@ def check_brand_and_compliance() -> Tuple[str, str]:
         p = ROOT / rel
         files = [p] if p.is_file() else [f for f in p.rglob("*") if f.is_file() and f.suffix in {".rs", ".kt", ".swift", ".js", ".xml", ".md", ".json", ".css"}]
         for f in files:
-            txt = f.read_text(errors="ignore")
+            txt = f.read_text(encoding="utf-8", errors="ignore")
             if gp_rx.search(txt):
                 failures.append(f"Forbidden 'GrandPerspective' mention in {f.relative_to(ROOT)}")
 
@@ -374,7 +374,7 @@ def check_brand_and_compliance() -> Tuple[str, str]:
     ]:
         fp = ROOT / rel
         if fp.exists():
-            txt = fp.read_text(errors="ignore")
+            txt = fp.read_text(encoding="utf-8", errors="ignore")
             for tok in restricted:
                 if tok in txt:
                     failures.append(f"Store compliance violation: '{tok}' leaked into {rel}")
@@ -384,7 +384,7 @@ def check_brand_and_compliance() -> Tuple[str, str]:
     if not power_manifest.exists():
         failures.append("Missing android-app/app/src/power/AndroidManifest.xml")
     else:
-        ptxt = power_manifest.read_text(errors="ignore")
+        ptxt = power_manifest.read_text(encoding="utf-8", errors="ignore")
         for req in ["MANAGE_EXTERNAL_STORAGE", "PACKAGE_USAGE_STATS", "QUERY_ALL_PACKAGES"]:
             if req not in ptxt:
                 failures.append(f"Power manifest missing expected permission: {req}")
@@ -397,13 +397,13 @@ def check_brand_and_compliance() -> Tuple[str, str]:
         "apple-app/Sources/WatchDashboardView.swift",
         "android-app/app/src/main/java/org/ostatmenus/MainActivity.kt",
     ]:
-        if "OpenStatMenus" not in (ROOT / rel).read_text(errors="ignore"):
+        if "OpenStatMenus" not in (ROOT / rel).read_text(encoding="utf-8", errors="ignore"):
             failures.append(f"Brand label 'OpenStatMenus' missing in {rel}")
 
     # 5. iOS Info.plist Local Network & Bonjour Service declarations (required for native iOS Bonjour!)
     info_plist = ROOT / "apple-app/Info.plist"
     if info_plist.exists():
-        ptxt = info_plist.read_text(errors="ignore")
+        ptxt = info_plist.read_text(encoding="utf-8", errors="ignore")
         if "NSLocalNetworkUsageDescription" not in ptxt or "NSBonjourServices" not in ptxt:
             failures.append("apple-app/Info.plist missing NSLocalNetworkUsageDescription or NSBonjourServices")
         elif ptxt.count("._tcp") < 12:
@@ -535,7 +535,7 @@ def check_cli_daemon_tui_and_panels(runner: RegressionRunner) -> Tuple[str, str]
         )
         if rc != 0 or not ansi_path.exists():
             return "FAIL", f"TUI dump failed: {err}"
-        ansi_txt = ansi_path.read_text(errors="ignore")
+        ansi_txt = ansi_path.read_text(encoding="utf-8", errors="ignore")
         if "OpenStatMenus" not in ansi_txt or len(ansi_txt) < 2000:
             return "FAIL", f"TUI ANSI frame unexpectedly small ({len(ansi_txt)} bytes)"
 
@@ -565,7 +565,7 @@ def check_cli_daemon_tui_and_panels(runner: RegressionRunner) -> Tuple[str, str]
 # ---------------------------------------------------------------------------
 def check_gnome_extension(runner: RegressionRunner) -> Tuple[str, str]:
     gdir = ROOT / "gnome-extension" / "ostatmenus@ostatmenus.org"
-    meta = json.loads((gdir / "metadata.json").read_text())
+    meta = json.loads((gdir / "metadata.json").read_text(encoding="utf-8"))
     if "OpenStatMenus" not in meta.get("name", ""):
         return "FAIL", f"GNOME metadata.json brand mismatch: {meta.get('name')}"
     if not meta.get("shell-version"):
@@ -578,8 +578,8 @@ def check_gnome_extension(runner: RegressionRunner) -> Tuple[str, str]:
                 return "FAIL", f"JS syntax error in {js}:\n{err}"
 
     # Verify every symbol extension.js imports from ./drawing.js is actually exported!
-    draw_txt = (gdir / "drawing.js").read_text()
-    ext_txt = (gdir / "extension.js").read_text()
+    draw_txt = (gdir / "drawing.js").read_text(encoding="utf-8")
+    ext_txt = (gdir / "extension.js").read_text(encoding="utf-8")
     exports = set(re.findall(r"export\s+(?:function|const|let|class)\s+(\w+)", draw_txt))
     m = re.search(r"import\s*\{([^}]+)\}\s*from\s*['\"]\./drawing\.js['\"]", ext_txt, re.S)
     if not m:

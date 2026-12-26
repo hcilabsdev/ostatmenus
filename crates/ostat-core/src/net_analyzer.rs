@@ -4845,11 +4845,45 @@ pub fn run_speed_test() -> SpeedTestResult {
     run_speed_test_with_duration(8)
 }
 
+/// Preflight-probe public HTTP/1.1 download endpoints for HTTP 200 OK (avoids Cloudflare 429 rate limits).
+fn select_http_download_endpoint() -> (&'static str, u16, &'static str, &'static str) {
+    const CANDIDATES: &[(&str, u16, &str, &str)] = &[
+        ("cachefly.cachefly.net", 80, "/100mb.test", "CacheFly Anycast"),
+        ("speed.cloudflare.com", 80, "/__down?bytes=5000000", "Cloudflare Edge"),
+        ("ipv4.download.thinkbroadband.com", 80, "/100MB.zip", "ThinkBroadband"),
+    ];
+    for &(host, port, path, label) in CANDIDATES {
+        let Some(addr) = (host, port).to_socket_addrs().ok().and_then(|mut i| i.next()) else {
+            continue;
+        };
+        let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(1800)) else {
+            continue;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(1800)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(1200)));
+        let req = format!(
+            "HEAD {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: OpenStatMenus/0.2\r\nConnection: close\r\n\r\n"
+        );
+        if stream.write_all(req.as_bytes()).is_err() {
+            continue;
+        }
+        let mut buf = [0u8; 256];
+        if let Ok(n) = stream.read(&mut buf) {
+            let line = String::from_utf8_lossy(&buf[..n]);
+            if line.starts_with("HTTP/1.") && line.contains(" 200") {
+                return (host, port, path, label);
+            }
+        }
+    }
+    CANDIDATES[0]
+}
+
 pub fn run_speed_test_with_duration(phase_secs: u32) -> SpeedTestResult {
     let phase_secs = phase_secs.clamp(3, 20);
     let streams = 4usize;
     let t0 = Instant::now();
     SPEED_CANCEL.store(false, Ordering::SeqCst);
+    let (dl_host, dl_port, dl_path, dl_label) = select_http_download_endpoint();
     update_speed_progress(|p| {
         *p = SpeedTestProgress {
             running: true,
@@ -4862,7 +4896,7 @@ pub fn run_speed_test_with_duration(phase_secs: u32) -> SpeedTestResult {
     });
 
     // Phase 1: Latency & Jitter (6 probes)
-    let ping = run_ping_tool("speed.cloudflare.com", 6);
+    let ping = run_ping_tool(dl_host, 6);
     update_speed_progress(|p| {
         p.latency_ms = ping.avg_ms;
         p.jitter_ms = ping.jitter_ms;
@@ -4875,7 +4909,7 @@ pub fn run_speed_test_with_duration(phase_secs: u32) -> SpeedTestResult {
     let (download_mbps, dl_bps, dl_samples, dl_bytes) = if SPEED_CANCEL.load(Ordering::Relaxed) {
         (None, 0.0, Vec::new(), 0)
     } else {
-        measure_http_download_sustained("speed.cloudflare.com", 80, streams, phase_secs, t0)
+        measure_http_download_sustained(dl_host, dl_port, dl_path, streams, phase_secs, t0)
     };
 
     // Phase 3: Sustained 4-stream Upload (phase_secs seconds)
@@ -4908,7 +4942,7 @@ pub fn run_speed_test_with_duration(phase_secs: u32) -> SpeedTestResult {
     let err = if was_cancelled {
         Some("Speed test cancelled".to_string())
     } else if download_mbps.is_none() && upload_mbps.is_none() {
-        Some("Unable to reach speed.cloudflare.com".to_string())
+        Some(format!("Unable to reach {dl_host}"))
     } else {
         None
     };
@@ -4922,7 +4956,7 @@ pub fn run_speed_test_with_duration(phase_secs: u32) -> SpeedTestResult {
         upload_bytes_per_sec: ul_bps,
         download_samples_mbps: dl_samples,
         upload_samples_mbps: ul_samples,
-        server: format!("Cloudflare Edge ({streams}x TCP · {phase_secs}s/phase)"),
+        server: format!("{dl_label} ({streams}x · {phase_secs}s)"),
         elapsed_ms: t0.elapsed().as_millis() as u64,
         error: err,
     }
@@ -4931,6 +4965,7 @@ pub fn run_speed_test_with_duration(phase_secs: u32) -> SpeedTestResult {
 fn measure_http_download_sustained(
     host: &str,
     port: u16,
+    path: &str,
     streams: usize,
     duration_secs: u32,
     test_t0: Instant,
@@ -4939,6 +4974,7 @@ fn measure_http_download_sustained(
         return (None, 0.0, Vec::new(), 0);
     };
     let host_owned = host.to_string();
+    let path_owned = path.to_string();
     let stop = Arc::new(AtomicBool::new(false));
     let total_bytes = Arc::new(AtomicU64::new(0));
     let mut handles = Vec::with_capacity(streams);
@@ -4948,9 +4984,10 @@ fn measure_http_download_sustained(
         let stop_c = Arc::clone(&stop);
         let bytes_c = Arc::clone(&total_bytes);
         let h_c = host_owned.clone();
+        let p_c = path_owned.clone();
         handles.push(thread::spawn(move || {
             let req = format!(
-                "GET /__down?bytes=25000000 HTTP/1.1\r\nHost: {h_c}\r\nUser-Agent: OpenStatMenus/0.2\r\nConnection: close\r\n\r\n"
+                "GET {p_c} HTTP/1.1\r\nHost: {h_c}\r\nUser-Agent: OpenStatMenus/0.2\r\nConnection: close\r\n\r\n"
             );
             let mut buf = vec![0u8; 65536];
             while !stop_c.load(Ordering::Relaxed) && !SPEED_CANCEL.load(Ordering::Relaxed) {
@@ -4976,6 +5013,13 @@ fn measure_http_download_sustained(
                                 let prev_len = hdr_tail.len();
                                 hdr_tail.extend_from_slice(&buf[..n]);
                                 if let Some(pos) = hdr_tail.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    let hdr_str = String::from_utf8_lossy(&hdr_tail[..pos]);
+                                    if let Some(first_line) = hdr_str.lines().next() {
+                                        if !first_line.contains(" 200") {
+                                            thread::sleep(Duration::from_millis(250));
+                                            break;
+                                        }
+                                    }
                                     hdr_done = true;
                                     let body_in_chunk = hdr_tail.len().saturating_sub(pos + 4);
                                     if body_in_chunk > 0 {

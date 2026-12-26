@@ -1,5 +1,8 @@
 import Combine
 import SwiftUI
+#if os(iOS)
+import WidgetKit
+#endif
 
 @main
 struct OStatMenusAppleApp: App {
@@ -18,6 +21,15 @@ struct OStatMenusAppleApp: App {
         .windowStyle(.plain)
         .windowResizability(.contentSize)
         .defaultSize(width: 880, height: 64)
+        #elseif os(iOS)
+        WindowGroup(id: "main-dashboard") {
+            RootShellView(engine: engine)
+        }
+
+        WindowGroup(id: "ipad-status-bar") {
+            IPadFloatingStatusBarView(engine: engine)
+        }
+        .defaultSize(width: 780, height: 112)
         #else
         WindowGroup {
             RootShellView(engine: engine)
@@ -32,9 +44,13 @@ struct RootShellView: View {
     #if !os(watchOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
-    #if os(visionOS)
+    #if os(visionOS) || os(iOS)
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
+    #endif
+    #if os(iOS)
+    @ObservedObject private var pipHud = PipHudManager.shared
+    @Environment(\.scenePhase) private var scenePhase
     #endif
 
     var body: some View {
@@ -56,14 +72,25 @@ struct RootShellView: View {
             #elseif os(tvOS)
             tvOSLayout
             #else
-            if sizeClass == .regular {
-                iPadLayout
-            } else {
-                iPhoneLayout
+            GeometryReader { geo in
+                if geo.size.height < 260 && UIDevice.current.userInterfaceIdiom == .pad {
+                    IPadFloatingStatusBarView(engine: engine)
+                } else if sizeClass == .regular && geo.size.width >= 680 {
+                    iPadLayout
+                } else {
+                    iPhoneLayout
+                }
             }
             #endif
         }
         .preferredColorScheme(engine.theme.isLight ? .light : .dark)
+        #if os(iOS)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active || phase == .background {
+                WidgetCenter.shared.reloadTimelines(ofKind: "OpenStatHomeWidgets")
+            }
+        }
+        #endif
         #endif
     }
 
@@ -72,11 +99,34 @@ struct RootShellView: View {
 
     private var iPhoneLayout: some View {
         VStack(spacing: 8) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("OpenStatMenus")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(engine.theme.primaryText)
                 Spacer()
+                #if os(iOS)
+                if engine.isPowerEdition && pipHud.isSupported {
+                    Button {
+                        pipHud.toggle(engine: engine)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: pipHud.isActive ? "pip.exit" : "pip.enter")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(pipHud.isActive ? "Stop PiP" : "PiP HUD")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .foregroundStyle(pipHud.isActive ? Color.white : engine.theme.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule().fill(pipHud.isActive ? engine.theme.accent : Color.white.opacity(0.08))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                #endif
                 Button {
                     selectedModule = selectedModule == .settings ? .overview : .settings
                 } label: {
@@ -145,7 +195,7 @@ struct RootShellView: View {
         }
     }
 
-    // MARK: iPad Layout (Adaptive Split View for Stage Manager & Split Screen)
+    // MARK: iPad Layout (Adaptive Split View for Stage Manager, Windowed Apps & Slide Over)
 
     private var iPadLayout: some View {
         NavigationSplitView {
@@ -172,6 +222,31 @@ struct RootShellView: View {
                 .ignoresSafeArea()
             )
             .navigationTitle(selectedModule.rawValue)
+            #if os(iOS)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        openWindow(id: "ipad-status-bar")
+                    } label: {
+                        Label("Float Bar", systemImage: "menubar.rectangle")
+                    }
+                    .help("Open a compact floating status bar window")
+
+                    if engine.isPowerEdition && pipHud.isSupported {
+                        Button {
+                            pipHud.toggle(engine: engine)
+                        } label: {
+                            Label(
+                                pipHud.isActive ? "Stop PiP HUD" : "PiP HUD",
+                                systemImage: pipHud.isActive ? "pip.exit" : "pip.enter"
+                            )
+                        }
+                        .tint(pipHud.isActive ? engine.theme.accent : nil)
+                        .help("Float Always-On-Top telemetry HUD over all apps")
+                    }
+                }
+            }
+            #endif
         }
     }
 
@@ -619,6 +694,343 @@ private struct VisionFlyoutDetailCard: View {
         .frame(width: 580, height: 600)
         .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.top, 14)
+    }
+}
+#endif
+
+#if os(iOS)
+// MARK: - iPadOS Floating Status Bar Window (Stage Manager / Windowed Apps / Slide Over)
+
+struct IPadFloatingStatusBarView: View {
+    @ObservedObject var engine: OStatEngine
+    @ObservedObject private var pipHud = PipHudManager.shared
+    @Environment(\.openWindow) private var openWindow
+    @State private var activeFlyout: OStatModule? = nil
+    @State private var sheetFlyout: OStatModule? = nil
+    @State private var now = Date()
+
+    private let clockTimer = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
+
+    private func selectSegment(_ module: OStatModule, compactHeight: Bool) {
+        if compactHeight {
+            sheetFlyout = (sheetFlyout == module) ? nil : module
+        } else {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                activeFlyout = (activeFlyout == module) ? nil : module
+            }
+        }
+    }
+
+    var body: some View {
+        let t = engine.theme
+        let snap = engine.snapshot
+        let cpuPct = snap?.cpu.total_pct ?? 0
+        let memPct = snap?.memory.used_pct ?? 0
+        let ssdPct = snap?.disks.volumes.first?.used_pct ?? 0
+        let rxRate = snap?.network.total_rx_bytes_per_sec ?? 0
+        let txRate = snap?.network.total_tx_bytes_per_sec ?? 0
+
+        GeometryReader { geo in
+            let isCompactStrip = geo.size.height < 280
+
+            VStack(spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ipadSegment(module: .overview, compactHeight: isCompactStrip) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "square.grid.2x2.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(t.accent)
+                                if let score = snap?.insights?.health_score {
+                                    Text("\(score)")
+                                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                }
+                            }
+                        }
+
+                        ipadDivider
+
+                        // CPU + Live 12-bar stacked histogram
+                        ipadSegment(module: .cpu, compactHeight: isCompactStrip) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "cpu")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(t.accent)
+                                Text(String(format: "%.0f%%", cpuPct))
+                                    .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                                    .frame(minWidth: 32, alignment: .trailing)
+                                miniCpuBars(accent: t.accent, secondary: t.secondary)
+                            }
+                        }
+
+                        // Memory
+                        ipadSegment(module: .memory, compactHeight: isCompactStrip) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "memorychip")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Color(red: 0.94, green: 0.42, blue: 0.64))
+                                Text(String(format: "%.0f%%", memPct))
+                                    .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                            }
+                        }
+
+                        // Storage
+                        ipadSegment(module: .storage, compactHeight: isCompactStrip) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "internaldrive")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Color(red: 0.30, green: 0.84, blue: 0.64))
+                                Text(String(format: "%.0f%%", ssdPct))
+                                    .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                            }
+                        }
+
+                        // Network + VPN
+                        ipadSegment(module: .network, compactHeight: isCompactStrip) {
+                            HStack(spacing: 5) {
+                                Image(systemName: engine.vpnActive ? "lock.shield.fill" : "arrow.up.arrow.down")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(
+                                        engine.vpnActive
+                                            ? Color(red: 0.22, green: 0.88, blue: 0.64)
+                                            : t.accent
+                                    )
+                                VStack(alignment: .trailing, spacing: 0) {
+                                    Text("↓\(OStatFmt.rate(rxRate))")
+                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    Text("↑\(OStatFmt.rate(txRate))")
+                                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(t.secondaryText)
+                                }
+                            }
+                        }
+
+                        // Thermal
+                        ipadSegment(module: .thermal, compactHeight: isCompactStrip) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "thermometer.medium")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(thermalTint)
+                                Text(engine.thermalLabel)
+                                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            }
+                        }
+
+                        // Battery
+                        ipadSegment(module: .power, compactHeight: isCompactStrip) {
+                            HStack(spacing: 4) {
+                                Image(systemName: engine.nativeBatteryCharging ? "bolt.fill" : "battery.100")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Color(red: 0.32, green: 0.86, blue: 0.54))
+                                Text(String(format: "%.0f%%", engine.nativeBatteryPct))
+                                    .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                            }
+                        }
+
+                        // Weather
+                        if engine.weather.available {
+                            ipadSegment(module: .weather, compactHeight: isCompactStrip) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: engine.weather.isDay ? "sun.max.fill" : "moon.fill")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(Color(red: 0.99, green: 0.82, blue: 0.30))
+                                    Text(OStatFmt.temp(engine.weather.tempC, fahrenheit: engine.fahrenheit))
+                                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                }
+                            }
+                        }
+
+                        // Clock
+                        ipadSegment(module: .time, compactHeight: isCompactStrip) {
+                            Text(now, style: .time)
+                                .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        }
+
+                        ipadDivider
+
+                        // Always-On-Top PiP HUD toggle (Power Edition)
+                        if engine.isPowerEdition && pipHud.isSupported {
+                            Button {
+                                pipHud.toggle(engine: engine)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: pipHud.isActive ? "pip.exit" : "pip.enter")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                    Text(pipHud.isActive ? "PiP On" : "PiP")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+                                .foregroundStyle(pipHud.isActive ? Color.white : t.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(
+                                    Capsule().fill(pipHud.isActive ? t.accent : Color.white.opacity(0.08))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        // Expand Full Dashboard Window
+                        Button {
+                            openWindow(id: "main-dashboard")
+                        } label: {
+                            Image(systemName: "macwindow")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(t.primaryText)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(Color.white.opacity(0.08)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                }
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay(Capsule().strokeBorder(t.cardBorder, lineWidth: 1))
+                )
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+
+                // Inline macOS-style Detail Flyout when window has vertical room
+                if !isCompactStrip, let mod = activeFlyout {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 10) {
+                            Image(systemName: mod.symbol)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(t.accent)
+                            Text(mod.rawValue)
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
+                                .foregroundStyle(t.primaryText)
+                            Spacer()
+                            RangePillBar(engine: engine)
+                            Button {
+                                withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                                    activeFlyout = nil
+                                }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(t.primaryText)
+                                    .padding(7)
+                                    .background(Circle().fill(Color.white.opacity(0.10)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+
+                        Divider().opacity(0.22)
+
+                        ModuleDetailView(engine: engine, module: mod)
+                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(.ultraThinMaterial)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .strokeBorder(t.cardBorder, lineWidth: 1)
+                            )
+                    )
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(
+                LinearGradient(colors: t.bgGradient, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .ignoresSafeArea()
+            )
+            .sheet(item: $sheetFlyout) { mod in
+                NavigationStack {
+                    ModuleDetailView(engine: engine, module: mod)
+                        .background(
+                            LinearGradient(colors: t.bgGradient, startPoint: .topLeading, endPoint: .bottomTrailing)
+                                .ignoresSafeArea()
+                        )
+                        .navigationTitle(mod.rawValue)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                RangePillBar(engine: engine)
+                            }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("Done") { sheetFlyout = nil }
+                            }
+                        }
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .preferredColorScheme(t.isLight ? .light : .dark)
+            }
+        }
+        .preferredColorScheme(t.isLight ? .light : .dark)
+        .onReceive(clockTimer) { tick in
+            now = tick
+        }
+    }
+
+    private var thermalTint: Color {
+        if engine.thermalFraction >= 0.8 { return Color(red: 0.96, green: 0.34, blue: 0.44) }
+        if engine.thermalFraction >= 0.55 { return Color(red: 0.99, green: 0.72, blue: 0.26) }
+        return Color(red: 0.34, green: 0.84, blue: 0.60)
+    }
+
+    private var ipadDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.18))
+            .frame(width: 1, height: 20)
+            .padding(.horizontal, 2)
+    }
+
+    @ViewBuilder
+    private func ipadSegment<Label: View>(
+        module: OStatModule,
+        compactHeight: Bool,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        let isActive = compactHeight ? (sheetFlyout == module) : (activeFlyout == module)
+        Button {
+            selectSegment(module, compactHeight: compactHeight)
+        } label: {
+            label()
+                .foregroundStyle(isActive ? Color.white : engine.theme.primaryText)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule()
+                        .fill(isActive ? engine.theme.accent.opacity(0.9) : Color.clear)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func miniCpuBars(accent: Color, secondary: Color) -> some View {
+        let samples = Array(engine.cpuHistory.suffix(12))
+        return HStack(alignment: .bottom, spacing: 1.5) {
+            ForEach(0..<12, id: \.self) { idx in
+                let offset = 12 - samples.count
+                let pair: (Double, Double) = idx >= offset ? samples[idx - offset] : (0, 0)
+                let total = min(100.0, max(0.0, pair.0 + pair.1))
+                let sysH = max(0.0, min(16.0, (pair.1 / 100.0) * 16.0))
+                let totalH = max(2.0, min(16.0, (total / 100.0) * 16.0))
+                let userH = max(0.0, totalH - sysH)
+                VStack(spacing: 0) {
+                    if userH > 0.2 {
+                        Rectangle().fill(accent).frame(width: 2.5, height: userH)
+                    }
+                    if sysH > 0.2 {
+                        Rectangle().fill(secondary).frame(width: 2.5, height: sysH)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 1))
+            }
+        }
+        .frame(height: 16, alignment: .bottom)
     }
 }
 #endif

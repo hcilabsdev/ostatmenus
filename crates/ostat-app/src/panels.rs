@@ -6403,6 +6403,7 @@ pub fn render_detail_flyout(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use crate::menubar_widgets::*;
     use crate::settings_ui::{render_settings_window, SettingsUiState};
     use ostat_core::TelemetryCollector;
@@ -6415,17 +6416,20 @@ mod tests {
         for &theme in ThemeId::ALL {
             let mut cfg = AppConfig::default();
             cfg.theme = theme;
-            let pal = theme.palette();
-            assert!(render_cpu_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
-            assert!(render_mem_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
-            assert!(render_disk_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
-            assert!(render_net_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
-            assert!(render_sensor_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
-            assert!(render_battery_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
-            assert!(render_weather_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
-            assert!(render_astronomy_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
-            assert!(render_clock_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
-            assert!(render_combined_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
+            #[cfg(target_os = "macos")]
+            {
+                let pal = theme.palette();
+                assert!(render_cpu_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
+                assert!(render_mem_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
+                assert!(render_disk_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
+                assert!(render_net_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
+                assert!(render_sensor_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
+                assert!(render_battery_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
+                assert!(render_weather_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
+                assert!(render_astronomy_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
+                assert!(render_clock_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
+                assert!(render_combined_widget(&snap, &collector.history, &cfg, &pal, pal.text_primary).is_some());
+            }
 
             for kind in [
                 PanelKind::Cpu,

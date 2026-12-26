@@ -5,33 +5,60 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONUTF8: "1"
 
 jobs:
-  macos:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: python3 scripts/system_regression_test.py --ci --verbose
-      - run: ./scripts/bundle_app.sh
-
   linux:
+    name: Linux (Ubuntu 24.04)
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev pkg-config
+      - uses: actions/checkout@v5
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
-      - run: python3 scripts/system_regression_test.py --ci --verbose
-      - run: cargo build --release
+      - uses: Swatinem/rust-cache@v2
+      - name: Run regression & parity suite
+        run: python3 scripts/system_regression_test.py --ci --verbose
+      - name: Build release binary
+        run: cargo build --release
       - name: Validate GNOME Shell installer
         run: bash -n scripts/install_gnome.sh
 
   windows:
+    name: Windows (x86_64)
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - run: python3 scripts/system_regression_test.py --ci --verbose
-      - run: cargo build --release
-      - run: .\target\release\ostatmenus.exe snapshot
-      - run: .\target\release\ostatmenus.exe test-panels
+      - uses: Swatinem/rust-cache@v2
+      - name: Run regression & parity suite
+        run: python3 scripts/system_regression_test.py --ci --verbose
+      - name: Build release binary
+        run: cargo build --release
+      - name: Smoke test Windows CLI & panels
+        run: |
+          .\target\release\ostatmenus.exe snapshot
+          .\target\release\ostatmenus.exe test-panels
+
+  macos:
+    name: macOS (Apple Silicon)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run regression & parity suite
+        run: python3 scripts/system_regression_test.py --ci --verbose
+      - name: Bundle macOS app
+        run: ./scripts/bundle_app.sh
