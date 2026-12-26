@@ -1,0 +1,99 @@
+# OStatMenus
+
+**A multi-operating system, 100% pure-Rust, fully free and open-source Liquid Glass system monitor inspired by iStat Menus.**
+
+OStatMenus brings real-time hardware telemetry, composable status bar widgets, interactive translucent Liquid Glass dropdowns, hover-over-charts expanded history flyouts, detachable floating desktop widgets, and 30-day SQLite telemetry recording to **macOS**, **Linux (GNOME Shell 45–48)**, and **Windows 11**—with zero Electron, zero webviews, and zero proprietary runtime dependencies.
+
+> **Disclaimer:** OStatMenus is an independent, clean-room, open-source project inspired by iStat Menus. It is not affiliated with, endorsed by, or associated with Bjango Pty Ltd.
+
+---
+
+## Highlights
+
+- **Multi-OS Native Support**
+  - **macOS (Apple Silicon & Intel):** Native `NSStatusItem` menu bar with `⌘ + Drag` icon reordering, true macOS Liquid Glass (`NSGlassEffectView` / `NSVisualEffectView`), CoreGraphics + CoreText 2× Retina rendering, IOKit / Mach / SMC / IOHID / IOReport telemetry.
+  - **Linux (GNOME Shell 45 / 46 / 47 / 48):** Pure-Rust NDJSON daemon (`ostatmenus daemon`) paired with a native ESM GNOME Shell extension (`ostatmenus@ostatmenus.org`) + GTK4/Adwaita preferences window, Cairo top-bar tokens, `/proc` + `/sys` + `hwmon` + `drm` + `power_supply` telemetry.
+  - **Windows 11 (ARM64 & x64):** Single self-contained pure-Rust `.exe` (~1.3 MB, zero external DLLs) using native Win32, GDI+, Windows 11 DWM Acrylic (`DWMWA_SYSTEMBACKDROP_TYPE`) + rounded corners, floating upper-right Liquid Glass strip, System Tray icon, `NtQuerySystemInformation` / `GlobalMemoryStatusEx` / `IOCTL_DISK_PERFORMANCE` / `GetIfTable2` / `winsqlite3.dll` telemetry.
+- **10 Interactive Modules + Combined Mode**
+  - **CPU & GPU:** Stacked User/System histograms, per-core circular rings (P-core / E-core aware on Apple Silicon), GPU utilization/VRAM/temp/FPS gauges, top CPU & GPU processes, load average, uptime.
+  - **Memory:** Multi-segment pressure ring (App, Wired, Compressed, Cached), pressure timeline, Swap, page-ins/page-outs, top memory processes.
+  - **Disks:** Volume capacity rings, centered mirrored Read/Write waveform, IOPS, SMART/health status, top disk I/O processes.
+  - **Network:** Primary interface, local IPv4/IPv6 & public IP (click to copy), live ping sparkline, Wi-Fi details, centered mirrored Download/Upload waveform.
+  - **Sensors:** Clean human-readable hardware thermal clusters, fan RPM gauges, system power (Watts), voltages & currents.
+  - **Battery & Power:** Charge gauge, AC/Battery source, time remaining, cycle count, health %, power draw, Bluetooth peripheral batteries.
+  - **Weather:** Live Open-Meteo current conditions, 12-hour forecast, 7-day forecast (no API key required).
+  - **Astronomy:** Astronomical Moon phase disc, Sunrise/Sunset, Golden Hour, Daylight duration.
+  - **Time:** Digital clock, interactive monthly calendar, customizable World Clocks.
+  - **Combined:** Unified multi-section overview.
+- **Liquid Glass Studio Customization**
+  - **Composable Bar Builder:** Drag to reorder tokens, click to remove, and click **`+`** for a scrollable graphical token picker with live miniature previews.
+  - **1:1 Synced Live Preview:** Settings Studio renders the real live module view in real time.
+  - **Hover-Over-Charts Flyouts:** Hover over any chart to open a 96-bar expanded detail flyout with interactive mouse crosshair scrubbing and `Live | 1h | 24h | 7d | 30d` SQLite history ranges.
+  - **Detachable Desktop Widgets:** Drag any open popover or click its pop-out icon to pin it anywhere on your desktop with Always-on-Top and Close controls.
+  - **5 Liquid Glass Themes:** Liquid Glass Dark, Liquid Glass Light, Midnight OLED, Nord Frost, and Sunset Glass.
+  - **Threshold Alerts & Notifications:** Native OS notifications (`osascript` on macOS, `notify-send` on Linux, Windows Toast on Windows 11).
+
+---
+
+## Quick Start
+
+### macOS
+```bash
+# Build release binary and package OStatMenus.app (ad-hoc signed)
+./scripts/bundle_app.sh
+open ./OStatMenus.app
+```
+
+### Linux (Ubuntu / Fedora / Arch — GNOME Shell 45–48)
+```bash
+./scripts/install_gnome.sh
+```
+On Wayland, log out and log back in once so GNOME Shell discovers the new extension, then run:
+```bash
+gnome-extensions enable ostatmenus@ostatmenus.org
+```
+Open preferences anytime with:
+```bash
+gnome-extensions prefs ostatmenus@ostatmenus.org
+```
+
+### Windows 11
+Build natively on Windows with Rust (`cargo build --release`), or cross-compile a native Windows 11 ARM64 binary from macOS/Linux using Zig:
+```bash
+./scripts/build_windows_arm64.sh
+# Output: dist/OStatMenus-arm64.exe
+```
+Run `OStatMenus.exe`—it launches in the upper-right corner of your desktop with a System Tray icon. Drag the 6-dot grip to reposition it anywhere (saved automatically), click any module for its Acrylic Liquid Glass popover, or right-click to open Settings Studio.
+
+### CLI Modes (All Operating Systems)
+```bash
+ostatmenus snapshot [--json]          # Print a live telemetry snapshot
+ostatmenus watch [--interval 2]       # Live terminal dashboard
+ostatmenus history [--limit 20]       # Inspect recorded SQLite history
+ostatmenus daemon [--interval 2]      # NDJSON telemetry stream (used by GNOME extension)
+```
+
+---
+
+## Workspace Layout
+
+```text
+ostatmenus/
+├── Cargo.toml                         # Rust workspace (Apache-2.0)
+├── crates/
+│   ├── ostat-core/                    # Native OS telemetry (macOS, Linux, Windows), Weather, Astronomy, Alerts
+│   ├── ostat-history/                 # 30-day multi-table SQLite rollup store (sqlite3 / winsqlite3.dll)
+│   └── ostat-app/                     # Unified Liquid Glass renderer, macOS AppKit host, Windows Win32/DWM host, GNOME daemon & CLI
+├── gnome-extension/
+│   └── ostatmenus@ostatmenus.org/     # Native GNOME Shell 45–48 ESM extension + GTK4/Adwaita prefs
+└── scripts/
+    ├── bundle_app.sh                  # macOS .app packager + icon generator
+    ├── install_gnome.sh               # Linux + GNOME Shell installer
+    └── build_windows_arm64.sh         # Windows 11 ARM64 cross-builder via Zig
+```
+
+---
+
+## License
+
+Licensed under the **Apache License, Version 2.0** ([LICENSE](LICENSE)). Free to use, modify, and distribute.

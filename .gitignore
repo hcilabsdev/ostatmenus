@@ -1,0 +1,22 @@
+# Build artifacts & bundles
+/target/
+/dist/
+/OStatMenus.app/
+/ostat_orig.app/
+**/*.app/
+**/*.exe
+**/*.dmg
+**/*.tar.gz
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Local runtime state / databases / logs
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log

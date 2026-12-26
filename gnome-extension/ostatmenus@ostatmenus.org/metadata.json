@@ -1,0 +1,8 @@
+{
+  "uuid": "ostatmenus@ostatmenus.org",
+  "name": "OStatMenus — Liquid Glass System Monitor",
+  "description": "Pure-Rust Liquid Glass system monitor for GNOME Shell: composable top-bar icons & graphs, 10 interactive panels, hover-to-expand history flyouts, detachable floating desktop widgets, and 30-day SQLite telemetry.",
+  "shell-version": ["45", "46", "47", "48"],
+  "version": 1,
+  "url": "https://github.com/ostatmenus/ostatmenus"
+}

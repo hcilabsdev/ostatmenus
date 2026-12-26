@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APP_DIR="$ROOT/OStatMenus.app"
+BIN_SRC="$ROOT/target/release/ostatmenus"
+ICONSET_DIR="$ROOT/target/OStatMenus.iconset"
+
+echo "Building OStatMenus (release)..."
+cargo build --release --manifest-path "$ROOT/Cargo.toml"
+
+echo "Generating Liquid Glass AppIcon.icns..."
+rm -rf "$ICONSET_DIR"
+"$BIN_SRC" generate-icon "$ICONSET_DIR"
+mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+iconutil -c icns "$ICONSET_DIR" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
+
+echo "Packaging $APP_DIR..."
+rm -f "$APP_DIR/Contents/MacOS/OStatMenus"
+cp "$BIN_SRC" "$APP_DIR/Contents/MacOS/OStatMenus"
+chmod +x "$APP_DIR/Contents/MacOS/OStatMenus"
+
+cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>OStatMenus</string>
+    <key>CFBundleDisplayName</key>
+    <string>OStatMenus</string>
+    <key>CFBundleIdentifier</key>
+    <string>org.ostatmenus.app</string>
+    <key>CFBundleVersion</key>
+    <string>2</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.2.0</string>
+    <key>CFBundleExecutable</key>
+    <string>OStatMenus</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+EOF
+
+codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+
+echo "Done! Launch with: open \"$APP_DIR\""

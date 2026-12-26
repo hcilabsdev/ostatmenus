@@ -1,0 +1,229 @@
+pub mod alerts;
+pub mod astronomy;
+pub mod battery;
+pub mod bluetooth;
+pub mod cpu;
+pub mod disks;
+pub mod format;
+pub mod gpu;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "windows")]
+mod windows;
+pub mod memory;
+pub mod network;
+pub mod processes;
+pub mod sensors;
+pub mod sys;
+pub mod weather;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::time::Instant;
+
+use astronomy::{compute_astronomy, AstronomyInfo};
+use battery::{sample_battery, BatteryStats};
+use bluetooth::{sample_bluetooth_batteries, BluetoothDeviceBattery};
+use cpu::{CpuCollector, CpuStats};
+use disks::{DiskCollector, DiskStats};
+use gpu::{GpuCollector, GpuStats};
+use memory::{MemoryCollector, MemoryStats};
+use network::{NetworkCollector, NetworkStats};
+use processes::{ProcessCollector, ProcessStats};
+use sensors::{SensorCollector, SensorStats};
+use weather::{BackgroundWeatherService, WeatherStats};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelemetrySnapshot {
+    pub timestamp: DateTime<Utc>,
+    pub cpu: CpuStats,
+    pub gpu: GpuStats,
+    pub memory: MemoryStats,
+    pub disks: DiskStats,
+    pub network: NetworkStats,
+    pub sensors: SensorStats,
+    pub battery: BatteryStats,
+    pub bluetooth: Vec<BluetoothDeviceBattery>,
+    pub weather: WeatherStats,
+    pub astronomy: AstronomyInfo,
+    pub processes: ProcessStats,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TelemetryHistory {
+    pub capacity: usize,
+    /// (user_pct, system_pct)
+    pub cpu: VecDeque<(f64, f64)>,
+    pub gpu: VecDeque<f64>,
+    pub load_1m: VecDeque<f64>,
+    pub memory_pct: VecDeque<f64>,
+    pub memory_pressure: VecDeque<f64>,
+    pub swap_bytes: VecDeque<f64>,
+    /// (rx_bytes_per_sec, tx_bytes_per_sec)
+    pub network: VecDeque<(f64, f64)>,
+    /// (read_bytes_per_sec, write_bytes_per_sec)
+    pub disk_io: VecDeque<(f64, f64)>,
+    pub cpu_temp_c: VecDeque<f64>,
+    pub battery_pct: VecDeque<f64>,
+}
+
+impl TelemetryHistory {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            cpu: VecDeque::with_capacity(capacity),
+            gpu: VecDeque::with_capacity(capacity),
+            load_1m: VecDeque::with_capacity(capacity),
+            memory_pct: VecDeque::with_capacity(capacity),
+            memory_pressure: VecDeque::with_capacity(capacity),
+            swap_bytes: VecDeque::with_capacity(capacity),
+            network: VecDeque::with_capacity(capacity),
+            disk_io: VecDeque::with_capacity(capacity),
+            cpu_temp_c: VecDeque::with_capacity(capacity),
+            battery_pct: VecDeque::with_capacity(capacity),
+        }
+    }
+
+    fn push_capped<T>(q: &mut VecDeque<T>, cap: usize, val: T) {
+        if q.len() >= cap {
+            q.pop_front();
+        }
+        q.push_back(val);
+    }
+
+    pub fn record(&mut self, s: &TelemetrySnapshot) {
+        let cap = self.capacity;
+        Self::push_capped(&mut self.cpu, cap, (s.cpu.user_pct, s.cpu.system_pct));
+        Self::push_capped(&mut self.gpu, cap, s.gpu.primary_utilization_pct);
+        Self::push_capped(&mut self.load_1m, cap, s.cpu.load_1m);
+        Self::push_capped(&mut self.memory_pct, cap, s.memory.used_pct);
+        Self::push_capped(&mut self.memory_pressure, cap, s.memory.pressure_pct);
+        Self::push_capped(&mut self.swap_bytes, cap, s.memory.swap_used_bytes as f64);
+        Self::push_capped(
+            &mut self.network,
+            cap,
+            (
+                s.network.total_rx_bytes_per_sec,
+                s.network.total_tx_bytes_per_sec,
+            ),
+        );
+        Self::push_capped(
+            &mut self.disk_io,
+            cap,
+            (
+                s.disks.activity.read_bytes_per_sec,
+                s.disks.activity.write_bytes_per_sec,
+            ),
+        );
+        if let Some(t) = s.sensors.cpu_temp_c {
+            Self::push_capped(&mut self.cpu_temp_c, cap, t);
+        }
+        if s.battery.present {
+            Self::push_capped(&mut self.battery_pct, cap, s.battery.percentage);
+        }
+    }
+}
+
+pub struct TelemetryCollector {
+    cpu: CpuCollector,
+    gpu: GpuCollector,
+    memory: MemoryCollector,
+    disks: DiskCollector,
+    network: NetworkCollector,
+    sensors: SensorCollector,
+    processes: ProcessCollector,
+    weather_svc: BackgroundWeatherService,
+    last_sample: Instant,
+    pub history: TelemetryHistory,
+}
+
+impl TelemetryCollector {
+    pub fn new(history_len: usize) -> Self {
+        Self::with_options(history_len, None, "1.1.1.1".to_string())
+    }
+
+    pub fn with_options(
+        history_len: usize,
+        custom_location: Option<(String, f64, f64)>,
+        ping_host: String,
+    ) -> Self {
+        let network = NetworkCollector::new();
+        network.set_ping_host(ping_host);
+        Self {
+            cpu: CpuCollector::new(),
+            gpu: GpuCollector::new(),
+            memory: MemoryCollector::new(),
+            disks: DiskCollector::new(),
+            network,
+            sensors: SensorCollector::new(),
+            processes: ProcessCollector::new(),
+            weather_svc: BackgroundWeatherService::new(custom_location),
+            last_sample: Instant::now(),
+            history: TelemetryHistory::new(history_len),
+        }
+    }
+
+    pub fn set_fan_preset(&self, preset: &str) -> Result<String, String> {
+        self.sensors.set_fan_preset(preset)
+    }
+
+    pub fn set_ping_host(&self, host: String) {
+        self.network.set_ping_host(host);
+    }
+
+    pub fn set_weather_location(&self, loc: Option<(String, f64, f64)>) {
+        self.weather_svc.set_location(loc);
+    }
+
+    pub fn sample(&mut self) -> TelemetrySnapshot {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_sample).as_secs_f64();
+        self.last_sample = now;
+
+        let (weather, public_ip) = self.weather_svc.poll();
+        let (lat, lon) = if weather.latitude != 0.0 || weather.longitude != 0.0 {
+            (weather.latitude, weather.longitude)
+        } else {
+            (37.3230, -122.0322)
+        };
+        let astronomy = compute_astronomy(lat, lon);
+
+        let snap = TelemetrySnapshot {
+            timestamp: Utc::now(),
+            cpu: self.cpu.sample(),
+            gpu: self.gpu.sample(dt),
+            memory: self.memory.sample(dt),
+            disks: self.disks.sample(dt),
+            network: self.network.sample(dt, public_ip),
+            sensors: self.sensors.sample(),
+            battery: sample_battery(),
+            bluetooth: sample_bluetooth_batteries(),
+            weather,
+            astronomy,
+            processes: self.processes.sample(dt, 6),
+        };
+        self.history.record(&snap);
+        snap
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn collects_live_macos_snapshot() {
+        let mut collector = TelemetryCollector::new(32);
+        thread::sleep(Duration::from_millis(120));
+        let snap = collector.sample();
+        assert!(snap.cpu.logical_cores >= 1);
+        assert!(snap.memory.total_bytes > 0);
+        assert!(!snap.disks.volumes.is_empty());
+        assert!(snap.processes.total_processes > 0);
+        assert!(snap.astronomy.sunrise.is_some());
+        assert_eq!(collector.history.cpu.len(), 1);
+    }
+}

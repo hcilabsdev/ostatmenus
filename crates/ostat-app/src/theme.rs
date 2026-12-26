@@ -1,0 +1,263 @@
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Rgba(pub f64, pub f64, pub f64, pub f64);
+
+impl Rgba {
+    pub const fn with_alpha(self, a: f64) -> Self {
+        Self(self.0, self.1, self.2, a)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemeId {
+    LiquidGlassDark,
+    LiquidGlassLight,
+    MidnightOled,
+    NordFrost,
+    SunsetGlass,
+}
+
+impl Default for ThemeId {
+    fn default() -> Self {
+        Self::LiquidGlassDark
+    }
+}
+
+impl ThemeId {
+    pub const ALL: &'static [ThemeId] = &[
+        ThemeId::LiquidGlassDark,
+        ThemeId::LiquidGlassLight,
+        ThemeId::MidnightOled,
+        ThemeId::NordFrost,
+        ThemeId::SunsetGlass,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ThemeId::LiquidGlassDark => "Liquid Glass Dark",
+            ThemeId::LiquidGlassLight => "Liquid Glass Light",
+            ThemeId::MidnightOled => "Midnight OLED",
+            ThemeId::NordFrost => "Nord Frost",
+            ThemeId::SunsetGlass => "Sunset Glass",
+        }
+    }
+
+    pub fn is_light(self) -> bool {
+        matches!(self, ThemeId::LiquidGlassLight)
+    }
+
+    pub fn palette(self) -> ThemePalette {
+        match self {
+            ThemeId::LiquidGlassDark => ThemePalette {
+                is_light: false,
+                window_tint: Rgba(0.04, 0.06, 0.11, 0.28),
+                card_bg: Rgba(0.08, 0.10, 0.17, 0.36),
+                card_hover: Rgba(0.16, 0.22, 0.34, 0.50),
+                well_bg: Rgba(0.02, 0.03, 0.06, 0.42),
+                pill_bg: Rgba(1.0, 1.0, 1.0, 0.12),
+                pill_active: Rgba(0.38, 0.56, 1.00, 0.34),
+                border: Rgba(0.84, 0.90, 1.00, 0.22),
+                specular: Rgba(1.00, 1.00, 1.00, 0.44),
+                grid: Rgba(1.0, 1.0, 1.0, 0.08),
+                text_primary: Rgba(0.99, 0.995, 1.00, 1.0),
+                text_secondary: Rgba(0.82, 0.86, 0.94, 0.96),
+                text_muted: Rgba(0.56, 0.68, 0.94, 0.96),
+                accent: Rgba(0.42, 0.56, 1.00, 1.0),
+                cpu_user: Rgba(0.40, 0.56, 1.00, 1.0),
+                cpu_sys: Rgba(0.92, 0.40, 0.62, 1.0),
+                ecore: Rgba(0.40, 0.56, 1.00, 1.0),
+                pcore: Rgba(0.92, 0.40, 0.62, 1.0),
+                gpu: Rgba(0.42, 0.56, 1.00, 1.0),
+                mem_app: Rgba(0.40, 0.56, 1.00, 1.0),
+                mem_wired: Rgba(0.92, 0.40, 0.62, 1.0),
+                mem_comp: Rgba(0.96, 0.80, 0.28, 1.0),
+                mem_cache: Rgba(0.28, 0.84, 0.64, 1.0),
+                disk_read: Rgba(0.92, 0.40, 0.62, 1.0),
+                disk_write: Rgba(0.40, 0.56, 1.00, 1.0),
+                net_down: Rgba(0.40, 0.56, 1.00, 1.0),
+                net_up: Rgba(0.92, 0.40, 0.62, 1.0),
+                good: Rgba(0.32, 0.86, 0.54, 1.0),
+                warn: Rgba(0.96, 0.78, 0.24, 1.0),
+                crit: Rgba(0.96, 0.34, 0.44, 1.0),
+                sun: Rgba(0.99, 0.82, 0.30, 1.0),
+                moon: Rgba(0.86, 0.90, 0.98, 1.0),
+            },
+            ThemeId::LiquidGlassLight => ThemePalette {
+                is_light: true,
+                window_tint: Rgba(0.96, 0.98, 1.00, 0.24),
+                card_bg: Rgba(1.00, 1.00, 1.00, 0.42),
+                card_hover: Rgba(0.93, 0.96, 1.00, 0.58),
+                well_bg: Rgba(0.85, 0.89, 0.95, 0.42),
+                pill_bg: Rgba(0.06, 0.09, 0.16, 0.08),
+                pill_active: Rgba(0.02, 0.52, 0.78, 0.22),
+                border: Rgba(1.0, 1.0, 1.0, 0.55),
+                specular: Rgba(1.0, 1.0, 1.0, 0.92),
+                grid: Rgba(0.06, 0.09, 0.16, 0.08),
+                text_primary: Rgba(0.08, 0.10, 0.15, 1.0),
+                text_secondary: Rgba(0.28, 0.33, 0.42, 1.0),
+                text_muted: Rgba(0.45, 0.50, 0.59, 1.0),
+                accent: Rgba(0.02, 0.52, 0.78, 1.0),
+                cpu_user: Rgba(0.02, 0.52, 0.84, 1.0),
+                cpu_sys: Rgba(0.88, 0.22, 0.32, 1.0),
+                ecore: Rgba(0.05, 0.65, 0.46, 1.0),
+                pcore: Rgba(0.02, 0.52, 0.84, 1.0),
+                gpu: Rgba(0.49, 0.24, 0.93, 1.0),
+                mem_app: Rgba(0.02, 0.52, 0.84, 1.0),
+                mem_wired: Rgba(0.88, 0.22, 0.32, 1.0),
+                mem_comp: Rgba(0.85, 0.48, 0.04, 1.0),
+                mem_cache: Rgba(0.05, 0.65, 0.46, 1.0),
+                disk_read: Rgba(0.02, 0.58, 0.80, 1.0),
+                disk_write: Rgba(0.88, 0.24, 0.36, 1.0),
+                net_down: Rgba(0.02, 0.52, 0.84, 1.0),
+                net_up: Rgba(0.90, 0.38, 0.08, 1.0),
+                good: Rgba(0.05, 0.65, 0.46, 1.0),
+                warn: Rgba(0.85, 0.48, 0.04, 1.0),
+                crit: Rgba(0.86, 0.16, 0.22, 1.0),
+                sun: Rgba(0.92, 0.56, 0.04, 1.0),
+                moon: Rgba(0.32, 0.40, 0.58, 1.0),
+            },
+            ThemeId::MidnightOled => ThemePalette {
+                is_light: false,
+                window_tint: Rgba(0.02, 0.03, 0.05, 0.54),
+                card_bg: Rgba(0.06, 0.08, 0.12, 0.48),
+                card_hover: Rgba(0.12, 0.16, 0.22, 0.62),
+                well_bg: Rgba(0.02, 0.03, 0.05, 0.54),
+                pill_bg: Rgba(1.0, 1.0, 1.0, 0.09),
+                pill_active: Rgba(0.06, 0.88, 0.72, 0.28),
+                border: Rgba(0.75, 0.95, 1.0, 0.18),
+                specular: Rgba(0.55, 0.98, 1.0, 0.34),
+                grid: Rgba(1.0, 1.0, 1.0, 0.06),
+                text_primary: Rgba(0.98, 0.99, 1.00, 1.0),
+                text_secondary: Rgba(0.72, 0.77, 0.84, 1.0),
+                text_muted: Rgba(0.48, 0.53, 0.62, 1.0),
+                accent: Rgba(0.06, 0.88, 0.72, 1.0),
+                cpu_user: Rgba(0.06, 0.88, 0.96, 1.0),
+                cpu_sys: Rgba(0.99, 0.28, 0.52, 1.0),
+                ecore: Rgba(0.06, 0.90, 0.62, 1.0),
+                pcore: Rgba(0.06, 0.82, 0.98, 1.0),
+                gpu: Rgba(0.76, 0.42, 1.00, 1.0),
+                mem_app: Rgba(0.06, 0.82, 0.98, 1.0),
+                mem_wired: Rgba(0.99, 0.28, 0.52, 1.0),
+                mem_comp: Rgba(0.99, 0.78, 0.14, 1.0),
+                mem_cache: Rgba(0.06, 0.90, 0.62, 1.0),
+                disk_read: Rgba(0.06, 0.88, 0.96, 1.0),
+                disk_write: Rgba(0.99, 0.34, 0.58, 1.0),
+                net_down: Rgba(0.06, 0.88, 0.96, 1.0),
+                net_up: Rgba(0.99, 0.58, 0.18, 1.0),
+                good: Rgba(0.06, 0.90, 0.62, 1.0),
+                warn: Rgba(0.99, 0.78, 0.14, 1.0),
+                crit: Rgba(0.99, 0.26, 0.42, 1.0),
+                sun: Rgba(1.00, 0.82, 0.22, 1.0),
+                moon: Rgba(0.84, 0.92, 1.00, 1.0),
+            },
+            ThemeId::NordFrost => ThemePalette {
+                is_light: false,
+                window_tint: Rgba(0.14, 0.18, 0.25, 0.32),
+                card_bg: Rgba(0.19, 0.24, 0.33, 0.40),
+                card_hover: Rgba(0.25, 0.30, 0.40, 0.54),
+                well_bg: Rgba(0.10, 0.13, 0.19, 0.44),
+                pill_bg: Rgba(0.85, 0.91, 0.96, 0.12),
+                pill_active: Rgba(0.53, 0.75, 0.82, 0.32),
+                border: Rgba(0.88, 0.94, 1.00, 0.22),
+                specular: Rgba(0.92, 0.96, 1.00, 0.40),
+                grid: Rgba(0.85, 0.91, 0.96, 0.07),
+                text_primary: Rgba(0.93, 0.94, 0.96, 1.0),
+                text_secondary: Rgba(0.80, 0.84, 0.89, 1.0),
+                text_muted: Rgba(0.58, 0.64, 0.73, 1.0),
+                accent: Rgba(0.53, 0.75, 0.82, 1.0),
+                cpu_user: Rgba(0.53, 0.75, 0.82, 1.0),
+                cpu_sys: Rgba(0.75, 0.38, 0.42, 1.0),
+                ecore: Rgba(0.64, 0.75, 0.55, 1.0),
+                pcore: Rgba(0.51, 0.63, 0.76, 1.0),
+                gpu: Rgba(0.71, 0.56, 0.68, 1.0),
+                mem_app: Rgba(0.53, 0.75, 0.82, 1.0),
+                mem_wired: Rgba(0.75, 0.38, 0.42, 1.0),
+                mem_comp: Rgba(0.92, 0.80, 0.55, 1.0),
+                mem_cache: Rgba(0.64, 0.75, 0.55, 1.0),
+                disk_read: Rgba(0.56, 0.74, 0.73, 1.0),
+                disk_write: Rgba(0.82, 0.53, 0.44, 1.0),
+                net_down: Rgba(0.53, 0.75, 0.82, 1.0),
+                net_up: Rgba(0.82, 0.53, 0.44, 1.0),
+                good: Rgba(0.64, 0.75, 0.55, 1.0),
+                warn: Rgba(0.92, 0.80, 0.55, 1.0),
+                crit: Rgba(0.75, 0.38, 0.42, 1.0),
+                sun: Rgba(0.92, 0.80, 0.55, 1.0),
+                moon: Rgba(0.85, 0.87, 0.91, 1.0),
+            },
+            ThemeId::SunsetGlass => ThemePalette {
+                is_light: false,
+                window_tint: Rgba(0.14, 0.08, 0.12, 0.32),
+                card_bg: Rgba(0.22, 0.14, 0.19, 0.38),
+                card_hover: Rgba(0.28, 0.18, 0.24, 0.54),
+                well_bg: Rgba(0.08, 0.05, 0.08, 0.42),
+                pill_bg: Rgba(1.0, 0.92, 0.88, 0.12),
+                pill_active: Rgba(0.98, 0.57, 0.24, 0.34),
+                border: Rgba(1.0, 0.90, 0.84, 0.22),
+                specular: Rgba(1.0, 0.88, 0.78, 0.42),
+                grid: Rgba(1.0, 0.90, 0.85, 0.07),
+                text_primary: Rgba(0.99, 0.96, 0.94, 1.0),
+                text_secondary: Rgba(0.86, 0.76, 0.74, 1.0),
+                text_muted: Rgba(0.64, 0.54, 0.56, 1.0),
+                accent: Rgba(0.98, 0.57, 0.24, 1.0),
+                cpu_user: Rgba(0.98, 0.66, 0.28, 1.0),
+                cpu_sys: Rgba(0.96, 0.29, 0.44, 1.0),
+                ecore: Rgba(0.96, 0.78, 0.32, 1.0),
+                pcore: Rgba(0.98, 0.54, 0.26, 1.0),
+                gpu: Rgba(0.86, 0.44, 0.86, 1.0),
+                mem_app: Rgba(0.98, 0.66, 0.28, 1.0),
+                mem_wired: Rgba(0.96, 0.29, 0.44, 1.0),
+                mem_comp: Rgba(0.98, 0.82, 0.34, 1.0),
+                mem_cache: Rgba(0.42, 0.82, 0.64, 1.0),
+                disk_read: Rgba(0.98, 0.72, 0.32, 1.0),
+                disk_write: Rgba(0.96, 0.34, 0.48, 1.0),
+                net_down: Rgba(0.98, 0.70, 0.28, 1.0),
+                net_up: Rgba(0.96, 0.34, 0.50, 1.0),
+                good: Rgba(0.42, 0.82, 0.64, 1.0),
+                warn: Rgba(0.98, 0.74, 0.24, 1.0),
+                crit: Rgba(0.96, 0.26, 0.38, 1.0),
+                sun: Rgba(1.00, 0.82, 0.30, 1.0),
+                moon: Rgba(0.96, 0.88, 0.92, 1.0),
+            },
+        }
+    }
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug)]
+pub struct ThemePalette {
+    pub is_light: bool,
+    pub window_tint: Rgba,
+    pub card_bg: Rgba,
+    pub card_hover: Rgba,
+    pub well_bg: Rgba,
+    pub pill_bg: Rgba,
+    pub pill_active: Rgba,
+    pub border: Rgba,
+    pub specular: Rgba,
+    pub grid: Rgba,
+    pub text_primary: Rgba,
+    pub text_secondary: Rgba,
+    pub text_muted: Rgba,
+    pub accent: Rgba,
+    pub cpu_user: Rgba,
+    pub cpu_sys: Rgba,
+    pub ecore: Rgba,
+    pub pcore: Rgba,
+    pub gpu: Rgba,
+    pub mem_app: Rgba,
+    pub mem_wired: Rgba,
+    pub mem_comp: Rgba,
+    pub mem_cache: Rgba,
+    pub disk_read: Rgba,
+    pub disk_write: Rgba,
+    pub net_down: Rgba,
+    pub net_up: Rgba,
+    pub good: Rgba,
+    pub warn: Rgba,
+    pub crit: Rgba,
+    pub sun: Rgba,
+    pub moon: Rgba,
+}

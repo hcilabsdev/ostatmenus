@@ -1,0 +1,773 @@
+// OStatMenus — Native GNOME Shell 45/46/47/48 Liquid Glass Extension
+// Powered by the pure-Rust `ostatmenus daemon` backend.
+
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
+import Meta from 'gi://Meta';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+
+import {
+    drawCenteredWaveform,
+    drawCoreBars,
+    drawMultiSegmentRing,
+    drawRingGauge,
+    drawSmoothAreaChart,
+    drawStackedHistogram,
+    drawTokenBar,
+    formatBytes,
+    formatRate,
+    formatTemp,
+    formatUptime,
+    getPalette,
+    measureTokenBar,
+} from './drawing.js';
+
+const MODULE_META = [
+    {id: 'sensors', cfgKey: 'show_sensors', tokensKey: 'sensor_tokens', title: 'Sensors'},
+    {id: 'network', cfgKey: 'show_network', tokensKey: 'net_tokens', title: 'Network'},
+    {id: 'disks', cfgKey: 'show_disks', tokensKey: 'disk_tokens', title: 'Disks'},
+    {id: 'cpu', cfgKey: 'show_cpu', tokensKey: 'cpu_tokens', title: 'CPU & GPU'},
+    {id: 'memory', cfgKey: 'show_memory', tokensKey: 'mem_tokens', title: 'Memory'},
+    {id: 'battery', cfgKey: 'show_battery', tokensKey: 'battery_tokens', title: 'Power'},
+    {id: 'weather', cfgKey: 'show_weather', tokensKey: 'weather_tokens', title: 'Weather'},
+    {id: 'astronomy', cfgKey: 'show_astronomy', tokensKey: 'astronomy_tokens', title: 'Astronomy'},
+    {id: 'clock', cfgKey: 'show_clock', tokensKey: 'clock_tokens', title: 'Time'},
+];
+
+function findDaemonBinary() {
+    const home = GLib.get_home_dir();
+    const candidates = [
+        `${home}/.local/bin/ostatmenus`,
+        '/usr/local/bin/ostatmenus',
+        '/usr/bin/ostatmenus',
+        `${home}/dev/ostatmenus/target/release/ostatmenus`,
+    ];
+    for (const p of candidates) {
+        if (GLib.file_test(p, GLib.FileTest.IS_EXECUTABLE)) return p;
+    }
+    return GLib.find_program_in_path('ostatmenus') || 'ostatmenus';
+}
+
+const OStatIndicator = GObject.registerClass(
+class OStatIndicator extends PanelMenu.Button {
+    _init(ext, mod) {
+        super._init(0.5, `OStatMenus-${mod.id}`, false);
+        this._ext = ext;
+        this._mod = mod;
+        this._range = 'Live';
+
+        this.add_style_class_name('ostat-panel-btn');
+        this._barCanvas = new St.DrawingArea({
+            reactive: false,
+            height: 24,
+            width: 64,
+        });
+        this._barCanvas.connect('repaint', area => {
+            const cr = area.get_context();
+            const [w, h] = area.get_surface_size();
+            const st = this._ext.state;
+            if (st.snapshot && st.config) {
+                const toks = st.config[this._mod.tokensKey] || [];
+                drawTokenBar(cr, w, h, toks, st.snapshot, st.history, st.config, getPalette(st.config.theme));
+            }
+            cr.$dispose();
+        });
+        this.add_child(this._barCanvas);
+
+        // Style popup menu for Liquid Glass
+        this.menu.actor.add_style_class_name('ostat-popup-menu');
+        const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        this._shell = new St.BoxLayout({
+            vertical: true,
+            width: 340,
+            style_class: 'ostat-glass-shell',
+        });
+        item.add_child(this._shell);
+        this.menu.addMenuItem(item);
+
+        this.menu.connect('open-state-changed', (_m, open) => {
+            if (open) {
+                this.rebuildPopup();
+            } else {
+                this._ext.hideFlyout();
+            }
+        });
+
+        // Super+Click (or Middle-Click) cycles module position in the GNOME top bar!
+        this.connect('button-press-event', (_actor, ev) => {
+            const state = ev.get_state();
+            const btn = ev.get_button();
+            const superHeld = (state & Clutter.ModifierType.MOD4_MASK) !== 0
+                || (state & Clutter.ModifierType.SUPER_MASK) !== 0;
+            if (superHeld || btn === 2) {
+                this._ext.shiftModuleOrder(this._mod.id, btn === 3 ? -1 : 1);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
+    refreshBar() {
+        const st = this._ext.state;
+        if (!st.snapshot || !st.config) return;
+        const toks = st.config[this._mod.tokensKey] || [];
+        const w = measureTokenBar(toks);
+        if (this._barCanvas.width !== w) this._barCanvas.set_width(w);
+        this._barCanvas.queue_repaint();
+        if (this.menu.isOpen) {
+            this.rebuildPopup();
+        }
+    }
+
+    rebuildPopup() {
+        this._ext.buildPanelContents(this._shell, this._mod.id, {
+            detached: false,
+            range: this._range,
+            onRangeChange: r => {
+                this._range = r;
+                this._ext.requestHistoryForModule(this._mod.id, r);
+                this.rebuildPopup();
+            },
+            onDetach: () => {
+                const [ax, ay] = this.menu.actor.get_transformed_position();
+                this.menu.close();
+                this._ext.spawnDetachedWidget(this._mod.id, ax - 12, ay + 12, this._range);
+            },
+            anchorActor: this.menu.actor,
+        });
+    }
+});
+
+export default class OStatMenusExtension extends Extension {
+    enable() {
+        this.state = {
+            snapshot: null,
+            history: null,
+            config: null,
+            sqlSeries: {},
+        };
+        this._indicators = new Map();
+        this._detached = [];
+        this._flyout = null;
+        this._flyoutMeta = null;
+        this._moduleOrder = MODULE_META.map(m => m.id);
+        this._cancellable = new Gio.Cancellable();
+        this._proc = null;
+        this._stdin = null;
+
+        this._startDaemon();
+    }
+
+    disable() {
+        this.hideFlyout();
+        for (const w of this._detached) {
+            Main.layoutManager.uiGroup.remove_child(w.actor);
+            w.actor.destroy();
+        }
+        this._detached = [];
+        for (const ind of this._indicators.values()) {
+            ind.destroy();
+        }
+        this._indicators.clear();
+        if (this._cancellable) {
+            this._cancellable.cancel();
+            this._cancellable = null;
+        }
+        if (this._proc) {
+            try { this._proc.force_exit(); } catch (_e) {}
+            this._proc = null;
+        }
+        this._stdin = null;
+    }
+
+    _startDaemon() {
+        const bin = findDaemonBinary();
+        try {
+            const launcher = new Gio.SubprocessLauncher({
+                flags: Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE,
+            });
+            this._proc = launcher.spawnv([bin, 'daemon']);
+            this._stdin = new Gio.DataOutputStream({
+                base_stream: this._proc.get_stdin_pipe(),
+            });
+            const stdout = new Gio.DataInputStream({
+                base_stream: this._proc.get_stdout_pipe(),
+            });
+            this._readLoop(stdout);
+        } catch (e) {
+            logError(e, 'OStatMenus: failed to spawn Rust daemon');
+        }
+    }
+
+    _readLoop(stream) {
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, this._cancellable, (src, res) => {
+            try {
+                const [lineBytes] = src.read_line_finish(res);
+                if (!lineBytes) return;
+                const line = new TextDecoder('utf-8').decode(lineBytes);
+                if (line.trim().length > 0) {
+                    this._handleMessage(JSON.parse(line));
+                }
+                this._readLoop(src);
+            } catch (_e) {
+                // Cancelled on disable or daemon restarted
+            }
+        });
+    }
+
+    sendCommand(obj) {
+        if (!this._stdin) return;
+        try {
+            this._stdin.put_string(`${JSON.stringify(obj)}\n`, null);
+            this._stdin.flush(null);
+        } catch (_e) {}
+    }
+
+    requestHistoryForModule(modId, range) {
+        if (range === 'Live') return;
+        const metricMap = {
+            cpu: 'cpu', memory: 'memory', disks: 'disk',
+            network: 'network', sensors: 'temp', battery: 'battery',
+        };
+        const metric = metricMap[modId];
+        if (metric) {
+            this.sendCommand({cmd: 'history', metric, range, buckets: 96});
+        }
+    }
+
+    _handleMessage(msg) {
+        if (msg.type === 'history') {
+            this.state.sqlSeries[`${msg.metric}:${msg.range}`] = msg.series || [];
+            if (this._flyout && this._flyoutMeta) this._redrawFlyout();
+            return;
+        }
+        if (msg.type === 'snapshot') {
+            this.state.snapshot = msg.snapshot;
+            this.state.history = msg.history;
+            this.state.config = msg.config;
+            this._syncIndicators();
+            for (const ind of this._indicators.values()) ind.refreshBar();
+            for (const det of this._detached) this._refreshDetached(det);
+            if (this._flyout && this._flyoutMeta) this._redrawFlyout();
+        }
+    }
+
+    shiftModuleOrder(modId, delta) {
+        const idx = this._moduleOrder.indexOf(modId);
+        if (idx < 0) return;
+        const next = Math.max(0, Math.min(this._moduleOrder.length - 1, idx + delta));
+        if (next === idx) return;
+        this._moduleOrder.splice(idx, 1);
+        this._moduleOrder.splice(next, 0, modId);
+        // Rebuild panel order cleanly
+        for (const ind of this._indicators.values()) ind.destroy();
+        this._indicators.clear();
+        this._syncIndicators();
+    }
+
+    _syncIndicators() {
+        const cfg = this.state.config;
+        if (!cfg) return;
+        const desired = cfg.combined_mode
+            ? [{id: 'combined', cfgKey: 'combined_mode', tokensKey: 'combined_tokens', title: 'Combined'}]
+            : this._moduleOrder
+                .map(id => MODULE_META.find(m => m.id === id))
+                .filter(m => m && cfg[m.cfgKey]);
+
+        const desiredIds = new Set(desired.map(m => m.id));
+        for (const [id, ind] of this._indicators.entries()) {
+            if (!desiredIds.has(id)) {
+                ind.destroy();
+                this._indicators.delete(id);
+            }
+        }
+        for (let i = 0; i < desired.length; i++) {
+            const mod = desired[i];
+            if (!this._indicators.has(mod.id)) {
+                const ind = new OStatIndicator(this, mod);
+                Main.panel.addToStatusArea(`ostatmenus-${mod.id}`, ind, i, 'right');
+                this._indicators.set(mod.id, ind);
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Detachable Draggable Floating Desktop Widgets
+    // -----------------------------------------------------------------------
+    spawnDetachedWidget(modId, x, y, range = 'Live') {
+        const shell = new St.BoxLayout({
+            vertical: true,
+            reactive: true,
+            style_class: 'ostat-glass-shell ostat-detached-shell',
+        });
+        const det = {
+            id: `${modId}-${Date.now()}`,
+            modId,
+            range,
+            actor: shell,
+            dragging: false,
+            dragStartX: 0,
+            dragStartY: 0,
+            winStartX: 0,
+            winStartY: 0,
+        };
+
+        shell.connect('button-press-event', (_a, ev) => {
+            if (ev.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
+            const [sx, sy] = ev.get_coords();
+            det.dragging = true;
+            det.dragStartX = sx;
+            det.dragStartY = sy;
+            det.winStartX = shell.x;
+            det.winStartY = shell.y;
+            this.hideFlyout();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        shell.connect('motion-event', (_a, ev) => {
+            if (!det.dragging) return Clutter.EVENT_PROPAGATE;
+            const [sx, sy] = ev.get_coords();
+            shell.set_position(
+                Math.round(det.winStartX + (sx - det.dragStartX)),
+                Math.round(det.winStartY + (sy - det.dragStartY))
+            );
+            return Clutter.EVENT_STOP;
+        });
+        shell.connect('button-release-event', () => {
+            det.dragging = false;
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        Main.layoutManager.uiGroup.add_child(shell);
+        shell.set_position(Math.max(24, Math.round(x)), Math.max(40, Math.round(y)));
+        this._detached.push(det);
+        this._refreshDetached(det);
+    }
+
+    _refreshDetached(det) {
+        this.buildPanelContents(det.actor, det.modId, {
+            detached: true,
+            range: det.range,
+            onRangeChange: r => {
+                det.range = r;
+                this.requestHistoryForModule(det.modId, r);
+                this._refreshDetached(det);
+            },
+            onCloseDetached: () => {
+                this.hideFlyout();
+                Main.layoutManager.uiGroup.remove_child(det.actor);
+                det.actor.destroy();
+                this._detached = this._detached.filter(d => d !== det);
+            },
+            anchorActor: det.actor,
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Hover-Over-Charts Expanded Liquid Glass Detail Flyout
+    // -----------------------------------------------------------------------
+    showFlyout(kind, anchorActor, cardActor, range, onRangeSync) {
+        this._flyoutMeta = {kind, anchorActor, cardActor, range, hoverIdx: -1, onRangeSync};
+        if (!this._flyout) {
+            this._flyout = new St.BoxLayout({
+                vertical: true,
+                reactive: true,
+                style_class: 'ostat-glass-shell ostat-flyout-shell',
+            });
+            this._flyout.connect('leave-event', () => {
+                this.hideFlyout();
+            });
+            Main.layoutManager.uiGroup.add_child(this._flyout);
+        }
+        this._redrawFlyout();
+    }
+
+    hideFlyout() {
+        if (this._flyout) {
+            Main.layoutManager.uiGroup.remove_child(this._flyout);
+            this._flyout.destroy();
+            this._flyout = null;
+        }
+        this._flyoutMeta = null;
+    }
+
+    _redrawFlyout() {
+        if (!this._flyout || !this._flyoutMeta || !this.state.snapshot) return;
+        const {kind, anchorActor, cardActor, range, onRangeSync} = this._flyoutMeta;
+        const snap = this.state.snapshot;
+        const hist = this.state.history;
+        const cfg = this.state.config;
+        const pal = getPalette(cfg.theme);
+
+        this._flyout.destroy_all_children();
+        this._flyout.set_style_class_name(`ostat-glass-shell ostat-flyout-shell ${pal.cls}`);
+
+        // Position left of panel if space allows, else right
+        const [px, py] = anchorActor.get_transformed_position();
+        const [pw] = anchorActor.get_transformed_size();
+        const [, cy] = cardActor.get_transformed_position();
+        const mon = Main.layoutManager.primaryMonitor;
+        let fx = px - 396 - 10;
+        if (fx < mon.x + 8) fx = Math.min(mon.x + mon.width - 404, px + pw + 10);
+        const fy = Math.max(mon.y + 34, Math.min(mon.y + mon.height - 240, cy));
+        this._flyout.set_position(Math.round(fx), Math.round(fy));
+
+        const card = new St.BoxLayout({vertical: true, style_class: 'ostat-card'});
+        const hdr = new St.BoxLayout({style_class: 'ostat-row'});
+        const titleMap = {
+            cpu: 'CPU', cores: 'CPU CORES', gpu: 'GPU',
+            memory: 'MEMORY PRESSURE', disk: 'DISK ACTIVITY',
+            network: 'NETWORK', temp: 'TEMPERATURE', battery: 'BATTERY',
+        };
+        hdr.add_child(new St.Label({
+            text: titleMap[kind] || 'DETAILS',
+            style_class: 'ostat-section-title',
+            x_expand: true,
+        }));
+
+        if (kind !== 'cores') {
+            for (const r of ['Live', '1h', '24h', '7d', '30d']) {
+                const btn = new St.Button({
+                    label: r,
+                    style_class: `ostat-pill ${range === r ? 'ostat-pill-active' : ''}`,
+                });
+                btn.connect('clicked', () => {
+                    this._flyoutMeta.range = r;
+                    this.requestHistoryForModule(kind === 'temp' ? 'sensors' : kind, r);
+                    if (onRangeSync) onRangeSync(r);
+                    this._redrawFlyout();
+                });
+                hdr.add_child(btn);
+            }
+        }
+        card.add_child(hdr);
+
+        const tipLabel = new St.Label({
+            text: 'Hover over chart to inspect samples',
+            style_class: 'ostat-label-secondary',
+        });
+
+        const canvas = new St.DrawingArea({width: 356, height: 128, reactive: true});
+        canvas.connect('motion-event', (a, ev) => {
+            const [ex] = ev.get_coords();
+            const [ax] = a.get_transformed_position();
+            const [aw] = a.get_transformed_size();
+            const frac = Math.max(0, Math.min(1, (ex - ax) / Math.max(1, aw)));
+            const seriesLen = this._flyoutSeriesLen(kind, range);
+            this._flyoutMeta.hoverIdx = Math.round(frac * Math.max(0, seriesLen - 1));
+            a.queue_repaint();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        canvas.connect('repaint', area => {
+            const cr = area.get_context();
+            const [w, h] = area.get_surface_size();
+            const hi = this._flyoutMeta?.hoverIdx ?? -1;
+            if (kind === 'cpu') {
+                const s = range === 'Live' ? hist.cpu : (this.state.sqlSeries[`cpu:${range}`] || hist.cpu);
+                drawStackedHistogram(cr, w, h, s, pal, 96, hi);
+                if (hi >= 0 && s[hi]) {
+                    tipLabel.set_text(`User ${s[hi][0].toFixed(1)}% · System ${s[hi][1].toFixed(1)}% · Total ${(s[hi][0] + s[hi][1]).toFixed(1)}%`);
+                }
+            } else if (kind === 'cores') {
+                drawCoreBars(cr, w, h, snap.cpu.cores, pal, hi);
+                if (hi >= 0 && snap.cpu.cores[hi]) {
+                    const c = snap.cpu.cores[hi];
+                    tipLabel.set_text(`Core ${hi + 1}: ${c.total_pct.toFixed(1)}% (U ${c.user_pct.toFixed(1)}% · S ${c.system_pct.toFixed(1)}%)`);
+                }
+            } else if (kind === 'memory') {
+                const s = range === 'Live' ? hist.memory_pressure : (this.state.sqlSeries[`memory:${range}`] || hist.memory_pressure);
+                drawSmoothAreaChart(cr, w, h, s, 100, pal.memApp, pal, hi);
+                if (hi >= 0 && s[hi] !== undefined) tipLabel.set_text(`Memory Pressure: ${s[hi].toFixed(1)}%`);
+            } else if (kind === 'disk') {
+                const s = range === 'Live' ? hist.disk_io : (this.state.sqlSeries[`disk:${range}`] || hist.disk_io);
+                drawCenteredWaveform(cr, w, h, s, pal.diskRead, pal.diskWrite, pal, 96, hi);
+                if (hi >= 0 && s[hi]) tipLabel.set_text(`Read ${formatRate(s[hi][0])} · Write ${formatRate(s[hi][1])}`);
+            } else if (kind === 'network') {
+                const raw = range === 'Live' ? hist.network : (this.state.sqlSeries[`network:${range}`] || hist.network);
+                const s = raw.map(([d, u]) => [u, d]);
+                drawCenteredWaveform(cr, w, h, s, pal.netUp, pal.netDown, pal, 96, hi);
+                if (hi >= 0 && s[hi]) tipLabel.set_text(`↑ ${formatRate(s[hi][0])} · ↓ ${formatRate(s[hi][1])}`);
+            } else if (kind === 'temp') {
+                const s = range === 'Live' ? hist.cpu_temp_c : (this.state.sqlSeries[`temp:${range}`] || hist.cpu_temp_c);
+                drawSmoothAreaChart(cr, w, h, s, 105, pal.cpuSys, pal, hi);
+                if (hi >= 0 && s[hi] !== undefined) tipLabel.set_text(`Temperature: ${formatTemp(s[hi], cfg.fahrenheit)}`);
+            } else {
+                const s = hist.gpu || [];
+                drawSmoothAreaChart(cr, w, h, s, 100, pal.gpu, pal, hi);
+            }
+            cr.$dispose();
+        });
+        card.add_child(canvas);
+        card.add_child(tipLabel);
+        this._flyout.add_child(card);
+    }
+
+    _flyoutSeriesLen(kind, range) {
+        const h = this.state.history;
+        if (!h) return 0;
+        if (kind === 'cores') return this.state.snapshot?.cpu?.cores?.length || 0;
+        if (kind === 'cpu') return (range === 'Live' ? h.cpu : (this.state.sqlSeries[`cpu:${range}`] || h.cpu)).length;
+        if (kind === 'memory') return (range === 'Live' ? h.memory_pressure : (this.state.sqlSeries[`memory:${range}`] || h.memory_pressure)).length;
+        if (kind === 'disk') return (range === 'Live' ? h.disk_io : (this.state.sqlSeries[`disk:${range}`] || h.disk_io)).length;
+        if (kind === 'network') return (range === 'Live' ? h.network : (this.state.sqlSeries[`network:${range}`] || h.network)).length;
+        if (kind === 'temp') return (range === 'Live' ? h.cpu_temp_c : (this.state.sqlSeries[`temp:${range}`] || h.cpu_temp_c)).length;
+        return (h.gpu || []).length;
+    }
+
+    // -----------------------------------------------------------------------
+    // Full 10-Panel Liquid Glass Builder (used by BOTH Popovers & Detached Widgets!)
+    // -----------------------------------------------------------------------
+    buildPanelContents(container, modId, opts) {
+        const snap = this.state.snapshot;
+        const hist = this.state.history;
+        const cfg = this.state.config;
+        if (!snap || !cfg) return;
+        const pal = getPalette(cfg.theme);
+
+        container.destroy_all_children();
+        container.set_style_class_name(
+            `ostat-glass-shell ${opts.detached ? 'ostat-detached-shell' : ''} ${pal.cls}`
+        );
+
+        // Top drag handle pill
+        container.add_child(new St.Widget({style_class: 'ostat-drag-grip'}));
+
+        const mkCard = (flyoutKind = null) => {
+            const card = new St.BoxLayout({vertical: true, reactive: !!flyoutKind, style_class: 'ostat-card'});
+            if (flyoutKind) {
+                card.connect('enter-event', () => {
+                    card.add_style_class_name('ostat-card-hover-focus');
+                    this.showFlyout(flyoutKind, opts.anchorActor, card, opts.range, opts.onRangeChange);
+                });
+                card.connect('leave-event', () => {
+                    card.remove_style_class_name('ostat-card-hover-focus');
+                });
+            }
+            container.add_child(card);
+            return card;
+        };
+
+        const addRow = (card, left, right, mono = true) => {
+            const row = new St.BoxLayout({style_class: 'ostat-row'});
+            row.add_child(new St.Label({text: left, style_class: 'ostat-label-secondary', x_expand: true}));
+            row.add_child(new St.Label({text: right, style_class: mono ? 'ostat-value-mono' : 'ostat-label-secondary'}));
+            card.add_child(row);
+        };
+
+        const addHeader = (card, title, rightText = null, showRanges = false) => {
+            const hdr = new St.BoxLayout({style_class: 'ostat-row'});
+            hdr.add_child(new St.Label({text: title, style_class: 'ostat-section-title', x_expand: true}));
+            if (rightText) hdr.add_child(new St.Label({text: rightText, style_class: 'ostat-value-mono'}));
+            if (showRanges) {
+                for (const r of ['Live', '1h', '24h', '7d', '30d']) {
+                    const b = new St.Button({
+                        label: r,
+                        style_class: `ostat-pill ${opts.range === r ? 'ostat-pill-active' : ''}`,
+                    });
+                    b.connect('clicked', () => opts.onRangeChange(r));
+                    hdr.add_child(b);
+                }
+            }
+            card.add_child(hdr);
+        };
+
+        if (modId === 'cpu' || modId === 'combined') {
+            const c1 = mkCard('cpu');
+            addHeader(c1, `CPU  ${formatTemp(snap.sensors.cpu_temp_c, cfg.fahrenheit)}`, null, true);
+            const canvas = new St.DrawingArea({width: 296, height: 48});
+            canvas.connect('repaint', a => {
+                const cr = a.get_context();
+                const [w, h] = a.get_surface_size();
+                drawStackedHistogram(cr, w, h, hist.cpu, pal, 56);
+                cr.$dispose();
+            });
+            c1.add_child(canvas);
+            addRow(c1, `● User ${Math.round(snap.cpu.user_pct)}%`, `● System ${Math.round(snap.cpu.system_pct)}%`);
+
+            if (modId === 'cpu') {
+                const c2 = mkCard('cores');
+                const rings = new St.DrawingArea({width: 296, height: 24});
+                rings.connect('repaint', a => {
+                    const cr = a.get_context();
+                    const [w, h] = a.get_surface_size();
+                    const ordered = [
+                        ...snap.cpu.cores.filter(co => !co.is_efficiency),
+                        ...snap.cpu.cores.filter(co => co.is_efficiency),
+                    ].slice(0, 18);
+                    const slot = w / Math.max(1, ordered.length);
+                    const rad = Math.min(8, slot * 0.36);
+                    for (let i = 0; i < ordered.length; i++) {
+                        const col = ordered[i].is_efficiency ? pal.ecore : pal.pcore;
+                        drawRingGauge(cr, (i + 0.5) * slot, h / 2, rad, 2.2, Math.max(0.12, ordered[i].total_pct / 100), pal.well, col);
+                    }
+                    cr.$dispose();
+                });
+                c2.add_child(rings);
+                addRow(c2, `Performance Cores (${snap.cpu.performance_cores})`, `${Math.round(snap.cpu.total_pct)}%`);
+                addRow(c2, `Load · Uptime`, `${snap.cpu.load_1m.toFixed(2)} · ${formatUptime(snap.cpu.uptime_secs)}`);
+
+                const c3 = mkCard();
+                addHeader(c3, 'CPU PROCESSES');
+                for (const p of snap.processes.top_cpu.slice(0, cfg.process_count || 5)) {
+                    addRow(c3, p.name.slice(0, 24), `${p.cpu_pct.toFixed(1)}%`);
+                }
+            }
+        }
+
+        if (modId === 'memory' || modId === 'combined') {
+            const m = snap.memory;
+            const c1 = mkCard('memory');
+            addHeader(c1, 'MEMORY', `${Math.round(m.used_pct)}%`);
+            const rings = new St.DrawingArea({width: 296, height: 86});
+            rings.connect('repaint', a => {
+                const cr = a.get_context();
+                const [w, h] = a.get_surface_size();
+                drawRingGauge(cr, w * 0.28, h * 0.5, 34, 5.2, m.pressure_pct / 100, pal.well, pal.cpuUser);
+                const t = Math.max(1, m.total_bytes);
+                drawMultiSegmentRing(cr, w * 0.72, h * 0.5, 34, 5.2, pal.well, [
+                    [m.app_bytes / t, pal.memApp],
+                    [m.wired_bytes / t, pal.memWired],
+                    [m.compressed_bytes / t, pal.memComp],
+                ]);
+                cr.$dispose();
+            });
+            c1.add_child(rings);
+            addRow(c1, `Pressure ${Math.round(m.pressure_pct)}% · App ${formatBytes(m.app_bytes)}`, `Free ${formatBytes(m.free_bytes)}`);
+            if (modId === 'memory') {
+                addRow(c1, `Wired ${formatBytes(m.wired_bytes)} · Swap`, `${formatBytes(m.swap_used_bytes)} / ${formatBytes(m.swap_total_bytes)}`);
+                const c2 = mkCard();
+                addHeader(c2, 'PROCESSES');
+                for (const p of snap.processes.top_memory.slice(0, cfg.process_count || 5)) {
+                    addRow(c2, p.name.slice(0, 24), formatBytes(p.memory_bytes));
+                }
+            }
+        }
+
+        if (modId === 'disks') {
+            const c1 = mkCard();
+            addHeader(c1, 'VOLUMES');
+            for (const v of snap.disks.volumes.slice(0, 4)) {
+                addRow(c1, `${v.name} (${Math.round(v.used_pct)}%)`, `${formatBytes(v.free_bytes)} free`);
+            }
+            const c2 = mkCard('disk');
+            addHeader(c2, 'ACTIVITY', null, true);
+            addRow(c2, `● Read ${formatRate(snap.disks.activity.read_bytes_per_sec)}`, `● Write ${formatRate(snap.disks.activity.write_bytes_per_sec)}`);
+            const canvas = new St.DrawingArea({width: 296, height: 50});
+            canvas.connect('repaint', a => {
+                const cr = a.get_context();
+                const [w, h] = a.get_surface_size();
+                drawCenteredWaveform(cr, w, h, hist.disk_io, pal.diskRead, pal.diskWrite, pal, 56);
+                cr.$dispose();
+            });
+            c2.add_child(canvas);
+        }
+
+        if (modId === 'network' || modId === 'combined') {
+            const c1 = mkCard('network');
+            addHeader(c1, `NETWORK · ${snap.network.primary_interface || 'Auto'}`, null, modId === 'network');
+            addRow(c1, `↑ ${formatRate(snap.network.total_tx_bytes_per_sec)}`, `↓ ${formatRate(snap.network.total_rx_bytes_per_sec)}`);
+            const canvas = new St.DrawingArea({width: 296, height: 50});
+            canvas.connect('repaint', a => {
+                const cr = a.get_context();
+                const [w, h] = a.get_surface_size();
+                const ser = (hist.network || []).map(([d, u]) => [u, d]);
+                drawCenteredWaveform(cr, w, h, ser, pal.netUp, pal.netDown, pal, 56);
+                cr.$dispose();
+            });
+            c1.add_child(canvas);
+            if (modId === 'network') {
+                const c2 = mkCard();
+                addHeader(c2, 'ADDRESSES & PING');
+                const prim = snap.network.interfaces.find(i => i.is_primary) || snap.network.interfaces[0];
+                addRow(c2, 'Public IP', snap.network.public_ip || 'Detecting…');
+                addRow(c2, 'Local IPv4', prim?.ipv4 || '—');
+                addRow(c2, `Ping (${snap.network.ping.host})`, snap.network.ping.latency_ms ? `${snap.network.ping.latency_ms.toFixed(1)} ms` : '—');
+            }
+        }
+
+        if (modId === 'sensors' || modId === 'combined') {
+            const c1 = mkCard('temp');
+            addHeader(c1, 'SENSORS', `CPU ${formatTemp(snap.sensors.cpu_temp_c, cfg.fahrenheit)}`);
+            for (const t of snap.sensors.temperatures.slice(0, modId === 'sensors' ? 10 : 3)) {
+                addRow(c1, t.label, formatTemp(t.value, cfg.fahrenheit));
+            }
+            if (modId === 'sensors' && snap.sensors.fans.length > 0) {
+                const cf = mkCard();
+                addHeader(cf, 'FANS');
+                for (const f of snap.sensors.fans) {
+                    addRow(cf, f.label, `${Math.round(f.actual_rpm)} rpm`);
+                }
+            }
+        }
+
+        if (modId === 'battery') {
+            const b = snap.battery;
+            const c1 = mkCard('battery');
+            addHeader(c1, 'POWER', b.present ? `${Math.round(b.percentage)}%` : 'AC Power');
+            addRow(c1, 'Source', b.power_source);
+            if (b.present) {
+                addRow(c1, 'Health · Cycles', `${Math.round(b.health_pct || 100)}% · ${b.cycle_count ?? '—'}`);
+            }
+        }
+
+        if (modId === 'weather') {
+            const wx = snap.weather;
+            const c1 = mkCard();
+            addHeader(c1, wx.location_name || 'WEATHER', wx.available ? formatTemp(wx.temp_c, cfg.fahrenheit) : '--°');
+            if (wx.available) {
+                addRow(c1, wx.condition, `H ${formatTemp(wx.high_c, cfg.fahrenheit)} / L ${formatTemp(wx.low_c, cfg.fahrenheit)}`);
+                addRow(c1, `Humidity ${wx.humidity_pct}%`, `Wind ${Math.round(wx.wind_kmh)} km/h`);
+            }
+        }
+
+        if (modId === 'astronomy') {
+            const ast = snap.astronomy;
+            const c1 = mkCard();
+            addHeader(c1, 'ASTRONOMY', `${Math.round(ast.moon_illumination_pct)}% Moon`);
+            addRow(c1, ast.moon_phase_name, `Seeing ${ast.seeing_score}/100`);
+            addRow(c1, `Sunrise ${ast.sunrise || '—'}`, `Sunset ${ast.sunset || '—'}`);
+        }
+
+        if (modId === 'clock') {
+            const c1 = mkCard();
+            addHeader(c1, 'TIME & WORLD CLOCKS', new Date().toLocaleTimeString());
+            addRow(c1, 'Date', new Date().toDateString());
+            for (const wc of (cfg.world_clocks || []).filter(w => w.enabled).slice(0, 5)) {
+                const d = new Date(Date.now() + wc.utc_offset_minutes * 60000);
+                const hh = String(d.getUTCHours()).padStart(2, '0');
+                const mm = String(d.getUTCMinutes()).padStart(2, '0');
+                addRow(c1, wc.name, `${hh}:${mm}`);
+            }
+        }
+
+        // Bottom App Launcher & Detach/Theme/Settings Dock
+        const dock = new St.BoxLayout({style_class: 'ostat-dock', x_align: Clutter.ActorAlign.CENTER});
+        const dockItems = opts.detached
+            ? [
+                {lbl: '📊', tip: 'System Monitor', fn: () => GLib.spawn_command_line_async('gnome-system-monitor')},
+                {lbl: '⌨', tip: 'Terminal', fn: () => GLib.spawn_command_line_async('gnome-terminal')},
+                {lbl: '⚙', tip: 'Settings', fn: () => this.openPreferences()},
+                {lbl: '◐', tip: 'Cycle Theme', fn: () => this.sendCommand({cmd: 'cycle_theme'})},
+                {lbl: '✕', tip: 'Close Widget', fn: opts.onCloseDetached},
+            ]
+            : [
+                {lbl: '📊', tip: 'System Monitor', fn: () => GLib.spawn_command_line_async('gnome-system-monitor')},
+                {lbl: '⌨', tip: 'Terminal', fn: () => GLib.spawn_command_line_async('gnome-terminal')},
+                {lbl: '↗', tip: 'Detach to Desktop', fn: opts.onDetach},
+                {lbl: '⚙', tip: 'Settings', fn: () => this.openPreferences()},
+                {lbl: '◐', tip: 'Cycle Theme', fn: () => this.sendCommand({cmd: 'cycle_theme'})},
+            ];
+        for (const it of dockItems) {
+            const b = new St.Button({label: it.lbl, style_class: 'ostat-dock-btn'});
+            b.connect('clicked', it.fn);
+            dock.add_child(b);
+        }
+        container.add_child(dock);
+    }
+}

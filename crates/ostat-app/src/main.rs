@@ -1,0 +1,363 @@
+#[cfg(target_os = "macos")]
+mod cg;
+#[cfg(target_os = "windows")]
+#[path = "win_canvas.rs"]
+mod cg;
+mod cli;
+mod config;
+mod daemon;
+#[cfg(target_os = "macos")]
+mod menubar;
+#[cfg(target_os = "macos")]
+mod menubar_widgets;
+#[cfg(target_os = "windows")]
+mod menubar_widgets {
+    pub use crate::cg::display_refresh_fps;
+}
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod panels;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod settings_ui;
+mod theme;
+mod tokens;
+#[cfg(target_os = "windows")]
+mod win_ui;
+
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
+#[cfg(target_os = "macos")]
+use std::thread;
+#[cfg(target_os = "macos")]
+use std::time::Duration;
+
+#[cfg(target_os = "macos")]
+use ostat_core::TelemetryCollector;
+#[cfg(target_os = "macos")]
+use ostat_history::HistoryStore;
+
+#[cfg(target_os = "macos")]
+use crate::cg::{CGRect, Canvas};
+#[cfg(target_os = "macos")]
+use crate::config::AppConfig;
+#[cfg(target_os = "macos")]
+use crate::panels::{
+    render_detail_flyout, render_panel, DetailChartKind, PanelKind, PanelUiState,
+};
+#[cfg(target_os = "macos")]
+use crate::settings_ui::{render_settings_window, SettingsUiState};
+#[cfg(target_os = "macos")]
+use crate::theme::{Rgba, ThemeId};
+
+fn print_help() {
+    println!(
+        "OStatMenus — Pure-Rust System Monitor (Liquid Glass Edition · macOS & GNOME)\n\
+         \n\
+         USAGE:\n\
+           ostatmenus                              Launch native macOS menu bar app (or GNOME daemon on Linux)\n\
+           ostatmenus daemon [--interval N]        Stream NDJSON telemetry + accept JSON commands (GNOME backend)\n\
+           ostatmenus snapshot [--json]            Print a live telemetry snapshot\n\
+           ostatmenus watch [--interval N] [--count N]\n\
+                                                   Stream live telemetry in terminal\n\
+           ostatmenus history [--limit N]          Inspect recorded SQLite history\n\
+           ostatmenus export-previews <dir>        Render 2x Retina PNG previews (macOS)\n\
+           ostatmenus --help                       Show this help"
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn run_export_previews(dir: &str) {
+    let out_dir = PathBuf::from(dir);
+    let _ = std::fs::create_dir_all(&out_dir);
+    let cfg = AppConfig::load();
+    let mut collector = TelemetryCollector::with_options(
+        60,
+        cfg.custom_weather_city.clone(),
+        cfg.ping_host.clone(),
+    );
+    // Collect a few live samples so graphs & weather/ping populate cleanly
+    for _ in 0..8 {
+        let _ = collector.sample();
+        thread::sleep(Duration::from_millis(160));
+    }
+    let snap = collector.sample();
+    let db = HistoryStore::open(&AppConfig::history_db_path()).ok();
+    let ui = PanelUiState::default();
+
+    let kinds = [
+        ("cpu", PanelKind::Cpu),
+        ("memory", PanelKind::Memory),
+        ("disks", PanelKind::Disks),
+        ("network", PanelKind::Network),
+        ("sensors", PanelKind::Sensors),
+        ("battery", PanelKind::Battery),
+        ("time", PanelKind::Time),
+        ("astronomy", PanelKind::Astronomy),
+        ("weather", PanelKind::Weather),
+        ("combined", PanelKind::Combined),
+    ];
+    for (name, kind) in kinds {
+        if let Some(p) = render_panel(kind, &snap, &collector.history, db.as_ref(), &cfg, &ui) {
+            let path = out_dir.join(format!("panel_{name}.png"));
+            if let Err(e) = p.image.save_png(&path) {
+                eprintln!("Failed saving {}: {e}", path.display());
+            } else {
+                println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
+            }
+        }
+    }
+
+    for (tidx, tname, open_picker) in [
+        (0, "general", false),
+        (3, "studio_cpu", true),
+        (4, "studio_memory", true),
+        (5, "studio_disks", true),
+        (6, "studio_network", true),
+        (7, "studio_sensors", true),
+        (11, "studio_combined", false),
+    ] {
+        let sui = SettingsUiState {
+            active_tab: tidx,
+            hover_pos: None,
+            token_picker_open: open_picker,
+            token_picker_scroll: 0.0,
+        };
+        if let Some(rs) = render_settings_window(&cfg, Some(&snap), &collector.history, db.as_ref(), &[], &sui) {
+            let path = out_dir.join(format!("settings_{tname}.png"));
+            if let Err(e) = rs.image.save_png(&path) {
+                eprintln!("Failed saving {}: {e}", path.display());
+            } else {
+                println!("Saved {}", path.display());
+            }
+        }
+    }
+
+    // Also render a composite live macOS menu bar strip showing all composable tokens side-by-side!
+    let pal = cfg.theme.palette();
+    let text_col = Rgba(0.97, 0.98, 1.0, 0.98);
+    let mods = ["sensors", "network", "disks", "cpu", "memory", "battery", "astronomy", "clock", "weather"];
+    let mut strip_w = 16.0;
+    for m in mods {
+        let toks = cfg.tokens_for(m);
+        for &t in toks {
+            strip_w += tokens::token_width(t, &snap, &cfg) + 5.0;
+        }
+        strip_w += 14.0;
+    }
+    if let Some(c) = Canvas::new(strip_w, 28.0, 2.0) {
+        c.fill_rect(0.0, 0.0, strip_w, 28.0, Rgba(0.05, 0.04, 0.06, 1.0));
+        let mut x = 10.0;
+        for m in mods {
+            for &t in cfg.tokens_for(m) {
+                tokens::draw_token(&c, x, 3.0, t, &snap, &collector.history, &cfg, &pal, text_col);
+                x += tokens::token_width(t, &snap, &cfg) + 5.0;
+            }
+            x += 14.0;
+        }
+        if let Some(img) = c.finish() {
+            let path = out_dir.join("menubar_strip.png");
+            let _ = img.save_png(&path);
+            println!("Saved {}", path.display());
+        }
+    }
+
+    // Composite Liquid Glass translucence showcase + Expanded Hover Flyout + Detached Widget!
+    let mut cpu_ui = PanelUiState::default();
+    cpu_ui.detached = true;
+    cpu_ui.pinned_on_top = true;
+    cpu_ui.active_flyout = Some(DetailChartKind::CpuHistory);
+    if let (Some(cpu_p), Some(flyout_cpu), Some(flyout_cores)) = (
+        render_panel(PanelKind::Cpu, &snap, &collector.history, db.as_ref(), &cfg, &cpu_ui),
+        render_detail_flyout(
+            DetailChartKind::CpuHistory,
+            &snap,
+            &collector.history,
+            db.as_ref(),
+            &cfg,
+            ostat_history::HistoryRange::OneHour,
+            Some((210.0, 110.0)),
+        ),
+        render_detail_flyout(
+            DetailChartKind::CpuCores,
+            &snap,
+            &collector.history,
+            db.as_ref(),
+            &cfg,
+            ostat_history::HistoryRange::Live,
+            Some((120.0, 110.0)),
+        ),
+    ) {
+        let sw = 796.0;
+        let sh = 690.0;
+        if let Some(c) = Canvas::new(sw, sh, 2.0) {
+            c.fill_rounded_gradient_v(0.0, 0.0, sw, sh, 0.0, Rgba(0.14, 0.28, 0.62, 1.0), Rgba(0.28, 0.10, 0.36, 1.0));
+            c.fill_circle(170.0, 500.0, 220.0, Rgba(0.18, 0.70, 0.94, 0.45));
+            c.fill_circle(630.0, 180.0, 240.0, Rgba(0.94, 0.36, 0.60, 0.45));
+
+            // Left: Expanded CPU History Flyout (matching Screenshot #2!) + Expanded Per-Core Flyout below
+            let fx = 24.0;
+            let fy1 = sh - flyout_cpu.height - 30.0;
+            c.fill_rounded_rect(fx - 4.0, fy1 - 4.0, flyout_cpu.width + 8.0, flyout_cpu.height + 8.0, 20.0, Rgba(0.0, 0.0, 0.0, 0.32));
+            c.draw_image(&flyout_cpu.image, CGRect::new(fx, fy1, flyout_cpu.width, flyout_cpu.height));
+
+            let fy2 = fy1 - flyout_cores.height - 20.0;
+            c.fill_rounded_rect(fx - 4.0, fy2 - 4.0, flyout_cores.width + 8.0, flyout_cores.height + 8.0, 20.0, Rgba(0.0, 0.0, 0.0, 0.32));
+            c.draw_image(&flyout_cores.image, CGRect::new(fx, fy2, flyout_cores.width, flyout_cores.height));
+
+            // Right: Detached CPU Desktop Widget with glowing blue hovered CPU card + Pin & Close controls!
+            let px = fx + flyout_cpu.width + 14.0;
+            let py = sh - cpu_p.height - 30.0;
+            c.fill_rounded_rect(px - 4.0, py - 4.0, cpu_p.width + 8.0, cpu_p.height + 8.0, 20.0, Rgba(0.0, 0.0, 0.0, 0.32));
+            c.draw_image(&cpu_p.image, CGRect::new(px, py, cpu_p.width, cpu_p.height));
+
+            if let Some(img) = c.finish() {
+                let path = out_dir.join("flyout_and_detached_showcase.png");
+                let _ = img.save_png(&path);
+                println!("Saved {}", path.display());
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn run_generate_icon(iconset_dir: &str) {
+    let dir = PathBuf::from(iconset_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let pal = ThemeId::LiquidGlassDark.palette();
+    let specs: &[(&str, f64)] = &[
+        ("icon_16x16.png", 16.0),
+        ("icon_16x16@2x.png", 32.0),
+        ("icon_32x32.png", 32.0),
+        ("icon_32x32@2x.png", 64.0),
+        ("icon_128x128.png", 128.0),
+        ("icon_128x128@2x.png", 256.0),
+        ("icon_256x256.png", 256.0),
+        ("icon_256x256@2x.png", 512.0),
+        ("icon_512x512.png", 512.0),
+        ("icon_512x512@2x.png", 1024.0),
+    ];
+    for &(fname, px) in specs {
+        if let Some(c) = Canvas::new(px, px, 1.0) {
+            let pad = px * 0.08;
+            let sz = px - pad * 2.0;
+            let rad = sz * 0.22;
+            // Deep obsidian-sapphire macOS squircle
+            c.fill_rounded_gradient_v(
+                pad,
+                pad,
+                sz,
+                sz,
+                rad,
+                Rgba(0.11, 0.16, 0.26, 1.0),
+                Rgba(0.05, 0.07, 0.12, 1.0),
+            );
+            c.stroke_rounded_rect(pad, pad, sz, sz, rad, (px * 0.015).max(1.0), Rgba(1.0, 1.0, 1.0, 0.22));
+            // Luminous concentric telemetry rings
+            let cx = px * 0.5;
+            let cy = px * 0.5;
+            c.draw_ring_gauge(cx, cy, sz * 0.33, (sz * 0.085).max(1.5), 0.74, Rgba(1.0, 1.0, 1.0, 0.10), pal.cpu_user);
+            c.draw_ring_gauge(cx, cy, sz * 0.21, (sz * 0.075).max(1.2), 0.58, Rgba(1.0, 1.0, 1.0, 0.08), pal.ecore);
+            c.fill_circle(cx, cy, sz * 0.075, pal.cpu_sys);
+            if let Some(img) = c.finish() {
+                let _ = img.save_png(&dir.join(fname));
+            }
+        }
+    }
+    println!("Generated Liquid Glass iconset in {}", dir.display());
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        #[cfg(target_os = "macos")]
+        {
+            menubar::run_menubar_app();
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            win_ui::run_windows_app(false);
+            return;
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            daemon::run_daemon(None);
+            return;
+        }
+    }
+
+    match args[0].as_str() {
+        #[cfg(target_os = "macos")]
+        "menubar" => menubar::run_menubar_app(),
+        #[cfg(target_os = "windows")]
+        "settings" => win_ui::run_windows_app(true),
+        #[cfg(target_os = "windows")]
+        "gui" => win_ui::run_windows_app(false),
+        #[cfg(target_os = "windows")]
+        "test-panels" => win_ui::test_all_panels(),
+        "daemon" => {
+            let mut interval = None;
+            let mut i = 1;
+            while i < args.len() {
+                if args[i] == "--interval" && i + 1 < args.len() {
+                    interval = args[i + 1].parse().ok();
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            daemon::run_daemon(interval);
+        }
+        "snapshot" => {
+            let json = args.iter().any(|a| a == "--json");
+            cli::run_snapshot(json);
+        }
+        "watch" => {
+            let mut interval = 2u64;
+            let mut count = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--interval" if i + 1 < args.len() => {
+                        interval = args[i + 1].parse().unwrap_or(2);
+                        i += 2;
+                    }
+                    "--count" if i + 1 < args.len() => {
+                        count = args[i + 1].parse().ok();
+                        i += 2;
+                    }
+                    _ => i += 1,
+                }
+            }
+            cli::run_watch(interval, count);
+        }
+        "history" => {
+            let mut limit = 20i64;
+            let mut i = 1;
+            while i < args.len() {
+                if args[i] == "--limit" && i + 1 < args.len() {
+                    limit = args[i + 1].parse().unwrap_or(20);
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            cli::run_history(limit);
+        }
+        #[cfg(target_os = "macos")]
+        "export-previews" => {
+            let dir = args.get(1).map(|s| s.as_str()).unwrap_or("/tmp/ostat_previews");
+            run_export_previews(dir);
+        }
+        #[cfg(target_os = "macos")]
+        "generate-icon" => {
+            let dir = args.get(1).map(|s| s.as_str()).unwrap_or("/tmp/OStatMenus.iconset");
+            run_generate_icon(dir);
+        }
+        "-h" | "--help" | "help" => print_help(),
+        other => {
+            eprintln!("Unknown command: {other}\n");
+            print_help();
+            std::process::exit(1);
+        }
+    }
+}

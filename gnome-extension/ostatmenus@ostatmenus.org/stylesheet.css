@@ -1,0 +1,175 @@
+/* OStatMenus — Liquid Glass Edition for GNOME Shell 45/46/47/48 */
+
+.ostat-panel-btn {
+    padding: 0 5px;
+    margin: 0 1px;
+    border-radius: 8px;
+    transition-duration: 140ms;
+}
+
+.ostat-panel-btn:hover,
+.ostat-panel-btn:active {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+/* Outer Liquid Glass Shell (Dropdown Popover, Detached Widget, Expanded Flyout) */
+.ostat-glass-shell {
+    border-radius: 18px;
+    padding: 10px;
+    border: 1px solid rgba(214, 230, 255, 0.24);
+    box-shadow:
+        0 18px 42px rgba(0, 0, 0, 0.48),
+        inset 0 1px 0 rgba(255, 255, 255, 0.34);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(26, 34, 58, 0.72);
+    background-gradient-end: rgba(11, 15, 28, 0.80);
+    color: rgba(250, 252, 255, 0.98);
+    font-family: "Inter", "Ubuntu", "Cantarell", sans-serif;
+}
+
+.ostat-theme-light {
+    border: 1px solid rgba(255, 255, 255, 0.65);
+    box-shadow:
+        0 16px 38px rgba(15, 23, 42, 0.22),
+        inset 0 1px 0 rgba(255, 255, 255, 0.90);
+    background-gradient-start: rgba(246, 250, 255, 0.78);
+    background-gradient-end: rgba(232, 240, 252, 0.84);
+    color: rgba(18, 24, 38, 0.96);
+}
+
+.ostat-theme-oled {
+    border: 1px solid rgba(160, 240, 255, 0.20);
+    background-gradient-start: rgba(8, 11, 18, 0.86);
+    background-gradient-end: rgba(3, 5, 10, 0.92);
+}
+
+.ostat-theme-nord {
+    border: 1px solid rgba(216, 232, 248, 0.24);
+    background-gradient-start: rgba(46, 56, 74, 0.76);
+    background-gradient-end: rgba(32, 39, 54, 0.84);
+}
+
+.ostat-theme-sunset {
+    border: 1px solid rgba(255, 214, 196, 0.24);
+    background-gradient-start: rgba(54, 28, 42, 0.76);
+    background-gradient-end: rgba(26, 14, 24, 0.84);
+}
+
+/* Override default GNOME PopupMenu box chrome for pure Liquid Glass */
+.ostat-popup-menu .popup-menu-content {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+}
+
+/* Top-center drag pill */
+.ostat-drag-grip {
+    width: 38px;
+    height: 3px;
+    border-radius: 2px;
+    background-color: rgba(255, 255, 255, 0.36);
+    margin: 0 auto 6px auto;
+}
+
+/* Inner Translucent Frosted Card */
+.ostat-card {
+    border-radius: 11px;
+    padding: 9px 11px;
+    margin-bottom: 7px;
+    border: 1px solid rgba(214, 230, 255, 0.18);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(34, 43, 68, 0.44);
+    background-gradient-end: rgba(18, 23, 39, 0.40);
+    transition-duration: 120ms;
+}
+
+.ostat-theme-light .ostat-card {
+    border: 1px solid rgba(255, 255, 255, 0.62);
+    background-gradient-start: rgba(255, 255, 255, 0.62);
+    background-gradient-end: rgba(240, 246, 255, 0.52);
+}
+
+.ostat-card-hover-focus {
+    border: 1.5px solid rgba(107, 143, 255, 0.90);
+    box-shadow: 0 0 14px rgba(107, 143, 255, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+.ostat-section-title {
+    font-size: 9.5pt;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    color: rgba(143, 174, 242, 0.96);
+}
+
+.ostat-theme-light .ostat-section-title {
+    color: rgba(12, 110, 178, 0.95);
+}
+
+.ostat-value-mono {
+    font-family: "JetBrains Mono", "Ubuntu Mono", "DejaVu Sans Mono", monospace;
+    font-size: 9.8pt;
+    font-weight: 700;
+}
+
+.ostat-label-secondary {
+    font-size: 9.2pt;
+    color: rgba(206, 218, 238, 0.88);
+}
+
+.ostat-theme-light .ostat-label-secondary {
+    color: rgba(52, 66, 88, 0.88);
+}
+
+.ostat-row {
+    spacing: 8px;
+    padding: 2px 0;
+}
+
+.ostat-pill {
+    border-radius: 99px;
+    padding: 2px 7px;
+    font-size: 8.2pt;
+    font-weight: 600;
+    background-color: rgba(255, 255, 255, 0.10);
+    border: 1px solid transparent;
+    color: rgba(215, 224, 242, 0.90);
+}
+
+.ostat-pill:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+.ostat-pill-active {
+    background-color: rgba(97, 143, 255, 0.34);
+    border: 1px solid rgba(120, 162, 255, 0.72);
+    color: #ffffff;
+}
+
+.ostat-dock {
+    border-radius: 10px;
+    padding: 4px 6px;
+    border: 1px solid rgba(214, 230, 255, 0.18);
+    background-color: rgba(20, 26, 44, 0.45);
+    spacing: 4px;
+}
+
+.ostat-dock-btn {
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: 10pt;
+}
+
+.ostat-dock-btn:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.ostat-flyout-shell {
+    width: 396px;
+    min-height: 224px;
+}
+
+.ostat-detached-shell {
+    width: 340px;
+}

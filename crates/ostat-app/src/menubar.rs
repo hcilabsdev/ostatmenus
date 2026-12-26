@@ -1,0 +1,2651 @@
+use std::cell::RefCell;
+use std::ffi::{c_char, c_void, CString};
+use std::ptr;
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject};
+use objc2::{class, define_class, extern_class, msg_send, sel, ClassType};
+
+use ostat_core::alerts::AlertEngine;
+use ostat_core::{TelemetryCollector, TelemetrySnapshot};
+use ostat_history::{HistoryRange, HistoryStore};
+
+use crate::cg::{CGPoint, CGRect, OwnedCgImage};
+use crate::config::AppConfig;
+use crate::menubar_widgets::{
+    render_astronomy_widget, render_battery_widget, render_clock_widget, render_combined_widget,
+    render_cpu_widget, render_disk_widget, render_mem_widget, render_net_widget,
+    render_sensor_widget, render_weather_widget,
+};
+use crate::panels::{
+    render_detail_flyout, render_panel, DetailChartKind, HitRegion, HoverFlyoutRegion, PanelKind,
+    PanelUiState, UiAction, FLYOUT_H, FLYOUT_W, PANEL_WIDTH,
+};
+use crate::settings_ui::{
+    active_module_id, render_settings_window, token_picker_max_scroll, SettingsUiState,
+    SETTINGS_H, SETTINGS_W,
+};
+use crate::theme::{Rgba, ThemeId};
+use crate::tokens::{default_tokens_for, MenubarToken};
+
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {}
+#[link(name = "Foundation", kind = "framework")]
+extern "C" {}
+#[link(name = "QuartzCore", kind = "framework")]
+extern "C" {}
+
+const NS_VARIABLE_STATUS_ITEM_LENGTH: f64 = -1.0;
+
+struct StatusSlot {
+    kind: PanelKind,
+    item: Retained<AnyObject>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlyoutSource {
+    Popover,
+    Detached(u64),
+}
+
+struct PopoverHost {
+    panel: Retained<AnyObject>,
+    effect_view: Retained<AnyObject>,
+    is_glass: bool,
+    canvas_view: Retained<OStatPopoverView>,
+    open_kind: Option<PanelKind>,
+    hits: Vec<HitRegion>,
+    flyouts: Vec<HoverFlyoutRegion>,
+    current_image: Option<Retained<AnyObject>>,
+    ui: PanelUiState,
+    anchor_x: f64,
+    anchor_top_y: f64,
+    drag_start_screen: Option<CGPoint>,
+    win_start_origin: CGPoint,
+    pending_action: Option<UiAction>,
+    did_drag: bool,
+    detached_drag_id: Option<u64>,
+}
+
+struct DetachedHost {
+    id: u64,
+    kind: PanelKind,
+    panel: Retained<AnyObject>,
+    effect_view: Retained<AnyObject>,
+    is_glass: bool,
+    canvas_view: Retained<OStatDetachedView>,
+    hits: Vec<HitRegion>,
+    flyouts: Vec<HoverFlyoutRegion>,
+    current_image: Option<Retained<AnyObject>>,
+    ui: PanelUiState,
+    drag_start_screen: Option<CGPoint>,
+    win_start_origin: CGPoint,
+    pending_action: Option<UiAction>,
+    did_drag: bool,
+}
+
+struct FlyoutHost {
+    panel: Retained<AnyObject>,
+    effect_view: Retained<AnyObject>,
+    is_glass: bool,
+    canvas_view: Retained<OStatFlyoutView>,
+    active_kind: Option<DetailChartKind>,
+    source: Option<FlyoutSource>,
+    anchor_panel_frame: CGRect,
+    anchor_card_top_y: f64,
+    range: HistoryRange,
+    hover_pos: Option<(f64, f64)>,
+    hits: Vec<HitRegion>,
+    current_image: Option<Retained<AnyObject>>,
+}
+
+struct SettingsHost {
+    window: Retained<AnyObject>,
+    effect_view: Retained<AnyObject>,
+    is_glass: bool,
+    canvas_view: Retained<OStatSettingsView>,
+    hits: Vec<HitRegion>,
+    current_image: Option<Retained<AnyObject>>,
+    ui: SettingsUiState,
+    visible: bool,
+    dragging_token: Option<(&'static str, usize)>,
+    drag_start_x: f64,
+    did_drag_token: bool,
+    pending_token_remove: Option<UiAction>,
+}
+
+struct AppState {
+    config: AppConfig,
+    collector: TelemetryCollector,
+    history: Option<HistoryStore>,
+    alerts: AlertEngine,
+    controller: Retained<OStatController>,
+    timer: Option<Retained<AnyObject>>,
+    slots: Vec<StatusSlot>,
+    popover: PopoverHost,
+    detached: Vec<DetachedHost>,
+    next_detached_id: u64,
+    flyout: FlyoutHost,
+    settings: SettingsHost,
+    last_snapshot: Option<TelemetrySnapshot>,
+    tick_count: u64,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
+}
+
+extern_class!(
+    #[unsafe(super(NSObject))]
+    #[name = "NSView"]
+    struct RawNSView;
+);
+
+// ---------------------------------------------------------------------------
+// Custom Interactive Popover NSView
+// ---------------------------------------------------------------------------
+define_class!(
+    #[unsafe(super(RawNSView))]
+    #[name = "OStatPopoverView"]
+    struct OStatPopoverView;
+
+    impl OStatPopoverView {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> Bool {
+            Bool::YES
+        }
+
+        #[unsafe(method(isOpaque))]
+        fn is_opaque(&self) -> Bool {
+            Bool::NO
+        }
+
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: CGRect) {
+            STATE.with(|cell| {
+                let guard = cell.borrow();
+                if let Some(st) = guard.as_ref() {
+                    if let Some(img) = &st.popover.current_image {
+                        unsafe {
+                            let bounds: CGRect = msg_send![self, bounds];
+                            let zero = CGRect::default();
+                            // NSCompositingOperationSourceOver = 2
+                            let _: () = msg_send![
+                                &**img,
+                                drawInRect: bounds,
+                                fromRect: zero,
+                                operation: 2usize,
+                                fraction: 1.0f64
+                            ];
+                        }
+                    }
+                }
+            });
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: *mut AnyObject) {
+            let pt = event_local_point(self as *const Self as *const AnyObject, event);
+            let screen_pt = mouse_screen_location();
+            STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                if let Some(st) = guard.as_mut() {
+                    let frame: CGRect = unsafe { msg_send![&*st.popover.panel, frame] };
+                    st.popover.drag_start_screen = Some(screen_pt);
+                    st.popover.win_start_origin = frame.origin;
+                    st.popover.did_drag = false;
+                    st.popover.detached_drag_id = None;
+                    st.popover.pending_action = st
+                        .popover
+                        .hits
+                        .iter()
+                        .rev()
+                        .find(|h| h.rect.contains(pt.x, pt.y))
+                        .map(|h| h.action.clone());
+                }
+            });
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, _event: *mut AnyObject) {
+            let screen_pt = mouse_screen_location();
+            let drag_info = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let start = st.popover.drag_start_screen?;
+                let dx = screen_pt.x - start.x;
+                let dy = screen_pt.y - start.y;
+                if !st.popover.did_drag && (dx * dx + dy * dy).sqrt() < 7.0 {
+                    return None;
+                }
+                st.popover.did_drag = true;
+                st.popover.pending_action = None;
+                let target_origin = CGPoint {
+                    x: st.popover.win_start_origin.x + dx,
+                    y: st.popover.win_start_origin.y + dy,
+                };
+                Some((st.popover.detached_drag_id, target_origin))
+            });
+
+            if let Some((existing_det, target_origin)) = drag_info {
+                close_flyout();
+                if let Some(det_id) = existing_det {
+                    move_detached_window(det_id, target_origin);
+                } else if let Some(new_id) = detach_current_popover((0.0, 0.0), false) {
+                    STATE.with(|cell| {
+                        if let Some(st) = cell.borrow_mut().as_mut() {
+                            st.popover.detached_drag_id = Some(new_id);
+                        }
+                    });
+                    move_detached_window(new_id, target_origin);
+                }
+            }
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, _event: *mut AnyObject) {
+            let act = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let was_drag = st.popover.did_drag;
+                let det_created = st.popover.detached_drag_id.take();
+                st.popover.drag_start_screen = None;
+                st.popover.did_drag = false;
+                if det_created.is_some() {
+                    st.popover.open_kind = None;
+                    unsafe {
+                        let _: () = msg_send![&*st.popover.panel, orderOut: ptr::null::<AnyObject>()];
+                        let _: () = msg_send![&*st.popover.panel, setAlphaValue: 1.0f64];
+                    }
+                }
+                if was_drag {
+                    st.popover.pending_action = None;
+                    None
+                } else {
+                    st.popover.pending_action.take()
+                }
+            });
+            if let Some(a) = act {
+                handle_ui_action_for(a, None);
+            }
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: *mut AnyObject) {
+            let pt = event_local_point(self as *const Self as *const AnyObject, event);
+            let hovered_chart = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                st.popover.ui.hover_pos = Some((pt.x, pt.y));
+                let chart = st
+                    .popover
+                    .flyouts
+                    .iter()
+                    .find(|f| f.rect.contains(pt.x, pt.y))
+                    .copied();
+                st.popover.ui.active_flyout = chart.map(|f| f.kind);
+                let frame: CGRect = unsafe { msg_send![&*st.popover.panel, frame] };
+                let range = st.popover.ui.history_range;
+                Some((chart, frame, range))
+            });
+            redraw_popover_only();
+            if let Some((Some(reg), frame, range)) = hovered_chart {
+                open_or_update_flyout(
+                    reg.kind,
+                    FlyoutSource::Popover,
+                    frame,
+                    reg.rect.origin.y + reg.rect.size.height,
+                    range,
+                );
+            } else {
+                maybe_close_flyout_unless_hovered(FlyoutSource::Popover);
+            }
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: *mut AnyObject) {
+            let keep_flyout = is_mouse_near_flyout();
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.popover.ui.hover_pos = None;
+                    if !keep_flyout {
+                        st.popover.ui.active_flyout = None;
+                    }
+                }
+            });
+            redraw_popover_only();
+            if !keep_flyout {
+                maybe_close_flyout_unless_hovered(FlyoutSource::Popover);
+            }
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: *mut AnyObject) {
+            let keycode: u16 = unsafe { msg_send![event, keyCode] };
+            if keycode == 53 {
+                // Escape closes popover
+                close_popover();
+            }
+        }
+    }
+);
+
+// ---------------------------------------------------------------------------
+// Custom Interactive Detached Desktop Widget NSView
+// ---------------------------------------------------------------------------
+define_class!(
+    #[unsafe(super(RawNSView))]
+    #[name = "OStatDetachedView"]
+    struct OStatDetachedView;
+
+    impl OStatDetachedView {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> Bool {
+            Bool::YES
+        }
+
+        #[unsafe(method(isOpaque))]
+        fn is_opaque(&self) -> Bool {
+            Bool::NO
+        }
+
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: CGRect) {
+            let self_ptr = self as *const Self as usize;
+            STATE.with(|cell| {
+                let guard = cell.borrow();
+                if let Some(st) = guard.as_ref() {
+                    if let Some(det) = st
+                        .detached
+                        .iter()
+                        .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)
+                    {
+                        if let Some(img) = &det.current_image {
+                            unsafe {
+                                let bounds: CGRect = msg_send![self, bounds];
+                                let zero = CGRect::default();
+                                let _: () = msg_send![
+                                    &**img,
+                                    drawInRect: bounds,
+                                    fromRect: zero,
+                                    operation: 2usize,
+                                    fraction: 1.0f64
+                                ];
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: *mut AnyObject) {
+            let self_ptr = self as *const Self as usize;
+            let pt = event_local_point(self as *const Self as *const AnyObject, event);
+            let screen_pt = mouse_screen_location();
+            STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                if let Some(st) = guard.as_mut() {
+                    if let Some(det) = st
+                        .detached
+                        .iter_mut()
+                        .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)
+                    {
+                        let frame: CGRect = unsafe { msg_send![&*det.panel, frame] };
+                        det.drag_start_screen = Some(screen_pt);
+                        det.win_start_origin = frame.origin;
+                        det.did_drag = false;
+                        det.pending_action = det
+                            .hits
+                            .iter()
+                            .rev()
+                            .find(|h| h.rect.contains(pt.x, pt.y))
+                            .map(|h| h.action.clone());
+                    }
+                }
+            });
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, _event: *mut AnyObject) {
+            let self_ptr = self as *const Self as usize;
+            let screen_pt = mouse_screen_location();
+            let moved = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let det = st
+                    .detached
+                    .iter_mut()
+                    .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)?;
+                let start = det.drag_start_screen?;
+                let dx = screen_pt.x - start.x;
+                let dy = screen_pt.y - start.y;
+                if !det.did_drag && (dx * dx + dy * dy).sqrt() < 4.0 {
+                    return None;
+                }
+                det.did_drag = true;
+                det.pending_action = None;
+                let origin = CGPoint {
+                    x: det.win_start_origin.x + dx,
+                    y: det.win_start_origin.y + dy,
+                };
+                unsafe {
+                    let _: () = msg_send![&*det.panel, setFrameOrigin: origin];
+                }
+                Some(())
+            });
+            if moved.is_some() {
+                close_flyout();
+            }
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, _event: *mut AnyObject) {
+            let self_ptr = self as *const Self as usize;
+            let res = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let det = st
+                    .detached
+                    .iter_mut()
+                    .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)?;
+                let id = det.id;
+                let was_drag = det.did_drag;
+                det.drag_start_screen = None;
+                det.did_drag = false;
+                if was_drag {
+                    det.pending_action = None;
+                    None
+                } else {
+                    det.pending_action.take().map(|a| (id, a))
+                }
+            });
+            if let Some((det_id, act)) = res {
+                handle_ui_action_for(act, Some(det_id));
+            }
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: *mut AnyObject) {
+            let self_ptr = self as *const Self as usize;
+            let pt = event_local_point(self as *const Self as *const AnyObject, event);
+            let info = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let det = st
+                    .detached
+                    .iter_mut()
+                    .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)?;
+                det.ui.hover_pos = Some((pt.x, pt.y));
+                let chart = det
+                    .flyouts
+                    .iter()
+                    .find(|f| f.rect.contains(pt.x, pt.y))
+                    .copied();
+                det.ui.active_flyout = chart.map(|f| f.kind);
+                let frame: CGRect = unsafe { msg_send![&*det.panel, frame] };
+                Some((det.id, chart, frame, det.ui.history_range))
+            });
+            if let Some((det_id, chart, frame, range)) = info {
+                redraw_detached(det_id);
+                if let Some(reg) = chart {
+                    open_or_update_flyout(
+                        reg.kind,
+                        FlyoutSource::Detached(det_id),
+                        frame,
+                        reg.rect.origin.y + reg.rect.size.height,
+                        range,
+                    );
+                } else {
+                    maybe_close_flyout_unless_hovered(FlyoutSource::Detached(det_id));
+                }
+            }
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: *mut AnyObject) {
+            let self_ptr = self as *const Self as usize;
+            let keep_flyout = is_mouse_near_flyout();
+            let det_id = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let det = st
+                    .detached
+                    .iter_mut()
+                    .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)?;
+                det.ui.hover_pos = None;
+                if !keep_flyout {
+                    det.ui.active_flyout = None;
+                }
+                Some(det.id)
+            });
+            if let Some(id) = det_id {
+                redraw_detached(id);
+                if !keep_flyout {
+                    maybe_close_flyout_unless_hovered(FlyoutSource::Detached(id));
+                }
+            }
+        }
+    }
+);
+
+// ---------------------------------------------------------------------------
+// Custom Interactive Expanded Chart Flyout NSView
+// ---------------------------------------------------------------------------
+define_class!(
+    #[unsafe(super(RawNSView))]
+    #[name = "OStatFlyoutView"]
+    struct OStatFlyoutView;
+
+    impl OStatFlyoutView {
+        #[unsafe(method(isOpaque))]
+        fn is_opaque(&self) -> Bool {
+            Bool::NO
+        }
+
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: CGRect) {
+            STATE.with(|cell| {
+                let guard = cell.borrow();
+                if let Some(st) = guard.as_ref() {
+                    if let Some(img) = &st.flyout.current_image {
+                        unsafe {
+                            let bounds: CGRect = msg_send![self, bounds];
+                            let zero = CGRect::default();
+                            let _: () = msg_send![
+                                &**img,
+                                drawInRect: bounds,
+                                fromRect: zero,
+                                operation: 2usize,
+                                fraction: 1.0f64
+                            ];
+                        }
+                    }
+                }
+            });
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: *mut AnyObject) {
+            let pt = event_local_point(self as *const Self as *const AnyObject, event);
+            let act = STATE.with(|cell| {
+                let guard = cell.borrow();
+                guard.as_ref().and_then(|st| {
+                    st.flyout
+                        .hits
+                        .iter()
+                        .rev()
+                        .find(|h| h.rect.contains(pt.x, pt.y))
+                        .map(|h| h.action.clone())
+                })
+            });
+            if let Some(a) = act {
+                handle_ui_action_for(a, None);
+            }
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: *mut AnyObject) {
+            let pt = event_local_point(self as *const Self as *const AnyObject, event);
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.flyout.hover_pos = Some((pt.x, pt.y));
+                }
+            });
+            redraw_flyout_only();
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: *mut AnyObject) {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.flyout.hover_pos = None;
+                }
+            });
+            if !is_mouse_near_flyout_source() {
+                close_flyout();
+            } else {
+                redraw_flyout_only();
+            }
+        }
+    }
+);
+
+// ---------------------------------------------------------------------------
+// Custom Interactive Settings NSView
+// ---------------------------------------------------------------------------
+define_class!(
+    #[unsafe(super(RawNSView))]
+    #[name = "OStatSettingsView"]
+    struct OStatSettingsView;
+
+    impl OStatSettingsView {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> Bool {
+            Bool::YES
+        }
+
+        #[unsafe(method(isOpaque))]
+        fn is_opaque(&self) -> Bool {
+            Bool::NO
+        }
+
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: CGRect) {
+            STATE.with(|cell| {
+                let guard = cell.borrow();
+                if let Some(st) = guard.as_ref() {
+                    if let Some(img) = &st.settings.current_image {
+                        unsafe {
+                            let bounds: CGRect = msg_send![self, bounds];
+                            let zero = CGRect::default();
+                            let _: () = msg_send![
+                                &**img,
+                                drawInRect: bounds,
+                                fromRect: zero,
+                                operation: 2usize,
+                                fraction: 1.0f64
+                            ];
+                        }
+                    }
+                }
+            });
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: *mut AnyObject) {
+            let pt = event_local_point(self as *const Self as *const AnyObject, event);
+            let action = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                st.settings.dragging_token = None;
+                st.settings.did_drag_token = false;
+                st.settings.pending_token_remove = None;
+                let hit_act = st
+                    .settings
+                    .hits
+                    .iter()
+                    .rev()
+                    .find(|h| h.rect.contains(pt.x, pt.y))
+                    .map(|h| h.action.clone());
+                if let Some(UiAction::RemoveMenubarToken(mod_id, idx)) = hit_act {
+                    // Defer removal until mouseUp so horizontal drag reorders tokens live!
+                    st.settings.dragging_token = Some((mod_id, idx));
+                    st.settings.drag_start_x = pt.x;
+                    st.settings.pending_token_remove = Some(UiAction::RemoveMenubarToken(mod_id, idx));
+                    return None;
+                }
+                hit_act
+            });
+            if let Some(act) = action {
+                handle_ui_action(act);
+            } else {
+                let closed = STATE.with(|cell| {
+                    let mut guard = cell.borrow_mut();
+                    if let Some(st) = guard.as_mut() {
+                        if st.settings.dragging_token.is_none() && st.settings.ui.token_picker_open {
+                            st.settings.ui.token_picker_open = false;
+                            st.settings.ui.token_picker_scroll = 0.0;
+                            return true;
+                        }
+                    }
+                    false
+                });
+                if closed {
+                    redraw_settings();
+                }
+            }
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: *mut AnyObject) {
+            let pt = event_local_point(self as *const Self as *const AnyObject, event);
+            let swapped = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let Some(st) = guard.as_mut() else {
+                    return false;
+                };
+                let Some((mod_id, cur_idx)) = st.settings.dragging_token else {
+                    return false;
+                };
+                if !st.settings.did_drag_token && (pt.x - st.settings.drag_start_x).abs() < 6.0 {
+                    return false;
+                }
+                st.settings.did_drag_token = true;
+                st.settings.pending_token_remove = None;
+                // Find token hit rect under current X
+                let mut target_idx = cur_idx;
+                for h in &st.settings.hits {
+                    if let UiAction::RemoveMenubarToken(mid, idx) = h.action {
+                        if mid == mod_id && pt.x >= h.rect.origin.x && pt.x <= h.rect.origin.x + h.rect.size.width {
+                            target_idx = idx;
+                            break;
+                        }
+                    }
+                }
+                if target_idx != cur_idx {
+                    let list = st.config.tokens_for_mut(mod_id);
+                    if cur_idx < list.len() && target_idx < list.len() {
+                        let item = list.remove(cur_idx);
+                        list.insert(target_idx, item);
+                        st.config.save();
+                        st.settings.dragging_token = Some((mod_id, target_idx));
+                        return true;
+                    }
+                }
+                false
+            });
+            if swapped {
+                update_all();
+                redraw_settings();
+            }
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, _event: *mut AnyObject) {
+            let act = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let was_drag = st.settings.did_drag_token;
+                st.settings.dragging_token = None;
+                st.settings.did_drag_token = false;
+                if was_drag {
+                    st.settings.pending_token_remove = None;
+                    None
+                } else {
+                    st.settings.pending_token_remove.take()
+                }
+            });
+            if let Some(a) = act {
+                handle_ui_action(a);
+            }
+        }
+
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: *mut AnyObject) {
+            let dy: f64 = unsafe { msg_send![event, scrollingDeltaY] };
+            let changed = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let Some(st) = guard.as_mut() else {
+                    return false;
+                };
+                if !st.settings.ui.token_picker_open {
+                    return false;
+                }
+                let Some(mod_id) = active_module_id(st.settings.ui.active_tab) else {
+                    return false;
+                };
+                let max_s = token_picker_max_scroll(mod_id);
+                if max_s <= 0.0 {
+                    return false;
+                }
+                let prev = st.settings.ui.token_picker_scroll;
+                let next = (prev - dy * 1.6).clamp(0.0, max_s);
+                st.settings.ui.token_picker_scroll = next;
+                (next - prev).abs() > 0.1
+            });
+            if changed {
+                redraw_settings();
+            }
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: *mut AnyObject) {
+            let pt = event_local_point(self as *const Self as *const AnyObject, event);
+            let changed = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                if let Some(st) = guard.as_mut() {
+                    let prev = st.settings.ui.hover_pos;
+                    let prev_hit = prev.and_then(|(px, py)| st.settings.hits.iter().position(|h| h.rect.contains(px, py)));
+                    let next_hit = st.settings.hits.iter().position(|h| h.rect.contains(pt.x, pt.y));
+                    st.settings.ui.hover_pos = Some((pt.x, pt.y));
+                    return prev_hit != next_hit;
+                }
+                false
+            });
+            if changed {
+                redraw_settings();
+            }
+        }
+    }
+);
+
+// ---------------------------------------------------------------------------
+// Main Objective-C Action Controller
+// ---------------------------------------------------------------------------
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[name = "OStatController"]
+    struct OStatController;
+
+    impl OStatController {
+        #[unsafe(method(onTick:))]
+        fn on_tick(&self, _timer: *mut AnyObject) {
+            update_all();
+        }
+
+        #[unsafe(method(onStatusClick:))]
+        fn on_status_click(&self, sender: *mut AnyObject) {
+            if sender.is_null() {
+                return;
+            }
+            // If Command (⌘) is held, let macOS handle native menu bar icon dragging/reordering without opening popover!
+            let mods: usize = unsafe { msg_send![class!(NSEvent), modifierFlags] };
+            if (mods & (1usize << 20)) != 0 {
+                return;
+            }
+            let tag: isize = unsafe { msg_send![sender, tag] };
+            let kind = tag_to_panel(tag);
+
+            // Find screen coordinates of the clicked NSStatusBarButton
+            let (anchor_x, anchor_top_y) = unsafe {
+                let win: *mut AnyObject = msg_send![sender, window];
+                if !win.is_null() {
+                    let frame: CGRect = msg_send![win, frame];
+                    (frame.origin.x + frame.size.width * 0.5, frame.origin.y - 4.0)
+                } else {
+                    (600.0, 900.0)
+                }
+            };
+
+            toggle_popover(kind, anchor_x, anchor_top_y);
+        }
+
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _notif: *mut AnyObject) {
+            // Keep attached popover open if user clicked inside the expanded chart flyout
+            if !is_mouse_near_flyout() {
+                close_popover();
+            }
+        }
+    }
+);
+
+fn mouse_screen_location() -> CGPoint {
+    unsafe { msg_send![class!(NSEvent), mouseLocation] }
+}
+
+/// Attaches an active-always `NSTrackingArea` so hovering over charts works even on unfocused detached desktop panels!
+fn install_tracking_area(view: *const AnyObject) {
+    unsafe {
+        // NSTrackingMouseEnteredAndExited (0x01) | NSTrackingMouseMoved (0x02) |
+        // NSTrackingActiveAlways (0x80) | NSTrackingInVisibleRect (0x200)
+        let opts: usize = 0x01 | 0x02 | 0x80 | 0x200;
+        let alloc: *mut AnyObject = msg_send![class!(NSTrackingArea), alloc];
+        let zero = CGRect::default();
+        let area: *mut AnyObject = msg_send![
+            alloc,
+            initWithRect: zero,
+            options: opts,
+            owner: view,
+            userInfo: ptr::null::<AnyObject>()
+        ];
+        if !area.is_null() {
+            let _: () = msg_send![view, addTrackingArea: area];
+            let _: () = msg_send![area, release];
+        }
+    }
+}
+
+fn rect_contains_padded(r: CGRect, pt: CGPoint, pad: f64) -> bool {
+    pt.x >= r.origin.x - pad
+        && pt.x <= r.origin.x + r.size.width + pad
+        && pt.y >= r.origin.y - pad
+        && pt.y <= r.origin.y + r.size.height + pad
+}
+
+fn is_mouse_near_flyout() -> bool {
+    let pt = mouse_screen_location();
+    STATE.with(|cell| {
+        let guard = cell.borrow();
+        let Some(st) = guard.as_ref() else {
+            return false;
+        };
+        if st.flyout.active_kind.is_none() {
+            return false;
+        }
+        let frame: CGRect = unsafe { msg_send![&*st.flyout.panel, frame] };
+        rect_contains_padded(frame, pt, 16.0)
+    })
+}
+
+fn is_mouse_near_flyout_source() -> bool {
+    let pt = mouse_screen_location();
+    STATE.with(|cell| {
+        let guard = cell.borrow();
+        let Some(st) = guard.as_ref() else {
+            return false;
+        };
+        match st.flyout.source {
+            Some(FlyoutSource::Popover) if st.popover.open_kind.is_some() => {
+                let frame: CGRect = unsafe { msg_send![&*st.popover.panel, frame] };
+                rect_contains_padded(frame, pt, 16.0)
+            }
+            Some(FlyoutSource::Detached(id)) => {
+                if let Some(det) = st.detached.iter().find(|d| d.id == id) {
+                    let frame: CGRect = unsafe { msg_send![&*det.panel, frame] };
+                    rect_contains_padded(frame, pt, 16.0)
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    })
+}
+
+fn panel_to_tag(k: PanelKind) -> isize {
+    match k {
+        PanelKind::Cpu => 1,
+        PanelKind::Memory => 2,
+        PanelKind::Disks => 3,
+        PanelKind::Network => 4,
+        PanelKind::Sensors => 5,
+        PanelKind::Battery => 6,
+        PanelKind::Time => 7,
+        PanelKind::Weather => 8,
+        PanelKind::Astronomy => 9,
+        PanelKind::Combined => 10,
+    }
+}
+
+fn tag_to_panel(t: isize) -> PanelKind {
+    match t {
+        1 => PanelKind::Cpu,
+        2 => PanelKind::Memory,
+        3 => PanelKind::Disks,
+        4 => PanelKind::Network,
+        5 => PanelKind::Sensors,
+        6 => PanelKind::Battery,
+        7 => PanelKind::Time,
+        8 => PanelKind::Weather,
+        9 => PanelKind::Astronomy,
+        _ => PanelKind::Combined,
+    }
+}
+
+fn event_local_point(view: *const AnyObject, event: *mut AnyObject) -> CGPoint {
+    unsafe {
+        let win_pt: CGPoint = msg_send![event, locationInWindow];
+        msg_send![view, convertPoint: win_pt, fromView: ptr::null::<AnyObject>()]
+    }
+}
+
+fn ns_string(s: &str) -> Retained<AnyObject> {
+    let c = CString::new(s).unwrap_or_else(|_| CString::new("").unwrap());
+    unsafe {
+        let obj: *mut AnyObject = msg_send![
+            class!(NSString),
+            stringWithUTF8String: c.as_ptr() as *const c_char
+        ];
+        Retained::retain(obj).expect("NSString")
+    }
+}
+
+fn ns_image_from_cg(img: &OwnedCgImage) -> Option<Retained<AnyObject>> {
+    unsafe {
+        let alloc: *mut AnyObject = msg_send![class!(NSImage), alloc];
+        let obj: *mut AnyObject = msg_send![
+            alloc,
+            initWithCGImage: img.ptr as *const c_void,
+            size: img.logical_size
+        ];
+        Retained::from_raw(obj)
+    }
+}
+
+fn copy_to_pasteboard(text: &str) {
+    unsafe {
+        let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+        let _: isize = msg_send![pb, clearContents];
+        let ns = ns_string(text);
+        let ptype = ns_string("public.utf8-plain-text");
+        let _: Bool = msg_send![pb, setString: &*ns, forType: &*ptype];
+    }
+}
+
+fn is_dark_menubar() -> bool {
+    unsafe {
+        let defaults: *mut AnyObject = msg_send![class!(NSUserDefaults), standardUserDefaults];
+        let key = ns_string("AppleInterfaceStyle");
+        let val: *mut AnyObject = msg_send![defaults, stringForKey: &*key];
+        !val.is_null()
+    }
+}
+
+fn menubar_text_color() -> Rgba {
+    if is_dark_menubar() {
+        Rgba(0.97, 0.98, 1.0, 0.98)
+    } else {
+        Rgba(0.09, 0.11, 0.15, 0.96)
+    }
+}
+
+/// Register a subclass of `NSView` dynamically? Wait — `OStatPopoverView` and `OStatSettingsView`
+/// must inherit from `NSView`, not `NSObject`! Let's fix their superclass cleanly via an extern NSView!
+// NOTE: See runtime class setup — `objc2::define_class!` accepts any `extern_class!` superclass.
+// Let's check: we can attach our view as `NSImageView` OR define `NSView` via `objc2::extern_class!`!
+
+fn panel_autosave_name(k: PanelKind) -> &'static str {
+    match k {
+        PanelKind::Cpu => "OStatMenus.cpu",
+        PanelKind::Memory => "OStatMenus.memory",
+        PanelKind::Disks => "OStatMenus.disks",
+        PanelKind::Network => "OStatMenus.network",
+        PanelKind::Sensors => "OStatMenus.sensors",
+        PanelKind::Battery => "OStatMenus.battery",
+        PanelKind::Time => "OStatMenus.clock",
+        PanelKind::Weather => "OStatMenus.weather",
+        PanelKind::Astronomy => "OStatMenus.astronomy",
+        PanelKind::Combined => "OStatMenus.combined",
+    }
+}
+
+fn set_module_enabled(cfg: &mut AppConfig, k: PanelKind, on: bool) {
+    match k {
+        PanelKind::Cpu => cfg.show_cpu = on,
+        PanelKind::Memory => cfg.show_memory = on,
+        PanelKind::Disks => cfg.show_disks = on,
+        PanelKind::Network => cfg.show_network = on,
+        PanelKind::Sensors => cfg.show_sensors = on,
+        PanelKind::Battery => cfg.show_battery = on,
+        PanelKind::Time => cfg.show_clock = on,
+        PanelKind::Weather => cfg.show_weather = on,
+        PanelKind::Astronomy => cfg.show_astronomy = on,
+        PanelKind::Combined => cfg.combined_mode = on,
+    }
+}
+
+fn create_status_slot(kind: PanelKind, ctrl: &OStatController) -> StatusSlot {
+    unsafe {
+        let bar: *mut AnyObject = msg_send![class!(NSStatusBar), systemStatusBar];
+        let item_raw: *mut AnyObject =
+            msg_send![bar, statusItemWithLength: NS_VARIABLE_STATUS_ITEM_LENGTH];
+        let item = Retained::retain(item_raw).expect("NSStatusItem");
+        // Unique autosaveName enables macOS to persist ⌘+drag menu bar icon order across restarts!
+        let autosave = ns_string(panel_autosave_name(kind));
+        let _: () = msg_send![&*item, setAutosaveName: &*autosave];
+        // NSStatusItemBehaviorRemovalAllowed (1 << 1): allows ⌘+drag reordering & drag-off removal
+        let _: () = msg_send![&*item, setBehavior: 2usize];
+        let _: () = msg_send![&*item, setVisible: Bool::YES];
+        let btn: *mut AnyObject = msg_send![&*item, button];
+        if !btn.is_null() {
+            let target_ptr: *const AnyObject = (ctrl as *const OStatController).cast();
+            let _: () = msg_send![btn, setTarget: target_ptr];
+            let _: () = msg_send![btn, setAction: sel!(onStatusClick:)];
+            let _: () = msg_send![btn, setTag: panel_to_tag(kind)];
+        }
+        StatusSlot { kind, item }
+    }
+}
+
+fn set_slot_image(slot: &StatusSlot, img: &OwnedCgImage) {
+    if let Some(ns_img) = ns_image_from_cg(img) {
+        unsafe {
+            let btn: *mut AnyObject = msg_send![&*slot.item, button];
+            if !btn.is_null() {
+                let _: () = msg_send![btn, setImage: &*ns_img];
+            }
+        }
+    }
+}
+
+fn glass_tint_nscolor(theme: ThemeId) -> Retained<AnyObject> {
+    let (r, g, b, a) = match theme {
+        ThemeId::LiquidGlassDark => (0.05, 0.08, 0.16, 0.18),
+        ThemeId::LiquidGlassLight => (0.96, 0.98, 1.00, 0.16),
+        ThemeId::MidnightOled => (0.02, 0.03, 0.05, 0.34),
+        ThemeId::NordFrost => (0.14, 0.18, 0.26, 0.22),
+        ThemeId::SunsetGlass => (0.18, 0.09, 0.14, 0.22),
+    };
+    unsafe {
+        let col: *mut AnyObject = msg_send![
+            class!(NSColor),
+            colorWithRed: r as f64,
+            green: g as f64,
+            blue: b as f64,
+            alpha: a as f64
+        ];
+        Retained::retain(col).expect("NSColor")
+    }
+}
+
+fn update_window_appearance(window: &AnyObject, theme: ThemeId) {
+    unsafe {
+        let name = if theme.is_light() {
+            ns_string("NSAppearanceNameAqua")
+        } else {
+            ns_string("NSAppearanceNameDarkAqua")
+        };
+        let app: *mut AnyObject = msg_send![class!(NSAppearance), appearanceNamed: &*name];
+        if !app.is_null() {
+            let _: () = msg_send![window, setAppearance: app];
+        }
+    }
+}
+
+fn update_backdrop_appearance(
+    effect_view: &AnyObject,
+    is_glass: bool,
+    theme: ThemeId,
+    window: &AnyObject,
+) {
+    update_window_appearance(window, theme);
+    unsafe {
+        if is_glass {
+            let tint = glass_tint_nscolor(theme);
+            let _: () = msg_send![effect_view, setTintColor: &*tint];
+            // NSGlassEffectViewStyleRegular = 0
+            let _: () = msg_send![effect_view, setStyle: 0isize];
+        } else {
+            // NSVisualEffectMaterial: HUDWindow = 13 (dark), Popover = 6 (light)
+            let material: isize = if theme.is_light() { 6 } else { 13 };
+            let _: () = msg_send![effect_view, setMaterial: material];
+            // NSVisualEffectBlendingModeBehindWindow = 0, NSVisualEffectStateActive = 1
+            let _: () = msg_send![effect_view, setBlendingMode: 0isize];
+            let _: () = msg_send![effect_view, setState: 1isize];
+        }
+    }
+}
+
+/// Creates a native macOS 26+ `NSGlassEffectView` (authentic Apple Liquid Glass)
+/// and falls back cleanly to `NSVisualEffectView` on older macOS releases.
+fn create_glass_backdrop(
+    frame: CGRect,
+    corner_radius: f64,
+    theme: ThemeId,
+    window: &AnyObject,
+    content_view: &AnyObject,
+) -> (Retained<AnyObject>, bool) {
+    unsafe {
+        if let Some(glass_cls) = AnyClass::get(c"NSGlassEffectView") {
+            let alloc: *mut AnyObject = msg_send![glass_cls, alloc];
+            let raw: *mut AnyObject = msg_send![alloc, initWithFrame: frame];
+            if let Some(gv) = Retained::from_raw(raw) {
+                let _: () = msg_send![&*gv, setCornerRadius: corner_radius];
+                let _: () = msg_send![&*gv, setStyle: 0isize];
+                let interactive_sel = sel!(setEffectIsInteractive:);
+                let responds: Bool = msg_send![&*gv, respondsToSelector: interactive_sel];
+                if responds.as_bool() {
+                    let _: () = msg_send![&*gv, setEffectIsInteractive: Bool::YES];
+                }
+                let _: () = msg_send![&*gv, setContentView: content_view];
+                update_backdrop_appearance(&gv, true, theme, window);
+                return (gv, true);
+            }
+        }
+
+        // Fallback: NSVisualEffectView behind-window blur
+        let ev_alloc: *mut AnyObject = msg_send![class!(NSVisualEffectView), alloc];
+        let ev_raw: *mut AnyObject = msg_send![ev_alloc, initWithFrame: frame];
+        let ev = Retained::from_raw(ev_raw).expect("NSVisualEffectView");
+        update_backdrop_appearance(&ev, false, theme, window);
+        let _: () = msg_send![&*ev, setWantsLayer: Bool::YES];
+        let layer: *mut AnyObject = msg_send![&*ev, layer];
+        if !layer.is_null() {
+            let _: () = msg_send![layer, setCornerRadius: corner_radius];
+            let _: () = msg_send![layer, setMasksToBounds: Bool::YES];
+        }
+        let _: () = msg_send![&*ev, addSubview: content_view];
+        (ev, false)
+    }
+}
+
+fn create_popover_host(ctrl: &OStatController, theme: ThemeId) -> PopoverHost {
+    unsafe {
+        let rect = CGRect::new(200.0, 200.0, PANEL_WIDTH, 420.0);
+        // NSWindowStyleMaskBorderless (0) | NSWindowStyleMaskNonactivatingPanel (1 << 7)
+        let style: usize = 1 << 7;
+        let p_alloc: *mut AnyObject = msg_send![class!(NSPanel), alloc];
+        let p_raw: *mut AnyObject = msg_send![
+            p_alloc,
+            initWithContentRect: rect,
+            styleMask: style,
+            backing: 2usize,
+            defer: Bool::NO
+        ];
+        let panel = Retained::from_raw(p_raw).expect("NSPanel");
+        let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+        let _: () = msg_send![&*panel, setBackgroundColor: clear];
+        let _: () = msg_send![&*panel, setOpaque: Bool::NO];
+        let _: () = msg_send![&*panel, setHasShadow: Bool::YES];
+        // NSStatusWindowLevel = 25
+        let _: () = msg_send![&*panel, setLevel: 25isize];
+        let _: () = msg_send![&*panel, setAcceptsMouseMovedEvents: Bool::YES];
+        let _: () = msg_send![&*panel, setHidesOnDeactivate: Bool::NO];
+        // Move to active space & stay stationary
+        let _: () = msg_send![&*panel, setCollectionBehavior: (1usize << 0) | (1usize << 4)];
+        let ctrl_ptr: *const AnyObject = (ctrl as *const OStatController).cast();
+        let _: () = msg_send![&*panel, setDelegate: ctrl_ptr];
+
+        let local = CGRect::new(0.0, 0.0, PANEL_WIDTH, 420.0);
+        let cv_cls: &AnyClass = OStatPopoverView::class();
+        let cv_alloc: *mut OStatPopoverView = msg_send![cv_cls, alloc];
+        let cv_raw: *mut OStatPopoverView = msg_send![cv_alloc, initWithFrame: local];
+        let canvas_view = Retained::from_raw(cv_raw).expect("OStatPopoverView");
+
+        let cv_obj: &AnyObject = &*((&*canvas_view) as *const OStatPopoverView as *const AnyObject);
+        install_tracking_area(cv_obj as *const AnyObject);
+        let (effect_view, is_glass) = create_glass_backdrop(local, 18.0, theme, &panel, cv_obj);
+        let _: () = msg_send![&*panel, setContentView: &*effect_view];
+
+        PopoverHost {
+            panel,
+            effect_view,
+            is_glass,
+            canvas_view,
+            open_kind: None,
+            hits: Vec::new(),
+            flyouts: Vec::new(),
+            current_image: None,
+            ui: PanelUiState::default(),
+            anchor_x: 600.0,
+            anchor_top_y: 800.0,
+            drag_start_screen: None,
+            win_start_origin: CGPoint::default(),
+            pending_action: None,
+            did_drag: false,
+            detached_drag_id: None,
+        }
+    }
+}
+
+fn create_flyout_host(theme: ThemeId) -> FlyoutHost {
+    unsafe {
+        let rect = CGRect::new(200.0, 200.0, FLYOUT_W, FLYOUT_H);
+        let style: usize = 1 << 7; // NonactivatingPanel
+        let p_alloc: *mut AnyObject = msg_send![class!(NSPanel), alloc];
+        let p_raw: *mut AnyObject = msg_send![
+            p_alloc,
+            initWithContentRect: rect,
+            styleMask: style,
+            backing: 2usize,
+            defer: Bool::NO
+        ];
+        let panel = Retained::from_raw(p_raw).expect("Flyout NSPanel");
+        let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+        let _: () = msg_send![&*panel, setBackgroundColor: clear];
+        let _: () = msg_send![&*panel, setOpaque: Bool::NO];
+        let _: () = msg_send![&*panel, setHasShadow: Bool::YES];
+        let _: () = msg_send![&*panel, setLevel: 26isize]; // Just above popovers/detached
+        let _: () = msg_send![&*panel, setAcceptsMouseMovedEvents: Bool::YES];
+        let _: () = msg_send![&*panel, setHidesOnDeactivate: Bool::NO];
+        let _: () = msg_send![&*panel, setCollectionBehavior: (1usize << 0) | (1usize << 4)];
+
+        let local = CGRect::new(0.0, 0.0, FLYOUT_W, FLYOUT_H);
+        let cv_cls: &AnyClass = OStatFlyoutView::class();
+        let cv_alloc: *mut OStatFlyoutView = msg_send![cv_cls, alloc];
+        let cv_raw: *mut OStatFlyoutView = msg_send![cv_alloc, initWithFrame: local];
+        let canvas_view = Retained::from_raw(cv_raw).expect("OStatFlyoutView");
+        let cv_obj: &AnyObject = &*((&*canvas_view) as *const OStatFlyoutView as *const AnyObject);
+        install_tracking_area(cv_obj as *const AnyObject);
+        let (effect_view, is_glass) = create_glass_backdrop(local, 18.0, theme, &panel, cv_obj);
+        let _: () = msg_send![&*panel, setContentView: &*effect_view];
+
+        FlyoutHost {
+            panel,
+            effect_view,
+            is_glass,
+            canvas_view,
+            active_kind: None,
+            source: None,
+            anchor_panel_frame: CGRect::default(),
+            anchor_card_top_y: 0.0,
+            range: HistoryRange::Live,
+            hover_pos: None,
+            hits: Vec::new(),
+            current_image: None,
+        }
+    }
+}
+
+fn create_detached_host(
+    id: u64,
+    kind: PanelKind,
+    frame: CGRect,
+    theme: ThemeId,
+    mut ui: PanelUiState,
+) -> DetachedHost {
+    unsafe {
+        let style: usize = 1 << 7; // Borderless NonactivatingPanel — floats freely on desktop!
+        let p_alloc: *mut AnyObject = msg_send![class!(NSPanel), alloc];
+        let p_raw: *mut AnyObject = msg_send![
+            p_alloc,
+            initWithContentRect: frame,
+            styleMask: style,
+            backing: 2usize,
+            defer: Bool::NO
+        ];
+        let panel = Retained::from_raw(p_raw).expect("Detached NSPanel");
+        let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+        let _: () = msg_send![&*panel, setBackgroundColor: clear];
+        let _: () = msg_send![&*panel, setOpaque: Bool::NO];
+        let _: () = msg_send![&*panel, setHasShadow: Bool::YES];
+        // NSFloatingWindowLevel = 3 (stays visible on desktop when switching apps)
+        let _: () = msg_send![&*panel, setLevel: 3isize];
+        let _: () = msg_send![&*panel, setAcceptsMouseMovedEvents: Bool::YES];
+        let _: () = msg_send![&*panel, setHidesOnDeactivate: Bool::NO];
+        // CanJoinAllSpaces (1 << 0) | Stationary (1 << 4)
+        let _: () = msg_send![&*panel, setCollectionBehavior: (1usize << 0) | (1usize << 4)];
+
+        let local = CGRect::new(0.0, 0.0, frame.size.width, frame.size.height);
+        let cv_cls: &AnyClass = OStatDetachedView::class();
+        let cv_alloc: *mut OStatDetachedView = msg_send![cv_cls, alloc];
+        let cv_raw: *mut OStatDetachedView = msg_send![cv_alloc, initWithFrame: local];
+        let canvas_view = Retained::from_raw(cv_raw).expect("OStatDetachedView");
+        let cv_obj: &AnyObject = &*((&*canvas_view) as *const OStatDetachedView as *const AnyObject);
+        install_tracking_area(cv_obj as *const AnyObject);
+        let (effect_view, is_glass) = create_glass_backdrop(local, 18.0, theme, &panel, cv_obj);
+        let _: () = msg_send![&*panel, setContentView: &*effect_view];
+
+        ui.detached = true;
+        ui.pinned_on_top = true;
+        ui.hover_pos = None;
+        ui.active_flyout = None;
+
+        DetachedHost {
+            id,
+            kind,
+            panel,
+            effect_view,
+            is_glass,
+            canvas_view,
+            hits: Vec::new(),
+            flyouts: Vec::new(),
+            current_image: None,
+            ui,
+            drag_start_screen: None,
+            win_start_origin: frame.origin,
+            pending_action: None,
+            did_drag: false,
+        }
+    }
+}
+
+fn detach_current_popover(offset: (f64, f64), order_front: bool) -> Option<u64> {
+    let det_id = STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let st = guard.as_mut()?;
+        let kind = st.popover.open_kind?;
+        let mut frame: CGRect = unsafe { msg_send![&*st.popover.panel, frame] };
+        frame.origin.x += offset.0;
+        frame.origin.y += offset.1;
+        let id = st.next_detached_id;
+        st.next_detached_id += 1;
+        let ui = PanelUiState {
+            history_range: st.popover.ui.history_range,
+            calendar_month_offset: st.popover.ui.calendar_month_offset,
+            sensor_tab: st.popover.ui.sensor_tab,
+            hover_pos: None,
+            copied_toast: None,
+            fan_status: st.popover.ui.fan_status.clone(),
+            detached: true,
+            pinned_on_top: true,
+            active_flyout: None,
+        };
+        let host = create_detached_host(id, kind, frame, st.config.theme, ui);
+        unsafe {
+            let _: () = msg_send![&*host.panel, orderFrontRegardless];
+            if order_front {
+                let _: () = msg_send![&*st.popover.panel, orderOut: ptr::null::<AnyObject>()];
+            } else {
+                // Keep popover alive offscreen until drag mouseUp finishes, then close
+                let _: () = msg_send![&*st.popover.panel, setAlphaValue: 0.0f64];
+            }
+        }
+        if order_front {
+            st.popover.open_kind = None;
+        }
+        st.detached.push(host);
+        Some(id)
+    })?;
+    redraw_detached(det_id);
+    Some(det_id)
+}
+
+fn move_detached_window(det_id: u64, origin: CGPoint) {
+    STATE.with(|cell| {
+        let guard = cell.borrow();
+        if let Some(st) = guard.as_ref() {
+            if let Some(det) = st.detached.iter().find(|d| d.id == det_id) {
+                unsafe {
+                    let _: () = msg_send![&*det.panel, setFrameOrigin: origin];
+                }
+            }
+        }
+    });
+}
+
+fn redraw_detached(det_id: u64) {
+    STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(st) = guard.as_mut() else {
+            return;
+        };
+        let Some(snap) = st.last_snapshot.as_ref() else {
+            return;
+        };
+        let Some(det) = st.detached.iter_mut().find(|d| d.id == det_id) else {
+            return;
+        };
+        let Some(rendered) = render_panel(
+            det.kind,
+            snap,
+            &st.collector.history,
+            st.history.as_ref(),
+            &st.config,
+            &det.ui,
+        ) else {
+            return;
+        };
+        det.hits = rendered.hits;
+        det.flyouts = rendered.flyouts;
+        det.current_image = ns_image_from_cg(&rendered.image);
+        update_backdrop_appearance(&det.effect_view, det.is_glass, st.config.theme, &det.panel);
+
+        unsafe {
+            let cur: CGRect = msg_send![&*det.panel, frame];
+            // Anchor top edge when panel height adapts dynamically
+            let top = cur.origin.y + cur.size.height;
+            let new_frame = CGRect::new(cur.origin.x, top - rendered.height, rendered.width, rendered.height);
+            let local = CGRect::new(0.0, 0.0, rendered.width, rendered.height);
+            let _: () = msg_send![&*det.panel, setFrame: new_frame, display: Bool::YES];
+            let _: () = msg_send![&*det.effect_view, setFrame: local];
+            let _: () = msg_send![&*det.canvas_view, setFrame: local];
+            let _: () = msg_send![&*det.canvas_view, setNeedsDisplay: Bool::YES];
+        }
+    });
+}
+
+fn redraw_all_detached() {
+    let ids: Vec<u64> = STATE.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map(|st| st.detached.iter().map(|d| d.id).collect())
+            .unwrap_or_default()
+    });
+    for id in ids {
+        redraw_detached(id);
+    }
+}
+
+fn open_or_update_flyout(
+    kind: DetailChartKind,
+    source: FlyoutSource,
+    panel_frame: CGRect,
+    card_top_local_y: f64,
+    range: HistoryRange,
+) {
+    STATE.with(|cell| {
+        if let Some(st) = cell.borrow_mut().as_mut() {
+            let changed_target = st.flyout.active_kind != Some(kind) || st.flyout.source != Some(source);
+            st.flyout.active_kind = Some(kind);
+            st.flyout.source = Some(source);
+            st.flyout.anchor_panel_frame = panel_frame;
+            st.flyout.anchor_card_top_y = card_top_local_y;
+            if changed_target {
+                st.flyout.range = range;
+                st.flyout.hover_pos = None;
+            }
+        }
+    });
+    redraw_flyout_only();
+}
+
+fn redraw_flyout_only() {
+    STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(st) = guard.as_mut() else {
+            return;
+        };
+        let Some(kind) = st.flyout.active_kind else {
+            return;
+        };
+        let Some(snap) = st.last_snapshot.as_ref() else {
+            return;
+        };
+        let Some(rendered) = render_detail_flyout(
+            kind,
+            snap,
+            &st.collector.history,
+            st.history.as_ref(),
+            &st.config,
+            st.flyout.range,
+            st.flyout.hover_pos,
+        ) else {
+            return;
+        };
+        st.flyout.hits = rendered.hits;
+        st.flyout.current_image = ns_image_from_cg(&rendered.image);
+        update_backdrop_appearance(
+            &st.flyout.effect_view,
+            st.flyout.is_glass,
+            st.config.theme,
+            &st.flyout.panel,
+        );
+
+        unsafe {
+            let screen: *mut AnyObject = msg_send![class!(NSScreen), mainScreen];
+            let vis: CGRect = if !screen.is_null() {
+                msg_send![screen, visibleFrame]
+            } else {
+                CGRect::new(0.0, 0.0, 1440.0, 900.0)
+            };
+            let pf = st.flyout.anchor_panel_frame;
+            let fw = rendered.width;
+            let fh = rendered.height;
+            // Prefer placing flyout to the LEFT of the panel (matching Screenshot #2!), flip RIGHT if needed
+            let gap = 10.0;
+            let mut fx = pf.origin.x - fw - gap;
+            if fx < vis.origin.x + 8.0 {
+                fx = (pf.origin.x + pf.size.width + gap).min(vis.origin.x + vis.size.width - fw - 8.0);
+            }
+            let card_screen_top = pf.origin.y + st.flyout.anchor_card_top_y + 12.0;
+            let fy = (card_screen_top - fh)
+                .max(vis.origin.y + 8.0)
+                .min(vis.origin.y + vis.size.height - fh - 8.0);
+            let frame = CGRect::new(fx, fy, fw, fh);
+            let local = CGRect::new(0.0, 0.0, fw, fh);
+            let _: () = msg_send![&*st.flyout.panel, setFrame: frame, display: Bool::YES];
+            let _: () = msg_send![&*st.flyout.effect_view, setFrame: local];
+            let _: () = msg_send![&*st.flyout.canvas_view, setFrame: local];
+            let _: () = msg_send![&*st.flyout.canvas_view, setNeedsDisplay: Bool::YES];
+            let _: () = msg_send![&*st.flyout.panel, orderFrontRegardless];
+        }
+    });
+}
+
+fn close_flyout() {
+    let prev_source = STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let st = guard.as_mut()?;
+        if st.flyout.active_kind.is_none() {
+            return None;
+        }
+        let src = st.flyout.source.take();
+        st.flyout.active_kind = None;
+        st.flyout.hover_pos = None;
+        st.popover.ui.active_flyout = None;
+        for d in &mut st.detached {
+            d.ui.active_flyout = None;
+        }
+        unsafe {
+            let _: () = msg_send![&*st.flyout.panel, orderOut: ptr::null::<AnyObject>()];
+        }
+        src
+    });
+    match prev_source {
+        Some(FlyoutSource::Popover) => redraw_popover_only(),
+        Some(FlyoutSource::Detached(id)) => redraw_detached(id),
+        None => {}
+    }
+}
+
+fn maybe_close_flyout_unless_hovered(expected_source: FlyoutSource) {
+    if is_mouse_near_flyout() {
+        return;
+    }
+    let matches = STATE.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map(|st| st.flyout.source == Some(expected_source))
+            .unwrap_or(false)
+    });
+    if matches {
+        close_flyout();
+    }
+}
+
+fn create_settings_host(theme: ThemeId) -> SettingsHost {
+    unsafe {
+        let rect = CGRect::new(260.0, 220.0, SETTINGS_W, SETTINGS_H);
+        // Titled (1) | Closable (2) | Miniaturizable (4) | FullSizeContentView (1<<15)
+        let style: usize = 1 | 2 | 4 | (1 << 15);
+        let w_alloc: *mut AnyObject = msg_send![class!(NSWindow), alloc];
+        let w_raw: *mut AnyObject = msg_send![
+            w_alloc,
+            initWithContentRect: rect,
+            styleMask: style,
+            backing: 2usize,
+            defer: Bool::NO
+        ];
+        let window = Retained::from_raw(w_raw).expect("NSWindow");
+        let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+        let _: () = msg_send![&*window, setBackgroundColor: clear];
+        let _: () = msg_send![&*window, setOpaque: Bool::NO];
+        let title = ns_string("OStatMenus Settings");
+        let _: () = msg_send![&*window, setTitle: &*title];
+        let _: () = msg_send![&*window, setTitlebarAppearsTransparent: Bool::YES];
+        let _: () = msg_send![&*window, setTitleVisibility: 1isize]; // NSWindowTitleHidden
+        let _: () = msg_send![&*window, setReleasedWhenClosed: Bool::NO];
+        let _: () = msg_send![&*window, setAcceptsMouseMovedEvents: Bool::YES];
+        let _: () = msg_send![&*window, center];
+
+        let local = CGRect::new(0.0, 0.0, SETTINGS_W, SETTINGS_H);
+        let cv_cls: &AnyClass = OStatSettingsView::class();
+        let cv_alloc: *mut OStatSettingsView = msg_send![cv_cls, alloc];
+        let cv_raw: *mut OStatSettingsView = msg_send![cv_alloc, initWithFrame: local];
+        let canvas_view = Retained::from_raw(cv_raw).expect("OStatSettingsView");
+
+        let cv_obj: &AnyObject = &*((&*canvas_view) as *const OStatSettingsView as *const AnyObject);
+        let (effect_view, is_glass) = create_glass_backdrop(local, 16.0, theme, &window, cv_obj);
+        let _: () = msg_send![&*window, setContentView: &*effect_view];
+
+        SettingsHost {
+            window,
+            effect_view,
+            is_glass,
+            canvas_view,
+            hits: Vec::new(),
+            current_image: None,
+            ui: SettingsUiState::default(),
+            visible: false,
+            dragging_token: None,
+            drag_start_x: 0.0,
+            did_drag_token: false,
+            pending_token_remove: None,
+        }
+    }
+}
+
+fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
+    let should_open = STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(st) = guard.as_mut() else {
+            return false;
+        };
+        if st.popover.open_kind == Some(kind) {
+            st.popover.open_kind = None;
+            unsafe {
+                let _: () = msg_send![&*st.popover.panel, orderOut: ptr::null::<AnyObject>()];
+            }
+            return false;
+        }
+        st.popover.open_kind = Some(kind);
+        st.popover.anchor_x = anchor_x;
+        st.popover.anchor_top_y = anchor_top_y;
+        st.popover.ui.copied_toast = None;
+        true
+    });
+
+    if should_open {
+        redraw_popover_only();
+        STATE.with(|cell| {
+            let guard = cell.borrow();
+            if let Some(st) = guard.as_ref() {
+                unsafe {
+                    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                    let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
+                    let _: () = msg_send![&*st.popover.panel, makeKeyAndOrderFront: ptr::null::<AnyObject>()];
+                }
+            }
+        });
+    }
+}
+
+fn close_popover() {
+    close_flyout();
+    STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if let Some(st) = guard.as_mut() {
+            if st.popover.open_kind.is_some() {
+                st.popover.open_kind = None;
+                st.popover.ui.hover_pos = None;
+                st.popover.ui.active_flyout = None;
+                unsafe {
+                    let _: () = msg_send![&*st.popover.panel, orderOut: ptr::null::<AnyObject>()];
+                }
+            }
+        }
+    });
+}
+
+fn open_settings_window() {
+    close_popover();
+    redraw_settings();
+    STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if let Some(st) = guard.as_mut() {
+            st.settings.visible = true;
+            unsafe {
+                let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
+                let _: () = msg_send![&*st.settings.window, makeKeyAndOrderFront: ptr::null::<AnyObject>()];
+            }
+        }
+    });
+}
+
+fn redraw_popover_only() {
+    STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(st) = guard.as_mut() else {
+            return;
+        };
+        let Some(kind) = st.popover.open_kind else {
+            return;
+        };
+        let Some(snap) = st.last_snapshot.as_ref() else {
+            return;
+        };
+        let Some(rendered) = render_panel(
+            kind,
+            snap,
+            &st.collector.history,
+            st.history.as_ref(),
+            &st.config,
+            &st.popover.ui,
+        ) else {
+            return;
+        };
+        st.popover.hits = rendered.hits;
+        st.popover.flyouts = rendered.flyouts;
+        st.popover.current_image = ns_image_from_cg(&rendered.image);
+        update_backdrop_appearance(
+            &st.popover.effect_view,
+            st.popover.is_glass,
+            st.config.theme,
+            &st.popover.panel,
+        );
+
+        // Clamp panel position inside primary screen visible bounds
+        unsafe {
+            let screen: *mut AnyObject = msg_send![class!(NSScreen), mainScreen];
+            let vis: CGRect = if !screen.is_null() {
+                msg_send![screen, visibleFrame]
+            } else {
+                CGRect::new(0.0, 0.0, 1440.0, 900.0)
+            };
+            let w = rendered.width;
+            let h = rendered.height.min(vis.size.height - 16.0);
+            let mut x = st.popover.anchor_x - w * 0.5;
+            if x + w > vis.origin.x + vis.size.width - 8.0 {
+                x = vis.origin.x + vis.size.width - w - 8.0;
+            }
+            if x < vis.origin.x + 8.0 {
+                x = vis.origin.x + 8.0;
+            }
+            let y = (st.popover.anchor_top_y - h).max(vis.origin.y + 8.0);
+            let frame = CGRect::new(x, y, w, h);
+            let local = CGRect::new(0.0, 0.0, w, h);
+            let _: () = msg_send![&*st.popover.panel, setFrame: frame, display: Bool::YES];
+            let _: () = msg_send![&*st.popover.effect_view, setFrame: local];
+            let _: () = msg_send![&*st.popover.canvas_view, setFrame: local];
+            let _: () = msg_send![&*st.popover.canvas_view, setNeedsDisplay: Bool::YES];
+        }
+    });
+}
+
+fn redraw_settings() {
+    STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(st) = guard.as_mut() else {
+            return;
+        };
+        update_backdrop_appearance(
+            &st.settings.effect_view,
+            st.settings.is_glass,
+            st.config.theme,
+            &st.settings.window,
+        );
+        if let Some(rendered) = render_settings_window(
+            &st.config,
+            st.last_snapshot.as_ref(),
+            &st.collector.history,
+            st.history.as_ref(),
+            &st.alerts.recent_events,
+            &st.settings.ui,
+        ) {
+            st.settings.hits = rendered.hits;
+            st.settings.current_image = ns_image_from_cg(&rendered.image);
+            unsafe {
+                let _: () = msg_send![&*st.settings.canvas_view, setNeedsDisplay: Bool::YES];
+            }
+        }
+    });
+}
+
+fn handle_ui_action(action: UiAction) {
+    handle_ui_action_for(action, None);
+}
+
+fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
+    let mut need_full_update = false;
+    let mut need_popover = false;
+    let mut need_detached: Option<u64> = None;
+    let mut need_all_detached = false;
+    let mut need_flyout = false;
+    let mut need_settings = false;
+
+    match action {
+        UiAction::SelectRange(r) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.history_range = r;
+                        }
+                    } else {
+                        st.popover.ui.history_range = r;
+                    }
+                    st.flyout.range = r;
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+            need_flyout = true;
+        }
+        UiAction::FlyoutSelectRange(r) => {
+            let src = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                st.flyout.range = r;
+                match st.flyout.source {
+                    Some(FlyoutSource::Popover) => st.popover.ui.history_range = r,
+                    Some(FlyoutSource::Detached(id)) => {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.history_range = r;
+                        }
+                    }
+                    None => {}
+                }
+                st.flyout.source
+            });
+            need_flyout = true;
+            match src {
+                Some(FlyoutSource::Popover) => need_popover = true,
+                Some(FlyoutSource::Detached(id)) => need_detached = Some(id),
+                None => {}
+            }
+        }
+        UiAction::DetachCurrentPanel => {
+            close_flyout();
+            let _ = detach_current_popover((-16.0, -16.0), true);
+            return;
+        }
+        UiAction::CloseDetachedPanel => {
+            if let Some(id) = detached_id {
+                close_flyout();
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let Some(pos) = st.detached.iter().position(|d| d.id == id) {
+                            let host = st.detached.remove(pos);
+                            unsafe {
+                                let _: () = msg_send![&*host.panel, orderOut: ptr::null::<AnyObject>()];
+                            }
+                        }
+                    }
+                });
+            }
+            return;
+        }
+        UiAction::ToggleDetachedFloat => {
+            if let Some(id) = detached_id {
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.pinned_on_top = !d.ui.pinned_on_top;
+                            let lvl: isize = if d.ui.pinned_on_top { 3 } else { 0 };
+                            unsafe {
+                                let _: () = msg_send![&*d.panel, setLevel: lvl];
+                            }
+                        }
+                    }
+                });
+                need_detached = Some(id);
+            }
+        }
+        UiAction::ToggleCompactCalendar => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.compact_calendar = !st.config.compact_calendar;
+                    st.config.save();
+                }
+            });
+            need_popover = true;
+            need_all_detached = true;
+            need_settings = true;
+        }
+        UiAction::CalendarPrevMonth => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.calendar_month_offset -= 1;
+                        }
+                    } else {
+                        st.popover.ui.calendar_month_offset -= 1;
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::CalendarToday => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.calendar_month_offset = 0;
+                        }
+                    } else {
+                        st.popover.ui.calendar_month_offset = 0;
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::CalendarNextMonth => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.calendar_month_offset += 1;
+                        }
+                    } else {
+                        st.popover.ui.calendar_month_offset += 1;
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::CopyText(txt) => {
+            copy_to_pasteboard(&txt);
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.copied_toast = Some("Copied!".into());
+                        }
+                    } else {
+                        st.popover.ui.copied_toast = Some("Copied!".into());
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::RevealPath(path) => {
+            let _ = std::process::Command::new("open").arg(path).spawn();
+            if detached_id.is_none() {
+                close_popover();
+            }
+        }
+        UiAction::EjectVolume(path) => {
+            let _ = std::process::Command::new("diskutil")
+                .args(["eject", &path])
+                .spawn();
+            if detached_id.is_none() {
+                close_popover();
+            }
+        }
+        UiAction::LaunchApp(app_name) => {
+            let _ = std::process::Command::new("open")
+                .args(["-a", app_name])
+                .spawn();
+            if detached_id.is_none() {
+                close_popover();
+            }
+        }
+        UiAction::OpenSettings => {
+            open_settings_window();
+            return;
+        }
+        UiAction::ToggleTempUnit => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.fahrenheit = !st.config.fahrenheit;
+                    st.config.save();
+                }
+            });
+            need_full_update = true;
+            need_settings = true;
+        }
+        UiAction::CycleTheme => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let idx = ThemeId::ALL
+                        .iter()
+                        .position(|&t| t == st.config.theme)
+                        .unwrap_or(0);
+                    st.config.theme = ThemeId::ALL[(idx + 1) % ThemeId::ALL.len()];
+                    st.config.save();
+                }
+            });
+            need_full_update = true;
+            need_settings = true;
+        }
+        UiAction::SetFanPreset(preset) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let res = st.collector.set_fan_preset(preset);
+                    let status = Some(match res {
+                        Ok(msg) => msg,
+                        Err(_) => "Needs root SMC write".into(),
+                    });
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.fan_status = status;
+                        }
+                    } else {
+                        st.popover.ui.fan_status = status;
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::SelectSensorTab(idx) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.sensor_tab = idx;
+                        }
+                    } else {
+                        st.popover.ui.sensor_tab = idx;
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::Quit => unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![app, terminate: ptr::null::<AnyObject>()];
+            return;
+        },
+        UiAction::SelectSettingsTab(idx) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.settings.ui.active_tab = idx;
+                    st.settings.ui.token_picker_open = false;
+                    st.settings.ui.token_picker_scroll = 0.0;
+                }
+            });
+            need_settings = true;
+        }
+        UiAction::ToggleTokenPicker => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.settings.ui.token_picker_open = !st.settings.ui.token_picker_open;
+                    st.settings.ui.token_picker_scroll = 0.0;
+                }
+            });
+            need_settings = true;
+        }
+        UiAction::AddMenubarToken(mod_id, tok) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let list = st.config.tokens_for_mut(mod_id);
+                    if list.len() < 12 {
+                        list.push(tok);
+                    }
+                    st.config.save();
+                }
+            });
+            need_full_update = true;
+            need_settings = true;
+        }
+        UiAction::RemoveMenubarToken(mod_id, idx) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let list = st.config.tokens_for_mut(mod_id);
+                    if idx < list.len() && list.len() > 1 {
+                        list.remove(idx);
+                    }
+                    st.config.save();
+                }
+            });
+            need_full_update = true;
+            need_settings = true;
+        }
+        UiAction::ResetMenubarTokens(mod_id) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    *st.config.tokens_for_mut(mod_id) = default_tokens_for(mod_id);
+                    st.config.save();
+                }
+            });
+            need_full_update = true;
+            need_settings = true;
+        }
+        UiAction::ToggleCombinedSection(sec) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(pos) = st.config.combined_sections.iter().position(|s| s == sec) {
+                        if st.config.combined_sections.len() > 1 {
+                            st.config.combined_sections.remove(pos);
+                        }
+                    } else {
+                        st.config.combined_sections.push(sec.to_string());
+                    }
+                    st.config.save();
+                }
+            });
+            need_popover = true;
+            need_settings = true;
+        }
+        UiAction::CycleProcessCount => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.process_count = match st.config.process_count {
+                        3 => 5,
+                        5 => 8,
+                        _ => 3,
+                    };
+                    st.config.save();
+                }
+            });
+            need_popover = true;
+            need_settings = true;
+        }
+        UiAction::ToggleCenteredWaveforms => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.centered_waveforms = !st.config.centered_waveforms;
+                    st.config.save();
+                }
+            });
+            need_popover = true;
+            need_settings = true;
+        }
+        UiAction::ToggleModule(name) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    match name {
+                        "cpu" => st.config.show_cpu = !st.config.show_cpu,
+                        "memory" => st.config.show_memory = !st.config.show_memory,
+                        "disks" => st.config.show_disks = !st.config.show_disks,
+                        "network" => st.config.show_network = !st.config.show_network,
+                        "sensors" => st.config.show_sensors = !st.config.show_sensors,
+                        "battery" => st.config.show_battery = !st.config.show_battery,
+                        "clock" => st.config.show_clock = !st.config.show_clock,
+                        "weather" => st.config.show_weather = !st.config.show_weather,
+                        "astronomy" => st.config.show_astronomy = !st.config.show_astronomy,
+                        "combined" => st.config.combined_mode = !st.config.combined_mode,
+                        _ => {}
+                    }
+                    st.config.save();
+                }
+            });
+            need_full_update = true;
+            need_settings = true;
+        }
+        UiAction::CycleModuleStyle(name) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    use crate::config::*;
+                    match name {
+                        "cpu" => {
+                            st.config.cpu_style = st.config.cpu_style.next();
+                            st.config.cpu_tokens = match st.config.cpu_style {
+                                CpuMenubarStyle::GraphAndPct => default_tokens_for("cpu"),
+                                CpuMenubarStyle::CoreBars => vec![MenubarToken::CpuLabelPct, MenubarToken::CpuCores],
+                                CpuMenubarStyle::PctOnly => vec![MenubarToken::CpuLabelPct],
+                                CpuMenubarStyle::LoadAvg => vec![MenubarToken::LoadLabelVal],
+                            };
+                        }
+                        "memory" => {
+                            st.config.mem_style = st.config.mem_style.next();
+                            st.config.mem_tokens = match st.config.mem_style {
+                                MemMenubarStyle::RingAndPct => default_tokens_for("memory"),
+                                MemMenubarStyle::BarAndPct => vec![MenubarToken::MemVertBar, MenubarToken::MemLabelPct],
+                                MemMenubarStyle::UsedGb => vec![MenubarToken::MemUsedFree],
+                                MemMenubarStyle::PressureGraph => vec![MenubarToken::MemPie, MenubarToken::MemLabelPct],
+                            };
+                        }
+                        "disks" => {
+                            st.config.disk_style = st.config.disk_style.next();
+                            st.config.disk_tokens = match st.config.disk_style {
+                                DiskMenubarStyle::DualSpeed => default_tokens_for("disks"),
+                                DiskMenubarStyle::Sparkline => vec![MenubarToken::DiskHistory, MenubarToken::DiskActivityRW],
+                                DiskMenubarStyle::SpaceBar => vec![MenubarToken::DiskSpaceUF],
+                            };
+                        }
+                        "network" => {
+                            st.config.net_style = st.config.net_style.next();
+                            st.config.net_tokens = match st.config.net_style {
+                                NetMenubarStyle::DualSpeed => default_tokens_for("network"),
+                                NetMenubarStyle::Sparkline => vec![MenubarToken::NetHistory, MenubarToken::NetBandwidth],
+                                NetMenubarStyle::Compact => vec![MenubarToken::NetActivityDots, MenubarToken::NetPing],
+                            };
+                        }
+                        "sensors" => {
+                            st.config.sensor_style = st.config.sensor_style.next();
+                            st.config.sensor_tokens = match st.config.sensor_style {
+                                SensorMenubarStyle::TempDot => default_tokens_for("sensors"),
+                                SensorMenubarStyle::TempAndFan => vec![MenubarToken::SensorCpuLabelTemp, MenubarToken::SensorFanRpm],
+                                SensorMenubarStyle::PowerWatts => vec![MenubarToken::SensorPowerWatts],
+                            };
+                        }
+                        "battery" => {
+                            st.config.battery_style = st.config.battery_style.next();
+                            st.config.battery_tokens = match st.config.battery_style {
+                                BatteryMenubarStyle::IconAndPct => vec![MenubarToken::BatIcon, MenubarToken::BatPct],
+                                BatteryMenubarStyle::PctOnly => default_tokens_for("battery"),
+                                BatteryMenubarStyle::Watts => vec![MenubarToken::BatWatts],
+                            };
+                        }
+                        "clock" => {
+                            st.config.clock_style = st.config.clock_style.next();
+                            st.config.clock_tokens = match st.config.clock_style {
+                                ClockMenubarStyle::DayTime => vec![MenubarToken::TimeShort],
+                                ClockMenubarStyle::TimeSeconds => vec![MenubarToken::TimeSeconds],
+                                ClockMenubarStyle::DateAndTime => vec![MenubarToken::TimeDayTime],
+                            };
+                        }
+                        _ => {}
+                    }
+                    st.config.save();
+                }
+            });
+            need_full_update = true;
+            need_settings = true;
+        }
+        UiAction::SetTheme(t) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.theme = t;
+                    st.config.save();
+                }
+            });
+            need_full_update = true;
+            need_settings = true;
+        }
+        UiAction::SetInterval(secs) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.update_interval_secs = secs;
+                    st.config.save();
+                    if let Some(old) = st.timer.take() {
+                        unsafe {
+                            let _: () = msg_send![&*old, invalidate];
+                        }
+                    }
+                    st.timer = Some(schedule_timer(&st.controller, secs));
+                }
+            });
+            need_settings = true;
+        }
+        UiAction::SetPingHost(host) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.ping_host = host.to_string();
+                    st.config.save();
+                    st.collector.set_ping_host(host.to_string());
+                }
+            });
+            need_settings = true;
+        }
+        UiAction::ToggleWorldClock(idx) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(c) = st.config.world_clocks.get_mut(idx) {
+                        c.enabled = !c.enabled;
+                        st.config.save();
+                    }
+                }
+            });
+            need_settings = true;
+            need_popover = true;
+        }
+        UiAction::SetWeatherPreset(preset) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.custom_weather_city =
+                        preset.map(|(n, la, lo)| (n.to_string(), la, lo));
+                    st.config.save();
+                    st.collector
+                        .set_weather_location(st.config.custom_weather_city.clone());
+                }
+            });
+            need_full_update = true;
+            need_settings = true;
+        }
+        UiAction::ToggleAlertRule(idx) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(r) = st.config.alert_rules.get_mut(idx) {
+                        r.enabled = !r.enabled;
+                        st.config.save();
+                    }
+                }
+            });
+            need_settings = true;
+        }
+        UiAction::AdjustAlertThreshold(idx, delta) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(r) = st.config.alert_rules.get_mut(idx) {
+                        r.threshold = (r.threshold + delta).clamp(5.0, 200.0);
+                        st.config.save();
+                    }
+                }
+            });
+            need_settings = true;
+        }
+        UiAction::TestNotification => {
+            let _ = std::process::Command::new("/usr/bin/osascript")
+                .args([
+                    "-e",
+                    "display notification \"Alerts are active and working.\" with title \"OStatMenus\" subtitle \"Test Notification\"",
+                ])
+                .spawn();
+        }
+        UiAction::ToggleLaunchAtLogin => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.launch_at_login = !st.config.launch_at_login;
+                    st.config.save();
+                    st.config.sync_launch_agent();
+                }
+            });
+            need_settings = true;
+        }
+        UiAction::ToggleRecordHistory => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.record_history = !st.config.record_history;
+                    st.config.save();
+                }
+            });
+            need_settings = true;
+        }
+        UiAction::ToggleNotifications => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.notifications_enabled = !st.config.notifications_enabled;
+                    st.config.save();
+                }
+            });
+            need_settings = true;
+        }
+    }
+
+    if need_full_update {
+        update_all();
+    } else {
+        if need_popover {
+            redraw_popover_only();
+        }
+        if need_all_detached {
+            redraw_all_detached();
+        } else if let Some(id) = need_detached {
+            redraw_detached(id);
+        }
+        if need_flyout {
+            redraw_flyout_only();
+        }
+    }
+    if need_settings {
+        redraw_settings();
+    }
+}
+
+fn desired_slot_kinds(cfg: &AppConfig) -> Vec<PanelKind> {
+    if cfg.combined_mode {
+        return vec![PanelKind::Combined];
+    }
+    // Created right-to-left in macOS menu bar to match user's screenshot order:
+    // Left→Right: Sensors | Network | Disks | CPU&GPU | Memory | Battery | Weather | Astronomy | Clock
+    let mut kinds = Vec::new();
+    if cfg.show_clock {
+        kinds.push(PanelKind::Time);
+    }
+    if cfg.show_astronomy {
+        kinds.push(PanelKind::Astronomy);
+    }
+    if cfg.show_weather {
+        kinds.push(PanelKind::Weather);
+    }
+    if cfg.show_battery {
+        kinds.push(PanelKind::Battery);
+    }
+    if cfg.show_memory {
+        kinds.push(PanelKind::Memory);
+    }
+    if cfg.show_cpu {
+        kinds.push(PanelKind::Cpu);
+    }
+    if cfg.show_disks {
+        kinds.push(PanelKind::Disks);
+    }
+    if cfg.show_network {
+        kinds.push(PanelKind::Network);
+    }
+    if cfg.show_sensors || kinds.is_empty() {
+        kinds.push(PanelKind::Sensors);
+    }
+    kinds
+}
+
+fn sync_slots(st: &mut AppState) -> bool {
+    let mut cfg_changed = false;
+    // Detect if the user ⌘+dragged any status item off the menu bar (macOS sets item.visible = NO)
+    if st.slots.len() > 1 {
+        let mut removed_by_user = Vec::new();
+        for s in &st.slots {
+            let vis: Bool = unsafe { msg_send![&*s.item, isVisible] };
+            if !vis.as_bool() {
+                removed_by_user.push(s.kind);
+            }
+        }
+        if !removed_by_user.is_empty() {
+            for k in removed_by_user {
+                set_module_enabled(&mut st.config, k, false);
+                cfg_changed = true;
+            }
+            st.config.save();
+        }
+    }
+
+    let desired = desired_slot_kinds(&st.config);
+    // Incremental update: preserve existing NSStatusItems so macOS keeps their ⌘+drag positions intact!
+    unsafe {
+        let bar: *mut AnyObject = msg_send![class!(NSStatusBar), systemStatusBar];
+        let mut i = 0;
+        while i < st.slots.len() {
+            if !desired.contains(&st.slots[i].kind) {
+                let s = st.slots.remove(i);
+                let _: () = msg_send![bar, removeStatusItem: &*s.item];
+            } else {
+                i += 1;
+            }
+        }
+    }
+    for k in desired {
+        if !st.slots.iter().any(|s| s.kind == k) {
+            st.slots.push(create_status_slot(k, &st.controller));
+        }
+    }
+    cfg_changed
+}
+
+fn update_all() {
+    let popover_open = STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(st) = guard.as_mut() else {
+            return (false, false, false, false);
+        };
+
+        let snap = st.collector.sample();
+        st.tick_count += 1;
+
+        if st.config.record_history {
+            if let Some(h) = &mut st.history {
+                let _ = h.record_snapshot(&snap, st.config.update_interval_secs as i64);
+                if st.tick_count % 300 == 0 {
+                    let cutoff = snap.timestamp.timestamp() - 30 * 86_400;
+                    let _ = h.prune_older_than(cutoff);
+                }
+            }
+        }
+
+        // Evaluate threshold alerts
+        let _ = st.alerts.evaluate(
+            &snap,
+            &st.config.alert_rules,
+            st.config.notifications_enabled,
+        );
+
+        let cfg_changed = sync_slots(st);
+        let pal = st.config.theme.palette();
+        let text_col = menubar_text_color();
+
+        for slot in &st.slots {
+            let img = match slot.kind {
+                PanelKind::Cpu => {
+                    render_cpu_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
+                }
+                PanelKind::Memory => {
+                    render_mem_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
+                }
+                PanelKind::Disks => {
+                    render_disk_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
+                }
+                PanelKind::Network => {
+                    render_net_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
+                }
+                PanelKind::Sensors => {
+                    render_sensor_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
+                }
+                PanelKind::Battery => {
+                    render_battery_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
+                }
+                PanelKind::Weather => {
+                    render_weather_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
+                }
+                PanelKind::Astronomy => {
+                    render_astronomy_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
+                }
+                PanelKind::Time => {
+                    render_clock_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
+                }
+                PanelKind::Combined => {
+                    render_combined_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
+                }
+            };
+            if let Some(i) = img {
+                set_slot_image(slot, &i);
+            }
+        }
+
+        let settings_visible: Bool = unsafe { msg_send![&*st.settings.window, isVisible] };
+        st.settings.visible = settings_visible.as_bool();
+        st.last_snapshot = Some(snap);
+        (
+            st.popover.open_kind.is_some(),
+            !st.detached.is_empty(),
+            st.flyout.active_kind.is_some(),
+            st.settings.visible || cfg_changed,
+        )
+    });
+
+    if popover_open.0 {
+        redraw_popover_only();
+    }
+    if popover_open.1 {
+        redraw_all_detached();
+    }
+    if popover_open.2 {
+        redraw_flyout_only();
+    }
+    if popover_open.3 {
+        redraw_settings();
+    }
+}
+
+fn schedule_timer(ctrl: &OStatController, interval_secs: u64) -> Retained<AnyObject> {
+    unsafe {
+        let target_ptr: *const AnyObject = (ctrl as *const OStatController).cast();
+        let timer_raw: *mut AnyObject = msg_send![
+            class!(NSTimer),
+            timerWithTimeInterval: interval_secs as f64,
+            target: target_ptr,
+            selector: sel!(onTick:),
+            userInfo: ptr::null::<AnyObject>(),
+            repeats: Bool::YES
+        ];
+        let timer = Retained::retain(timer_raw).expect("NSTimer");
+        let runloop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
+        let mode = ns_string("kCFRunLoopCommonModes");
+        let _: () = msg_send![runloop, addTimer: &*timer, forMode: &*mode];
+        timer
+    }
+}
+
+pub fn run_menubar_app() {
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        // NSApplicationActivationPolicyAccessory = 1 (Menu bar app without Dock icon)
+        let _: Bool = msg_send![app, setActivationPolicy: 1isize];
+
+        let cls: &AnyClass = OStatController::class();
+        let alloc: *mut OStatController = msg_send![cls, alloc];
+        let ctrl_raw: *mut OStatController = msg_send![alloc, init];
+        let controller = Retained::from_raw(ctrl_raw).expect("OStatController");
+
+        let config = AppConfig::load();
+        let interval = config.update_interval_secs.max(1);
+        let history = if config.record_history {
+            HistoryStore::open(&AppConfig::history_db_path()).ok()
+        } else {
+            None
+        };
+        let collector = TelemetryCollector::with_options(
+            60,
+            config.custom_weather_city.clone(),
+            config.ping_host.clone(),
+        );
+        let popover = create_popover_host(&controller, config.theme);
+        let flyout = create_flyout_host(config.theme);
+        let settings = create_settings_host(config.theme);
+        let timer = schedule_timer(&controller, interval);
+
+        STATE.with(|cell| {
+            *cell.borrow_mut() = Some(AppState {
+                config,
+                collector,
+                history,
+                alerts: AlertEngine::new(),
+                controller,
+                timer: Some(timer),
+                slots: Vec::new(),
+                popover,
+                detached: Vec::new(),
+                next_detached_id: 1,
+                flyout,
+                settings,
+                last_snapshot: None,
+                tick_count: 0,
+            });
+        });
+
+        update_all();
+        let _: () = msg_send![app, run];
+    }
+}
