@@ -368,16 +368,41 @@ pub fn scan_space_map(root_override: Option<&str>) -> SpaceMapSnapshot {
     }
 }
 
+#[cfg(target_os = "android")]
+fn dir_has_readable_entries(path: &Path) -> bool {
+    fs::read_dir(path)
+        .map(|mut rd| rd.next().is_some())
+        .unwrap_or(false)
+}
+
 fn resolve_scan_root(override_path: Option<&str>) -> PathBuf {
     if let Some(p) = override_path {
-        let pb = PathBuf::from(p);
-        if pb.exists() {
-            return pb;
+        let trimmed = p.trim();
+        if !trimmed.is_empty() {
+            let pb = PathBuf::from(trimmed);
+            if pb.exists() && fs::read_dir(&pb).is_ok() {
+                return pb;
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        for cand in [
+            "/storage/emulated/0",
+            "/sdcard",
+            "/system",
+            "/product",
+            "/vendor",
+        ] {
+            let pb = PathBuf::from(cand);
+            if dir_has_readable_entries(&pb) {
+                return pb;
+            }
         }
     }
     if let Ok(home) = std::env::var("HOME") {
         let pb = PathBuf::from(home);
-        if pb.exists() {
+        if pb.exists() && fs::read_dir(&pb).is_ok() {
             return pb;
         }
     }
@@ -418,7 +443,16 @@ fn categorize_path(path: &Path, is_dir: bool) -> String {
         return "Caches".into();
     }
     if s.contains("/applications")
+        || s.contains("/system/app")
+        || s.contains("/priv-app")
+        || s.contains("/product/app")
         || name.ends_with(".app")
+        || name.ends_with(".apk")
+        || name.ends_with(".odex")
+        || name.ends_with(".vdex")
+        || name.ends_with(".jar")
+        || name.ends_with(".art")
+        || name.ends_with(".dex")
         || name.ends_with(".framework")
         || name.ends_with(".dylib")
         || name.ends_with(".so")
@@ -452,22 +486,30 @@ fn categorize_path(path: &Path, is_dir: bool) -> String {
         || s.contains("/movies")
         || s.contains("/music")
         || s.contains("/photos")
+        || s.contains("/dcim")
+        || s.contains("/system/fonts")
+        || s.contains("/system/media")
         || name.ends_with(".mp4")
         || name.ends_with(".mov")
         || name.ends_with(".mkv")
         || name.ends_with(".jpg")
         || name.ends_with(".jpeg")
         || name.ends_with(".png")
+        || name.ends_with(".webp")
         || name.ends_with(".heic")
         || name.ends_with(".mp3")
+        || name.ends_with(".ogg")
         || name.ends_with(".wav")
         || name.ends_with(".flac")
+        || name.ends_with(".ttf")
+        || name.ends_with(".otf")
     {
         return "Media".into();
     }
     if s.contains("/documents")
         || s.contains("/desktop")
         || s.contains("/downloads")
+        || s.contains("/download")
         || name.ends_with(".pdf")
         || name.ends_with(".docx")
         || name.ends_with(".xlsx")
@@ -784,10 +826,72 @@ fn compute_gross_breakdown() -> StorageBreakdown {
         );
     }
 
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(target_os = "android")]
     {
-        let root_path = if cfg!(target_os = "android") { "/data" } else { "/" };
-        let (total, used, free) = volume_space(root_path);
+        let (total, used, free) = volume_space("/data");
+        let budget = |ms: u64| Instant::now() + Duration::from_millis(ms);
+        let ext = Path::new("/storage/emulated/0");
+        let has_ext = dir_has_readable_entries(ext);
+
+        let sys_measured = quick_dir_size(Path::new("/system/framework"), budget(15), 2500)
+            + quick_dir_size(Path::new("/system/app"), budget(15), 2500)
+            + quick_dir_size(Path::new("/product/app"), budget(15), 2500);
+
+        if has_ext {
+            let media = quick_dir_size(&ext.join("DCIM"), budget(25), 4000)
+                + quick_dir_size(&ext.join("Pictures"), budget(15), 2500)
+                + quick_dir_size(&ext.join("Movies"), budget(15), 2000)
+                + quick_dir_size(&ext.join("Music"), budget(12), 2000);
+            let docs = quick_dir_size(&ext.join("Documents"), budget(15), 2500)
+                + quick_dir_size(&ext.join("Download"), budget(20), 3000);
+            let app_data = quick_dir_size(&ext.join("Android"), budget(20), 3000);
+            if media.saturating_add(docs).saturating_add(app_data) > 0 {
+                let os_est = sys_measured.max((10_u64 * 1024 * 1024 * 1024).min(used.saturating_mul(22) / 100));
+                let accounted = media
+                    .saturating_add(docs)
+                    .saturating_add(app_data)
+                    .saturating_add(os_est);
+                let apps_and_sys = used.saturating_sub(accounted);
+                return finalize_breakdown(
+                    "Internal Storage",
+                    total,
+                    used,
+                    free,
+                    vec![
+                        ("apps", "Apps & System Data", apps_and_sys),
+                        ("system", "Android OS", os_est),
+                        ("media", "Media & Photos", media),
+                        ("documents", "Downloads & Docs", docs),
+                        ("caches", "Android App Data", app_data),
+                    ],
+                    false,
+                );
+            }
+        }
+
+        // Sandboxed / Store Edition (or Power before granting All Files Access):
+        // Show real measured OS partition + transparent breakdown of /data volume.
+        let os_est = sys_measured.max((12_u64 * 1024 * 1024 * 1024).min(used.saturating_mul(24) / 100));
+        let remaining = used.saturating_sub(os_est);
+        let apps_media = remaining.saturating_mul(68) / 100;
+        let sys_data = remaining.saturating_sub(apps_media);
+        return finalize_breakdown(
+            "Internal Storage",
+            total,
+            used,
+            free,
+            vec![
+                ("apps", "Apps & Media", apps_media),
+                ("other", "System & User Data", sys_data),
+                ("system", "Android System", os_est),
+            ],
+            true,
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let (total, used, free) = volume_space("/");
         let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()));
         let budget = |ms: u64| Instant::now() + Duration::from_millis(ms);
 
@@ -809,7 +913,7 @@ fn compute_gross_breakdown() -> StorageBreakdown {
         let other = used.saturating_sub(accounted);
 
         return finalize_breakdown(
-            if cfg!(target_os = "android") { "Internal Storage" } else { "Root Volume (/)" },
+            "Root Volume (/)",
             total,
             used,
             free,

@@ -3,7 +3,12 @@ package org.ostatmenus
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.TrafficStats
+import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import android.telephony.TelephonyManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -556,6 +561,12 @@ private fun fmtNetBytes(b: Long): String {
 
 private fun fmtNetRate(bps: Double): String = "${fmtNetBytes(bps.toLong())}/s"
 
+private fun JSONObject.optClean(key: String): String {
+    if (isNull(key)) return ""
+    val s = optString(key, "").trim()
+    return if (s.equals("null", ignoreCase = true)) "" else s
+}
+
 @Composable
 fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var subTab by remember { mutableIntStateOf(0) } // 0 Traffic, 1 Info, 2 LAN, 3 Tools, 4 Speed, 5 Ports
@@ -589,14 +600,28 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                 }
                 if (dns4.length() > 0) conn.put("dns_servers_v4", dns4)
                 if (dns6.length() > 0) conn.put("dns_servers_v6", dns6)
-                lp.routes.firstOrNull { it.isDefaultRoute && it.gateway != null }?.gateway?.hostAddress?.let { gw ->
-                    if (!gw.contains(":") && conn.optString("default_gateway_v4", "").isBlank()) {
-                        conn.put("default_gateway_v4", gw)
+                lp.routes.forEach { rt ->
+                    val gw = rt.gateway?.hostAddress ?: return@forEach
+                    if (rt.isDefaultRoute) {
+                        if (!gw.contains(":") && conn.optClean("default_gateway_v4").isBlank()) {
+                            conn.put("default_gateway_v4", gw)
+                        } else if (gw.contains(":") && gw != "::" && conn.optClean("default_gateway_v6").isBlank()) {
+                            conn.put("default_gateway_v6", gw)
+                        }
                     }
                 }
                 lp.httpProxy?.let { px ->
                     if (!px.host.isNullOrBlank()) conn.put("http_proxy", "${px.host}:${px.port}")
                 }
+            }
+            val totRx = TrafficStats.getTotalRxBytes().coerceAtLeast(0L)
+            val totTx = TrafficStats.getTotalTxBytes().coerceAtLeast(0L)
+            val mobRx = TrafficStats.getMobileRxBytes().coerceAtLeast(0L)
+            val mobTx = TrafficStats.getMobileTxBytes().coerceAtLeast(0L)
+            val wifi = base.optJSONObject("wifi")
+            if (wifi != null && wifi.optLong("rx_since_boot_bytes", 0L) == 0L && wifi.optLong("tx_since_boot_bytes", 0L) == 0L) {
+                wifi.put("rx_since_boot_bytes", (totRx - mobRx).coerceAtLeast(0L))
+                wifi.put("tx_since_boot_bytes", (totTx - mobTx).coerceAtLeast(0L))
             }
             val tm = ctx.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
             val netType = runCatching {
@@ -615,6 +640,8 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     it.put("connected", true); it.put("interface", "rmnet"); base.put("data_sim", it)
                 }
                 sim.put("network_type", netType)
+                if (sim.optLong("rx_since_boot_bytes", 0L) == 0L) sim.put("rx_since_boot_bytes", mobRx)
+                if (sim.optLong("tx_since_boot_bytes", 0L) == 0L) sim.put("tx_since_boot_bytes", mobTx)
             }
         } catch (_: Throwable) {}
     }
@@ -659,7 +686,20 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
         scope.launch {
             val action = when (lanMode) { 0 -> "lan"; 1 -> "bonjour"; else -> "upnp" }
             val obj = withContext(Dispatchers.IO) {
-                OStatBridge.safeNetAnalyzerJson(action)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                val mlock = if (lanMode == 1 || lanMode == 2) {
+                    runCatching {
+                        val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                        wm?.createMulticastLock("ostatmenus_lan")?.apply {
+                            setReferenceCounted(true)
+                            acquire()
+                        }
+                    }.getOrNull()
+                } else null
+                try {
+                    OStatBridge.safeNetAnalyzerJson(action)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                } finally {
+                    runCatching { if (mlock?.isHeld == true) mlock.release() }
+                }
             }
             when (lanMode) {
                 0 -> lanJson = obj
@@ -766,18 +806,18 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     if (conn != null) {
                         val dns4 = (0 until (conn.optJSONArray("dns_servers_v4")?.length() ?: 0))
                             .mapNotNull { conn.optJSONArray("dns_servers_v4")?.optString(it) }.joinToString(", ").ifBlank { "N/A" }
-                        InfoRow("Default Gateway IP", conn.optString("default_gateway_v4", "").ifBlank { "N/A" }, theme)
+                        InfoRow("Default Gateway IP", conn.optClean("default_gateway_v4").ifBlank { "N/A" }, theme)
                         InfoRow("DNS Server IP", dns4, theme)
-                        InfoRow("External IPv4", conn.optString("external_ipv4", "").ifBlank { "Tap Refresh" }, theme)
-                        InfoRow("Gateway IPv6", conn.optString("default_gateway_v6", "").ifBlank { "N/A" }, theme)
-                        InfoRow("HTTP Proxy", conn.optString("http_proxy", "").ifBlank { "N/A" }, theme)
+                        InfoRow("External IPv4", conn.optClean("external_ipv4").ifBlank { "Tap Refresh" }, theme)
+                        InfoRow("Gateway IPv6", conn.optClean("default_gateway_v6").ifBlank { "N/A" }, theme)
+                        InfoRow("HTTP Proxy", conn.optClean("http_proxy").ifBlank { "N/A" }, theme)
                     }
                 }
                 if (wifi != null) {
-                    GlassCardBox("WI-FI INFORMATION", wifi.optString("interface", "wlan0"), theme) {
+                    GlassCardBox("WI-FI INFORMATION", wifi.optClean("interface").ifBlank { "wlan0" }, theme) {
                         InfoRow("Connected", if (wifi.optBoolean("connected")) "Yes" else "No", theme)
-                        InfoRow("IP Address", wifi.optString("ipv4", "").ifBlank { "N/A" }, theme)
-                        InfoRow("Subnet Mask", wifi.optString("subnet_mask", "").ifBlank { "N/A" }, theme)
+                        InfoRow("IP Address", wifi.optClean("ipv4").ifBlank { "N/A" }, theme)
+                        InfoRow("Subnet Mask", wifi.optClean("subnet_mask").ifBlank { "N/A" }, theme)
                         val v6s = wifi.optJSONArray("ipv6_addresses")
                         if (v6s != null && v6s.length() > 0) {
                             InfoRow("IPv6", v6s.optString(0), theme)
@@ -787,11 +827,11 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     }
                 }
                 if (sim != null) {
-                    GlassCardBox("DATA SIM INFORMATION", sim.optString("network_type", "").ifBlank { sim.optString("interface", "rmnet") }, theme) {
+                    GlassCardBox("DATA SIM INFORMATION", sim.optClean("network_type").ifBlank { sim.optClean("interface").ifBlank { "rmnet" } }, theme) {
                         InfoRow("Connected", if (sim.optBoolean("connected")) "Yes" else "No", theme)
-                        val nt = sim.optString("network_type", "")
+                        val nt = sim.optClean("network_type")
                         if (nt.isNotBlank()) InfoRow("Network Type", nt, theme)
-                        InfoRow("IP Address", sim.optString("ipv4", "").ifBlank { "N/A" }, theme)
+                        InfoRow("IP Address", sim.optClean("ipv4").ifBlank { "N/A" }, theme)
                         InfoRow("Received Since Boot", fmtNetBytes(sim.optLong("rx_since_boot_bytes")), theme)
                         InfoRow("Sent Since Boot", fmtNetBytes(sim.optLong("tx_since_boot_bytes")), theme)
                     }
@@ -807,12 +847,12 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                     .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
                                     .clickable { lanMode = m }.padding(vertical = 7.dp),
                                 contentAlignment = Alignment.Center
-                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         }
                         Box(
                             Modifier.clip(RoundedCornerShape(99.dp)).background(Color(0xFF38C77A))
                                 .clickable { runLan() }.padding(horizontal = 12.dp, vertical = 7.dp)
-                        ) { Text(if (busy) "…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text(if (busy) "…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                     }
                     when (lanMode) {
                         0 -> {
@@ -837,9 +877,13 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                         1 -> {
                             val svcs = bonjourJson?.optJSONArray("services")
                             if (svcs != null && svcs.length() > 0) {
-                                for (i in 0 until minOf(svcs.length(), 20)) {
+                                Text("${svcs.length()} Bonjour / mDNS services discovered", color = theme.accent, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                                for (i in 0 until minOf(svcs.length(), 24)) {
                                     val s = svcs.getJSONObject(i)
-                                    InfoRow(s.optString("service_type"), s.optString("description"), theme)
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                                        Text(s.optClean("service_type"), color = theme.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(s.optClean("description"), color = theme.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             } else {
                                 Text("Tap Scan to discover Bonjour / mDNS services.", color = theme.textSecondary, fontSize = 11.sp)
@@ -848,9 +892,18 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                         else -> {
                             val devs = upnpJson?.optJSONArray("devices")
                             if (devs != null && devs.length() > 0) {
-                                for (i in 0 until minOf(devs.length(), 15)) {
+                                val seen = LinkedHashSet<String>()
+                                val unique = mutableListOf<Triple<String, String, String>>()
+                                for (i in 0 until devs.length()) {
                                     val d = devs.getJSONObject(i)
-                                    InfoRow("${d.optString("friendly_name")} (${d.optString("ip")})", d.optString("model_name", d.optString("manufacturer", "UPnP")), theme)
+                                    val name = d.optClean("friendly_name").ifBlank { d.optClean("ip") }
+                                    val ip = d.optClean("ip")
+                                    val model = d.optClean("model_name").ifBlank { d.optClean("manufacturer").ifBlank { "UPnP" } }
+                                    if (seen.add("$ip|$name|$model")) unique.add(Triple(name, ip, model))
+                                }
+                                Text("${unique.size} UPnP / SSDP devices discovered", color = theme.accent, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                                unique.take(15).forEach { (name, ip, model) ->
+                                    InfoRow("$name ($ip)", model, theme)
                                 }
                             } else {
                                 Text("Tap Scan to discover UPnP / SSDP smart TVs & routers.", color = theme.textSecondary, fontSize = 11.sp)
@@ -971,7 +1024,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                 }
             }
             4 -> {
-                GlassCardBox("INTERNET SPEED TEST", speedJson?.optString("server") ?: "Cloudflare Edge", theme) {
+                GlassCardBox("INTERNET SPEED TEST", "Cloudflare Edge", theme) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             speedJson?.let { "Latency ${String.format("%.1f", it.optDouble("latency_ms"))} ms" } ?: "0% idle · Tap Test",
@@ -1016,7 +1069,11 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     SankeyDiagramCanvas(
                         flows = inspector?.portFlows ?: emptyList(),
                         theme = theme,
-                        emptyMsg = "Tap Scan to map open sockets & processes."
+                        emptyMsg = if (inspector != null) {
+                            "Android SELinux restricts /proc/net/tcp for non-root apps (0 app sockets open)."
+                        } else {
+                            "Tap Scan to map open sockets & processes."
+                        }
                     )
                     inspector?.ports?.take(12)?.forEach { p ->
                         InfoRow(":${p.port} ${p.protocol} · ${p.process}", p.state, theme)
@@ -1037,6 +1094,10 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
     var inspector by remember { mutableStateOf<InspectorData?>(null) }
     var scanning by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var hasAllFiles by remember {
+        mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager())
+    }
 
     LaunchedEffect(Unit) {
         breakdown = withContext(Dispatchers.IO) { parseBreakdownJson(OStatBridge.safeStorageBreakdownJson()) }
@@ -1044,11 +1105,26 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
 
     fun scanSpace(root: String = "", pushCurrent: Boolean = false) {
         if (scanning) return
+        hasAllFiles = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
         if (pushCurrent && spaceMap != null) navStack = navStack + spaceMap!!.rootPath
         if (root.isEmpty()) navStack = emptyList()
         scanning = true
         scope.launch {
-            val sm = withContext(Dispatchers.IO) { parseSpaceMapJson(OStatBridge.safeSpaceMapJson(root)) }
+            val sm = withContext(Dispatchers.IO) {
+                val target = when {
+                    root.isNotBlank() -> root
+                    hasAllFiles -> "/storage/emulated/0"
+                    else -> "/system"
+                }
+                var parsed = parseSpaceMapJson(OStatBridge.safeSpaceMapJson(target))
+                if (parsed == null || (parsed.totalFiles == 0 && root.isEmpty())) {
+                    parsed = parseSpaceMapJson(OStatBridge.safeSpaceMapJson("/system"))
+                }
+                if (parsed == null || (parsed.totalFiles == 0 && root.isEmpty())) {
+                    parsed = parseSpaceMapJson(OStatBridge.safeSpaceMapJson(ctx.dataDir.absolutePath))
+                }
+                parsed
+            }
             spaceMap = sm
             if (sm?.breakdown != null) breakdown = sm.breakdown
             selectedTile = null
@@ -1138,8 +1214,61 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
                                 .clickable { scanSpace(spaceMap?.rootPath ?: "", false) }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
+                    }
+
+                    // Root selector & Power Edition All Files Access elevation pill
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (BuildConfig.IS_POWER_EDITION && !hasAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(Color(0xFFFAAD42).copy(alpha = 0.22f))
+                                    .clickable {
+                                        runCatching {
+                                            val intent = Intent(
+                                                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                Uri.parse("package:${ctx.packageName}")
+                                            )
+                                            ctx.startActivity(intent)
+                                        }.onFailure {
+                                            runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text("Unlock Full /sdcard →", color = Color(0xFFFAAD42), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                        }
+                        if (hasAllFiles) {
+                            val act = spaceMap?.rootPath?.startsWith("/storage/emulated/0") == true
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (act) theme.accent else Color.White.copy(alpha = 0.10f))
+                                    .clickable { scanSpace("/storage/emulated/0", false) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) { Text("Internal", color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                        }
+                        listOf("/system" to "System", "/product" to "Product", ctx.dataDir.absolutePath to "App Data").forEach { (path, lbl) ->
+                            val act = spaceMap?.rootPath == path
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (act) theme.accent else Color.White.copy(alpha = 0.10f))
+                                    .clickable { scanSpace(path, false) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) { Text(lbl, color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                        }
+                    }
+
+                    spaceMap?.rootPath?.takeIf { it.isNotBlank() }?.let { rp ->
+                        Text(rp, color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 
                     // Selected Tile Inspector Banner ABOVE the treemap
@@ -1295,7 +1424,7 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
         }
     }
     GlassCardBox(
-        "ACTIVITY MONITOR · PROCESSES",
+        "ACTIVITY MONITOR",
         "${t.totalProcesses} procs · ${t.totalThreads} thr",
         theme
     ) {
@@ -1325,8 +1454,8 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
             Row(Modifier.fillMaxWidth()) {
                 Text("PROCESS (PID · THR)", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Text("CPU%", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(46.dp))
-                Text("SIZE", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
-                Text("TIME", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(42.dp))
+                Text("SIZE", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(66.dp))
+                Text("TIME", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(44.dp))
             }
             sorted.take(14).forEach { p ->
                 Row(
@@ -1337,9 +1466,9 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
                         Text(p.name, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("PID ${p.pid} · ${p.threads}t · ${p.state}", color = theme.textSecondary, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
                     }
-                    Text("${"%.1f".format(p.cpuPct)}%", color = if (p.cpuPct >= 20.0) Color(0xFFFAAD42) else theme.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(46.dp))
-                    Text(fmtBytesPublic(p.memoryBytes), color = theme.textPrimary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
-                    Text(fmtCpuTimeSec(p.cpuTimeSecs), color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(42.dp))
+                    Text("${"%.1f".format(p.cpuPct)}%", color = if (p.cpuPct >= 20.0) Color(0xFFFAAD42) else theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(46.dp))
+                    Text(fmtBytesPublic(p.memoryBytes), color = theme.textPrimary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(66.dp))
+                    Text(fmtCpuTimeSec(p.cpuTimeSecs), color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(44.dp))
                 }
             }
         }
