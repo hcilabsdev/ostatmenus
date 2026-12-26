@@ -862,29 +862,27 @@ final class OStatEngine: ObservableObject {
     }
 
     private func updateAppleVpnState(rustVpn: VpnInfo?, interfaces: [NetworkInterface]) {
-        if let rv = rustVpn, rv.active {
-            self.vpnActive = true
-            self.vpnInterface = rv.interface
-            self.vpnProtocol = rv.protocolName ?? "VPN Tunnel"
-            self.vpnIpv4 = rv.ipv4
-            return
-        }
+        // On iOS/iPadOS/tvOS/visionOS/watchOS, Apple's CFNetwork __SCOPED__ dictionary ONLY lists
+        // interfaces that are actively carrying routed VPN traffic. Idle/disconnected VPN profiles
+        // and carrier Wi-Fi Calling ePDG tunnels (`ipsec0` with 192.0.0.x) are NOT user VPNs!
         #if canImport(CFNetwork)
         if let cfDict = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any],
            let scoped = cfDict["__SCOPED__"] as? [String: Any] {
-            let vpnPrefixes = ["utun", "ipsec", "ppp", "tap", "tun", "wg"]
+            let vpnPrefixes = ["utun", "ppp", "tap", "tun", "wg"]
             for key in scoped.keys.sorted() {
                 let low = key.lowercased()
+                // Never treat Apple CommCenter Wi-Fi Calling (ipsec*) as a user VPN!
+                if low.hasPrefix("ipsec") { continue }
                 guard vpnPrefixes.contains(where: { low.hasPrefix($0) }) else { continue }
                 let matching = interfaces.first(where: { $0.name.lowercased() == low })
-                let hasTunnelIp = (matching?.ipv4 != nil) || (matching?.ipv6 != nil)
-                let scopedMap = scoped[key] as? [String: Any]
-                let hasScopedSettings = (scopedMap?.isEmpty == false)
-                if hasTunnelIp || (hasScopedSettings && !low.hasPrefix("utun0") && !low.hasPrefix("utun1")) {
-                    let proto: String = low.hasPrefix("ipsec") ? "IPsec / IKEv2"
-                        : (low.hasPrefix("ppp") ? "PPP / L2TP VPN"
+                if let ip4 = matching?.ipv4, ip4.hasPrefix("192.0.0.") { continue }
+                // Require that the scoped VPN interface actually exists and has a real routable IPv4
+                // (or is explicitly ppp*/wg*/tun* inside __SCOPED__)
+                let hasRealV4 = (matching?.ipv4 != nil) && !(matching?.ipv4?.hasPrefix("169.254.") ?? false)
+                if hasRealV4 || low.hasPrefix("ppp") || low.hasPrefix("wg") || low.hasPrefix("tun") {
+                    let proto: String = low.hasPrefix("ppp") ? "PPP / L2TP VPN"
                         : (low.hasPrefix("wg") ? "WireGuard"
-                        : ((matching?.ipv4?.hasPrefix("100.") == true) ? "Tailscale / CGNAT VPN" : "VPN Tunnel")))
+                        : ((matching?.ipv4?.hasPrefix("100.") == true) ? "Tailscale / CGNAT VPN" : "VPN Tunnel"))
                     self.vpnActive = true
                     self.vpnInterface = key
                     self.vpnProtocol = proto
@@ -892,8 +890,23 @@ final class OStatEngine: ObservableObject {
                     return
                 }
             }
+            // __SCOPED__ was readable and contained NO active VPN tunnel -> VPN is genuinely OFF!
+            self.vpnActive = false
+            self.vpnInterface = nil
+            self.vpnProtocol = nil
+            self.vpnIpv4 = nil
+            return
         }
         #endif
+        if let rv = rustVpn, rv.active,
+           !(rv.interface?.lowercased().hasPrefix("ipsec") ?? false),
+           !(rv.ipv4?.hasPrefix("192.0.0.") ?? false) {
+            self.vpnActive = true
+            self.vpnInterface = rv.interface
+            self.vpnProtocol = rv.protocolName ?? "VPN Tunnel"
+            self.vpnIpv4 = rv.ipv4
+            return
+        }
         self.vpnActive = false
         self.vpnInterface = nil
         self.vpnProtocol = nil

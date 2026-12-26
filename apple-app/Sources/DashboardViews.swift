@@ -101,7 +101,7 @@ struct LiveTickerStrip: View {
                             module: .network,
                             icon: "lock.shield.fill",
                             title: "VPN",
-                            value: engine.vpnInterface?.uppercased() ?? "ON",
+                            value: "ON",
                             tint: Color(red: 0.22, green: 0.86, blue: 0.64)
                         )
                     }
@@ -2524,7 +2524,10 @@ struct ModuleDetailView: View {
         Text(letter)
             .font(.system(size: 9.5, weight: .black, design: .monospaced))
             .foregroundStyle(.white)
-            .frame(width: 17, height: 17)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, letter.count > 1 ? 5 : 0)
+            .frame(minWidth: 17, minHeight: 17)
             .background(RoundedRectangle(cornerRadius: 4).fill(color))
     }
 

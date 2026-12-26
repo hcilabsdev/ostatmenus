@@ -107,10 +107,15 @@ pub struct VpnInfo {
 }
 
 /// Detects an active VPN tunnel from enumerated OS interfaces without false positives
-/// from macOS/iOS internal link-local-only `utun0..2` (iCloud/APNs/Continuity).
+/// from macOS/iOS internal `utun0..2` (iCloud/APNs/Continuity) or iOS Wi-Fi Calling ePDG
+/// (`ipsec0` on RFC 7335 `192.0.0.0/24`).
 pub fn detect_vpn_from_interfaces(interfaces: &[NetworkInterface]) -> VpnInfo {
-    fn is_non_link_local_v4(ip: &str) -> bool {
-        !ip.is_empty() && !ip.starts_with("127.") && !ip.starts_with("169.254.") && ip != "0.0.0.0"
+    fn is_routable_vpn_v4(ip: &str) -> bool {
+        !ip.is_empty()
+            && !ip.starts_with("127.")
+            && !ip.starts_with("169.254.")
+            && !ip.starts_with("192.0.0.") // RFC 7335: Apple Wi-Fi Calling ePDG / DS-Lite (NOT user VPN!)
+            && ip != "0.0.0.0"
     }
     fn is_non_link_local_v6(ip: &str) -> bool {
         let low = ip.to_ascii_lowercase();
@@ -130,7 +135,19 @@ pub fn detect_vpn_from_interfaces(interfaces: &[NetworkInterface]) -> VpnInfo {
             return Some("Cloudflare WARP");
         }
         if name_low.starts_with("ipsec") {
-            return Some("IPsec / IKEv2");
+            // On iOS/Apple Mobile, ipsec0..N are carrier Wi-Fi Calling (ePDG) tunnels, NOT user VPNs!
+            #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos", target_os = "watchos"))]
+            {
+                return None;
+            }
+            #[cfg(not(any(target_os = "ios", target_os = "tvos", target_os = "visionos", target_os = "watchos")))]
+            {
+                // Even on macOS/Linux, ignore RFC 7335 192.0.0.x Wi-Fi Calling / ePDG tunnels
+                if ipv4.map(|v| v.starts_with("192.0.0.")).unwrap_or(false) {
+                    return None;
+                }
+                return Some("IPsec / IKEv2");
+            }
         }
         if name_low.starts_with("ppp") {
             return Some("PPP / L2TP VPN");
@@ -161,20 +178,25 @@ pub fn detect_vpn_from_interfaces(interfaces: &[NetworkInterface]) -> VpnInfo {
         None
     }
 
-    // Prefer interfaces with a routable IPv4 tunnel address over IPv6-only tunnels
+    // Prefer interfaces with a real routable IPv4 tunnel address
     let mut best: Option<(u8, VpnInfo)> = None;
     for iface in interfaces {
         if !iface.is_up {
             continue;
         }
         let low = iface.name.to_ascii_lowercase();
-        let has_v4 = iface.ipv4.as_deref().map(is_non_link_local_v4).unwrap_or(false);
+        let has_v4 = iface.ipv4.as_deref().map(is_routable_vpn_v4).unwrap_or(false);
         let has_v6 = iface.ipv6.as_deref().map(is_non_link_local_v6).unwrap_or(false);
         let Some(proto) = classify_vpn(&low, iface.ipv4.as_deref()) else {
             continue;
         };
-        // Guard against Apple's idle link-local-only utun0..3 interfaces (no IPv4, only fe80::)
-        if !has_v4 && !has_v6 {
+        // Guard against Apple's internal utun0..N (link-local or IPv6-only Continuity/iCloud tunnels):
+        // require a real routable IPv4 for generic utun*, and at least v4 or v6 for explicit VPN names.
+        if low.starts_with("utun") {
+            if !has_v4 {
+                continue;
+            }
+        } else if !has_v4 && !has_v6 {
             continue;
         }
         let score: u8 = if has_v4 { 4 } else { 2 }
@@ -773,6 +795,13 @@ mod vpn_tests {
                 is_up: true,
                 ipv4: None,
                 ipv6: Some("fe80::1234".into()),
+                ..Default::default()
+            },
+            // Carrier Wi-Fi Calling (ePDG) ipsec0 on RFC 7335 192.0.0.6 MUST NOT trigger VPN
+            NetworkInterface {
+                name: "ipsec0".into(),
+                is_up: true,
+                ipv4: Some("192.0.0.6".into()),
                 ..Default::default()
             },
         ];

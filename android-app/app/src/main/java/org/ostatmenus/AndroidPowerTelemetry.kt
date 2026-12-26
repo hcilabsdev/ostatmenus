@@ -999,11 +999,15 @@ object AndroidPowerTelemetry {
             for (net in nets) {
                 val caps = cm.getNetworkCapabilities(net) ?: continue
                 if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
+                ) continue
                 val lp = cm.getLinkProperties(net)
                 val ifName = lp?.interfaceName?.takeIf { it.isNotBlank() } ?: "tun0"
                 val v4 = lp?.linkAddresses?.firstOrNull {
                     it.address is java.net.Inet4Address && !it.address.isLoopbackAddress
                 }?.address?.hostAddress
+                if (v4?.startsWith("192.0.0.") == true) continue
                 val low = ifName.lowercase()
                 val proto = when {
                     low.contains("wg") || low.contains("wireguard") -> "WireGuard"
