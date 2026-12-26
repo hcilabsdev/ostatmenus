@@ -639,6 +639,8 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var lanStage by remember { mutableStateOf("") }
     var lanElapsedMs by remember { mutableLongStateOf(0L) }
     var expandedHostIp by remember { mutableStateOf<String?>(null) }
+    var expandedBonjourKey by remember { mutableStateOf<String?>(null) }
+    var expandedUpnpKey by remember { mutableStateOf<String?>(null) }
     var hostFilter by remember { mutableStateOf("") }
     var hostPortScans by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
     var hostScanningIp by remember { mutableStateOf<String?>(null) }
@@ -1479,15 +1481,135 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                         1 -> {
                             val svcs = bonjourJson?.optJSONArray("services")
                             if (svcs != null && svcs.length() > 0) {
-                                Text("${svcs.length()} Bonjour / mDNS services discovered", color = theme.accent, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
-                                for (i in 0 until minOf(svcs.length(), 24)) {
+                                Text(
+                                    "${svcs.length()} Bonjour / mDNS services (${bonjourJson?.optLong("scan_ms")} ms)",
+                                    color = theme.accent,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                for (i in 0 until minOf(svcs.length(), 48)) {
                                     val s = svcs.getJSONObject(i)
-                                    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                                        Text(s.optClean("service_type"), color = theme.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(s.optClean("description"), color = theme.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val stype = s.optClean("service_type")
+                                    val desc = s.optClean("description")
+                                    val instArr = s.optJSONArray("instances")
+                                    val ipArr = s.optJSONArray("host_ips")
+                                    val instances = (0 until (instArr?.length() ?: 0)).mapNotNull { instArr?.optString(it)?.takeIf { x -> x.isNotBlank() && x != "null" } }
+                                    val ips = (0 until (ipArr?.length() ?: 0)).mapNotNull { ipArr?.optString(it)?.takeIf { x -> x.isNotBlank() && x != "null" } }
+                                    val cnt = max(instances.size, ips.size)
+                                    val isUdp = stype.contains("._udp")
+                                    val expanded = expandedBonjourKey == stype
+
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (expanded) theme.accent.copy(alpha = if (theme.isLight) 0.14f else 0.16f)
+                                                else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.05f)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (expanded) theme.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                                                RoundedCornerShape(12.dp)
+                                            )
+                                            .clickable { expandedBonjourKey = if (expanded) null else stype }
+                                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    stype,
+                                                    color = theme.textPrimary,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    desc,
+                                                    color = theme.textSecondary,
+                                                    fontSize = 10.sp,
+                                                    maxLines = if (expanded) 3 else 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                LanCapBadge(if (isUdp) "UDP" else "TCP", if (isUdp) Color(0xFFFAAD42) else Color(0xFF28B5D9))
+                                                if (cnt > 0) LanCapBadge("$cnt", Color(0xFF38C77A))
+                                                Text(if (expanded) "▾" else "▸", color = theme.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+
+                                        if (expanded) {
+                                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
+                                            InfoRow("Service Type", stype, theme)
+                                            InfoRow("Transport", if (isUdp) "UDP (mDNS 5353)" else "TCP (mDNS 5353)", theme)
+                                            if (instances.isNotEmpty()) {
+                                                Text("ADVERTISED INSTANCES (${instances.size})", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                                instances.take(12).forEach { inst ->
+                                                    Text("• $inst", color = theme.textPrimary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                            if (ips.isNotEmpty()) {
+                                                Text("HOST ADDRESSES (${ips.size})", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                                ips.take(10).forEach { hip ->
+                                                    val fullScan = hostPortScans[hip]
+                                                    val scanningThis = hostScanningIp == hip
+                                                    Column(
+                                                        Modifier.fillMaxWidth()
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(Color.White.copy(alpha = 0.05f))
+                                                            .padding(8.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                                    ) {
+                                                        Text(hip, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                                        val fpArr = fullScan?.optJSONArray("open_ports")
+                                                        if (fpArr != null && fpArr.length() > 0) {
+                                                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                                for (pi in 0 until fpArr.length()) {
+                                                                    val po = fpArr.getJSONObject(pi)
+                                                                    val pNum = po.optInt("port")
+                                                                    val svc = po.optClean("service").ifBlank { lanPortLabel(pNum) }
+                                                                    Box(Modifier.clip(RoundedCornerShape(7.dp)).background(Color(0xFF38C77A).copy(alpha = 0.18f)).padding(horizontal = 7.dp, vertical = 3.dp)) {
+                                                                        Text(":$pNum $svc", color = Color(0xFF47DB8F), fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            Box(
+                                                                Modifier.clip(RoundedCornerShape(99.dp)).background(Color(0xFF38C77A))
+                                                                    .clickable { runFullHostPortScan(hip) }.padding(horizontal = 9.dp, vertical = 5.dp)
+                                                            ) { Text(if (scanningThis) "Scanning…" else "⚡ Full Port Scan", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                            Box(
+                                                                Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent.copy(alpha = 0.22f))
+                                                                    .clickable { toolKind = 0; toolInput = hip; subTab = 3; runTool() }.padding(horizontal = 9.dp, vertical = 5.dp)
+                                                            ) { Text("Ping", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                            Box(
+                                                                Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent.copy(alpha = 0.22f))
+                                                                    .clickable { toolKind = 1; toolInput = hip; subTab = 3; runTool() }.padding(horizontal = 9.dp, vertical = 5.dp)
+                                                            ) { Text("Route", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                            Box(
+                                                                Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent.copy(alpha = 0.22f))
+                                                                    .clickable { toolKind = 4; toolInput = hip; subTab = 3; runTool() }.padding(horizontal = 9.dp, vertical = 5.dp)
+                                                            ) { Text("DNS", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                Text("No responder IPs captured for this service type.", color = theme.textSecondary, fontSize = 10.sp)
+                                            }
+                                        }
                                     }
                                 }
-                            } else {
+                            } else if (!lanScanning) {
                                 Text("Tap Scan to discover Bonjour / mDNS services.", color = theme.textSecondary, fontSize = 11.sp)
                             }
                         }
@@ -1495,19 +1617,149 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                             val devs = upnpJson?.optJSONArray("devices")
                             if (devs != null && devs.length() > 0) {
                                 val seen = LinkedHashSet<String>()
-                                val unique = mutableListOf<Triple<String, String, String>>()
+                                val unique = mutableListOf<JSONObject>()
                                 for (i in 0 until devs.length()) {
                                     val d = devs.getJSONObject(i)
                                     val name = d.optClean("friendly_name").ifBlank { d.optClean("ip") }
                                     val ip = d.optClean("ip")
                                     val model = d.optClean("model_name").ifBlank { d.optClean("manufacturer").ifBlank { "UPnP" } }
-                                    if (seen.add("$ip|$name|$model")) unique.add(Triple(name, ip, model))
+                                    val udn = d.optClean("udn")
+                                    val key = if (udn.isNotBlank()) "$ip|$udn" else "$ip|$name|$model"
+                                    if (seen.add(key)) unique.add(d)
                                 }
-                                Text("${unique.size} UPnP / SSDP devices discovered", color = theme.accent, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
-                                unique.take(15).forEach { (name, ip, model) ->
-                                    InfoRow("$name ($ip)", model, theme)
+                                Text(
+                                    "${unique.size} UPnP / SSDP devices (${upnpJson?.optLong("scan_ms")} ms)",
+                                    color = theme.accent,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                unique.take(30).forEach { d ->
+                                    val name = d.optClean("friendly_name").ifBlank { d.optClean("ip") }
+                                    val ip = d.optClean("ip")
+                                    val mfr = d.optClean("manufacturer")
+                                    val model = d.optClean("model_name")
+                                    val modelNum = d.optClean("model_number")
+                                    val modelDesc = d.optClean("model_description")
+                                    val serial = d.optClean("serial_number")
+                                    val devType = d.optClean("device_type")
+                                    val udn = d.optClean("udn")
+                                    val server = d.optClean("server")
+                                    val locUrl = d.optClean("location_url")
+                                    val svcArr = d.optJSONArray("services")
+                                    val svcList = (0 until (svcArr?.length() ?: 0)).mapNotNull { idx ->
+                                        svcArr?.optString(idx)?.takeIf { it.isNotBlank() && it != "null" }
+                                    }
+                                    val key = "$ip|${udn.ifBlank { name }}"
+                                    val expanded = expandedUpnpKey == key
+                                    val fullScan = hostPortScans[ip]
+                                    val scanningThis = hostScanningIp == ip
+
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (expanded) theme.accent.copy(alpha = if (theme.isLight) 0.14f else 0.16f)
+                                                else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.05f)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (expanded) theme.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                                                RoundedCornerShape(12.dp)
+                                            )
+                                            .clickable { expandedUpnpKey = if (expanded) null else key }
+                                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(name, color = theme.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                val sub = listOfNotNull(
+                                                    ip.takeIf { it.isNotBlank() },
+                                                    mfr.takeIf { it.isNotBlank() },
+                                                    model.takeIf { it.isNotBlank() && it != mfr }
+                                                ).joinToString(" · ")
+                                                Text(sub, color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                LanCapBadge("UPnP", Color(0xFF9B6BFA))
+                                                if (svcList.isNotEmpty()) LanCapBadge("${svcList.size}s", Color(0xFF28B5D9))
+                                                Text(if (expanded) "▾" else "▸", color = theme.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+
+                                        if (expanded) {
+                                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
+                                            InfoRow("IP Address", ip, theme)
+                                            if (mfr.isNotBlank()) InfoRow("Manufacturer", mfr, theme)
+                                            if (model.isNotBlank()) InfoRow("Model Name", model, theme)
+                                            if (modelNum.isNotBlank()) InfoRow("Model Number", modelNum, theme)
+                                            if (modelDesc.isNotBlank()) InfoRow("Description", modelDesc, theme)
+                                            if (devType.isNotBlank()) InfoRow("Device Type", devType.substringAfterLast("device:").ifBlank { devType }, theme)
+                                            if (serial.isNotBlank()) InfoRow("Serial", serial, theme)
+                                            if (udn.isNotBlank()) InfoRow("UDN", udn, theme)
+                                            if (server.isNotBlank()) InfoRow("Server", server, theme)
+
+                                            if (svcList.isNotEmpty()) {
+                                                Text("UPNP SERVICES (${svcList.size})", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    svcList.forEach { sv ->
+                                                        val shortSv = sv.split(":").let { parts -> if (parts.size >= 2) parts[parts.size - 2] else sv }
+                                                        Box(Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF9B6BFA).copy(alpha = 0.20f)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                                                            Text(shortSv, color = Color(0xFFCBB2FF), fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            val fpArr = fullScan?.optJSONArray("open_ports")
+                                            if (fpArr != null && fpArr.length() > 0) {
+                                                Text("OPEN PORTS (${fpArr.length()} found · ${fullScan.optInt("scanned_count")} scanned)", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    for (pi in 0 until fpArr.length()) {
+                                                        val po = fpArr.getJSONObject(pi)
+                                                        val pNum = po.optInt("port")
+                                                        val svc = po.optClean("service").ifBlank { lanPortLabel(pNum) }
+                                                        Box(Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF38C77A).copy(alpha = 0.18f)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                                                            Text(":$pNum $svc", color = Color(0xFF47DB8F), fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                if (ip.isNotBlank()) {
+                                                    Box(
+                                                        Modifier.clip(RoundedCornerShape(99.dp)).background(Color(0xFF38C77A))
+                                                            .clickable { runFullHostPortScan(ip) }.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    ) { Text(if (scanningThis) "Scanning 44 ports…" else "⚡ Full Port Scan", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                    Box(
+                                                        Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent.copy(alpha = 0.22f))
+                                                            .clickable { toolKind = 0; toolInput = ip; subTab = 3; runTool() }.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    ) { Text("Ping", color = theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                    Box(
+                                                        Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent.copy(alpha = 0.22f))
+                                                            .clickable { toolKind = 1; toolInput = ip; subTab = 3; runTool() }.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    ) { Text("Route", color = theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                }
+                                                if (locUrl.startsWith("http")) {
+                                                    Box(
+                                                        Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
+                                                            .clickable {
+                                                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(locUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                                            }.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    ) { Text("XML ↗", color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                            } else {
+                            } else if (!lanScanning) {
                                 Text("Tap Scan to discover UPnP / SSDP smart TVs & routers.", color = theme.textSecondary, fontSize = 11.sp)
                             }
                         }

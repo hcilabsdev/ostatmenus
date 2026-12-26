@@ -232,6 +232,8 @@ struct ModuleDetailView: View {
     @State private var ipCalcSupernetOther: String = ""
     @State private var ipCalcMemberTest: String = ""
     @State private var expandedLanHostIp: String? = nil
+    @State private var expandedBonjourType: String? = nil
+    @State private var expandedUpnpId: String? = nil
     @State private var selectedRouteHopId: String? = nil
     @State private var storageSubTab: Int = 0 // 0 = Overview, 1 = Space Map, 2 = File Locks
     @State private var cpuSubTab: Int = 0 // 0 = Overview, 1 = Activity Monitor
@@ -2002,34 +2004,86 @@ struct ModuleDetailView: View {
                     trailing: res.map { "\($0.services.count) · \($0.scan_ms) ms" } ?? "Idle"
                 ) {
                     if let svcs = res?.services, !svcs.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 8) {
                             ForEach(svcs) { s in
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack {
-                                        Text(s.service_type)
-                                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                let expanded = expandedBonjourType == s.service_type
+                                let isUdp = s.service_type.contains("._udp")
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack(alignment: .center, spacing: 6) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(s.service_type)
+                                                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                                .lineLimit(1)
+                                            Text(s.description)
+                                                .font(.caption)
+                                                .foregroundStyle(engine.theme.secondaryText)
+                                                .lineLimit(expanded ? 3 : 1)
+                                        }
                                         Spacer()
-                                        Text("\(max(s.instances.count, s.host_ips.count))")
-                                            .font(.caption2.monospaced().bold())
-                                            .padding(.horizontal, 7).padding(.vertical, 2)
-                                            .background(Capsule().fill(engine.theme.accent.opacity(0.20)))
-                                            .foregroundStyle(engine.theme.accent)
-                                    }
-                                    Text(s.description)
-                                        .font(.caption)
-                                        .foregroundStyle(engine.theme.secondaryText)
-                                    if !s.instances.isEmpty {
-                                        Text(s.instances.prefix(4).joined(separator: " · "))
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(engine.theme.accent)
-                                            .lineLimit(2)
-                                    } else if !s.host_ips.isEmpty {
-                                        Text(s.host_ips.prefix(4).joined(separator: " · "))
-                                            .font(.caption2.monospaced())
+                                        lanBadge(isUdp ? "UDP" : "TCP", color: isUdp ? .orange : .cyan)
+                                        let cnt = max(s.instances.count, s.host_ips.count)
+                                        if cnt > 0 { lanBadge("\(cnt)", color: Color(red: 0.22, green: 0.78, blue: 0.48)) }
+                                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                            .font(.system(size: 10, weight: .bold))
                                             .foregroundStyle(engine.theme.secondaryText)
                                     }
+                                    if expanded {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            if !s.instances.isEmpty {
+                                                Text("Instances (\(s.instances.count))")
+                                                    .font(.caption2.bold())
+                                                    .foregroundStyle(engine.theme.accent)
+                                                ForEach(s.instances.prefix(10), id: \.self) { inst in
+                                                    Text("• \(inst)")
+                                                        .font(.caption2.monospaced())
+                                                        .foregroundStyle(engine.theme.primaryText)
+                                                }
+                                            }
+                                            if !s.host_ips.isEmpty {
+                                                Text("Hosts (\(s.host_ips.count))")
+                                                    .font(.caption2.bold())
+                                                    .foregroundStyle(engine.theme.accent)
+                                                ForEach(s.host_ips.prefix(8), id: \.self) { hip in
+                                                    HStack(spacing: 6) {
+                                                        Text(hip)
+                                                            .font(.caption.monospaced().bold())
+                                                        Spacer()
+                                                        Button {
+                                                            netToolHost = hip; netToolKind = 2; networkSubTab = 3
+                                                            engine.runNetDiagnosticTool(kind: 2, host: hip)
+                                                        } label: {
+                                                            Text("Port Scan")
+                                                                .font(.caption2.bold())
+                                                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                                                .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48).opacity(0.24)))
+                                                                .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                                                        }.buttonStyle(.plain)
+                                                        Button {
+                                                            netToolHost = hip; netToolKind = 0; networkSubTab = 3
+                                                            engine.runNetDiagnosticTool(kind: 0, host: hip)
+                                                        } label: {
+                                                            Text("Ping")
+                                                                .font(.caption2.bold())
+                                                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                                                .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
+                                                                .foregroundStyle(engine.theme.accent)
+                                                        }.buttonStyle(.plain)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        .padding(8)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
+                                    }
                                 }
-                                Divider().opacity(0.14)
+                                .padding(8)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(expanded ? engine.theme.accent.opacity(0.12) : Color.white.opacity(0.04)))
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        expandedBonjourType = expanded ? nil : s.service_type
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -2046,31 +2100,86 @@ struct ModuleDetailView: View {
                     trailing: res.map { "\($0.devices.count) · \($0.scan_ms) ms" } ?? "Idle"
                 ) {
                     if let devs = res?.devices, !devs.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 8) {
                             ForEach(devs) { d in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack {
-                                        Text(d.friendly_name)
-                                            .font(.system(size: 14, weight: .bold))
+                                let expanded = expandedUpnpId == d.id
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(alignment: .center, spacing: 6) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(d.friendly_name)
+                                                .font(.system(size: 13.5, weight: .bold))
+                                                .lineLimit(1)
+                                            Text([d.ip, d.manufacturer, d.model_name].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                                .font(.system(size: 10.5, design: .monospaced))
+                                                .foregroundStyle(engine.theme.secondaryText)
+                                                .lineLimit(1)
+                                        }
                                         Spacer()
-                                        Text(d.ip)
-                                            .font(.caption.monospaced())
-                                            .foregroundStyle(engine.theme.accent)
+                                        lanBadge("UPnP", color: .purple)
+                                        if !d.services.isEmpty { lanBadge("\(d.services.count)s", color: .cyan) }
+                                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(engine.theme.secondaryText)
                                     }
-                                    if let dt = d.device_type { upnpLine("deviceType", dt) }
-                                    if let mf = d.manufacturer { upnpLine("manufacturer", mf) }
-                                    if let mn = d.model_name { upnpLine("modelName", mn) }
-                                    if let md = d.model_description { upnpLine("modelDescription", md) }
-                                    if let sn = d.serial_number { upnpLine("serialNumber", sn) }
-                                    if let udn = d.udn { upnpLine("UDN", udn) }
-                                    if !d.services.isEmpty {
-                                        Text("Services (\(d.services.count)): \(d.services.prefix(3).map { $0.split(separator: ":").dropLast().last.map(String.init) ?? $0 }.joined(separator: ", "))")
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(engine.theme.accent)
+                                    if expanded {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            if let dt = d.device_type { upnpLine("deviceType", dt) }
+                                            if let mf = d.manufacturer { upnpLine("manufacturer", mf) }
+                                            if let mn = d.model_name { upnpLine("modelName", mn) }
+                                            if let md = d.model_description { upnpLine("modelDescription", md) }
+                                            if let sn = d.serial_number { upnpLine("serialNumber", sn) }
+                                            if let udn = d.udn { upnpLine("UDN", udn) }
+                                            if !d.services.isEmpty {
+                                                Text("Services (\(d.services.count)): \(d.services.map { $0.split(separator: ":").dropLast().last.map(String.init) ?? $0 }.joined(separator: ", "))")
+                                                    .font(.caption2.monospaced())
+                                                    .foregroundStyle(engine.theme.accent)
+                                            }
+                                            HStack(spacing: 8) {
+                                                Button {
+                                                    netToolHost = d.ip; netToolKind = 2; networkSubTab = 3
+                                                    engine.runNetDiagnosticTool(kind: 2, host: d.ip)
+                                                } label: {
+                                                    Text("Port Scan")
+                                                        .font(.caption2.bold())
+                                                        .padding(.horizontal, 10).padding(.vertical, 5)
+                                                        .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48).opacity(0.24)))
+                                                        .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                                                }.buttonStyle(.plain)
+                                                Button {
+                                                    netToolHost = d.ip; netToolKind = 0; networkSubTab = 3
+                                                    engine.runNetDiagnosticTool(kind: 0, host: d.ip)
+                                                } label: {
+                                                    Text("Ping")
+                                                        .font(.caption2.bold())
+                                                        .padding(.horizontal, 10).padding(.vertical, 5)
+                                                        .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
+                                                        .foregroundStyle(engine.theme.accent)
+                                                }.buttonStyle(.plain)
+                                                Button {
+                                                    netToolHost = d.ip; netToolKind = 1; networkSubTab = 3
+                                                    engine.runNetDiagnosticTool(kind: 1, host: d.ip)
+                                                } label: {
+                                                    Text("Route")
+                                                        .font(.caption2.bold())
+                                                        .padding(.horizontal, 10).padding(.vertical, 5)
+                                                        .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
+                                                        .foregroundStyle(engine.theme.accent)
+                                                }.buttonStyle(.plain)
+                                            }
+                                            .padding(.top, 3)
+                                        }
+                                        .padding(8)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
                                     }
                                 }
                                 .padding(10)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
+                                .background(RoundedRectangle(cornerRadius: 12).fill(expanded ? engine.theme.accent.opacity(0.12) : Color.white.opacity(0.05)))
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        expandedUpnpId = expanded ? nil : d.id
+                                    }
+                                }
                             }
                         }
                     } else {
