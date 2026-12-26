@@ -885,18 +885,40 @@ struct DiskBenchResult: Decodable {
     let error: String?
 }
 
+struct Iperf3Progress: Decodable {
+    let running: Bool
+    let phase: String
+    let pct: Double
+    let host: String
+    let latency_ms: Double?
+    let current_mbps: Double
+    let download_mbps: Double?
+    let upload_mbps: Double?
+    let download_samples_mbps: [Double]
+    let upload_samples_mbps: [Double]
+    let bytes_transferred: UInt64
+}
+
 struct Iperf3Result: Decodable {
     let host: String
     let port: Int
     let direction: String
     let parallel: Int
     let duration_secs: Double
+    let latency_ms: Double?
     let mbps: Double
+    let download_mbps: Double?
+    let upload_mbps: Double?
+    let download_bytes_per_sec: Double
+    let upload_bytes_per_sec: Double
     let bytes_transferred: UInt64
     let intervals_mbps: [Double]
+    let download_samples_mbps: [Double]
+    let upload_samples_mbps: [Double]
     let server_version: String?
     let grade: String
     let summary: String
+    let cancelled: Bool?
     let error: String?
 }
 

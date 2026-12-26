@@ -1761,6 +1761,15 @@ impl WinAppState {
                     self.render_popover(false);
                 }
             }
+            UiAction::SelectSpeedTestMode(m) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.speed_test_mode = m; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.speed_test_mode = m;
+                    self.render_popover(false);
+                }
+            }
             UiAction::RunIperf3 => {
                 let ui_ref = detached_key.and_then(|k| self.detached.get(&k).map(|dw| &dw.ui)).unwrap_or(&self.pop_ui);
                 let host = if ui_ref.iperf3_server_on {
@@ -1776,6 +1785,7 @@ impl WinAppState {
                     duration_secs: 3,
                     parallel: 2,
                     reverse: ui_ref.iperf3_reverse,
+                    mode: if ui_ref.iperf3_reverse { "download".into() } else { "both".into() },
                 });
                 if let Some(k) = detached_key {
                     if let Some(dw) = self.detached.get_mut(&k) { dw.ui.iperf3_result = Some(res); }

@@ -4910,23 +4910,35 @@ pub fn dispatch_net_analyzer_json(action: &str, arg1: &str, arg2: &str, arg3: &s
         "geo" | "ipgeo" => serde_json::to_string(&lookup_ip_geo(arg1)),
         "speed" | "speedtest" => serde_json::to_string(&run_speed_test()),
         "iperf3" => {
-            // arg1: "host" or "host:port", arg2: "secs|parallel|reverse" (e.g. "5|4|false"), arg3: optional port
+            // arg1: "host" or "host:port", arg2: "secs|parallel|mode" (mode: "both"|"download"|"upload"|"true"|"false"), arg3: optional port
             let (host, parsed_port) = if let Some((h, p)) = arg1.trim().rsplit_once(':') {
                 (h.to_string(), p.parse::<u16>().unwrap_or(5201))
             } else {
                 (arg1.trim().to_string(), arg3.trim().parse::<u16>().unwrap_or(5201))
             };
             let parts: Vec<&str> = arg2.split('|').collect();
-            let duration_secs = parts.first().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(5);
-            let parallel = parts.get(1).and_then(|s| s.trim().parse::<u8>().ok()).unwrap_or(1);
-            let reverse = parts.get(2).map(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "r" | "rev" | "reverse")).unwrap_or(false);
+            let duration_secs = parts.first().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(4);
+            let parallel = parts.get(1).and_then(|s| s.trim().parse::<u8>().ok()).unwrap_or(2);
+            let raw_mode = parts.get(2).map(|s| s.trim().to_ascii_lowercase()).unwrap_or_else(|| "both".into());
+            let (mode, reverse) = match raw_mode.as_str() {
+                "both" | "bidir" | "full" => ("both".to_string(), false),
+                "download" | "down" | "rev" | "reverse" | "r" | "1" | "true" => ("download".to_string(), true),
+                "upload" | "up" | "send" | "0" | "false" => ("upload".to_string(), false),
+                _ => ("both".to_string(), false),
+            };
             serde_json::to_string(&crate::iperf3::run_iperf3_client(crate::iperf3::Iperf3Config {
                 host,
                 port: parsed_port,
                 duration_secs,
                 parallel,
                 reverse,
+                mode,
             }))
+        }
+        "iperf3_progress" => serde_json::to_string(&crate::iperf3::get_iperf3_progress()),
+        "iperf3_cancel" => {
+            crate::iperf3::cancel_iperf3();
+            serde_json::to_string(&crate::iperf3::get_iperf3_progress())
         }
         "iperf3_server_start" => {
             let port = arg1.trim().parse::<u16>().unwrap_or(5201);

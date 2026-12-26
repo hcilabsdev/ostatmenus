@@ -92,6 +92,7 @@ pub enum UiAction {
     FetchExternalIps,
     ScanLan,
     RunSpeedTest,
+    SelectSpeedTestMode(usize),
     RunIperf3,
     ToggleIperf3Reverse,
     ToggleIperf3Server,
@@ -163,6 +164,7 @@ pub struct PanelUiState {
     pub selected_lan_host: Option<String>,
     pub selected_bonjour_svc: Option<String>,
     pub selected_upnp_dev: Option<String>,
+    pub speed_test_mode: usize, // 0 = Internet (Cloudflare), 1 = LAN / iPerf3
     pub speed_test: Option<ostat_core::net_analyzer::SpeedTestResult>,
     pub iperf3_result: Option<ostat_core::iperf3::Iperf3Result>,
     pub iperf3_reverse: bool,
@@ -218,6 +220,7 @@ impl Default for PanelUiState {
             selected_lan_host: None,
             selected_bonjour_svc: None,
             selected_upnp_dev: None,
+            speed_test_mode: 0,
             speed_test: None,
             iperf3_result: None,
             iperf3_reverse: false,
@@ -2973,9 +2976,8 @@ fn render_network_info_panel(
     let geo_h = if ui.public_ip_geo.is_some() { 154.0 } else { 0.0 };
     let wifi_v6_extra = if !info.wifi.ipv6_addresses.is_empty() { 18.0 } else { 0.0 };
     let wifi_h = 148.0 + wifi_v6_extra;
-    let speed_h = 74.0;
-    let iperf_h = 84.0;
-    let h = 12.0 + tab_bar_h + 6.0 + conn_h + 8.0 + if geo_h > 0.0 { geo_h + 8.0 } else { 0.0 } + wifi_h + 8.0 + speed_h + 8.0 + iperf_h + 12.0 + 38.0;
+    let speed_h = 196.0;
+    let h = 12.0 + tab_bar_h + 6.0 + conn_h + 8.0 + if geo_h > 0.0 { geo_h + 8.0 } else { 0.0 } + wifi_h + 8.0 + speed_h + 12.0 + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
@@ -3112,57 +3114,92 @@ fn render_network_info_panel(
     }
     y -= wifi_h + 8.0;
 
-    // 3. On-Demand Internet Speed Test Card
+    // 3. Unified Visual Speed Test Studio (Internet | LAN / iPerf3) with Dual Speedometers & Live Graph
+    let is_lan = ui.speed_test_mode == 1;
     c.draw_glass_card(10.0, y - speed_h, w - 20.0, speed_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("INTERNET SPEED TEST", 22.0, y - 18.0, 9.5, true, pal.text_muted);
-    draw_pill_button(
-        &c,
-        &mut hits,
-        ui,
-        pal,
-        CGRect::new(w - 78.0, y - 22.0, 58.0, 17.0),
-        "▶ Test",
+    c.draw_text(
+        if is_lan { "SPEED TEST · LAN / IPERF3" } else { "SPEED TEST · INTERNET" },
+        22.0,
+        y - 16.0,
+        9.2,
         true,
-        UiAction::RunSpeedTest,
+        pal.accent,
     );
-    if let Some(ref st) = ui.speed_test {
-        let dl = st.download_mbps.map(|v| format!("{v:.1} Mbps")).unwrap_or_else(|| "—".into());
-        let ul = st.upload_mbps.map(|v| format!("{v:.1} Mbps")).unwrap_or_else(|| "—".into());
-        let lat = st.latency_ms.map(|v| format!("{v:.1} ms")).unwrap_or_else(|| "—".into());
-        c.draw_mono(&format!("↓ {dl}   ↑ {ul}"), 22.0, y - 42.0, 11.2, true, pal.good);
-        c.draw_mono(
-            &format!("Latency {lat} · {}", trunc_label(&st.server, 28)),
-            22.0,
-            y - 60.0,
-            8.4,
-            false,
-            pal.text_secondary,
-        );
-    } else {
-        c.draw_text("Click ▶ Test for on-demand Download / Upload / Latency", 22.0, y - 44.0, 9.0, false, pal.text_secondary);
-        c.draw_mono("0% idle overhead · Cloudflare Edge", 22.0, y - 60.0, 8.2, false, pal.text_muted);
-    }
-    y -= speed_h + 8.0;
+    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 154.0, y - 22.0, 62.0, 17.0), "Internet", !is_lan, UiAction::SelectSpeedTestMode(0));
+    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 88.0, y - 22.0, 68.0, 17.0), "LAN iPerf3", is_lan, UiAction::SelectSpeedTestMode(1));
 
-    // 4. Pure-Rust iPerf3 LAN Throughput & Peer Server Card
-    c.draw_glass_card(10.0, y - iperf_h, w - 20.0, iperf_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("IPERF3 · LAN / PEER", 22.0, y - 18.0, 9.2, true, pal.accent);
-    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 196.0, y - 22.0, 48.0, 17.0), if ui.iperf3_reverse { "↓ -R" } else { "↑ Up" }, ui.iperf3_reverse, UiAction::ToggleIperf3Reverse);
-    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 144.0, y - 22.0, 62.0, 17.0), if ui.iperf3_server_on { "■ Srv" } else { "Srv :5201" }, ui.iperf3_server_on, UiAction::ToggleIperf3Server);
-    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 78.0, y - 22.0, 58.0, 17.0), "▶ Run", true, UiAction::RunIperf3);
-    if let Some(ref ipr) = ui.iperf3_result {
-        if let Some(ref err) = ipr.error {
-            c.draw_text(&trunc_label(err, 48), 22.0, y - 44.0, 8.5, false, pal.cpu_sys);
+    // Action row
+    if is_lan {
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, y - 44.0, 64.0, 17.0), if ui.iperf3_reverse { "↓ Down" } else { "Both ↓↑" }, ui.iperf3_reverse, UiAction::ToggleIperf3Reverse);
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(88.0, y - 44.0, 74.0, 17.0), if ui.iperf3_server_on { "● Srv :5201" } else { "Host :5201" }, ui.iperf3_server_on, UiAction::ToggleIperf3Server);
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 102.0, y - 44.0, 82.0, 17.0), "⚡ Run iPerf3", true, UiAction::RunIperf3);
+    } else {
+        c.draw_mono(
+            &ui.speed_test.as_ref().and_then(|s| s.latency_ms).map(|l| format!("Latency {l:.1} ms · Cloudflare Edge")).unwrap_or_else(|| "Cloudflare Edge · 0% idle".into()),
+            22.0, y - 40.0, 8.2, false, pal.text_secondary,
+        );
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 102.0, y - 44.0, 82.0, 17.0), "▶ Run Test", true, UiAction::RunSpeedTest);
+    }
+
+    // Active download/upload/samples driven by whichever mode is selected
+    let (dl_mbps, ul_mbps, dl_samples, ul_samples, grade_str, err_msg): (f64, f64, Vec<f64>, Vec<f64>, String, Option<String>) = if is_lan {
+        if let Some(ref ipr) = ui.iperf3_result {
+            (
+                ipr.download_mbps.unwrap_or(0.0),
+                ipr.upload_mbps.unwrap_or(0.0),
+                ipr.download_samples_mbps.clone(),
+                ipr.upload_samples_mbps.clone(),
+                ipr.grade.clone(),
+                ipr.error.clone(),
+            )
         } else {
-            c.draw_mono(&format!("{:.1} Mbps (Grade {}) · {}P", ipr.mbps, ipr.grade, ipr.parallel), 22.0, y - 44.0, 10.8, true, pal.good);
-            c.draw_mono(&format!("{} · {}", ipr.host, trunc_label(&ipr.direction, 26)), 22.0, y - 64.0, 8.2, false, pal.text_secondary);
+            (0.0, 0.0, Vec::new(), Vec::new(), "—".into(), None)
         }
+    } else if let Some(ref st) = ui.speed_test {
+        let d = st.download_mbps.unwrap_or(0.0);
+        let gr = if d >= 500.0 { "S+" } else if d >= 200.0 { "A+" } else if d >= 80.0 { "A" } else if d >= 25.0 { "B" } else if d > 0.0 { "C" } else { "—" };
+        (d, st.upload_mbps.unwrap_or(0.0), st.download_samples_mbps.clone(), st.upload_samples_mbps.clone(), gr.into(), st.error.clone())
+    } else {
+        (0.0, 0.0, Vec::new(), Vec::new(), "—".into(), None)
+    };
+
+    let scale = (if is_lan { 1000.0_f64 } else { 500.0_f64 }).max(dl_mbps.max(ul_mbps) * 1.15);
+    let cy = y - 92.0;
+    let cx_l = w * 0.28;
+    let cx_r = w * 0.72;
+    c.draw_ring_gauge(cx_l, cy, 32.0, 6.0, (dl_mbps / scale).clamp(0.03, 1.0), pal.well_bg, pal.good);
+    c.draw_ring_gauge(cx_r, cy, 32.0, 6.0, (ul_mbps / scale).clamp(0.03, 1.0), pal.well_bg, pal.cpu_sys);
+    c.draw_text("↓ DOWN", cx_l - 17.0, cy + 10.0, 7.5, true, pal.good);
+    c.draw_mono(&format!("{dl_mbps:.0}"), cx_l - 14.0, cy - 4.0, 12.0, true, pal.text_primary);
+    c.draw_text("Mbps", cx_l - 11.0, cy - 16.0, 7.2, false, pal.text_muted);
+
+    c.draw_text("↑ UP", cx_r - 11.0, cy + 10.0, 7.5, true, pal.cpu_sys);
+    c.draw_mono(&format!("{ul_mbps:.0}"), cx_r - 14.0, cy - 4.0, 12.0, true, pal.text_primary);
+    c.draw_text("Mbps", cx_r - 11.0, cy - 16.0, 7.2, false, pal.text_muted);
+    c.draw_mono(&format!("Grade {grade_str}"), w * 0.5 - 22.0, cy - 3.0, 8.5, true, pal.accent);
+
+    // Live Throughput Graph Area (plots active Internet OR iPerf3 samples!)
+    let gx = 20.0;
+    let gy = y - speed_h + 14.0;
+    let gw = w - 40.0;
+    let gh = 48.0;
+    c.fill_rounded_rect(gx, gy, gw, gh, 6.0, pal.well_bg);
+    let plot_samples = if !dl_samples.is_empty() { &dl_samples } else { &ul_samples };
+    if !plot_samples.is_empty() {
+        let pmax = plot_samples.iter().copied().fold(10.0_f64, f64::max) * 1.15;
+        let bar_w = (gw - 8.0) / plot_samples.len().max(1) as f64;
+        let bar_col = if !dl_samples.is_empty() { pal.good } else { pal.cpu_sys };
+        for (idx, val) in plot_samples.iter().enumerate() {
+            let bh = ((val / pmax).clamp(0.06, 1.0) * (gh - 8.0)).max(2.0);
+            c.fill_rounded_rect(gx + 4.0 + idx as f64 * bar_w, gy + 4.0, (bar_w - 2.0).max(2.0), bh, 2.0, bar_col.with_alpha(0.75));
+        }
+    } else if let Some(ref err) = err_msg {
+        c.draw_text(&trunc_label(err, 46), gx + 8.0, gy + 20.0, 8.0, false, pal.cpu_sys);
     } else {
         c.draw_text(
-            if ui.iperf3_server_on { "Peer iPerf3 server listening on port 5201 (iperf3 -c ready)" } else { "Click Srv :5201 to host or ▶ Run to benchmark iPerf3 peer" },
-            22.0, y - 46.0, 8.5, false, if ui.iperf3_server_on { pal.good } else { pal.text_secondary },
+            if is_lan { "Select Host :5201 or target peer, then click ⚡ Run iPerf3" } else { "Click ▶ Run Test to plot live Download & Upload throughput" },
+            gx + 8.0, gy + 20.0, 8.0, false, pal.text_muted,
         );
-        c.draw_mono("Standard iPerf3 TCP protocol · 0% idle overhead", 22.0, y - 64.0, 8.0, false, pal.text_muted);
     }
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);

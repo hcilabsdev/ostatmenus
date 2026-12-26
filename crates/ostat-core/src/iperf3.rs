@@ -1,12 +1,15 @@
-//! Pure-Rust iPerf3-Compatible Client & Lightweight Peer Server.
+//! Pure-Rust iPerf3-Compatible Client & Lightweight Peer Server with Real-Time Streaming Progress.
 //!
 //! Speaks the standard ESnet iPerf3 TCP control & data stream protocol (port 5201):
 //! `COOKIE(37B) -> PARAM_EXCHANGE(9) -> CREATE_STREAMS(10) -> TEST_START(1)
 //!  -> TEST_RUNNING(2) -> TEST_END(4) -> EXCHANGE_RESULTS(13) -> DISPLAY_RESULTS(14) -> IPERF_DONE(16)`.
 //!
-//! Works directly against any standard `iperf3 -s` server (macOS/Linux/Windows/NAS/router)
-//! AND includes an optional on-demand local iPerf3 peer server so two OpenStatMenus
-//! devices on the same LAN can benchmark link throughput with zero external installs.
+//! Features:
+//! - Modes: `"both"` (Download -R then Upload, matching Internet Speed Test!), `"download"` (-R), `"upload"`
+//! - Real-time 250ms streaming progress + live download/upload throughput sample arrays for animated charts
+//! - TCP handshake RTT latency measurement (ms)
+//! - Cooperative cancel (`cancel_iperf3()`)
+//! - Built-in on-demand Peer Server (`start_iperf3_server(port)`) so two OpenStatMenus devices can test LAN speed directly.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
@@ -33,7 +36,12 @@ pub struct Iperf3Config {
     pub port: u16,
     pub duration_secs: u32,
     pub parallel: u8,
+    /// Legacy single-direction flag (if `mode` is empty: true => "download", false => "upload")
+    #[serde(default)]
     pub reverse: bool,
+    /// "both" | "download" | "upload"
+    #[serde(default)]
+    pub mode: String,
 }
 
 impl Default for Iperf3Config {
@@ -41,11 +49,28 @@ impl Default for Iperf3Config {
         Self {
             host: "127.0.0.1".to_string(),
             port: 5201,
-            duration_secs: 5,
-            parallel: 1,
+            duration_secs: 4,
+            parallel: 2,
             reverse: false,
+            mode: "both".to_string(),
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Iperf3Progress {
+    pub running: bool,
+    /// "idle" | "connecting" | "download" | "upload" | "done" | "cancelled" | "error"
+    pub phase: String,
+    pub pct: f64,
+    pub host: String,
+    pub latency_ms: Option<f64>,
+    pub current_mbps: f64,
+    pub download_mbps: Option<f64>,
+    pub upload_mbps: Option<f64>,
+    pub download_samples_mbps: Vec<f64>,
+    pub upload_samples_mbps: Vec<f64>,
+    pub bytes_transferred: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -53,15 +78,23 @@ pub struct Iperf3Result {
     pub captured_at: DateTime<Utc>,
     pub host: String,
     pub port: u16,
-    pub direction: String, // "Upload (Client → Server)" | "Download (-R Server → Client)"
+    pub direction: String,
     pub parallel: u8,
     pub duration_secs: f64,
+    pub latency_ms: Option<f64>,
     pub mbps: f64,
+    pub download_mbps: Option<f64>,
+    pub upload_mbps: Option<f64>,
+    pub download_bytes_per_sec: f64,
+    pub upload_bytes_per_sec: f64,
     pub bytes_transferred: u64,
     pub intervals_mbps: Vec<f64>,
+    pub download_samples_mbps: Vec<f64>,
+    pub upload_samples_mbps: Vec<f64>,
     pub server_version: Option<String>,
     pub grade: String,
     pub summary: String,
+    pub cancelled: bool,
     #[serde(default)]
     pub error: Option<String>,
 }
@@ -76,14 +109,38 @@ pub struct Iperf3ServerStatus {
     pub error: Option<String>,
 }
 
+static CLIENT_CANCEL: AtomicBool = AtomicBool::new(false);
+static CLIENT_PROGRESS: OnceLock<Mutex<Iperf3Progress>> = OnceLock::new();
+
 static SERVER_STOP: AtomicBool = AtomicBool::new(false);
 static SERVER_RUNNING: AtomicBool = AtomicBool::new(false);
 static SERVER_SESSIONS: AtomicU64 = AtomicU64::new(0);
 static SERVER_PORT: AtomicU64 = AtomicU64::new(5201);
 
+fn progress_lock() -> &'static Mutex<Iperf3Progress> {
+    CLIENT_PROGRESS.get_or_init(|| Mutex::new(Iperf3Progress { phase: "idle".into(), ..Default::default() }))
+}
+
 fn server_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
+}
+
+pub fn cancel_iperf3() {
+    CLIENT_CANCEL.store(true, Ordering::SeqCst);
+}
+
+pub fn get_iperf3_progress() -> Iperf3Progress {
+    progress_lock()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+fn update_progress(f: impl FnOnce(&mut Iperf3Progress)) {
+    if let Ok(mut g) = progress_lock().lock() {
+        f(&mut g);
+    }
 }
 
 fn make_cookie() -> [u8; 37] {
@@ -138,119 +195,97 @@ fn grade_mbps(mbps: f64) -> &'static str {
     else { "D" }
 }
 
-/// Runs a real iPerf3 TCP throughput test against `cfg.host:cfg.port` (default 5201).
-pub fn run_iperf3_client(mut cfg: Iperf3Config) -> Iperf3Result {
-    cfg.host = cfg.host.trim().to_string();
-    if cfg.host.is_empty() {
-        cfg.host = "127.0.0.1".into();
-    }
-    if cfg.port == 0 {
-        cfg.port = 5201;
-    }
-    cfg.duration_secs = cfg.duration_secs.clamp(1, 30);
-    cfg.parallel = cfg.parallel.clamp(1, 8);
+struct LegOutput {
+    mbps: f64,
+    bytes: u64,
+    elapsed_secs: f64,
+    latency_ms: f64,
+    samples_mbps: Vec<f64>,
+    server_version: Option<String>,
+}
 
-    let dir_label = if cfg.reverse {
-        "Download (-R Server → Client)".to_string()
-    } else {
-        "Upload (Client → Server)".to_string()
-    };
+fn run_single_leg(
+    sock_addr: std::net::SocketAddr,
+    addr_str: &str,
+    duration_secs: u32,
+    parallel: u8,
+    reverse: bool,
+    pct_base: f64,
+    pct_span: f64,
+) -> Result<LegOutput, String> {
+    let phase_name = if reverse { "download" } else { "upload" };
+    update_progress(|p| {
+        p.phase = phase_name.into();
+        p.pct = pct_base.max(2.0);
+    });
 
-    let err_res = |msg: String| Iperf3Result {
-        captured_at: Utc::now(),
-        host: cfg.host.clone(),
-        port: cfg.port,
-        direction: dir_label.clone(),
-        parallel: cfg.parallel,
-        grade: "—".into(),
-        summary: msg.clone(),
-        error: Some(msg),
-        ..Default::default()
-    };
-
-    let addr_str = format!("{}:{}", cfg.host, cfg.port);
-    let sock_addr = match addr_str.to_socket_addrs().ok().and_then(|mut it| it.next()) {
-        Some(a) => a,
-        None => return err_res(format!("Could not resolve iPerf3 host '{addr_str}'")),
-    };
-
-    let mut ctrl = match TcpStream::connect_timeout(&sock_addr, Duration::from_secs(4)) {
-        Ok(s) => s,
-        Err(e) => {
-            return err_res(format!(
-                "Cannot connect to iPerf3 server at {addr_str} ({e}). Start `iperf3 -s` or enable Local Peer Server."
-            ));
+    let tc0 = Instant::now();
+    let mut ctrl = TcpStream::connect_timeout(&sock_addr, Duration::from_secs(4)).map_err(|e| {
+        format!("Cannot connect to iPerf3 server at {addr_str} ({e}). Start `iperf3 -s` or enable Peer Server.")
+    })?;
+    let latency_ms = tc0.elapsed().as_secs_f64() * 1000.0;
+    update_progress(|p| {
+        if p.latency_ms.is_none() {
+            p.latency_ms = Some(latency_ms);
         }
-    };
+    });
+
     let _ = ctrl.set_nodelay(true);
     let _ = ctrl.set_read_timeout(Some(Duration::from_secs(8)));
     let _ = ctrl.set_write_timeout(Some(Duration::from_secs(8)));
 
     let cookie = make_cookie();
-    if let Err(e) = ctrl.write_all(&cookie) {
-        return err_res(format!("iPerf3 cookie handshake failed: {e}"));
-    }
+    ctrl.write_all(&cookie)
+        .map_err(|e| format!("iPerf3 cookie handshake failed: {e}"))?;
 
-    // Expect PARAM_EXCHANGE (9)
     match read_state(&mut ctrl) {
         Ok(PARAM_EXCHANGE) => {}
-        Ok(st) => return err_res(format!("Unexpected iPerf3 state {st} (server may be busy with another client)")),
-        Err(e) => return err_res(format!("iPerf3 handshake failed: {e}")),
+        Ok(st) => return Err(format!("Unexpected iPerf3 state {st} (server busy with another client)")),
+        Err(e) => return Err(format!("iPerf3 handshake failed: {e}")),
     }
 
     let mut params = serde_json::json!({
         "tcp": true,
         "omit": 0,
-        "time": cfg.duration_secs,
-        "parallel": cfg.parallel,
+        "time": duration_secs,
+        "parallel": parallel,
         "len": 131072,
         "client_version": "3.17",
     });
-    if cfg.reverse {
+    if reverse {
         params["reverse"] = serde_json::json!(true);
     }
-    if let Err(e) = write_json_frame(&mut ctrl, &params) {
-        return err_res(e);
-    }
+    write_json_frame(&mut ctrl, &params)?;
 
-    // Expect CREATE_STREAMS (10)
     match read_state(&mut ctrl) {
         Ok(CREATE_STREAMS) => {}
-        Ok(st) => return err_res(format!("Expected CREATE_STREAMS (10), got {st}")),
-        Err(e) => return err_res(e),
+        Ok(st) => return Err(format!("Expected CREATE_STREAMS (10), got {st}")),
+        Err(e) => return Err(e),
     }
 
-    // Open `parallel` data streams, each sending the exact 37-byte cookie
-    let mut data_streams = Vec::with_capacity(cfg.parallel as usize);
-    for _ in 0..cfg.parallel {
-        match TcpStream::connect_timeout(&sock_addr, Duration::from_secs(4)) {
-            Ok(mut ds) => {
-                let _ = ds.set_nodelay(true);
-                let _ = ds.set_read_timeout(Some(Duration::from_millis(500)));
-                let _ = ds.set_write_timeout(Some(Duration::from_secs(2)));
-                if let Err(e) = ds.write_all(&cookie) {
-                    return err_res(format!("Data stream cookie error: {e}"));
-                }
-                data_streams.push(ds);
-            }
-            Err(e) => return err_res(format!("Data stream connect error: {e}")),
-        }
+    let mut data_streams = Vec::with_capacity(parallel as usize);
+    for _ in 0..parallel {
+        let mut ds = TcpStream::connect_timeout(&sock_addr, Duration::from_secs(4))
+            .map_err(|e| format!("Data stream connect error: {e}"))?;
+        let _ = ds.set_nodelay(true);
+        let _ = ds.set_read_timeout(Some(Duration::from_millis(300)));
+        let _ = ds.set_write_timeout(Some(Duration::from_secs(1)));
+        ds.write_all(&cookie)
+            .map_err(|e| format!("Data stream cookie error: {e}"))?;
+        data_streams.push(ds);
     }
 
-    // Expect TEST_START (1) then TEST_RUNNING (2)
     for _ in 0..3 {
         match read_state(&mut ctrl) {
             Ok(TEST_RUNNING) => break,
             Ok(TEST_START) => continue,
-            Ok(st) => return err_res(format!("Unexpected state before TEST_RUNNING: {st}")),
-            Err(e) => return err_res(e),
+            Ok(st) => return Err(format!("Unexpected state before TEST_RUNNING: {st}")),
+            Err(e) => return Err(e),
         }
     }
 
-    // Transfer data across all parallel streams for `cfg.duration_secs`
     let stop_flag = Arc::new(AtomicBool::new(false));
     let total_bytes = Arc::new(AtomicU64::new(0));
-    let reverse = cfg.reverse;
     let mut handles = Vec::with_capacity(data_streams.len());
 
     let t0 = Instant::now();
@@ -259,19 +294,33 @@ pub fn run_iperf3_client(mut cfg: Iperf3Config) -> Iperf3Result {
         let bytes = total_bytes.clone();
         handles.push(thread::spawn(move || {
             let mut buf = vec![0x5Au8; 131072];
-            while !stop.load(Ordering::Relaxed) {
+            while !stop.load(Ordering::Relaxed) && !CLIENT_CANCEL.load(Ordering::Relaxed) {
                 if reverse {
                     match stream.read(&mut buf) {
                         Ok(0) => break,
-                        Ok(n) => { bytes.fetch_add(n as u64, Ordering::Relaxed); }
-                        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => continue,
+                        Ok(n) => {
+                            bytes.fetch_add(n as u64, Ordering::Relaxed);
+                        }
+                        Err(ref e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                || e.kind() == std::io::ErrorKind::TimedOut =>
+                        {
+                            continue
+                        }
                         Err(_) => break,
                     }
                 } else {
                     match stream.write(&buf) {
                         Ok(0) => break,
-                        Ok(n) => { bytes.fetch_add(n as u64, Ordering::Relaxed); }
-                        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => continue,
+                        Ok(n) => {
+                            bytes.fetch_add(n as u64, Ordering::Relaxed);
+                        }
+                        Err(ref e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                || e.kind() == std::io::ErrorKind::TimedOut =>
+                        {
+                            continue
+                        }
                         Err(_) => break,
                     }
                 }
@@ -280,15 +329,40 @@ pub fn run_iperf3_client(mut cfg: Iperf3Config) -> Iperf3Result {
         }));
     }
 
-    // Sample per-second intervals
-    let mut intervals_mbps = Vec::with_capacity(cfg.duration_secs as usize);
+    // Stream live throughput samples every 250ms so graphs animate smoothly!
+    let total_ticks = (duration_secs as usize) * 4;
+    let mut samples_mbps = Vec::with_capacity(total_ticks);
     let mut prev_b = 0u64;
-    for _ in 0..cfg.duration_secs {
-        thread::sleep(Duration::from_secs(1));
+    let mut prev_t = Instant::now();
+
+    for tick in 1..=total_ticks {
+        if CLIENT_CANCEL.load(Ordering::Relaxed) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(250));
+        let now = Instant::now();
+        let dt = now.duration_since(prev_t).as_secs_f64().max(0.05);
+        prev_t = now;
         let cur_b = total_bytes.load(Ordering::Relaxed);
         let delta = cur_b.saturating_sub(prev_b);
         prev_b = cur_b;
-        intervals_mbps.push((delta as f64 * 8.0) / 1_000_000.0);
+        let inst_mbps = (delta as f64 * 8.0) / (dt * 1_000_000.0);
+        let avg_mbps = (cur_b as f64 * 8.0) / (t0.elapsed().as_secs_f64().max(0.05) * 1_000_000.0);
+        samples_mbps.push(inst_mbps);
+
+        let pct = pct_base + (tick as f64 / total_ticks.max(1) as f64) * pct_span;
+        update_progress(|p| {
+            p.pct = pct.min(99.0);
+            p.current_mbps = inst_mbps;
+            p.bytes_transferred = p.bytes_transferred.saturating_add(delta);
+            if reverse {
+                p.download_mbps = Some(avg_mbps);
+                p.download_samples_mbps.push(inst_mbps);
+            } else {
+                p.upload_mbps = Some(avg_mbps);
+                p.upload_samples_mbps.push(inst_mbps);
+            }
+        });
     }
 
     stop_flag.store(true, Ordering::SeqCst);
@@ -298,10 +372,9 @@ pub fn run_iperf3_client(mut cfg: Iperf3Config) -> Iperf3Result {
     }
 
     let elapsed_secs = t0.elapsed().as_secs_f64().max(0.05);
-    let bytes_transferred = total_bytes.load(Ordering::Relaxed);
-    let mbps = (bytes_transferred as f64 * 8.0) / (elapsed_secs * 1_000_000.0);
+    let bytes = total_bytes.load(Ordering::Relaxed);
+    let mbps = (bytes as f64 * 8.0) / (elapsed_secs * 1_000_000.0);
 
-    // Best-effort result exchange with server (EXCHANGE_RESULTS -> DISPLAY_RESULTS -> IPERF_DONE)
     let mut server_version: Option<String> = None;
     let _ = ctrl.set_read_timeout(Some(Duration::from_secs(2)));
     if let Ok(EXCHANGE_RESULTS) = read_state(&mut ctrl) {
@@ -312,7 +385,7 @@ pub fn run_iperf3_client(mut cfg: Iperf3Config) -> Iperf3Result {
             "sender_has_retransmits": 0,
             "streams": [{
                 "id": 1,
-                "bytes": bytes_transferred,
+                "bytes": bytes,
                 "retransmits": -1,
                 "jitter": 0.0,
                 "errors": 0,
@@ -328,20 +401,168 @@ pub fn run_iperf3_client(mut cfg: Iperf3Config) -> Iperf3Result {
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
         }
-        let _ = read_state(&mut ctrl); // DISPLAY_RESULTS
+        let _ = read_state(&mut ctrl);
         let _ = write_state(&mut ctrl, IPERF_DONE);
     }
 
-    let grade = grade_mbps(mbps).to_string();
-    let summary = format!(
-        "iPerf3 {} ({}P · {:.1}s) → {:.1} Mbps ({:.1} MB) · Grade {}",
-        if cfg.reverse { "Download -R" } else { "Upload" },
-        cfg.parallel,
-        elapsed_secs,
+    Ok(LegOutput {
         mbps,
-        bytes_transferred as f64 / (1024.0 * 1024.0),
-        grade
-    );
+        bytes,
+        elapsed_secs,
+        latency_ms,
+        samples_mbps,
+        server_version,
+    })
+}
+
+/// Runs a real iPerf3 TCP throughput test (`both` = Download -R + Upload, `download` = -R, `upload` = standard).
+pub fn run_iperf3_client(mut cfg: Iperf3Config) -> Iperf3Result {
+    CLIENT_CANCEL.store(false, Ordering::SeqCst);
+    cfg.host = cfg.host.trim().to_string();
+    if cfg.host.is_empty() {
+        cfg.host = "127.0.0.1".into();
+    }
+    if cfg.port == 0 {
+        cfg.port = 5201;
+    }
+    cfg.duration_secs = cfg.duration_secs.clamp(1, 30);
+    cfg.parallel = cfg.parallel.clamp(1, 8);
+
+    let mode = match cfg.mode.trim().to_ascii_lowercase().as_str() {
+        "both" | "bidir" | "full" => "both",
+        "download" | "down" | "rev" | "reverse" | "r" => "download",
+        "upload" | "up" | "send" => "upload",
+        _ => if cfg.reverse { "download" } else { "upload" },
+    };
+
+    let dir_label = match mode {
+        "both" => "Bi-Directional (↓ Download + ↑ Upload)".to_string(),
+        "download" => "Download (-R Server → Client)".to_string(),
+        _ => "Upload (Client → Server)".to_string(),
+    };
+
+    update_progress(|p| {
+        *p = Iperf3Progress {
+            running: true,
+            phase: "connecting".into(),
+            pct: 2.0,
+            host: cfg.host.clone(),
+            ..Default::default()
+        };
+    });
+
+    let err_res = |msg: String| {
+        update_progress(|p| {
+            p.running = false;
+            p.phase = "error".into();
+        });
+        Iperf3Result {
+            captured_at: Utc::now(),
+            host: cfg.host.clone(),
+            port: cfg.port,
+            direction: dir_label.clone(),
+            parallel: cfg.parallel,
+            grade: "—".into(),
+            summary: msg.clone(),
+            error: Some(msg),
+            ..Default::default()
+        }
+    };
+
+    let addr_str = format!("{}:{}", cfg.host, cfg.port);
+    let sock_addr = match addr_str.to_socket_addrs().ok().and_then(|mut it| it.next()) {
+        Some(a) => a,
+        None => return err_res(format!("Could not resolve iPerf3 host '{addr_str}'")),
+    };
+
+    let mut dl_leg: Option<LegOutput> = None;
+    let mut ul_leg: Option<LegOutput> = None;
+
+    if mode == "both" {
+        match run_single_leg(sock_addr, &addr_str, cfg.duration_secs, cfg.parallel, true, 0.0, 50.0) {
+            Ok(d) => dl_leg = Some(d),
+            Err(e) => return err_res(e),
+        }
+        if !CLIENT_CANCEL.load(Ordering::Relaxed) {
+            // Brief breather so remote iperf3 -s resets back to accept()
+            thread::sleep(Duration::from_millis(120));
+            match run_single_leg(sock_addr, &addr_str, cfg.duration_secs, cfg.parallel, false, 50.0, 50.0) {
+                Ok(u) => ul_leg = Some(u),
+                Err(e) => return err_res(e),
+            }
+        }
+    } else if mode == "download" {
+        match run_single_leg(sock_addr, &addr_str, cfg.duration_secs, cfg.parallel, true, 0.0, 100.0) {
+            Ok(d) => dl_leg = Some(d),
+            Err(e) => return err_res(e),
+        }
+    } else {
+        match run_single_leg(sock_addr, &addr_str, cfg.duration_secs, cfg.parallel, false, 0.0, 100.0) {
+            Ok(u) => ul_leg = Some(u),
+            Err(e) => return err_res(e),
+        }
+    }
+
+    let cancelled = CLIENT_CANCEL.load(Ordering::Relaxed);
+    let dl_mbps = dl_leg.as_ref().map(|l| l.mbps);
+    let ul_mbps = ul_leg.as_ref().map(|l| l.mbps);
+    let latency_ms = dl_leg.as_ref().or(ul_leg.as_ref()).map(|l| l.latency_ms);
+    let bytes_transferred = dl_leg.as_ref().map(|l| l.bytes).unwrap_or(0)
+        + ul_leg.as_ref().map(|l| l.bytes).unwrap_or(0);
+    let duration_secs = dl_leg.as_ref().map(|l| l.elapsed_secs).unwrap_or(0.0)
+        + ul_leg.as_ref().map(|l| l.elapsed_secs).unwrap_or(0.0);
+    let primary_mbps = match (dl_mbps, ul_mbps) {
+        (Some(d), Some(u)) => (d + u) * 0.5,
+        (Some(d), None) => d,
+        (None, Some(u)) => u,
+        _ => 0.0,
+    };
+    let download_samples_mbps = dl_leg.as_ref().map(|l| l.samples_mbps.clone()).unwrap_or_default();
+    let upload_samples_mbps = ul_leg.as_ref().map(|l| l.samples_mbps.clone()).unwrap_or_default();
+    let intervals_mbps = if !download_samples_mbps.is_empty() {
+        download_samples_mbps.clone()
+    } else {
+        upload_samples_mbps.clone()
+    };
+    let server_version = dl_leg
+        .as_ref()
+        .and_then(|l| l.server_version.clone())
+        .or_else(|| ul_leg.as_ref().and_then(|l| l.server_version.clone()));
+    let grade = grade_mbps(primary_mbps).to_string();
+
+    let summary = match (dl_mbps, ul_mbps) {
+        (Some(d), Some(u)) => format!(
+            "iPerf3 ({}P · {:.1}ms): ↓ {:.1} Mbps · ↑ {:.1} Mbps · Grade {}",
+            cfg.parallel,
+            latency_ms.unwrap_or(0.0),
+            d,
+            u,
+            grade
+        ),
+        (Some(d), None) => format!(
+            "iPerf3 ↓ Download ({}P · {:.1}ms): {:.1} Mbps · Grade {}",
+            cfg.parallel,
+            latency_ms.unwrap_or(0.0),
+            d,
+            grade
+        ),
+        (None, Some(u)) => format!(
+            "iPerf3 ↑ Upload ({}P · {:.1}ms): {:.1} Mbps · Grade {}",
+            cfg.parallel,
+            latency_ms.unwrap_or(0.0),
+            u,
+            grade
+        ),
+        _ => "iPerf3 cancelled".into(),
+    };
+
+    update_progress(|p| {
+        p.running = false;
+        p.phase = if cancelled { "cancelled".into() } else { "done".into() };
+        p.pct = 100.0;
+        p.download_mbps = dl_mbps;
+        p.upload_mbps = ul_mbps;
+    });
 
     Iperf3Result {
         captured_at: Utc::now(),
@@ -349,13 +570,21 @@ pub fn run_iperf3_client(mut cfg: Iperf3Config) -> Iperf3Result {
         port: cfg.port,
         direction: dir_label,
         parallel: cfg.parallel,
-        duration_secs: elapsed_secs,
-        mbps,
+        duration_secs,
+        latency_ms,
+        mbps: primary_mbps,
+        download_mbps: dl_mbps,
+        upload_mbps: ul_mbps,
+        download_bytes_per_sec: dl_mbps.unwrap_or(0.0) * 125_000.0,
+        upload_bytes_per_sec: ul_mbps.unwrap_or(0.0) * 125_000.0,
         bytes_transferred,
         intervals_mbps,
+        download_samples_mbps,
+        upload_samples_mbps,
         server_version,
         grade,
         summary,
+        cancelled,
         error: None,
     }
 }
@@ -410,7 +639,7 @@ pub fn start_iperf3_server(port: u16) -> Iperf3ServerStatus {
                     SERVER_SESSIONS.fetch_add(1, Ordering::Relaxed);
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(60));
+                    thread::sleep(Duration::from_millis(40));
                 }
                 Err(_) => break,
             }
@@ -449,15 +678,15 @@ fn handle_server_session(mut ctrl: TcpStream, listener: &TcpListener) {
         match listener.accept() {
             Ok((mut ds, _)) => {
                 let _ = ds.set_nonblocking(false);
-                let _ = ds.set_read_timeout(Some(Duration::from_millis(400)));
-                let _ = ds.set_write_timeout(Some(Duration::from_millis(400)));
+                let _ = ds.set_read_timeout(Some(Duration::from_millis(300)));
+                let _ = ds.set_write_timeout(Some(Duration::from_millis(300)));
                 let mut c2 = [0u8; 37];
                 if ds.read_exact(&mut c2).is_ok() && c2 == cookie {
                     streams.push(ds);
                 }
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(15));
+                thread::sleep(Duration::from_millis(12));
             }
             Err(_) => break,
         }
@@ -481,14 +710,24 @@ fn handle_server_session(mut ctrl: TcpStream, listener: &TcpListener) {
                     match ds.write(&buf) {
                         Ok(0) => break,
                         Ok(_) => {}
-                        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => continue,
+                        Err(ref e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                || e.kind() == std::io::ErrorKind::TimedOut =>
+                        {
+                            continue
+                        }
                         Err(_) => break,
                     }
                 } else {
                     match ds.read(&mut buf) {
                         Ok(0) => break,
                         Ok(_) => {}
-                        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => continue,
+                        Err(ref e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                || e.kind() == std::io::ErrorKind::TimedOut =>
+                        {
+                            continue
+                        }
                         Err(_) => break,
                     }
                 }
@@ -498,7 +737,7 @@ fn handle_server_session(mut ctrl: TcpStream, listener: &TcpListener) {
     }
 
     let _ = ctrl.set_read_timeout(Some(Duration::from_secs(dur + 3)));
-    let _ = read_state(&mut ctrl); // Wait for client TEST_END
+    let _ = read_state(&mut ctrl);
     stop.store(true, Ordering::SeqCst);
     for w in workers {
         let _ = w.join();
@@ -513,7 +752,7 @@ fn handle_server_session(mut ctrl: TcpStream, listener: &TcpListener) {
         });
         let _ = write_json_frame(&mut ctrl, &srv_res);
         let _ = write_state(&mut ctrl, DISPLAY_RESULTS);
-        let _ = read_state(&mut ctrl); // IPERF_DONE
+        let _ = read_state(&mut ctrl);
     }
 }
 
@@ -522,36 +761,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pure_rust_iperf3_client_and_peer_server_loopback_works() {
-        // Pick an ephemeral free port for CI safety
+    fn pure_rust_iperf3_bidirectional_and_live_samples_work() {
         let port = {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             l.local_addr().unwrap().port()
         };
         let st = start_iperf3_server(port);
         assert!(st.running, "server start err: {:?}", st.error);
-        thread::sleep(Duration::from_millis(80));
+        thread::sleep(Duration::from_millis(60));
 
-        let res_up = run_iperf3_client(Iperf3Config {
+        let res = run_iperf3_client(Iperf3Config {
             host: "127.0.0.1".into(),
             port,
             duration_secs: 1,
             parallel: 2,
             reverse: false,
+            mode: "both".into(),
         });
-        assert!(res_up.error.is_none(), "iperf3 upload error: {:?}", res_up.error);
-        assert!(res_up.mbps > 10.0, "expected >10 Mbps on loopback, got {}", res_up.mbps);
-        assert!(res_up.bytes_transferred > 0);
+        assert!(res.error.is_none(), "iperf3 both error: {:?}", res.error);
+        assert!(res.download_mbps.unwrap_or(0.0) > 10.0);
+        assert!(res.upload_mbps.unwrap_or(0.0) > 10.0);
+        assert!(!res.download_samples_mbps.is_empty());
+        assert!(!res.upload_samples_mbps.is_empty());
+        assert!(res.latency_ms.is_some());
 
-        let res_dn = run_iperf3_client(Iperf3Config {
-            host: "127.0.0.1".into(),
-            port,
-            duration_secs: 1,
-            parallel: 1,
-            reverse: true,
-        });
-        assert!(res_dn.error.is_none(), "iperf3 reverse error: {:?}", res_dn.error);
-        assert!(res_dn.mbps > 10.0, "expected >10 Mbps reverse on loopback, got {}", res_dn.mbps);
+        let prog = get_iperf3_progress();
+        assert!(!prog.running);
+        assert_eq!(prog.phase, "done");
 
         let st_off = stop_iperf3_server();
         assert!(!st_off.running);

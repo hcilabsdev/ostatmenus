@@ -317,6 +317,8 @@ python3 scripts/system_regression_test.py --fast --verbose
   - Full headless, scriptable CLI & JSON-RPC / stdio **Model Context Protocol (MCP)** service that can be optionally enabled on desktop, Linux, and Power-edition devices so AI coding and ops agents (Antigravity, Cursor, JetSki, FlatCo, Claude Code, Codex, etc.) can directly query live telemetry, run the Netflix First-5-Minutes triage playbook, inspect open ports & file locks, run Disk Speed Tests, execute iPerf3 / Ping Pro / Traceroute / LAN scans, and diagnose bottlenecks programmatically.
 - **Peer-to-Peer Performance Mesh Network:**
   - Automatic LAN & VPN/Tailscale discovery of OpenStatMenus nodes across macOS, Linux, Windows, iOS, and Android to establish an opt-in peer-to-peer mesh where continuous or on-demand cross-node iPerf3 throughput, latency, jitter, and packet-loss heatmaps are measured between every pair of devices.
+- **Geekbench-Style Compute Benchmarks (Single-Core CPU, Multi-Core CPU & GPU Compute):**
+  - On-demand, reproducible compute benchmark suite covering Single-Core CPU, Multi-Core CPU, and GPU Compute (Metal / Vulkan / OpenCL) across real sub-workloads (AES/SHA crypto, compression, parsing, ray tracing, matrix/GEMM & ML inference, FFT/image filtering), calibrated with a geometric-mean reference baseline so users get directly comparable Single-Core, Multi-Core, and GPU scores alongside thermal/throttling curves.
 
 ---
 

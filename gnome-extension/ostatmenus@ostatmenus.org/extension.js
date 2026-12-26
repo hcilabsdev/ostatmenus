@@ -1187,33 +1187,63 @@ export default class OStatMenusExtension extends Extension {
                     addRow(cw, 'IPv4 / Mask', `${ni.wifi?.ipv4 || 'N/A'} / ${ni.wifi?.subnet_mask || '—'}`);
                     addRow(cw, 'Boot RX / TX', `${formatBytes(ni.wifi?.rx_since_boot_bytes || 0)} / ${formatBytes(ni.wifi?.tx_since_boot_bytes || 0)}`);
                 }
-                if (this.state.speedTest) {
-                    const st = this.state.speedTest;
-                    const cs = mkCard();
-                    addHeader(cs, 'INTERNET SPEED', st.latency_ms ? `${st.latency_ms.toFixed(1)} ms` : '—');
-                    addRow(cs, 'Download', st.download_mbps ? `${st.download_mbps.toFixed(2)} Mbps` : '—');
-                    addRow(cs, 'Upload', st.upload_mbps ? `${st.upload_mbps.toFixed(2)} Mbps` : '—');
-                }
-                const cip = mkCard();
+                // Unified Visual Speed Test Studio (Internet | LAN / iPerf3)
+                const spMode = this.state.speedTestMode || 0;
+                const isLanSp = spMode === 1;
                 const srvOn = !!this.state.iperf3Server?.running;
-                addHeader(cip, 'IPERF3 · LAN & PEER', srvOn ? 'Server :5201' : 'Port 5201');
-                const ipRow = new St.BoxLayout({style_class: 'ostat-row'});
-                const runIpBtn = new St.Button({label: '▶ Run iPerf3', x_expand: true, style_class: 'ostat-pill ostat-pill-active'});
-                runIpBtn.connect('clicked', () => {
-                    const host = srvOn ? '127.0.0.1' : (this.state.netInfo?.connection?.default_gateway_v4 || '127.0.0.1');
-                    this.sendCommand({cmd: 'net_analyzer', action: 'iperf3', arg1: host, arg2: '3|2|false', arg3: '5201'});
+                const cs = mkCard();
+                addHeader(cs, isLanSp ? 'SPEED TEST · LAN / IPERF3' : 'SPEED TEST · INTERNET', isLanSp ? (srvOn ? 'Server :5201' : 'Port 5201') : 'Cloudflare');
+                const mRow = new St.BoxLayout({style_class: 'ostat-row'});
+                for (const [mi, ml] of [[0, '🌐 Internet'], [1, '⚡ LAN / iPerf3']]) {
+                    const mb = new St.Button({label: ml, x_expand: true, style_class: `ostat-pill ${spMode === mi ? 'ostat-pill-active' : ''}`});
+                    mb.connect('clicked', () => { this.state.speedTestMode = mi; this._refreshOpenPanelsIdle(); });
+                    mRow.add_child(mb);
+                }
+                cs.add_child(mRow);
+                const actRow = new St.BoxLayout({style_class: 'ostat-row'});
+                const runSpBtn = new St.Button({label: isLanSp ? '⚡ Start iPerf3 (Both ↓↑)' : '▶ Start Internet Test', x_expand: true, style_class: 'ostat-pill ostat-pill-active'});
+                runSpBtn.connect('clicked', () => {
+                    if (isLanSp) {
+                        const host = srvOn ? '127.0.0.1' : (this.state.netInfo?.connection?.default_gateway_v4 || '127.0.0.1');
+                        this.sendCommand({cmd: 'net_analyzer', action: 'iperf3', arg1: host, arg2: '4|2|both', arg3: '5201'});
+                    } else {
+                        this.sendCommand({cmd: 'net_analyzer', action: 'speed'});
+                    }
                 });
-                const srvBtn = new St.Button({label: srvOn ? '■ Stop Srv' : 'Peer Srv', x_expand: true, style_class: `ostat-pill ${srvOn ? 'ostat-pill-active' : ''}`});
-                srvBtn.connect('clicked', () => {
-                    this.sendCommand({cmd: 'net_analyzer', action: srvOn ? 'iperf3_server_stop' : 'iperf3_server_start', arg1: '5201'});
+                actRow.add_child(runSpBtn);
+                if (isLanSp) {
+                    const srvBtn = new St.Button({label: srvOn ? '● Srv ON' : 'Host :5201', style_class: `ostat-pill ${srvOn ? 'ostat-pill-active' : ''}`});
+                    srvBtn.connect('clicked', () => {
+                        this.sendCommand({cmd: 'net_analyzer', action: srvOn ? 'iperf3_server_stop' : 'iperf3_server_start', arg1: '5201'});
+                    });
+                    actRow.add_child(srvBtn);
+                }
+                cs.add_child(actRow);
+                const activeObj = isLanSp ? this.state.iperf3Result : this.state.speedTest;
+                const dlM = activeObj?.download_mbps || 0;
+                const ulM = activeObj?.upload_mbps || 0;
+                const samples = (activeObj?.download_samples_mbps?.length ? activeObj.download_samples_mbps : activeObj?.upload_samples_mbps) || [];
+                const spCanvas = new St.DrawingArea({width: 296, height: 64});
+                spCanvas.connect('repaint', a => {
+                    const cr = a.get_context();
+                    const [w, h] = a.get_surface_size();
+                    const scale = Math.max(isLanSp ? 1000 : 500, Math.max(dlM, ulM) * 1.15);
+                    drawRingGauge(cr, 40, h / 2, 22, 4.5, Math.max(0.05, Math.min(1, dlM / scale)), pal.well, pal.netDown);
+                    drawRingGauge(cr, 102, h / 2, 22, 4.5, Math.max(0.05, Math.min(1, ulM / scale)), pal.well, pal.netUp);
+                    if (samples.length >= 2) {
+                        cr.save();
+                        cr.translate(142, 6);
+                        drawSmoothAreaChart(cr, w - 148, h - 12, samples, Math.max(10, Math.max(...samples) * 1.15), pal.netDown, pal);
+                        cr.restore();
+                    }
+                    cr.$dispose();
                 });
-                ipRow.add_child(runIpBtn);
-                ipRow.add_child(srvBtn);
-                cip.add_child(ipRow);
-                if (this.state.iperf3Result) {
-                    const r = this.state.iperf3Result;
-                    if (r.error) addRow(cip, 'Status', r.error.slice(0, 32));
-                    else addRow(cip, `Throughput (${r.parallel}P)`, `${(r.mbps || 0).toFixed(1)} Mbps · Grade ${r.grade}`);
+                cs.add_child(spCanvas);
+                if (activeObj?.error) {
+                    addRow(cs, 'Status', activeObj.error.slice(0, 36));
+                } else if (activeObj) {
+                    addRow(cs, `↓ Down ${dlM.toFixed(1)} Mbps`, `↑ Up ${ulM.toFixed(1)} Mbps`);
+                    if (activeObj.latency_ms) addRow(cs, 'Latency', `${activeObj.latency_ms.toFixed(1)} ms`);
                 }
             } else if (modId === 'network' && ntab === 2) {
                 const lmode = this.state.lanMode || 0;

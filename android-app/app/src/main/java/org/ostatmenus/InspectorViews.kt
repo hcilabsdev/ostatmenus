@@ -2682,23 +2682,26 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                 }
             }
             4 -> {
-                GlassCardBox("INTERNET SPEED TEST", "Cloudflare Edge", theme) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            speedJson?.let { "Latency ${String.format("%.1f", it.optDouble("latency_ms"))} ms" } ?: "0% idle · Tap Test",
-                            color = theme.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
-                        )
-                        Box(
-                            Modifier.clip(RoundedCornerShape(99.dp)).background(Color(0xFF38C77A))
-                                .clickable { runSpeed() }.padding(horizontal = 14.dp, vertical = 7.dp)
-                        ) { Text(if (busy) "Testing…" else "▶ Test", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
-                    }
-                    speedJson?.let { sp ->
-                        InfoRow("Download", if (sp.isNull("download_mbps")) "—" else "${String.format("%.2f", sp.optDouble("download_mbps"))} Mbps (${fmtNetRate(sp.optDouble("download_bytes_per_sec"))})", theme)
-                        InfoRow("Upload", if (sp.isNull("upload_mbps")) "—" else "${String.format("%.2f", sp.optDouble("upload_mbps"))} Mbps (${fmtNetRate(sp.optDouble("upload_bytes_per_sec"))})", theme)
-                    }
-                }
-                AndroidIperf3Card(theme)
+                AndroidUnifiedSpeedStudio(
+                    speedJson = speedJson,
+                    isRunningInternet = busy,
+                    onRunInternet = { runSpeed() },
+                    gatewayIp = netInfoJson?.optJSONObject("connection")?.optString("default_gateway_v4", "")?.takeIf { it.isNotBlank() && it != "null" },
+                    lanHostIps = buildList {
+                        val arr = lanJson?.optJSONArray("hosts")
+                        if (arr != null) {
+                            for (i in 0 until min(arr.length(), 6)) {
+                                val h = arr.optJSONObject(i) ?: continue
+                                if (!h.optBoolean("is_self", false)) {
+                                    val ip = h.optString("ip", "")
+                                    val nm = h.optString("hostname", "").takeIf { it.isNotBlank() && it != "null" } ?: ip
+                                    if (ip.isNotBlank()) add(nm to ip)
+                                }
+                            }
+                        }
+                    },
+                    theme = theme,
+                )
             }
             else -> {
                 GlassCardBox(
@@ -3441,114 +3444,378 @@ fun AndroidDiskSpeedTestSection(theme: GlassTheme) {
 }
 
 @Composable
-fun AndroidIperf3Card(theme: GlassTheme) {
+fun AndroidUnifiedSpeedStudio(
+    speedJson: JSONObject?,
+    isRunningInternet: Boolean,
+    onRunInternet: () -> Unit,
+    gatewayIp: String?,
+    lanHostIps: List<Pair<String, String>>,
+    theme: GlassTheme,
+) {
     val scope = rememberCoroutineScope()
-    var host by remember { mutableStateOf("127.0.0.1") }
+    var testMode by remember { mutableIntStateOf(0) } // 0 = Internet, 1 = LAN / iPerf3
+    var host by remember { mutableStateOf(gatewayIp ?: "127.0.0.1") }
     var port by remember { mutableStateOf("5201") }
-    var reverse by remember { mutableStateOf(false) }
+    var iperfMode by remember { mutableStateOf("both") } // both | download | upload
     var parallel by remember { mutableIntStateOf(2) }
-    var running by remember { mutableStateOf(false) }
+    var isRunningIperf by remember { mutableStateOf(false) }
+    var iperfProg by remember { mutableStateOf<JSONObject?>(null) }
+    var iperfRes by remember { mutableStateOf<JSONObject?>(null) }
     var serverOn by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<JSONObject?>(null) }
-    val readCol = Color(0xFF47D6A3)
 
+    val isLan = testMode == 1
+    val isRunning = if (isLan) isRunningIperf else isRunningInternet
+    val dlCol = Color(0xFF42DB8F)
+    val ulCol = Color(0xFFF56680)
+
+    fun jsonDoubleList(obj: JSONObject?, key: String): List<Double> {
+        val arr = obj?.optJSONArray(key) ?: return emptyList()
+        return buildList { for (i in 0 until arr.length()) add(arr.optDouble(i, 0.0)) }
+    }
+
+    val activeDlMbps: Double? = if (isLan) {
+        val src = if (isRunningIperf) iperfProg else iperfRes
+        if (src != null && !src.isNull("download_mbps")) src.optDouble("download_mbps") else null
+    } else {
+        if (speedJson != null && !speedJson.isNull("download_mbps")) speedJson.optDouble("download_mbps") else null
+    }
+    val activeUlMbps: Double? = if (isLan) {
+        val src = if (isRunningIperf) iperfProg else iperfRes
+        if (src != null && !src.isNull("upload_mbps")) src.optDouble("upload_mbps") else null
+    } else {
+        if (speedJson != null && !speedJson.isNull("upload_mbps")) speedJson.optDouble("upload_mbps") else null
+    }
+    val activeDlSamples = if (isLan) {
+        jsonDoubleList(if (isRunningIperf) iperfProg else iperfRes, "download_samples_mbps")
+    } else {
+        jsonDoubleList(speedJson, "download_samples_mbps")
+    }
+    val activeUlSamples = if (isLan) {
+        jsonDoubleList(if (isRunningIperf) iperfProg else iperfRes, "upload_samples_mbps")
+    } else {
+        jsonDoubleList(speedJson, "upload_samples_mbps")
+    }
+    val activeLatency: Double? = if (isLan) {
+        val src = if (isRunningIperf) iperfProg else iperfRes
+        if (src != null && !src.isNull("latency_ms")) src.optDouble("latency_ms") else null
+    } else {
+        if (speedJson != null && !speedJson.isNull("latency_ms")) speedJson.optDouble("latency_ms") else null
+    }
+    val activeGrade = if (isLan) {
+        iperfRes?.optString("grade")?.takeIf { it.isNotBlank() && it != "—" } ?: if (isRunningIperf) "LIVE" else "—"
+    } else {
+        val d = activeDlMbps ?: 0.0
+        when { d >= 500 -> "S+"; d >= 200 -> "A+"; d >= 80 -> "A"; d >= 25 -> "B"; d > 0 -> "C"; else -> "—" }
+    }
+    val activeError = if (isLan) {
+        iperfRes?.optString("error", "")?.takeIf { it.isNotBlank() && it != "null" }
+    } else {
+        speedJson?.optString("error", "")?.takeIf { it.isNotBlank() && it != "null" }
+    }
+    val gaugeScale = max(if (isLan) 1000.0 else 500.0, max(activeDlMbps ?: 0.0, activeUlMbps ?: 0.0) * 1.15)
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 1. Unified Mode Switcher & Test Controls
+        GlassCardBox(
+            if (isLan) "SPEED TEST · LAN / IPERF3" else "SPEED TEST · INTERNET",
+            if (isRunning) (if (isLan) "${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${iperfProg?.optString("phase", "")}" else "Testing…")
+            else (if (isLan) "$host:$port" else (speedJson?.optString("server")?.takeIf { it.isNotBlank() } ?: "Cloudflare Edge")),
+            theme
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to "🌐 Internet", 1 to "⚡ LAN / iPerf3").forEach { (idx, lbl) ->
+                    val active = testMode == idx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(if (active) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
+                            .clickable {
+                                testMode = idx
+                                if (idx == 1 && host == "127.0.0.1" && !gatewayIp.isNullOrBlank()) host = gatewayIp
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+
+            if (isLan) {
+                Spacer(Modifier.height(6.dp))
+                // Quick-pick LAN targets
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(if (host == "127.0.0.1") theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
+                            .clickable {
+                                host = "127.0.0.1"
+                                if (!serverOn) {
+                                    scope.launch {
+                                        val r = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_server_start", port.ifEmpty { "5201" }) }
+                                        serverOn = r?.let { runCatching { JSONObject(it).optBoolean("running", true) }.getOrDefault(true) } ?: true
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) { Text("Self-Test (Local)", color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                    if (!gatewayIp.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (host == gatewayIp) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
+                                .clickable { host = gatewayIp }
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) { Text("GW $gatewayIp", color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false) }
+                    }
+                    lanHostIps.forEach { (nm, ip) ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (host == ip) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
+                                .clickable { host = ip }
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) { Text(nm.take(16), color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = host,
+                        onValueChange = { host = it },
+                        singleLine = true,
+                        placeholder = { Text("Host / LAN IP", fontSize = 11.sp) },
+                        textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = port,
+                        onValueChange = { port = it.filter { c -> c.isDigit() }.take(5) },
+                        singleLine = true,
+                        textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.width(68.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(if (serverOn) dlCol.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.10f))
+                            .clickable {
+                                val stop = serverOn
+                                scope.launch {
+                                    val raw = withContext(Dispatchers.IO) {
+                                        OStatBridge.safeNetAnalyzerJson(if (stop) "iperf3_server_stop" else "iperf3_server_start", port.ifEmpty { "5201" })
+                                    }
+                                    serverOn = raw?.let { runCatching { JSONObject(it).optBoolean("running", !stop) }.getOrDefault(!stop) } ?: !stop
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                    ) { Text(if (serverOn) "● Srv" else "Host Srv", color = if (serverOn) dlCol else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                }
+                if (serverOn) {
+                    Text("Peer iPerf3 Server listening on :${port.ifEmpty { "5201" }} (compatible with iperf3 -c)", color = dlCol, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf("both" to "Both ↓↑", "download" to "↓ Down", "upload" to "↑ Up").forEach { (mk, ml) ->
+                        val active = iperfMode == mk
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
+                                .clickable { iperfMode = mk }
+                                .padding(vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text(ml, color = if (active) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                    }
+                    listOf(1, 2, 4).forEach { p ->
+                        val active = parallel == p
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (active) theme.accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f))
+                                .clickable { parallel = p }
+                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                        ) { Text("${p}P", color = if (active) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(if (isRunning && isLan) ulCol else dlCol)
+                    .clickable {
+                        if (isLan) {
+                            if (isRunningIperf) {
+                                scope.launch(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_cancel") }
+                            } else {
+                                isRunningIperf = true
+                                iperfProg = null
+                                val pollJob = scope.launch {
+                                    while (isRunningIperf) {
+                                        delay(180)
+                                        val pStr = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_progress") }
+                                        if (pStr != null) iperfProg = runCatching { JSONObject(pStr) }.getOrNull()
+                                    }
+                                }
+                                scope.launch {
+                                    val raw = withContext(Dispatchers.IO) {
+                                        OStatBridge.safeNetAnalyzerJson("iperf3", host.trim().ifEmpty { "127.0.0.1" }, "4|$parallel|$iperfMode", port.ifEmpty { "5201" })
+                                    }
+                                    pollJob.cancel()
+                                    if (raw != null) iperfRes = runCatching { JSONObject(raw) }.getOrNull()
+                                    isRunningIperf = false
+                                }
+                            }
+                        } else {
+                            onRunInternet()
+                        }
+                    }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (isRunning) (if (isLan) "■ Stop iPerf3 (${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${iperfProg?.optString("phase", "")})" else "Running Internet Speed Test…")
+                    else (if (isLan) "⚡ Start iPerf3 Speed Test" else "▶ Start Internet Speed Test"),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (activeError != null) {
+                Text(activeError, color = Color(0xFFFAAD42), fontSize = 11.sp)
+            }
+        }
+
+        // 2. Unified Live Dual Speedometer Ring Gauges
+        GlassCardBox(
+            if (isLan) "LAN / IPERF3 SPEEDOMETERS" else "INTERNET SPEEDOMETERS",
+            "Grade $activeGrade",
+            theme
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                RingGaugeBox(
+                    ((activeDlMbps ?: 0.0) / gaugeScale).coerceIn(0.03, 1.0),
+                    "↓ DOWN Mbps",
+                    activeDlMbps?.let { if (it >= 100) "%.0f".format(it) else "%.1f".format(it) } ?: "—",
+                    dlCol,
+                    theme,
+                    116
+                )
+                RingGaugeBox(
+                    ((activeUlMbps ?: 0.0) / gaugeScale).coerceIn(0.03, 1.0),
+                    "↑ UP Mbps",
+                    activeUlMbps?.let { if (it >= 100) "%.0f".format(it) else "%.1f".format(it) } ?: "—",
+                    ulCol,
+                    theme,
+                    116
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            InfoRow("Latency", activeLatency?.let { "%.1f ms".format(it) } ?: "—", theme)
+            if (isLan) {
+                val xb = (if (isRunningIperf) iperfProg else iperfRes)?.optLong("bytes_transferred", 0L) ?: 0L
+                InfoRow("Streams · Data", "${parallel}P · ${fmtBytesPublic(xb)}", theme)
+            } else {
+                val jit = if (speedJson != null && !speedJson.isNull("jitter_ms")) "%.1f ms".format(speedJson.optDouble("jitter_ms")) else "—"
+                InfoRow("Jitter · Grade", "$jit · $activeGrade", theme)
+            }
+        }
+
+        // 3. Unified Live Updating Gradient Area Throughput Charts
+        SpeedThroughputChartCard(
+            title = if (isLan) "IPERF3 DOWNLOAD THROUGHPUT" else "INTERNET DOWNLOAD THROUGHPUT",
+            mbps = activeDlMbps,
+            samples = activeDlSamples,
+            tint = dlCol,
+            theme = theme,
+        )
+        SpeedThroughputChartCard(
+            title = if (isLan) "IPERF3 UPLOAD THROUGHPUT" else "INTERNET UPLOAD THROUGHPUT",
+            mbps = activeUlMbps,
+            samples = activeUlSamples,
+            tint = ulCol,
+            theme = theme,
+        )
+    }
+}
+
+@Composable
+fun SpeedThroughputChartCard(
+    title: String,
+    mbps: Double?,
+    samples: List<Double>,
+    tint: Color,
+    theme: GlassTheme,
+) {
+    val peak = samples.maxOrNull() ?: 0.0
     GlassCardBox(
-        "IPERF3 · LAN & PEER THROUGHPUT",
-        if (running) "Running…" else (result?.optString("grade")?.takeIf { it.isNotBlank() && it != "—" }?.let { "Grade $it" } ?: if (serverOn) "Server :$port" else "Port $port"),
+        title,
+        mbps?.let { "%.1f Mbps".format(it) } ?: "Idle",
         theme
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = host,
-                onValueChange = { host = it },
-                singleLine = true,
-                placeholder = { Text("Host / LAN IP", fontSize = 12.sp) },
-                textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedTextField(
-                value = port,
-                onValueChange = { port = it.filter { c -> c.isDigit() }.take(5) },
-                singleLine = true,
-                textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
-                modifier = Modifier.width(78.dp)
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(false to "↑ Upload", true to "↓ Reverse -R").forEach { (rev, lbl) ->
-                val active = reverse == rev
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
-                        .clickable { reverse = rev }
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) { Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-            }
-            listOf(1, 2, 4).forEach { p ->
-                val active = parallel == p
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (active) theme.accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f))
-                        .clickable { parallel = p }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) { Text("${p}P", color = if (active) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(readCol)
-                    .clickable(enabled = !running) {
-                        running = true
-                        scope.launch {
-                            val raw = withContext(Dispatchers.IO) {
-                                OStatBridge.safeNetAnalyzerJson("iperf3", host.trim().ifEmpty { "127.0.0.1" }, "5|$parallel|${if (reverse) "true" else "false"}", port.ifEmpty { "5201" })
-                            }
-                            if (raw != null) result = runCatching { JSONObject(raw) }.getOrNull()
-                            running = false
+        val mx = max(10.0, peak * 1.18)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(92.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black.copy(alpha = if (theme.isLight) 0.05f else 0.25f)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (samples.size >= 2) {
+                Canvas(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 6.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    for (g in 1..3) {
+                        val gy = h * g / 4f
+                        drawLine(Color.White.copy(alpha = 0.08f), Offset(0f, gy), Offset(w, gy), strokeWidth = 1f)
+                    }
+                    val stepX = w / (samples.size - 1).toFloat()
+                    val area = Path()
+                    val stroke = Path()
+                    samples.forEachIndexed { idx, v ->
+                        val x = idx * stepX
+                        val y = h * (1f - (v / mx).coerceIn(0.0, 1.0).toFloat())
+                        if (idx == 0) {
+                            area.moveTo(0f, h)
+                            area.lineTo(x, y)
+                            stroke.moveTo(x, y)
+                        } else {
+                            area.lineTo(x, y)
+                            stroke.lineTo(x, y)
                         }
                     }
-                    .padding(vertical = 9.dp),
-                contentAlignment = Alignment.Center
-            ) { Text(if (running) "Running iPerf3…" else "▶ Run iPerf3 (5s)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(if (serverOn) Color(0xFFF55C7A) else Color.White.copy(alpha = 0.12f))
-                    .clickable {
-                        val stop = serverOn
-                        scope.launch {
-                            val raw = withContext(Dispatchers.IO) {
-                                OStatBridge.safeNetAnalyzerJson(if (stop) "iperf3_server_stop" else "iperf3_server_start", port.ifEmpty { "5201" })
-                            }
-                            val obj = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
-                            serverOn = obj?.optBoolean("running", !stop) ?: !stop
-                        }
-                    }
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
-            ) { Text(if (serverOn) "■ Stop Srv" else "Peer Server", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-        }
-        if (serverOn) {
-            Text("Peer iPerf3 server listening on port ${port.ifEmpty { "5201" }} (compatible with iperf3 -c)", color = readCol, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-        }
-        result?.let { r ->
-            val err = r.optString("error", "").takeIf { it.isNotBlank() && it != "null" }
-            if (err != null) {
-                Text(err, color = Color(0xFFF55C7A), fontSize = 11.sp)
+                    area.lineTo(w, h)
+                    area.close()
+                    drawPath(area, Brush.verticalGradient(listOf(tint.copy(alpha = 0.36f), tint.copy(alpha = 0.02f))))
+                    drawPath(stroke, tint, style = Stroke(width = 2.4.dp.toPx()))
+                    val ly = h * (1f - (samples.last() / mx).coerceIn(0.0, 1.0).toFloat())
+                    drawCircle(tint, radius = 4.dp.toPx(), center = Offset(w, ly))
+                }
             } else {
-                InfoRow("Throughput", "${"%.1f".format(r.optDouble("mbps", 0.0))} Mbps (Grade ${r.optString("grade", "—")})", theme)
-                InfoRow("Transferred", "${fmtBytesPublic(r.optLong("bytes_transferred", 0L))} · ${r.optInt("parallel", 1)} stream(s)", theme)
-                InfoRow("Direction", r.optString("direction", "Upload"), theme)
+                Text("Start test above to plot live throughput samples", color = theme.textSecondary, fontSize = 11.sp)
             }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                mbps?.let { "Avg %.1f Mbps".format(it) } ?: "0 Mbps",
+                color = tint,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace
+            )
+            Text(
+                if (peak > 0) "Peak %.1f Mbps · %s".format(peak, fmtNetRate((mbps ?: 0.0) * 125_000.0)) else "0 B/s",
+                color = theme.textSecondary,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace
+            )
         }
     }
 }

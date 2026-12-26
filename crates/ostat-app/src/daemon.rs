@@ -443,7 +443,7 @@ pub fn run_daemon(override_interval: Option<u64>) {
                 DaemonCmd::NetAnalyzer { action, arg1, arg2, arg3 } => {
                     let is_fast = matches!(
                         action.as_str(),
-                        "lan_progress" | "lan_cancel" | "port_progress" | "port_cancel" | "ping_progress" | "ping_cancel" | "mac" | "ipcalc" | "info" | "report"
+                        "lan_progress" | "lan_cancel" | "port_progress" | "port_cancel" | "ping_progress" | "ping_cancel" | "iperf3_progress" | "iperf3_cancel" | "iperf3_server_start" | "iperf3_server_stop" | "iperf3_server_status" | "mac" | "ipcalc" | "info" | "report"
                     );
                     if is_fast {
                         let raw = ostat_core::net_analyzer::dispatch_net_analyzer_json(&action, &arg1, &arg2, &arg3);

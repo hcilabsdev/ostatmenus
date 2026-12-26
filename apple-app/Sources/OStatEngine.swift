@@ -71,6 +71,7 @@ final class OStatEngine: ObservableObject {
 
     // Strictly on-demand iPerf3 Client & Optional Local Peer Server
     @Published var iperf3Result: Iperf3Result? = nil
+    @Published var iperf3Progress: Iperf3Progress? = nil
     @Published var iperf3Server: Iperf3ServerStatus? = nil
     @Published var isRunningIperf3: Bool = false
 
@@ -353,21 +354,52 @@ final class OStatEngine: ObservableObject {
 
     // MARK: - On-Demand iPerf3 Client & Local Peer Server
 
-    func runIperf3Test(host: String, port: Int = 5201, durationSecs: Int = 5, parallel: Int = 2, reverse: Bool = false) {
+    func runIperf3Test(host: String, port: Int = 5201, durationSecs: Int = 4, parallel: Int = 2, mode: String = "both") {
         guard !isRunningIperf3 else { return }
         isRunningIperf3 = true
         let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         let target = cleanHost.isEmpty ? "127.0.0.1" : cleanHost
-        let arg2 = "\(durationSecs)|\(parallel)|\(reverse ? "true" : "false")"
+        let arg2 = "\(durationSecs)|\(parallel)|\(mode)"
+        iperf3Progress = Iperf3Progress(
+            running: true,
+            phase: "connecting",
+            pct: 2.0,
+            host: target,
+            latency_ms: nil,
+            current_mbps: 0.0,
+            download_mbps: nil,
+            upload_mbps: nil,
+            download_samples_mbps: [],
+            upload_samples_mbps: [],
+            bytes_transferred: 0
+        )
+        let pollTask = Task.detached(priority: .utility) { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                if let data = Self.callNetAnalyzerRaw("iperf3_progress"),
+                   let prog = try? JSONDecoder().decode(Iperf3Progress.self, from: data) {
+                    await MainActor.run {
+                        self?.iperf3Progress = prog
+                    }
+                }
+            }
+        }
         Task.detached(priority: .userInitiated) {
             let decoded: Iperf3Result? = {
                 guard let data = Self.callNetAnalyzerRaw("iperf3", target, arg2, "\(port)") else { return nil }
                 return try? JSONDecoder().decode(Iperf3Result.self, from: data)
             }()
+            pollTask.cancel()
             await MainActor.run {
                 if let decoded { self.iperf3Result = decoded }
                 self.isRunningIperf3 = false
             }
+        }
+    }
+
+    func cancelIperf3Test() {
+        Task.detached(priority: .userInitiated) {
+            _ = Self.callNetAnalyzerRaw("iperf3_cancel")
         }
     }
 

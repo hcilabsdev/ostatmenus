@@ -1457,15 +1457,45 @@ fn render_frame(
                     }
                 },
                 _ => {
-                    if let Some(sp) = &st.speed_data {
-                        g.put_str(ox + 2, oy + 5, &format!("INTERNET SPEED TEST ({}):", sp.server), pal.good, pal.panel_bg, true, iw);
-                        g.put_str(ox + 2, oy + 6, &format!(" Latency  : {:.1} ms  (Jitter {:.1} ms)", sp.latency_ms.unwrap_or(0.0), sp.jitter_ms.unwrap_or(0.0)), pal.accent, pal.panel_bg, true, iw);
-                        g.put_str(ox + 2, oy + 7, &format!(" Download : {:.2} Mbps  ({})", sp.download_mbps.unwrap_or(0.0), fmt_rate(sp.download_bytes_per_sec)), pal.good, pal.panel_bg, true, iw);
-                        g.put_str(ox + 2, oy + 8, &format!(" Upload   : {:.2} Mbps  ({})", sp.upload_mbps.unwrap_or(0.0), fmt_rate(sp.upload_bytes_per_sec)), pal.sys, pal.panel_bg, true, iw);
-                    }
-                    g.put_str(ox + 2, oy + 10, &format!("IPERF3 LAN THROUGHPUT ([p] Run · [P] Peer Server :5201 {}):", if st.iperf3_server_on { "ON" } else { "OFF" }), pal.accent, pal.panel_bg, true, iw);
-                    if let Some(ipr) = &st.iperf3_data {
-                        g.put_str(ox + 2, oy + 11, &format!(" {}", ipr.summary), if ipr.error.is_none() { pal.good } else { pal.sys }, pal.panel_bg, false, iw);
+                    let use_lan = st.iperf3_data.is_some() && (st.speed_data.is_none() || st.iperf3_server_on);
+                    let (hdr, dl_m, ul_m, lat_m, samps, err_s) = if use_lan {
+                        let ipr = st.iperf3_data.as_ref().unwrap();
+                        (
+                            format!("SPEED TEST STUDIO · LAN / IPERF3 ({}:{} · {}P)  [x] Internet  [p] iPerf3  [P] Srv {}", ipr.host, ipr.port, ipr.parallel, if st.iperf3_server_on { "ON" } else { "OFF" }),
+                            ipr.download_mbps.unwrap_or(0.0),
+                            ipr.upload_mbps.unwrap_or(0.0),
+                            ipr.latency_ms,
+                            if !ipr.download_samples_mbps.is_empty() { &ipr.download_samples_mbps } else { &ipr.upload_samples_mbps },
+                            ipr.error.as_deref(),
+                        )
+                    } else if let Some(sp) = &st.speed_data {
+                        (
+                            format!("SPEED TEST STUDIO · INTERNET ({})  [x] Internet  [p] iPerf3  [P] Srv {}", sp.server, if st.iperf3_server_on { "ON" } else { "OFF" }),
+                            sp.download_mbps.unwrap_or(0.0),
+                            sp.upload_mbps.unwrap_or(0.0),
+                            sp.latency_ms,
+                            &sp.download_samples_mbps,
+                            sp.error.as_deref(),
+                        )
+                    } else {
+                        (
+                            format!("SPEED TEST STUDIO  [x] Internet Test  [p] LAN iPerf3 (Both ↓↑)  [P] Peer Server :5201 ({})", if st.iperf3_server_on { "ON" } else { "OFF" }),
+                            0.0, 0.0, None, &Vec::new(), None,
+                        )
+                    };
+                    g.put_str(ox + 2, oy + 5, &hdr, pal.accent, pal.panel_bg, true, iw);
+                    let max_s = (if use_lan { 1000.0_f64 } else { 500.0_f64 }).max(dl_m.max(ul_m) * 1.15);
+                    g.put_str(ox + 2, oy + 6, &format!(" ↓ DOWN : {:>7.1} Mbps   Latency: {}", dl_m, lat_m.map(|l| format!("{l:.1} ms")).unwrap_or_else(|| "—".into())), pal.good, pal.panel_bg, true, iw);
+                    g.draw_bar(ox + 2, oy + 7, iw, (dl_m / max_s).clamp(0.02, 1.0), pal.good, pal.accent, pal.border, pal.panel_bg);
+                    g.put_str(ox + 2, oy + 8, &format!(" ↑ UP   : {:>7.1} Mbps", ul_m), pal.sys, pal.panel_bg, true, iw);
+                    g.draw_bar(ox + 2, oy + 9, iw, (ul_m / max_s).clamp(0.02, 1.0), pal.sys, pal.warn, pal.border, pal.panel_bg);
+                    if !samps.is_empty() {
+                        const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+                        let pmax = samps.iter().copied().fold(10.0_f64, f64::max);
+                        let spark: String = samps.iter().map(|v| BARS[((v / pmax).clamp(0.0, 1.0) * 7.0).round() as usize]).collect();
+                        g.put_str(ox + 2, oy + 10, &format!(" Live Graph: {spark}  (peak {pmax:.1} Mbps)"), pal.good, pal.panel_bg, false, iw);
+                    } else if let Some(err) = err_s {
+                        g.put_str(ox + 2, oy + 10, &format!(" Error: {err}"), pal.sys, pal.panel_bg, false, iw);
                     }
                 },
             }
@@ -1986,10 +2016,12 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                             st.net_info_data.as_ref().and_then(|i| i.connection.default_gateway_v4.clone()).unwrap_or_else(|| "127.0.0.1".into())
                         };
                         st.iperf3_data = Some(ostat_core::iperf3::run_iperf3_client(ostat_core::iperf3::Iperf3Config {
-                            host, port: 5201, duration_secs: 3, parallel: 2, reverse: false,
+                            host, port: 5201, duration_secs: 3, parallel: 2, reverse: false, mode: "both".into(),
                         }));
-                        dirty = true;
+                    } else {
+                        st.paused = !st.paused;
                     }
+                    dirty = true;
                 }
                 b'P' => {
                     if st.show_net_analyzer {
@@ -2000,8 +2032,10 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                             ostat_core::iperf3::start_iperf3_server(5201)
                         };
                         st.iperf3_server_on = srv.running;
-                        dirty = true;
+                    } else {
+                        st.paused = !st.paused;
                     }
+                    dirty = true;
                 }
                 b'\t' => {
                     if st.show_inspector {
@@ -2059,7 +2093,7 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                     st.fahrenheit = !st.fahrenheit;
                     dirty = true;
                 }
-                b'p' | b'P' | b' ' => {
+                b' ' => {
                     st.paused = !st.paused;
                     dirty = true;
                 }

@@ -1391,6 +1391,7 @@ fn detach_current_popover(offset: (f64, f64), order_front: bool) -> Option<u64> 
             selected_lan_host: st.popover.ui.selected_lan_host.clone(),
             selected_bonjour_svc: st.popover.ui.selected_bonjour_svc.clone(),
             selected_upnp_dev: st.popover.ui.selected_upnp_dev.clone(),
+            speed_test_mode: st.popover.ui.speed_test_mode,
             speed_test: st.popover.ui.speed_test.clone(),
             iperf3_result: st.popover.ui.iperf3_result.clone(),
             iperf3_reverse: st.popover.ui.iperf3_reverse,
@@ -2473,6 +2474,18 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
+        UiAction::SelectSpeedTestMode(m) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.speed_test_mode = m; }
+                    } else {
+                        st.popover.ui.speed_test_mode = m;
+                    }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
         UiAction::RunIperf3 => {
             let (host, rev) = STATE.with(|cell| {
                 cell.borrow().as_ref().map(|st| {
@@ -2495,6 +2508,7 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                 duration_secs: 3,
                 parallel: 2,
                 reverse: rev,
+                mode: if rev { "download".into() } else { "both".into() },
             });
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {

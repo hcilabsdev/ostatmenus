@@ -261,9 +261,9 @@ def check_parity_matrix() -> Tuple[str, str]:
             r"run_disk_bench|diskSpeedTestSection|AndroidDiskSpeedTestSection|runDiskSpeedTest|RunDiskBench|DISK SPEED TEST",
         ),
         (
-            "Pure-Rust iPerf3 Throughput Client & Local Peer Server",
+            "Unified Speed Test Studio (Internet | LAN iPerf3 + Live Graphs)",
             ["rust_core", "desktop", "gnome", "tui", "apple", "android"],
-            r"run_iperf3_client|iperf3SectionCard|AndroidIperf3Card|RunIperf3|IPERF3",
+            r"run_iperf3_client|AndroidUnifiedSpeedStudio|speedTestMode|SelectSpeedTestMode|LAN / IPERF3|LAN / iPerf3|IPERF3",
         ),
         (
             "iOS Native Bonjour + Unicast/HTTP UPnP Discovery",

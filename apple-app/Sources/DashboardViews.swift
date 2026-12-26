@@ -259,11 +259,12 @@ struct ModuleDetailView: View {
     @State private var benchMode: String = "sequential" // sequential | random | mixed
     @State private var benchSizeMb: Int = 128
     @State private var benchDirectIo: Bool = true
+    @State private var speedTestMode: Int = 0 // 0 = Internet (Cloudflare), 1 = LAN / iPerf3
     @State private var iperfHost: String = "127.0.0.1"
     @State private var iperfPort: String = "5201"
     @State private var iperfParallel: Int = 2
-    @State private var iperfDuration: Int = 5
-    @State private var iperfReverse: Bool = false
+    @State private var iperfDuration: Int = 4
+    @State private var iperfMode: String = "both" // "both" | "download" | "upload"
     @State private var procSort: Int = 0 // 0 = CPU, 1 = Size, 2 = Threads, 3 = Time
     @State private var expandedProcId: String? = nil
     @State private var selectedTreemapRect: TreemapRect? = nil
@@ -3398,192 +3399,325 @@ struct ModuleDetailView: View {
         }
     }
 
-    // MARK: Network Analyzer — Internet Speed Test
+    // MARK: Network Analyzer — Unified Speed Test Studio (Internet | LAN iPerf3)
 
     @ViewBuilder
     private var networkSpeedTestView: some View {
+        let isLan = speedTestMode == 1
         let st = engine.speedTest
+        let ipRes = engine.iperf3Result
+        let ipProg = engine.iperf3Progress
+        let srvOn = engine.iperf3Server?.running == true
+        let isRunning = isLan ? engine.isRunningIperf3 : engine.isRunningSpeedTest
+
+        let dlCol = Color(red: 0.26, green: 0.86, blue: 0.56)
+        let ulCol = Color(red: 0.96, green: 0.40, blue: 0.50)
+
+        // Dynamically drive BOTH speedometer gauges and BOTH live area charts from the active test!
+        let activeDlMbps: Double? = isLan
+            ? (engine.isRunningIperf3 ? ipProg?.download_mbps : ipRes?.download_mbps)
+            : st?.download_mbps
+        let activeUlMbps: Double? = isLan
+            ? (engine.isRunningIperf3 ? ipProg?.upload_mbps : ipRes?.upload_mbps)
+            : st?.upload_mbps
+        let activeDlBps: Double = isLan
+            ? ((activeDlMbps ?? 0) * 125_000.0)
+            : (st?.download_bytes_per_sec ?? 0)
+        let activeUlBps: Double = isLan
+            ? ((activeUlMbps ?? 0) * 125_000.0)
+            : (st?.upload_bytes_per_sec ?? 0)
+        let activeDlSamples: [Double] = isLan
+            ? (engine.isRunningIperf3 ? (ipProg?.download_samples_mbps ?? []) : (ipRes?.download_samples_mbps ?? []))
+            : (st?.download_samples_mbps ?? [])
+        let activeUlSamples: [Double] = isLan
+            ? (engine.isRunningIperf3 ? (ipProg?.upload_samples_mbps ?? []) : (ipRes?.upload_samples_mbps ?? []))
+            : (st?.upload_samples_mbps ?? [])
+        let activeLatency: Double? = isLan
+            ? (engine.isRunningIperf3 ? ipProg?.latency_ms : ipRes?.latency_ms)
+            : st?.latency_ms
+        let activeGrade: String = isLan
+            ? (ipRes?.grade ?? (isRunning ? "LIVE" : "—"))
+            : {
+                let d = activeDlMbps ?? 0
+                if d >= 500 { return "S+" }
+                if d >= 200 { return "A+" }
+                if d >= 80 { return "A" }
+                if d >= 25 { return "B" }
+                if d > 0 { return "C" }
+                return "—"
+            }()
+        let gaugeScale: Double = max(isLan ? 1000.0 : 500.0, max(activeDlMbps ?? 0, activeUlMbps ?? 0) * 1.15)
+        let activeError: String? = isLan ? ipRes?.error : st?.error
+        let gwIp = engine.netInfo?.connection.default_gateway_v4
+        let myLanIp = engine.netInfo?.wifi.ipv4 ?? engine.snapshot?.network.interfaces.first(where: { $0.ipv4 != nil })?.ipv4 ?? "0.0.0.0"
+
         VStack(spacing: 14) {
+            // 1. Unified Mode Switcher & Controls Card
             GlassCard(
                 theme: engine.theme,
-                title: "Internet Speed Test",
-                trailing: st?.server ?? "Cloudflare Edge"
+                title: isLan ? "Speed Test · LAN / iPerf3" : "Speed Test · Internet",
+                trailing: isRunning
+                    ? (isLan ? "\(Int(ipProg?.pct ?? 0))% \(ipProg?.phase.capitalized ?? "")" : "Testing…")
+                    : (isLan ? "\(iperfHost):\(iperfPort)" : (st?.server ?? "Cloudflare Edge"))
             ) {
-                VStack(spacing: 10) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Latency & Jitter")
-                                .font(.caption)
-                                .foregroundStyle(engine.theme.secondaryText)
-                            Text(st?.latency_ms.map { String(format: "%.1f ms (jitter %.1f ms)", $0, st?.jitter_ms ?? 0) } ?? "N/A")
-                                .font(.system(size: 14, weight: .bold, design: .monospaced))
-                        }
-                        Spacer()
-                        Button {
-                            engine.runInternetSpeedTest()
-                        } label: {
-                            HStack(spacing: 6) {
-                                if engine.isRunningSpeedTest {
-                                    ProgressView().controlSize(.mini).tint(.white)
-                                } else {
-                                    Image(systemName: "play.fill").font(.system(size: 11))
+                VStack(alignment: .leading, spacing: 10) {
+                    // Segmented Switcher: Internet vs LAN / iPerf3
+                    HStack(spacing: 6) {
+                        ForEach([(0, "Internet", "globe"), (1, "LAN / iPerf3", "bolt.horizontal.fill")], id: \.0) { idx, title, icon in
+                            let active = speedTestMode == idx
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) { speedTestMode = idx }
+                                if idx == 1 && iperfHost == "127.0.0.1", let gw = gwIp, !gw.isEmpty {
+                                    iperfHost = gw
                                 }
-                                Text(engine.isRunningSpeedTest ? "Testing…" : "Test")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: icon).font(.system(size: 11, weight: .bold))
+                                    Text(title).font(.system(size: 12.5, weight: .bold)).lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08)))
+                                .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48)))
-                            .foregroundStyle(.white)
+                            #if os(tvOS)
+                            .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 16, focusScale: 1.0))
+                            .tvGlassFocusClean()
+                            #else
+                            .buttonStyle(.plain)
+                            #endif
                         }
-                        .buttonStyle(.plain)
                     }
-                    if let err = st?.error {
-                        Text(err).font(.caption).foregroundStyle(.orange)
-                    }
-                }
-            }
 
-            speedChartCard(
-                title: "Download",
-                mbps: st?.download_mbps,
-                bps: st?.download_bytes_per_sec ?? 0,
-                samples: st?.download_samples_mbps ?? [],
-                tint: Color(red: 0.26, green: 0.86, blue: 0.52)
-            )
-            speedChartCard(
-                title: "Upload",
-                mbps: st?.upload_mbps,
-                bps: st?.upload_bytes_per_sec ?? 0,
-                samples: st?.upload_samples_mbps ?? [],
-                tint: Color(red: 0.96, green: 0.40, blue: 0.46)
-            )
-            iperf3SectionCard
-        }
-    }
+                    if isLan {
+                        // Quick-pick LAN targets (Self-Test, Gateway, Discovered LAN hosts)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                Button {
+                                    iperfHost = "127.0.0.1"
+                                    if !srvOn { engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201) }
+                                } label: {
+                                    Text("Self-Test (Local)")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .padding(.horizontal, 9).padding(.vertical, 5)
+                                        .background(Capsule().fill(iperfHost == "127.0.0.1" ? engine.theme.accent.opacity(0.30) : Color.white.opacity(0.08)))
+                                        .foregroundStyle(engine.theme.primaryText)
+                                }.buttonStyle(.plain)
+                                if let gw = gwIp, !gw.isEmpty {
+                                    Button { iperfHost = gw } label: {
+                                        Text("Gateway \(gw)")
+                                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                            .padding(.horizontal, 9).padding(.vertical, 5)
+                                            .background(Capsule().fill(iperfHost == gw ? engine.theme.accent.opacity(0.30) : Color.white.opacity(0.08)))
+                                            .foregroundStyle(engine.theme.primaryText)
+                                    }.buttonStyle(.plain)
+                                }
+                                ForEach((engine.lanScan?.hosts ?? []).filter { !$0.is_self && $0.ip != gwIp }.prefix(5)) { h in
+                                    Button { iperfHost = h.ip } label: {
+                                        Text(h.hostname ?? h.ip)
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .padding(.horizontal, 9).padding(.vertical, 5)
+                                            .background(Capsule().fill(iperfHost == h.ip ? engine.theme.accent.opacity(0.30) : Color.white.opacity(0.08)))
+                                            .foregroundStyle(engine.theme.primaryText)
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        }
 
-    private var iperf3SectionCard: some View {
-        let res = engine.iperf3Result
-        let srvOn = engine.iperf3Server?.running == true
-        let readCol = Color(red: 0.30, green: 0.86, blue: 0.56)
-        return GlassCard(
-            theme: engine.theme,
-            title: "iPerf3 · LAN & Peer Throughput",
-            trailing: engine.isRunningIperf3 ? "Running…" : (res.map { "Grade \($0.grade)" } ?? (srvOn ? "Server :5201" : "Port 5201"))
-        ) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    TextField("iPerf3 Host (e.g. 192.168.2.10)", text: $iperfHost)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13, design: .monospaced))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
-                        .foregroundStyle(engine.theme.primaryText)
-                    TextField("5201", text: $iperfPort)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13, design: .monospaced))
-                        .frame(width: 58)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
-                        .foregroundStyle(engine.theme.primaryText)
-                }
+                        // Host + Port + Peer Server toggle
+                        HStack(spacing: 6) {
+                            TextField("Host / LAN IP", text: $iperfHost)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5, design: .monospaced))
+                                .padding(.horizontal, 10).padding(.vertical, 7)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
+                                .foregroundStyle(engine.theme.primaryText)
+                            TextField("5201", text: $iperfPort)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5, design: .monospaced))
+                                .frame(width: 54)
+                                .padding(.horizontal, 7).padding(.vertical, 7)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
+                                .foregroundStyle(engine.theme.primaryText)
+                            Button {
+                                engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201)
+                            } label: {
+                                Text(srvOn ? "● Srv ON" : "Host Srv")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .padding(.horizontal, 10).padding(.vertical, 7)
+                                    .background(Capsule().fill(srvOn ? dlCol.opacity(0.28) : Color.white.opacity(0.10)))
+                                    .foregroundStyle(srvOn ? dlCol : engine.theme.primaryText)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }.buttonStyle(.plain)
+                        }
 
-                HStack(spacing: 6) {
-                    Button { iperfReverse = false } label: {
-                        Text("↑ Upload")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(!iperfReverse ? engine.theme.accent : Color.white.opacity(0.08)))
-                            .foregroundStyle(!iperfReverse ? Color.white : engine.theme.primaryText)
-                    }.buttonStyle(.plain)
-                    Button { iperfReverse = true } label: {
-                        Text("↓ Reverse -R")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(iperfReverse ? engine.theme.accent : Color.white.opacity(0.08)))
-                            .foregroundStyle(iperfReverse ? Color.white : engine.theme.primaryText)
-                    }.buttonStyle(.plain)
-                    ForEach([1, 2, 4], id: \.self) { p in
-                        Button { iperfParallel = p } label: {
-                            Text("\(p)P")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
-                                .background(Capsule().fill(iperfParallel == p ? engine.theme.accent.opacity(0.85) : Color.white.opacity(0.08)))
-                                .foregroundStyle(iperfParallel == p ? Color.white : engine.theme.primaryText)
-                        }.buttonStyle(.plain)
-                    }
-                }
+                        if srvOn {
+                            Text("Peer iPerf3 Server active at \(myLanIp):\(engine.iperf3Server?.port ?? 5201) · ready for `iperf3 -c \(myLanIp)`")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(dlCol)
+                        }
 
-                HStack(spacing: 8) {
-                    Button {
-                        let p = Int(iperfPort) ?? 5201
-                        engine.runIperf3Test(host: iperfHost, port: p, durationSecs: iperfDuration, parallel: iperfParallel, reverse: iperfReverse)
-                    } label: {
+                        // Direction (Both | Download | Upload) + Parallel Streams (1P/2P/4P)
                         HStack(spacing: 5) {
-                            Image(systemName: engine.isRunningIperf3 ? "hourglass" : "bolt.horizontal.fill")
-                            Text(engine.isRunningIperf3 ? "Running iPerf3…" : "Run iPerf3 (\(iperfDuration)s)")
-                                .font(.system(size: 12.5, weight: .bold))
+                            ForEach([("both", "Both ↓↑"), ("download", "↓ Down"), ("upload", "↑ Up")], id: \.0) { mk, ml in
+                                let active = iperfMode == mk
+                                Button { iperfMode = mk } label: {
+                                    Text(ml)
+                                        .font(.system(size: 11, weight: .bold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                        .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
+                                        .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                                }.buttonStyle(.plain)
+                            }
+                            ForEach([1, 2, 4], id: \.self) { p in
+                                Button { iperfParallel = p } label: {
+                                    Text("\(p)P")
+                                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                        .padding(.horizontal, 8).padding(.vertical, 6)
+                                        .background(Capsule().fill(iperfParallel == p ? engine.theme.accent.opacity(0.8) : Color.white.opacity(0.08)))
+                                        .foregroundStyle(iperfParallel == p ? Color.white : engine.theme.primaryText)
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    // Unified Primary Start / Stop Action Button
+                    Button {
+                        if isLan {
+                            if engine.isRunningIperf3 {
+                                engine.cancelIperf3Test()
+                            } else {
+                                engine.runIperf3Test(
+                                    host: iperfHost,
+                                    port: Int(iperfPort) ?? 5201,
+                                    durationSecs: iperfDuration,
+                                    parallel: iperfParallel,
+                                    mode: iperfMode
+                                )
+                            }
+                        } else {
+                            engine.runInternetSpeedTest()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isRunning {
+                                ProgressView().controlSize(.mini).tint(.white)
+                            } else {
+                                Image(systemName: isLan ? "bolt.horizontal.fill" : "play.fill").font(.system(size: 12, weight: .bold))
+                            }
+                            Text(
+                                isRunning
+                                    ? (isLan ? "Stop iPerf3 (\(Int(ipProg?.pct ?? 0))% · \(ipProg?.phase.capitalized ?? ""))" : "Running Internet Speed Test…")
+                                    : (isLan ? "Start iPerf3 Speed Test" : "Start Internet Speed Test")
+                            )
+                            .font(.system(size: 13, weight: .bold))
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(Capsule().fill(readCol))
-                        .foregroundStyle(Color.white)
-                    }.buttonStyle(.plain)
+                        .padding(.vertical, 10)
+                        .background(Capsule().fill(isRunning && isLan ? ulCol : dlCol))
+                        .foregroundStyle(.white)
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
+                    .tvGlassFocusClean()
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
 
-                    Button {
-                        let p = Int(iperfPort) ?? 5201
-                        engine.toggleIperf3PeerServer(port: p)
-                    } label: {
-                        Text(srvOn ? "■ Stop Server" : "Peer Server")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .background(Capsule().fill(srvOn ? Color(red: 0.96, green: 0.36, blue: 0.48) : Color.white.opacity(0.12)))
-                            .foregroundStyle(Color.white)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }.buttonStyle(.plain)
-                }
+                    if isLan && engine.isRunningIperf3, let p = ipProg {
+                        ProgressView(value: p.pct, total: 100.0)
+                            .tint(p.phase == "upload" ? ulCol : dlCol)
+                    }
 
-                if srvOn {
-                    let ip = engine.netInfo?.wifi.ipv4 ?? engine.snapshot?.network.interfaces.first(where: { $0.ipv4 != nil })?.ipv4 ?? "0.0.0.0"
-                    Text("Listening for iPerf3 clients on \(ip):\(engine.iperf3Server?.port ?? 5201) (sessions: \(engine.iperf3Server?.sessions_served ?? 0))")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(readCol)
-                }
-
-                if let res {
-                    if let err = res.error {
+                    if let err = activeError {
                         Text(err)
                             .font(.system(size: 11))
-                            .foregroundStyle(Color(red: 0.96, green: 0.36, blue: 0.48))
-                    } else {
-                        infoRow("Throughput", String(format: "%.1f Mbps (Grade %@)", res.mbps, res.grade))
-                        infoRow("Transferred", "\(OStatFmt.bytes(res.bytes_transferred)) · \(res.parallel) stream(s)")
-                        infoRow("Direction", res.direction)
+                            .foregroundStyle(Color(red: 0.99, green: 0.58, blue: 0.30))
                     }
                 }
             }
+
+            // 2. Unified Live Dual Speedometer Gauges Card
+            GlassCard(
+                theme: engine.theme,
+                title: isLan ? "LAN / iPerf3 Speedometers" : "Internet Speedometers",
+                trailing: "Grade \(activeGrade)"
+            ) {
+                VStack(spacing: 12) {
+                    HStack(spacing: 18) {
+                        RingGauge(
+                            fraction: min(1.0, max(0.03, (activeDlMbps ?? 0) / gaugeScale)),
+                            lineWidth: 11,
+                            tint: dlCol,
+                            track: Color.white.opacity(0.10),
+                            valueText: activeDlMbps.map { $0 >= 100 ? String(format: "%.0f", $0) : String(format: "%.1f", $0) } ?? "—",
+                            label: "↓ DOWN Mbps",
+                            textColor: engine.theme.primaryText
+                        )
+                        .frame(width: 118, height: 118)
+
+                        RingGauge(
+                            fraction: min(1.0, max(0.03, (activeUlMbps ?? 0) / gaugeScale)),
+                            lineWidth: 11,
+                            tint: ulCol,
+                            track: Color.white.opacity(0.10),
+                            valueText: activeUlMbps.map { $0 >= 100 ? String(format: "%.0f", $0) : String(format: "%.1f", $0) } ?? "—",
+                            label: "↑ UP Mbps",
+                            textColor: engine.theme.primaryText
+                        )
+                        .frame(width: 118, height: 118)
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    HStack(spacing: 8) {
+                        benchMetricPill(
+                            "Latency",
+                            activeLatency.map { String(format: "%.1f ms", $0) } ?? "—"
+                        )
+                        benchMetricPill(
+                            isLan ? "Streams" : "Jitter",
+                            isLan ? "\(iperfParallel)P · :\(iperfPort)" : (st?.jitter_ms.map { String(format: "%.1f ms", $0) } ?? "—")
+                        )
+                        benchMetricPill(
+                            isLan ? "Transferred" : "Grade",
+                            isLan
+                                ? OStatFmt.bytes(engine.isRunningIperf3 ? (ipProg?.bytes_transferred ?? 0) : (ipRes?.bytes_transferred ?? 0))
+                                : activeGrade
+                        )
+                    }
+                }
+            }
+
+            // 3. Unified Live Updating Download & Upload Area Graphs
+            speedChartCard(
+                title: isLan ? "iPerf3 Download Throughput" : "Internet Download Throughput",
+                mbps: activeDlMbps,
+                bps: activeDlBps,
+                samples: activeDlSamples,
+                tint: dlCol
+            )
+            speedChartCard(
+                title: isLan ? "iPerf3 Upload Throughput" : "Internet Upload Throughput",
+                mbps: activeUlMbps,
+                bps: activeUlBps,
+                samples: activeUlSamples,
+                tint: ulCol
+            )
         }
     }
 
     private func speedChartCard(title: String, mbps: Double?, bps: Double, samples: [Double], tint: Color) -> some View {
-        GlassCard(
+        let peak = samples.max() ?? 0.0
+        return GlassCard(
             theme: engine.theme,
             title: title,
-            trailing: mbps.map { String(format: "%.2f Mbps", $0) } ?? "0 Mbps"
+            trailing: mbps.map { String(format: "%.1f Mbps", $0) } ?? "Idle"
         ) {
             VStack(spacing: 8) {
-                let mx = max(10.0, (samples.max() ?? 0.0) * 1.15)
+                let mx = max(10.0, peak * 1.18)
                 GeometryReader { geo in
                     ZStack(alignment: .bottomLeading) {
-                        // Subtle grid lines
                         VStack {
                             ForEach(0..<4, id: \.self) { _ in
                                 Divider().opacity(0.14)
@@ -3591,6 +3725,21 @@ struct ModuleDetailView: View {
                             }
                         }
                         if samples.count >= 2 {
+                            // Rich glowing gradient area fill
+                            Path { path in
+                                let stepX = geo.size.width / CGFloat(samples.count - 1)
+                                path.move(to: CGPoint(x: 0, y: geo.size.height))
+                                for (i, v) in samples.enumerated() {
+                                    let x = CGFloat(i) * stepX
+                                    let y = geo.size.height * (1.0 - CGFloat(min(v / mx, 1.0)))
+                                    path.addLine(to: CGPoint(x: x, y: y))
+                                }
+                                path.addLine(to: CGPoint(x: geo.size.width, y: geo.size.height))
+                                path.closeSubpath()
+                            }
+                            .fill(LinearGradient(colors: [tint.opacity(0.36), tint.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+
+                            // Crisp throughput stroke
                             Path { path in
                                 let stepX = geo.size.width / CGFloat(samples.count - 1)
                                 for (i, v) in samples.enumerated() {
@@ -3599,21 +3748,46 @@ struct ModuleDetailView: View {
                                     if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
                                 }
                             }
-                            .stroke(tint, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                            .stroke(tint, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+
+                            // Live leading endpoint pulse dot
+                            if let last = samples.last {
+                                let ly = geo.size.height * (1.0 - CGFloat(min(last / mx, 1.0)))
+                                Circle()
+                                    .fill(tint)
+                                    .frame(width: 7, height: 7)
+                                    .position(x: geo.size.width - 2, y: ly)
+                            }
+                        } else if samples.count == 1, let only = samples.first {
+                            let ly = geo.size.height * (1.0 - CGFloat(min(only / mx, 1.0)))
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(tint.opacity(0.45))
+                                .frame(height: max(4, geo.size.height - ly))
+                        } else {
+                            Text("Start a test above to plot live throughput samples")
+                                .font(.system(size: 11))
+                                .foregroundStyle(engine.theme.secondaryText.opacity(0.75))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
                 }
-                .frame(height: 82)
+                .frame(height: 92)
                 HStack {
                     HStack(spacing: 5) {
                         RoundedRectangle(cornerRadius: 3).fill(tint).frame(width: 9, height: 9)
-                        Text(mbps.map { String(format: "%.2f Mbps", $0) } ?? "0 kbps")
+                        Text(mbps.map { String(format: "Avg %.1f Mbps", $0) } ?? "0 Mbps")
                             .font(.caption.monospaced().bold())
                     }
                     Spacer()
-                    Text(OStatFmt.rate(bps))
-                        .font(.caption.monospaced())
-                        .foregroundStyle(engine.theme.secondaryText)
+                    if peak > 0 {
+                        Text(String(format: "Peak %.1f · %@", peak, OStatFmt.rate(bps)))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(engine.theme.secondaryText)
+                    } else {
+                        Text(OStatFmt.rate(bps))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(engine.theme.secondaryText)
+                    }
                 }
             }
         }
