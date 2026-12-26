@@ -1291,7 +1291,7 @@ impl WinAppState {
                 image: None,
                 hits: Vec::new(),
                 hover_regions: Vec::new(),
-                logical_w: 340.0,
+                logical_w: crate::panels::PANEL_WIDTH,
                 logical_h: 400.0,
                 dragging: false,
                 drag_start_cursor: POINT::default(),
@@ -1634,6 +1634,14 @@ impl WinAppState {
                 ostat_core::net_analyzer::cancel_ping_tool();
                 if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
+            UiAction::CancelDiskBench => {
+                ostat_core::disk_bench::cancel_disk_bench();
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
+            UiAction::CancelIperf3 => {
+                ostat_core::iperf3::cancel_iperf3();
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
             UiAction::LookupPublicIpGeo(ip) => {
                 let g = ostat_core::net_analyzer::lookup_ip_geo(&ip);
                 if let Some(k) = detached_key { if let Some(dw) = self.detached.get_mut(&k) { dw.ui.public_ip_geo = Some(g); } self.render_detached_window(k, false); }
@@ -1770,22 +1778,56 @@ impl WinAppState {
                     self.render_popover(false);
                 }
             }
+            UiAction::SelectIperf3Host(h) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.iperf3_host = h; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.iperf3_host = h;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::SelectIperf3Mode(m) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.iperf3_mode = m; dw.ui.iperf3_reverse = m == 1; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.iperf3_mode = m;
+                    self.pop_ui.iperf3_reverse = m == 1;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::SelectIperf3Streams(p) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.iperf3_streams = p.clamp(1, 8); }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.iperf3_streams = p.clamp(1, 8);
+                    self.render_popover(false);
+                }
+            }
             UiAction::RunIperf3 => {
                 let ui_ref = detached_key.and_then(|k| self.detached.get(&k).map(|dw| &dw.ui)).unwrap_or(&self.pop_ui);
-                let host = if ui_ref.iperf3_server_on {
-                    "127.0.0.1".to_string()
-                } else {
-                    ui_ref.custom_tool_host.clone()
-                        .or_else(|| ui_ref.net_info.as_ref().and_then(|n| n.connection.default_gateway_v4.clone()))
-                        .unwrap_or_else(|| "127.0.0.1".into())
-                };
+                let host = ui_ref.iperf3_host.clone().unwrap_or_else(|| {
+                    if ui_ref.iperf3_server_on {
+                        "127.0.0.1".to_string()
+                    } else {
+                        ui_ref.custom_tool_host.clone()
+                            .or_else(|| ui_ref.net_info.as_ref().and_then(|n| n.connection.default_gateway_v4.clone()))
+                            .unwrap_or_else(|| "127.0.0.1".into())
+                    }
+                });
+                if host == "127.0.0.1" && !ui_ref.iperf3_server_on {
+                    let _ = ostat_core::iperf3::start_iperf3_server(5201);
+                }
+                let mode_str = match ui_ref.iperf3_mode { 1 => "download", 2 => "upload", _ => "both" };
                 let res = ostat_core::iperf3::run_iperf3_client(ostat_core::iperf3::Iperf3Config {
                     host,
                     port: 5201,
-                    duration_secs: 3,
-                    parallel: 2,
-                    reverse: ui_ref.iperf3_reverse,
-                    mode: if ui_ref.iperf3_reverse { "download".into() } else { "both".into() },
+                    duration_secs: 4,
+                    parallel: ui_ref.iperf3_streams.max(1),
+                    reverse: ui_ref.iperf3_mode == 1,
+                    mode: mode_str.into(),
                 });
                 if let Some(k) = detached_key {
                     if let Some(dw) = self.detached.get_mut(&k) { dw.ui.iperf3_result = Some(res); }
@@ -3319,7 +3361,7 @@ pub fn run_windows_app(open_settings_on_start: bool) {
         pop_image: None,
         pop_hits: Vec::new(),
         pop_hover_regions: Vec::new(),
-        pop_logical_w: 340.0,
+        pop_logical_w: crate::panels::PANEL_WIDTH,
         pop_logical_h: 420.0,
         pop_dragging: false,
         pop_drag_start_cursor: POINT::default(),

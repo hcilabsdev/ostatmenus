@@ -9,7 +9,7 @@ use crate::config::AppConfig;
 use crate::menubar_widgets::display_refresh_fps;
 use crate::theme::{Rgba, ThemeId, ThemePalette};
 
-pub const PANEL_WIDTH: f64 = 340.0;
+pub const PANEL_WIDTH: f64 = 368.0;
 pub const FLYOUT_W: f64 = 396.0;
 pub const FLYOUT_H: f64 = 224.0;
 
@@ -94,6 +94,10 @@ pub enum UiAction {
     RunSpeedTest,
     SelectSpeedTestMode(usize),
     RunIperf3,
+    CancelIperf3,
+    SelectIperf3Host(Option<String>),
+    SelectIperf3Mode(usize),
+    SelectIperf3Streams(u8),
     ToggleIperf3Reverse,
     ToggleIperf3Server,
     SelectDiskTab(usize),
@@ -105,6 +109,7 @@ pub enum UiAction {
     SelectDiskBenchSize(usize),
     ToggleDiskBenchDirectIo,
     RunDiskBench,
+    CancelDiskBench,
     SelectProcSort(usize),
     RefreshInspector,
     RefreshInspectorElevated,
@@ -167,8 +172,22 @@ pub struct PanelUiState {
     pub speed_test_mode: usize, // 0 = Internet (Cloudflare), 1 = LAN / iPerf3
     pub speed_test: Option<ostat_core::net_analyzer::SpeedTestResult>,
     pub iperf3_result: Option<ostat_core::iperf3::Iperf3Result>,
+    pub iperf3_host: Option<String>,
+    pub iperf3_mode: usize,     // 0 = Both ↓↑, 1 = ↓ Down, 2 = ↑ Up
+    pub iperf3_streams: u8,     // 1, 2, or 4 parallel TCP streams
     pub iperf3_reverse: bool,
     pub iperf3_server_on: bool,
+    pub busy_lan: bool,
+    pub busy_tool: bool,
+    pub busy_tool_label: Option<String>,
+    pub busy_speed: bool,
+    pub busy_iperf3: bool,
+    pub busy_disk_bench: bool,
+    pub busy_triage: bool,
+    pub busy_spacemap: bool,
+    pub busy_inspector: bool,
+    pub busy_ext_ip: bool,
+    pub anim_tick: u32,
     pub net_tool_kind: usize,   // 0=Ping, 1=DNS, 2=Ports, 3=Route, 4=Whois, 5=MAC, 6=IPCalc
     pub net_tool_target: usize, // 0=Gateway, 1=1.1.1.1, 2=cloudflare.com, 3=Local
     pub custom_tool_host: Option<String>,
@@ -223,8 +242,22 @@ impl Default for PanelUiState {
             speed_test_mode: 0,
             speed_test: None,
             iperf3_result: None,
+            iperf3_host: None,
+            iperf3_mode: 0,
+            iperf3_streams: 2,
             iperf3_reverse: false,
             iperf3_server_on: false,
+            busy_lan: false,
+            busy_tool: false,
+            busy_tool_label: None,
+            busy_speed: false,
+            busy_iperf3: false,
+            busy_disk_bench: false,
+            busy_triage: false,
+            busy_spacemap: false,
+            busy_inspector: false,
+            busy_ext_ip: false,
+            anim_tick: 0,
             net_tool_kind: 0,
             net_tool_target: 0,
             custom_tool_host: None,
@@ -557,6 +590,117 @@ fn draw_process_card(
     card_h
 }
 
+/// Draws a crimson/coral Stop/Cancel action pill button for active scans & benchmarks.
+fn draw_danger_pill_button(
+    c: &Canvas,
+    hits: &mut Vec<HitRegion>,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    rect: CGRect,
+    label: &str,
+    action: UiAction,
+) {
+    let is_hov = hovered(ui, rect);
+    let bg = pal.crit.with_alpha(if is_hov { 0.34 } else { 0.22 });
+    c.fill_rounded_rect(
+        rect.origin.x,
+        rect.origin.y,
+        rect.size.width,
+        rect.size.height,
+        rect.size.height * 0.5,
+        bg,
+    );
+    c.stroke_rounded_rect(
+        rect.origin.x,
+        rect.origin.y,
+        rect.size.width,
+        rect.size.height,
+        rect.size.height * 0.5,
+        0.9,
+        pal.crit.with_alpha(0.75),
+    );
+    c.draw_text_center(
+        label,
+        rect.origin.x + rect.size.width * 0.5,
+        rect.origin.y + rect.size.height * 0.26,
+        9.2,
+        false,
+        true,
+        pal.crit,
+    );
+    hits.push(HitRegion { rect, action });
+}
+
+/// Draws a sleek Liquid Glass progress bar (24pt tall: status labels on top + 7pt glowing track below).
+/// Pass `frac = Some(0.0..=1.0)` for determinate progress, or `None` for a smooth animated shimmer bar.
+#[allow(clippy::too_many_arguments)]
+fn draw_progress_bar(
+    c: &Canvas,
+    pal: &ThemePalette,
+    x: f64,
+    bottom_y: f64,
+    w: f64,
+    frac: Option<f64>,
+    accent: Rgba,
+    left_label: &str,
+    right_label: &str,
+    anim_tick: u32,
+) {
+    let spinner = ["◐", "◓", "◑", "◒"][(anim_tick as usize) % 4];
+    let left_text = format!("{spinner} {left_label}");
+    c.draw_text(&trunc_label(&left_text, 40), x, bottom_y + 11.5, 8.2, true, pal.text_primary);
+    c.draw_text_right(right_label, x + w, bottom_y + 11.5, 8.0, true, true, accent);
+
+    let bar_h = 6.8;
+    let r = bar_h * 0.5;
+    c.fill_rounded_rect(x, bottom_y, w, bar_h, r, pal.well_bg);
+    c.stroke_rounded_rect(x, bottom_y, w, bar_h, r, 0.5, pal.border.with_alpha(0.65));
+
+    if let Some(f) = frac {
+        let clamped = f.clamp(0.0, 1.0);
+        let fill_w = (w * clamped).max(bar_h);
+        c.fill_rounded_gradient_h(
+            x,
+            bottom_y,
+            fill_w,
+            bar_h,
+            r,
+            accent.with_alpha(0.72),
+            accent,
+        );
+        if fill_w > 12.0 {
+            c.fill_circle(x + fill_w - r, bottom_y + r, 2.0, Rgba(1.0, 1.0, 1.0, 0.72));
+        }
+    } else {
+        // Smooth ping-pong shimmer pill for indeterminate scans (Bonjour, UPnP, Triage, Space Map, etc.)
+        let seg_w = (w * 0.32).max(28.0);
+        let phase = ((anim_tick % 24) as f64) / 12.0; // 0..2
+        let norm = if phase <= 1.0 { phase } else { 2.0 - phase };
+        let eased = 0.5 - 0.5 * (norm * std::f64::consts::PI).cos();
+        let sx = x + eased * (w - seg_w);
+        c.fill_rounded_gradient_h(
+            sx,
+            bottom_y,
+            seg_w,
+            bar_h,
+            r,
+            accent.with_alpha(0.35),
+            accent,
+        );
+    }
+}
+
+/// Draws a compact color-coded pill badge (e.g. `GW`, `W`, `B`, `S`, `P`) right-aligned from `right_x`
+/// and returns the new `right_x` for the next badge to its left.
+fn draw_service_badge_rtl(c: &Canvas, right_x: f64, y: f64, label: &str, col: Rgba) -> f64 {
+    let bw = (label.len() as f64 * 5.6 + 8.0).max(15.0);
+    let bx = right_x - bw;
+    c.fill_rounded_rect(bx, y, bw, 12.5, 3.5, col.with_alpha(0.20));
+    c.stroke_rounded_rect(bx, y, bw, 12.5, 3.5, 0.6, col.with_alpha(0.55));
+    c.draw_text_center(label, bx + bw * 0.5, y + 2.6, 7.2, true, true, col);
+    bx - 3.0
+}
+
 pub fn render_panel(
     kind: PanelKind,
     snap: &TelemetrySnapshot,
@@ -618,15 +762,16 @@ fn render_cpu_triage_panel(
     let expanded_step = ui.selected_triage_step;
     let expanded_extra = if let (Some(r), Some(st)) = (rep, expanded_step) {
         if let Some(chk) = r.checks.iter().find(|c| c.step == st) {
-            28.0 + chk.metrics.len().min(6) as f64 * 14.0
+            28.0 + chk.metrics.len().min(6) as f64 * 14.5
         } else {
             0.0
         }
     } else {
         0.0
     };
-    let header_h = 84.0;
-    let steps_h = if rep.is_some() { 28.0 + 10.0 * 30.0 + expanded_extra + 8.0 } else { 76.0 };
+    let prog_extra = if ui.busy_triage { 28.0 } else { 0.0 };
+    let header_h = 98.0 + prog_extra;
+    let steps_h = if rep.is_some() { 30.0 + 10.0 * 32.0 + expanded_extra + 10.0 } else { 82.0 };
     let h = 12.0 + tab_bar_h + 6.0 + header_h + 8.0 + steps_h + 12.0 + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
@@ -637,65 +782,86 @@ fn render_cpu_triage_panel(
     draw_cpu_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
-    // 1. Playbook Verdict & Trigger Card
+    // 1. Playbook Verdict, Health Score Ring Gauge & Live Progress Card
     c.draw_glass_card(10.0, y - header_h, w - 20.0, header_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("FIRST 5 MINUTES · NETFLIX PLAYBOOK", 22.0, y - 18.0, 9.5, true, pal.accent);
+    c.draw_text("FIRST 5 MINUTES · NETFLIX PLAYBOOK", 22.0, y - 18.0, 9.2, true, pal.accent);
     draw_pill_button(
         &c,
         &mut hits,
         ui,
         pal,
-        CGRect::new(w - 110.0, y - 24.0, 90.0, 19.0),
-        "▶ Run Playbook",
-        false,
+        CGRect::new(w - 112.0, y - 24.0, 92.0, 19.0),
+        if ui.busy_triage { "Running…" } else { "▶ Run Playbook" },
+        !ui.busy_triage,
         UiAction::RunTriage,
     );
     if let Some(r) = rep {
         let col = match r.overall_status.as_str() {
-            "Critical" => pal.cpu_sys,
-            "Elevated" => pal.disk_write,
-            _ => pal.disk_read,
+            "Critical" => pal.crit,
+            "Elevated" => pal.warn,
+            _ => pal.good,
         };
+        // Health Score Ring Gauge on the right
+        let rcx = w - 48.0;
+        let rcy = y - 62.0;
+        c.draw_ring_gauge(rcx, rcy, 23.0, 5.2, (r.health_score as f64 / 100.0).clamp(0.04, 1.0), pal.well_bg, col);
+        c.draw_text_center(&format!("{}", r.health_score), rcx, rcy - 2.0, 12.5, true, true, pal.text_primary);
+        c.draw_text_center("/100", rcx, rcy - 13.0, 7.0, true, false, pal.text_muted);
+
         c.draw_text(
-            &format!("{} ({}/100) · {}", r.overall_status, r.health_score, r.platform),
+            &format!("{} · {}", r.overall_status, r.platform),
             22.0,
-            y - 38.0,
-            12.0,
+            y - 40.0,
+            12.2,
             true,
             col,
         );
         c.draw_mono(
-            &format!("Bottleneck: {}", trunc_label(&r.primary_bottleneck, 36)),
+            &format!("Bottleneck: {}", trunc_label(&r.primary_bottleneck, 34)),
             22.0,
-            y - 54.0,
-            9.5,
+            y - 57.0,
+            9.0,
             false,
             pal.text_primary,
         );
         c.draw_text(
-            &trunc_label(&r.summary, 52),
+            &trunc_label(&r.summary, 42),
             22.0,
-            y - 70.0,
-            8.5,
+            y - 74.0,
+            8.4,
             false,
-            pal.text_muted,
+            pal.text_secondary,
         );
     } else {
         c.draw_text(
             &format!("CPU {:.0}% · RAM {:.0}% · Ready for 10-step USE triage", snap.cpu.total_pct, snap.memory.used_pct),
             22.0,
-            y - 42.0,
+            y - 44.0,
             10.0,
             true,
             pal.text_primary,
         );
         c.draw_text(
-            "Runs uptime, dmesg, vmstat, mpstat, pidstat, iostat, free, sar & top on-demand.",
+            "Audits uptime, dmesg, vmstat, mpstat, pidstat, iostat, free, sar & top.",
             22.0,
-            y - 60.0,
-            8.5,
+            y - 64.0,
+            8.6,
             false,
             pal.text_muted,
+        );
+    }
+    if ui.busy_triage {
+        draw_progress_bar(
+            &c,
+            pal,
+            22.0,
+            y - header_h + 10.0,
+            w - 44.0,
+            None,
+            pal.accent,
+            "Running 10-step USE diagnostics…",
+            "Live",
+            ui.anim_tick,
         );
     }
     y -= header_h + 8.0;
@@ -703,45 +869,53 @@ fn render_cpu_triage_panel(
     // 2. All 10 Play-by-Play Steps Card
     c.draw_glass_card(10.0, y - steps_h, w - 20.0, steps_h, 10.0, pal.card_bg, pal.border, pal.specular);
     if let Some(r) = rep {
-        c.draw_text("10-STEP PLAY-BY-PLAY (CLICK ROW FOR METRICS)", 22.0, y - 16.0, 9.0, true, pal.text_muted);
-        let mut ry = y - 28.0;
+        c.draw_text("10-STEP PLAY-BY-PLAY (CLICK ROW TO INSPECT)", 22.0, y - 17.0, 8.8, true, pal.text_muted);
+        let mut ry = y - 30.0;
         for chk in &r.checks {
             let is_open = expanded_step == Some(chk.step);
-            let row_rect = CGRect::new(16.0, ry - 26.0, w - 32.0, 26.0);
+            let row_rect = CGRect::new(16.0, ry - 27.0, w - 32.0, 27.0);
+            let is_hov = hovered(ui, row_rect);
             let badge_col = match chk.status.as_str() {
-                "CRIT" => pal.cpu_sys,
-                "WARN" => pal.disk_write,
+                "CRIT" => pal.crit,
+                "WARN" => pal.warn,
                 "LIMITED" => pal.text_muted,
-                _ => pal.disk_read,
+                _ => pal.good,
             };
             if is_open {
                 c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 6.0, pal.accent.with_alpha(0.14));
+                c.stroke_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 6.0, 0.7, pal.accent.with_alpha(0.42));
+            } else if is_hov {
+                c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 6.0, pal.card_hover);
             }
             hits.push(HitRegion {
                 rect: row_rect,
                 action: UiAction::SelectTriageStep(if is_open { None } else { Some(chk.step) }),
             });
-            c.fill_rounded_rect(20.0, ry - 20.0, 38.0, 14.0, 4.0, badge_col.with_alpha(0.22));
-            c.draw_mono(&chk.status, 23.0, ry - 16.0, 7.5, true, badge_col);
-            c.draw_mono(&format!("{}. {}", chk.step, chk.command), 63.0, ry - 15.0, 9.0, true, pal.text_primary);
-            c.draw_text(&trunc_label(&chk.headline, 36), 63.0, ry - 25.0, 8.0, false, pal.text_secondary);
-            ry -= 30.0;
+            c.fill_rounded_rect(20.0, ry - 21.0, 42.0, 15.0, 4.0, badge_col.with_alpha(0.20));
+            c.draw_text_center(&chk.status, 41.0, ry - 16.5, 7.4, true, true, badge_col);
+            c.draw_mono(&format!("{}. {}", chk.step, chk.command), 68.0, ry - 14.5, 9.0, true, pal.text_primary);
+            c.draw_text(&trunc_label(&chk.headline, 44), 68.0, ry - 25.0, 8.0, false, pal.text_secondary);
+            c.draw_text_right(if is_open { "▾" } else { "▸" }, w - 22.0, ry - 17.0, 9.0, false, true, pal.text_muted);
+            ry -= 32.0;
 
             if is_open {
-                let box_h = 22.0 + chk.metrics.len().min(6) as f64 * 14.0;
+                let box_h = 22.0 + chk.metrics.len().min(6) as f64 * 14.5;
                 c.fill_rounded_rect(22.0, ry - box_h + 4.0, w - 44.0, box_h, 6.0, pal.well_bg);
-                let mut my = ry - 8.0;
+                c.stroke_rounded_rect(22.0, ry - box_h + 4.0, w - 44.0, box_h, 6.0, 0.6, pal.border.with_alpha(0.6));
+                let mut my = ry - 8.5;
                 for met in chk.metrics.iter().take(6) {
-                    c.draw_text(&met.key, 30.0, my, 8.0, false, pal.text_muted);
-                    c.draw_text_right(&trunc_label(&met.value, 28), w - 30.0, my, 8.0, true, true, pal.text_primary);
-                    my -= 14.0;
+                    c.draw_text(&met.key, 30.0, my, 8.2, false, pal.text_muted);
+                    c.draw_text_right(&trunc_label(&met.value, 32), w - 30.0, my, 8.2, true, true, pal.text_primary);
+                    my -= 14.5;
                 }
-                c.draw_text(&trunc_label(&chk.insight, 52), 30.0, my - 2.0, 7.8, false, pal.accent);
+                c.draw_text(&trunc_label(&chk.insight, 56), 30.0, my - 2.0, 7.9, false, pal.accent);
                 ry -= box_h + 6.0;
             }
         }
+    } else if ui.busy_triage {
+        c.draw_text_center("Collecting kernel run-queue, VM pressure, I/O latency & TCP stats…", w * 0.5, y - 42.0, 9.0, false, false, pal.text_secondary);
     } else {
-        c.draw_text("Click '▶ Run Playbook' above to inspect run-queue, swap, hot cores, I/O queue & TCP health.", 22.0, y - 34.0, 9.0, false, pal.text_secondary);
+        c.draw_text("Click '▶ Run Playbook' above to inspect run-queue, swap, hot cores, I/O & TCP.", 22.0, y - 38.0, 9.0, false, pal.text_secondary);
     }
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
@@ -1375,9 +1549,11 @@ fn render_disk_bench_panel(
     w: f64,
     tab_bar_h: f64,
 ) -> Option<RenderedPanel> {
-    let cfg_h = 114.0;
-    let gauges_h = 136.0;
-    let matrix_h = 128.0;
+    let dprog = ostat_core::disk_bench::disk_bench_progress();
+    let running = ui.busy_disk_bench || dprog.running;
+    let cfg_h = 116.0;
+    let gauges_h = if running { 172.0 } else { 142.0 };
+    let matrix_h = 138.0;
     let h = 12.0 + tab_bar_h + 6.0 + cfg_h + 8.0 + gauges_h + 8.0 + matrix_h + 12.0 + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
@@ -1390,33 +1566,45 @@ fn render_disk_bench_panel(
 
     // 1. Target Volume + Characteristics Card (Blackmagic Disk Speed Test controls)
     c.draw_glass_card(10.0, y - cfg_h, w - 20.0, cfg_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("DISK SPEED TEST · BLACKMAGIC STYLE", 22.0, y - 16.0, 9.5, true, pal.accent);
-    draw_pill_button(
-        &c,
-        &mut hits,
-        ui,
-        pal,
-        CGRect::new(w - 96.0, y - 22.0, 76.0, 19.0),
-        "▶ Start",
-        true,
-        UiAction::RunDiskBench,
-    );
+    c.draw_text("DISK SPEED TEST · BLACKMAGIC STYLE", 22.0, y - 17.0, 9.2, true, pal.accent);
+    if running {
+        draw_danger_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(w - 94.0, y - 23.0, 74.0, 19.0),
+            "■ Stop",
+            UiAction::CancelDiskBench,
+        );
+    } else {
+        draw_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(w - 94.0, y - 23.0, 74.0, 19.0),
+            "▶ Start",
+            true,
+            UiAction::RunDiskBench,
+        );
+    }
 
     // Volume picker row
     let vols: Vec<&ostat_core::disks::DiskVolume> = snap.disks.volumes.iter().take(3).collect();
     let v_count = vols.len().max(1);
     let vw = (w - 40.0 - (v_count.saturating_sub(1) as f64) * 4.0) / v_count as f64;
     if vols.is_empty() {
-        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, y - 46.0, vw, 18.0), "Root (/)", true, UiAction::SelectDiskBenchVolume(0));
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, y - 47.0, vw, 18.5), "Root (/)", true, UiAction::SelectDiskBenchVolume(0));
     } else {
         for (idx, v) in vols.iter().enumerate() {
-            let lbl = trunc_label(&v.name, 13);
+            let lbl = trunc_label(&v.name, 15);
             draw_pill_button(
                 &c,
                 &mut hits,
                 ui,
                 pal,
-                CGRect::new(20.0 + idx as f64 * (vw + 4.0), y - 46.0, vw, 18.0),
+                CGRect::new(20.0 + idx as f64 * (vw + 4.0), y - 47.0, vw, 18.5),
                 &lbl,
                 ui.disk_bench_vol_idx == idx,
                 UiAction::SelectDiskBenchVolume(idx),
@@ -1432,7 +1620,7 @@ fn render_disk_bench_panel(
             &mut hits,
             ui,
             pal,
-            CGRect::new(20.0 + idx as f64 * (mw + 4.0), y - 70.0, mw, 18.0),
+            CGRect::new(20.0 + idx as f64 * (mw + 4.0), y - 72.0, mw, 18.5),
             lbl,
             ui.disk_bench_mode == idx,
             UiAction::SelectDiskBenchMode(idx),
@@ -1447,7 +1635,7 @@ fn render_disk_bench_panel(
             &mut hits,
             ui,
             pal,
-            CGRect::new(20.0 + idx as f64 * (sw + 4.0), y - 96.0, sw, 18.0),
+            CGRect::new(20.0 + idx as f64 * (sw + 4.0), y - 98.0, sw, 18.5),
             lbl,
             ui.disk_bench_size_idx == idx,
             UiAction::SelectDiskBenchSize(idx),
@@ -1458,75 +1646,127 @@ fn render_disk_bench_panel(
         &mut hits,
         ui,
         pal,
-        CGRect::new(20.0 + 3.0 * (sw + 4.0), y - 96.0, sw, 18.0),
+        CGRect::new(20.0 + 3.0 * (sw + 4.0), y - 98.0, sw, 18.5),
         if ui.disk_bench_direct_io { "NoCache ✓" } else { "Cached" },
         ui.disk_bench_direct_io,
         UiAction::ToggleDiskBenchDirectIo,
     );
     y -= cfg_h + 8.0;
 
-    // 2. Dual Blackmagic Speedometer Gauges Card (WRITE MB/s & READ MB/s)
+    // 2. Dual Blackmagic Speedometer Gauges Card (LIVE during run + completed summary!)
     c.draw_glass_card(10.0, y - gauges_h, w - 20.0, gauges_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    let (w_mbs, r_mbs, w_iops, r_iops, p95, grade) = if let Some(res) = &ui.disk_bench_result {
+    let (w_mbs, r_mbs, w_iops, r_iops, p95, grade) = if running {
+        (
+            dprog.current_write_mb_s,
+            dprog.current_read_mb_s,
+            0.0,
+            0.0,
+            0.0,
+            "LIVE",
+        )
+    } else if let Some(res) = &ui.disk_bench_result {
         (res.write_mb_s, res.read_mb_s, res.write_iops, res.read_iops, res.p95_latency_ms, res.grade.as_str())
     } else {
         (0.0, 0.0, 0.0, 0.0, 0.0, "—")
     };
-    let max_scale = if ui.disk_bench_mode == 1 { 400.0 } else { 5000.0 };
-    let cx_l = w * 0.28;
-    let cx_r = w * 0.72;
+    let max_scale = (if ui.disk_bench_mode == 1 { 450.0_f64 } else { 5500.0_f64 }).max(w_mbs.max(r_mbs) * 1.15);
+    let cx_l = w * 0.25;
+    let cx_r = w * 0.75;
     let cy = y - 62.0;
-    c.draw_ring_gauge(cx_l, cy, 40.0, 7.0, (w_mbs / max_scale).clamp(0.03, 1.0), pal.well_bg, pal.disk_write);
-    c.draw_ring_gauge(cx_r, cy, 40.0, 7.0, (r_mbs / max_scale).clamp(0.03, 1.0), pal.well_bg, pal.disk_read);
-    c.draw_text("WRITE", cx_l - 16.0, cy + 12.0, 8.5, true, pal.disk_write);
-    c.draw_mono(&format!("{:.0}", w_mbs), cx_l - 18.0, cy - 5.0, 14.0, true, pal.text_primary);
-    c.draw_text("MB/s", cx_l - 11.0, cy - 20.0, 8.0, false, pal.text_muted);
 
-    c.draw_text("READ", cx_r - 13.0, cy + 12.0, 8.5, true, pal.disk_read);
-    c.draw_mono(&format!("{:.0}", r_mbs), cx_r - 18.0, cy - 5.0, 14.0, true, pal.text_primary);
-    c.draw_text("MB/s", cx_r - 11.0, cy - 20.0, 8.0, false, pal.text_muted);
+    // Subtle glowing radial tracks + active fill
+    c.draw_ring_gauge(cx_l, cy, 42.0, 7.5, (w_mbs / max_scale).clamp(0.03, 1.0), pal.well_bg, pal.disk_write);
+    c.draw_ring_gauge(cx_r, cy, 42.0, 7.5, (r_mbs / max_scale).clamp(0.03, 1.0), pal.well_bg, pal.disk_read);
 
-    c.draw_mono(
-        &format!("Grade {grade} · IOPS W:{:.0} R:{:.0} · p95 {:.2}ms", w_iops, r_iops, p95),
-        22.0,
-        y - gauges_h + 12.0,
-        8.5,
-        true,
-        pal.text_secondary,
-    );
+    c.draw_text_center("WRITE", cx_l, cy + 14.0, 8.2, false, true, pal.disk_write);
+    c.draw_text_center(&format!("{w_mbs:.0}"), cx_l, cy - 5.0, 15.0, true, true, pal.text_primary);
+    c.draw_text_center("MB/s", cx_l, cy - 21.0, 7.8, false, false, pal.text_muted);
+
+    c.draw_text_center("READ", cx_r, cy + 14.0, 8.2, false, true, pal.disk_read);
+    c.draw_text_center(&format!("{r_mbs:.0}"), cx_r, cy - 5.0, 15.0, true, true, pal.text_primary);
+    c.draw_text_center("MB/s", cx_r, cy - 21.0, 7.8, false, false, pal.text_muted);
+
+    // Center Grade Pill
+    let grade_col = match grade {
+        "S+" | "A+" | "A" => pal.good,
+        "B" => pal.accent,
+        "LIVE" => pal.disk_write,
+        "—" => pal.text_muted,
+        _ => pal.warn,
+    };
+    c.fill_rounded_rect(w * 0.5 - 24.0, cy - 11.0, 48.0, 22.0, 11.0, grade_col.with_alpha(0.18));
+    c.stroke_rounded_rect(w * 0.5 - 24.0, cy - 11.0, 48.0, 22.0, 11.0, 0.8, grade_col.with_alpha(0.6));
+    c.draw_text_center(grade, w * 0.5, cy - 4.5, 10.0, true, true, grade_col);
+
+    if running {
+        let phase_lbl = match dprog.phase.as_str() {
+            "writing" => "Writing test payload (F_NOCACHE)…",
+            "reading" => "Reading test payload (F_NOCACHE)…",
+            _ => "Preparing disk benchmark…",
+        };
+        let active_col = if dprog.phase == "reading" { pal.disk_read } else { pal.disk_write };
+        let live_speed = if dprog.phase == "reading" { r_mbs } else { w_mbs };
+        let frac = if dprog.pct > 0.0 { Some((dprog.pct / 100.0).clamp(0.0, 1.0)) } else { None };
+        let right_lbl = if live_speed > 0.5 {
+            format!("{:.0}% · {:.0} MB/s", dprog.pct, live_speed)
+        } else {
+            format!("{:.0}%", dprog.pct)
+        };
+        draw_progress_bar(
+            &c,
+            pal,
+            22.0,
+            y - gauges_h + 12.0,
+            w - 44.0,
+            frac,
+            active_col,
+            phase_lbl,
+            &right_lbl,
+            ui.anim_tick,
+        );
+    } else {
+        c.fill_rounded_rect(20.0, y - gauges_h + 10.0, w - 40.0, 22.0, 6.0, pal.well_bg);
+        c.draw_mono(
+            &format!("IOPS W:{w_iops:.0} · R:{r_iops:.0}"),
+            28.0,
+            y - gauges_h + 17.0,
+            8.3,
+            true,
+            pal.text_secondary,
+        );
+        c.draw_text_right(
+            &format!("p95 {p95:.2} ms"),
+            w - 28.0,
+            y - gauges_h + 17.0,
+            8.3,
+            true,
+            true,
+            pal.accent,
+        );
+    }
     y -= gauges_h + 8.0;
 
     // 3. "Will It Work?" Video Format Readiness Matrix Card
     c.draw_glass_card(10.0, y - matrix_h, w - 20.0, matrix_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("WILL IT WORK? · PRO VIDEO READINESS", 22.0, y - 16.0, 9.0, true, pal.text_muted);
-    c.draw_text_right("WRITE   READ", w - 22.0, y - 16.0, 8.0, true, true, pal.text_muted);
+    c.draw_text("WILL IT WORK? · PRO VIDEO READINESS", 22.0, y - 17.0, 8.8, true, pal.text_muted);
+    c.draw_text_right("WRITE      READ", w - 22.0, y - 17.0, 7.8, true, true, pal.text_muted);
     if let Some(res) = &ui.disk_bench_result {
-        let mut fy = y - 34.0;
+        let mut fy = y - 37.0;
         for fmt in res.formats.iter().take(6) {
-            c.draw_text(&fmt.label, 22.0, fy, 8.5, false, pal.text_primary);
-            c.draw_text_right(
-                if fmt.write_ok { "✓ PASS" } else { "✕ SLOW" },
-                w - 72.0,
-                fy,
-                8.0,
-                true,
-                true,
-                if fmt.write_ok { pal.disk_read } else { pal.cpu_sys },
-            );
-            c.draw_text_right(
-                if fmt.read_ok { "✓ PASS" } else { "✕ SLOW" },
-                w - 22.0,
-                fy,
-                8.0,
-                true,
-                true,
-                if fmt.read_ok { pal.disk_read } else { pal.cpu_sys },
-            );
-            fy -= 15.0;
+            c.draw_text(&fmt.label, 22.0, fy, 8.6, false, pal.text_primary);
+            let wc = if fmt.write_ok { pal.good } else { pal.crit };
+            let rc = if fmt.read_ok { pal.good } else { pal.crit };
+            c.fill_rounded_rect(w - 122.0, fy - 2.5, 46.0, 13.5, 4.0, wc.with_alpha(0.18));
+            c.draw_text_center(if fmt.write_ok { "✓ PASS" } else { "✕ SLOW" }, w - 99.0, fy + 0.5, 7.4, true, true, wc);
+            c.fill_rounded_rect(w - 68.0, fy - 2.5, 46.0, 13.5, 4.0, rc.with_alpha(0.18));
+            c.draw_text_center(if fmt.read_ok { "✓ PASS" } else { "✕ SLOW" }, w - 45.0, fy + 0.5, 7.4, true, true, rc);
+            fy -= 16.5;
         }
+    } else if running {
+        c.draw_text_center("Evaluating 1080p / 4K ProRes / 8K RAW cinema readiness…", w * 0.5, y - 68.0, 8.8, false, false, pal.text_secondary);
     } else {
-        c.draw_text("Select volume & mode above, then click ▶ Start.", 22.0, y - 52.0, 9.0, false, pal.text_secondary);
-        c.draw_text("Temp file is created with F_NOCACHE/fsync and deleted immediately.", 22.0, y - 70.0, 8.0, false, pal.text_muted);
+        c.draw_text("Select volume & mode above, then click ▶ Start.", 22.0, y - 54.0, 9.2, false, pal.text_secondary);
+        c.draw_text("Temp file uses F_NOCACHE/fsync and is cleaned up automatically.", 22.0, y - 72.0, 8.2, false, pal.text_muted);
     }
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
@@ -2649,8 +2889,12 @@ fn render_network_tools_panel(
     w: f64,
     tab_bar_h: f64,
 ) -> Option<RenderedPanel> {
-    let ctrl_h = 98.0;
-    let res_h = 410.0;
+    let live_ping = ostat_core::net_analyzer::get_ping_progress();
+    let live_ports = ostat_core::net_analyzer::get_port_scan_progress();
+    let any_cancellable = (ui.net_tool_kind == 0 && live_ping.running)
+        || (ui.net_tool_kind == 2 && live_ports.running);
+    let ctrl_h = 100.0;
+    let res_h = 434.0;
     let h = 12.0 + tab_bar_h + 6.0 + ctrl_h + 8.0 + res_h + 12.0 + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
@@ -2662,12 +2906,11 @@ fn render_network_tools_panel(
     draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
-
     // 1. Target & Tool Control Card
     let (target_host, target_mac) = resolve_net_tool_target(ui);
     c.draw_glass_card(10.0, y - ctrl_h, w - 20.0, ctrl_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("NETWORK QUERY TOOLS", 22.0, y - 17.0, 9.5, true, pal.text_muted);
-    c.draw_text_right(&trunc_label(&target_host, 20), w - 22.0, y - 17.0, 8.8, true, true, pal.accent);
+    c.draw_text("NETWORK QUERY TOOLS", 22.0, y - 17.0, 9.2, true, pal.text_muted);
+    c.draw_text_right(&trunc_label(&target_host, 24), w - 22.0, y - 17.0, 8.8, true, true, pal.accent);
 
     // Target selector pills
     let tgts = [(0, "Gateway"), (1, "1.1.1.1"), (2, "Cloudflare"), (3, "Local IP")];
@@ -2675,7 +2918,7 @@ fn render_network_tools_panel(
     for (i, (ti, lbl)) in tgts.iter().enumerate() {
         draw_pill_button(
             &c, &mut hits, ui, pal,
-            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 43.0, tgw, 18.0),
+            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 43.0, tgw, 18.5),
             lbl, ui.custom_tool_host.is_none() && ui.net_tool_target == *ti, UiAction::SelectNetToolTarget(*ti),
         );
     }
@@ -2685,24 +2928,36 @@ fn render_network_tools_panel(
     for (i, (ki, lbl)) in r1.iter().enumerate() {
         draw_pill_button(
             &c, &mut hits, ui, pal,
-            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 66.0, tgw, 18.0),
+            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 67.0, tgw, 18.5),
             lbl, ui.net_tool_kind == *ki, UiAction::SelectNetToolKind(*ki),
         );
     }
-    // Tool row 2: Whois | MAC | IP Calc | ▶ Run
+    // Tool row 2: Whois | MAC | IP Calc | ▶ Run (or ■ Stop!)
     let r2 = [(4, "Whois"), (5, "MAC"), (6, "IP Calc")];
     for (i, (ki, lbl)) in r2.iter().enumerate() {
         draw_pill_button(
             &c, &mut hits, ui, pal,
-            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 89.0, tgw, 18.0),
+            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 91.0, tgw, 18.5),
             lbl, ui.net_tool_kind == *ki, UiAction::SelectNetToolKind(*ki),
         );
     }
-    draw_pill_button(
-        &c, &mut hits, ui, pal,
-        CGRect::new(20.0 + 3.0 * (tgw + 4.0), y - 89.0, tgw, 18.0),
-        "▶ Run", true, UiAction::RunNetTool,
-    );
+    if any_cancellable {
+        let cancel_act = if ui.net_tool_kind == 0 { UiAction::CancelPing } else { UiAction::CancelPortScan };
+        draw_danger_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(20.0 + 3.0 * (tgw + 4.0), y - 91.0, tgw, 18.5),
+            "■ Stop",
+            cancel_act,
+        );
+    } else {
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(20.0 + 3.0 * (tgw + 4.0), y - 91.0, tgw, 18.5),
+            if ui.busy_tool { "Running…" } else { "▶ Run" },
+            !ui.busy_tool,
+            UiAction::RunNetTool,
+        );
+    }
     y -= ctrl_h + 8.0;
 
     // 2. Results Card
@@ -2710,15 +2965,14 @@ fn render_network_tools_panel(
     let mut ry = y - 22.0;
     let draw_kv = |k: &str, v: &str, yy: f64| {
         c.draw_text(k, 22.0, yy, 9.0, false, pal.text_secondary);
-        c.draw_text_right(&trunc_label(v, 28), w - 22.0, yy, 8.8, true, true, pal.text_primary);
+        c.draw_text_right(&trunc_label(v, 32), w - 22.0, yy, 8.8, true, true, pal.text_primary);
     };
 
     match ui.net_tool_kind {
         0 => {
             c.draw_text("PING PRO (ICMP / TCP / UDP)", 22.0, ry, 9.0, true, pal.text_muted);
-            let live_prog = ostat_core::net_analyzer::get_ping_progress();
-            if live_prog.running {
-                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 72.0, ry - 4.0, 50.0, 16.0), "■ Stop", true, UiAction::CancelPing);
+            if live_ping.running {
+                draw_danger_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 76.0, ry - 4.0, 54.0, 16.5), "■ Stop", UiAction::CancelPing);
             }
             ry -= 22.0;
             // Protocol + Count pills
@@ -2726,19 +2980,45 @@ fn render_network_tools_panel(
             for (i, (pi, lbl)) in [(0, "ICMP"), (1, "TCP"), (2, "UDP")].iter().enumerate() {
                 draw_pill_button(
                     &c, &mut hits, ui, pal,
-                    CGRect::new(20.0 + i as f64 * (pw + 4.0), ry - 2.0, pw, 16.5),
+                    CGRect::new(20.0 + i as f64 * (pw + 4.0), ry - 2.0, pw, 17.0),
                     lbl, ui.ping_proto == *pi, UiAction::SelectPingProto(*pi),
                 );
             }
             for (i, (ci, lbl)) in [(0, "4x"), (1, "10x"), (2, "20x")].iter().enumerate() {
                 draw_pill_button(
                     &c, &mut hits, ui, pal,
-                    CGRect::new(20.0 + (3 + i) as f64 * (pw + 4.0), ry - 2.0, pw, 16.5),
+                    CGRect::new(20.0 + (3 + i) as f64 * (pw + 4.0), ry - 2.0, pw, 17.0),
                     lbl, ui.ping_count == *ci, UiAction::SelectPingCount(*ci),
                 );
             }
             ry -= 24.0;
-            let active_ping = if live_prog.running { Some(&live_prog) } else { ui.ping_tool.as_ref() };
+            if live_ping.running || ui.busy_tool {
+                let target_n = match ui.ping_count { 1 => 10u32, 2 => 20u32, _ => 4u32 };
+                let frac = if live_ping.running && target_n > 0 {
+                    Some((live_ping.sent as f64 / target_n as f64).clamp(0.0, 1.0))
+                } else {
+                    None
+                };
+                let right = if live_ping.running {
+                    format!("{}/{} pkts · {:.0}%", live_ping.sent, target_n, (live_ping.sent as f64 / target_n.max(1) as f64) * 100.0)
+                } else {
+                    "Live".into()
+                };
+                draw_progress_bar(
+                    &c,
+                    pal,
+                    20.0,
+                    ry - 16.0,
+                    w - 40.0,
+                    frac,
+                    pal.good,
+                    &format!("Pinging {}…", target_host),
+                    &right,
+                    ui.anim_tick,
+                );
+                ry -= 28.0;
+            }
+            let active_ping = if live_ping.running { Some(&live_ping) } else { ui.ping_tool.as_ref() };
             if let Some(p) = active_ping {
                 let grade = if p.quality_grade.is_empty() { "—" } else { p.quality_grade.as_str() };
                 let gcol = match grade {
@@ -2764,7 +3044,7 @@ fn render_network_tools_panel(
                     p.last_ttl.map(|v| v.to_string()).unwrap_or_else(|| "—".into())), ry);
                 ry -= 20.0;
                 if !p.samples_ms.is_empty() {
-                    let chart_h = 66.0;
+                    let chart_h = 64.0;
                     let well = CGRect::new(20.0, ry - chart_h, w - 40.0, chart_h);
                     c.fill_rounded_rect(well.origin.x, well.origin.y, well.size.width, well.size.height, 6.0, pal.well_bg);
                     let mx = p.samples_ms.iter().copied().fold(1.0_f64, f64::max);
@@ -2791,63 +3071,95 @@ fn render_network_tools_panel(
         }
         1 => {
             c.draw_text("DNS LOOKUP (WIRE UDP)", 22.0, ry, 9.2, true, pal.text_muted);
-            ry -= 24.0;
+            ry -= 22.0;
+            if ui.busy_tool {
+                draw_progress_bar(&c, pal, 20.0, ry - 16.0, w - 40.0, None, pal.accent, ui.busy_tool_label.as_deref().unwrap_or("Querying DNS records…"), "Live", ui.anim_tick);
+                ry -= 30.0;
+            }
             if let Some(ref d) = ui.dns_tool {
                 draw_kv("Query · Server", &format!("{} @ {}", d.host, d.server), ry); ry -= 18.0;
                 draw_kv("Latency", &format!("{} ms · {} records", d.query_ms, d.records.len()), ry); ry -= 22.0;
                 for rec in d.records.iter().take(14) {
                     c.draw_mono(&format!("{:<5}", rec.rtype), 22.0, ry, 8.6, true, pal.accent);
-                    c.draw_mono(&trunc_label(&rec.value, 28), 64.0, ry, 8.4, false, pal.text_primary);
+                    c.draw_mono(&trunc_label(&rec.value, 31), 64.0, ry, 8.4, false, pal.text_primary);
                     c.draw_text_right(&format!("{}s", rec.ttl), w - 22.0, ry, 8.0, true, false, pal.text_muted);
                     ry -= 19.0;
                 }
-            } else {
+            } else if !ui.busy_tool {
                 c.draw_text("Click ▶ Run to query A/AAAA/MX/NS/TXT/CAA records.", 22.0, ry, 9.4, false, pal.text_secondary);
             }
         }
         2 => {
             c.draw_text("TCP PORT SCANNER (UP TO 65,535)", 22.0, ry, 9.0, true, pal.text_muted);
-            let pprog = ostat_core::net_analyzer::get_port_scan_progress();
-            if pprog.running {
-                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 72.0, ry - 4.0, 50.0, 16.0), "■ Stop", true, UiAction::CancelPortScan);
+            if live_ports.running {
+                draw_danger_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 76.0, ry - 4.0, 54.0, 16.5), "■ Stop", UiAction::CancelPortScan);
             }
             ry -= 22.0;
             let mw = (w - 40.0 - 8.0) / 3.0;
             for (i, (mi, lbl)) in [(0, "Common (44)"), (1, "Top 1K"), (2, "All 65K")].iter().enumerate() {
                 draw_pill_button(
                     &c, &mut hits, ui, pal,
-                    CGRect::new(20.0 + i as f64 * (mw + 4.0), ry - 2.0, mw, 16.5),
+                    CGRect::new(20.0 + i as f64 * (mw + 4.0), ry - 2.0, mw, 17.0),
                     lbl, ui.port_scan_mode == *mi, UiAction::SelectPortScanMode(*mi),
                 );
             }
-            ry -= 22.0;
-            if pprog.running && pprog.total > 0 {
-                let frac = (pprog.done as f64 / pprog.total as f64).clamp(0.0, 1.0);
-                c.fill_rounded_rect(20.0, ry - 4.0, w - 40.0, 6.0, 3.0, pal.well_bg);
-                c.fill_rounded_rect(20.0, ry - 4.0, ((w - 40.0) * frac).max(6.0), 6.0, 3.0, pal.accent);
-                ry -= 16.0;
-                draw_kv("Scanning", &format!("{}/{} ports · {} open", pprog.done, pprog.total, pprog.open_count), ry);
-                ry -= 18.0;
-            }
-            if let Some(ref ps) = ui.port_tool {
-                draw_kv("Target", &format!("{} ({} ports · {} ms)", ps.host, ps.scanned_count, ps.scan_ms), ry); ry -= 20.0;
-                if ps.open_ports.is_empty() {
-                    c.draw_text("No open TCP ports detected in range.", 22.0, ry, 9.2, false, pal.text_secondary);
+            ry -= 24.0;
+            if live_ports.running || ui.busy_tool {
+                let frac = if live_ports.total > 0 {
+                    Some((live_ports.done as f64 / live_ports.total as f64).clamp(0.0, 1.0))
                 } else {
-                    for sp in ps.open_ports.iter().take(13) {
+                    None
+                };
+                let pct = if live_ports.total > 0 {
+                    (live_ports.done as f64 / live_ports.total as f64) * 100.0
+                } else {
+                    0.0
+                };
+                let left = if live_ports.current_port > 0 {
+                    format!("Scanning :{} · {} open", live_ports.current_port, live_ports.open_count)
+                } else {
+                    format!("Scanning {}…", target_host)
+                };
+                let right = format!("{pct:.0}% ({}/{})", live_ports.done, live_ports.total.max(1));
+                draw_progress_bar(&c, pal, 20.0, ry - 16.0, w - 40.0, frac, pal.accent, &left, &right, ui.anim_tick);
+                ry -= 30.0;
+            }
+            if live_ports.running {
+                draw_kv("Live Target", &format!("{} ({} open so far)", live_ports.host, live_ports.open_count), ry);
+                ry -= 20.0;
+                if live_ports.open_ports.is_empty() {
+                    c.draw_text("Listening for open TCP ports…", 22.0, ry, 9.0, false, pal.text_secondary);
+                } else {
+                    for sp in live_ports.open_ports.iter().take(12) {
                         c.draw_mono(&format!(":{}", sp.port), 22.0, ry, 9.0, true, pal.good);
-                        c.draw_text(&sp.service, 78.0, ry, 9.0, false, pal.text_primary);
+                        c.draw_text(&sp.service, 82.0, ry, 9.0, false, pal.text_primary);
                         c.draw_text_right(&format!("{:.1} ms", sp.latency_ms), w - 22.0, ry, 8.4, true, false, pal.text_secondary);
                         ry -= 19.0;
                     }
                 }
-            } else {
+            } else if let Some(ref ps) = ui.port_tool {
+                draw_kv("Target", &format!("{} ({} ports · {} ms)", ps.host, ps.scanned_count, ps.scan_ms), ry); ry -= 20.0;
+                if ps.open_ports.is_empty() {
+                    c.draw_text("No open TCP ports detected in range.", 22.0, ry, 9.2, false, pal.text_secondary);
+                } else {
+                    for sp in ps.open_ports.iter().take(14) {
+                        c.draw_mono(&format!(":{}", sp.port), 22.0, ry, 9.0, true, pal.good);
+                        c.draw_text(&sp.service, 82.0, ry, 9.0, false, pal.text_primary);
+                        c.draw_text_right(&format!("{:.1} ms", sp.latency_ms), w - 22.0, ry, 8.4, true, false, pal.text_secondary);
+                        ry -= 19.0;
+                    }
+                }
+            } else if !ui.busy_tool {
                 c.draw_text("Pick Common, Top 1K, or All 65K, then click ▶ Run.", 22.0, ry, 9.2, false, pal.text_secondary);
             }
         }
         3 => {
             c.draw_text("TRACEROUTE + GEOIP GPS MAP", 22.0, ry, 9.0, true, pal.text_muted);
             ry -= 22.0;
+            if ui.busy_tool {
+                draw_progress_bar(&c, pal, 20.0, ry - 16.0, w - 40.0, None, pal.accent, ui.busy_tool_label.as_deref().unwrap_or("Tracing route & resolving GeoIP…"), "Live", ui.anim_tick);
+                ry -= 30.0;
+            }
             if let Some(ref tr) = ui.route_tool {
                 draw_kv("Target", &format!("{} ({} hops · {} ms)", tr.host, tr.hops.len(), tr.elapsed_ms), ry); ry -= 18.0;
                 let geo_pins: Vec<(f64, f64, String)> = tr.hops.iter().filter_map(|h| {
@@ -2856,38 +3168,42 @@ fn render_network_tools_panel(
                     Some((lat, lon, lbl))
                 }).collect();
                 if !geo_pins.is_empty() {
-                    let map_h = 96.0;
+                    let map_h = 98.0;
                     draw_geo_world_map(&c, pal, CGRect::new(20.0, ry - map_h, w - 40.0, map_h), &geo_pins);
                     ry -= map_h + 14.0;
                 }
                 for hop in tr.hops.iter().take(10) {
                     c.draw_mono(&format!("#{:02}", hop.hop), 22.0, ry, 8.4, true, pal.accent);
                     let title = hop.hostname.as_deref().unwrap_or(&hop.ip);
-                    c.draw_mono(&trunc_label(title, 22), 50.0, ry, 8.2, false, pal.text_primary);
+                    c.draw_mono(&trunc_label(title, 26), 50.0, ry, 8.2, false, pal.text_primary);
                     let ms = hop.latency_ms.map(|v| format!("{v:.1}ms")).unwrap_or_else(|| "*".into());
                     c.draw_text_right(&ms, w - 22.0, ry, 8.0, true, false, pal.text_secondary);
                     if let Some(ref city) = hop.city {
                         let loc = format!("{}, {}", city, hop.country_code.as_deref().unwrap_or(""));
-                        c.draw_text(&trunc_label(&loc, 32), 50.0, ry - 10.0, 7.2, false, pal.text_muted);
+                        c.draw_text(&trunc_label(&loc, 36), 50.0, ry - 10.0, 7.2, false, pal.text_muted);
                         ry -= 22.0;
                     } else {
                         ry -= 17.0;
                     }
                 }
-            } else {
+            } else if !ui.busy_tool {
                 c.draw_text("Click ▶ Run to trace hops with reverse DNS & GeoIP GPS.", 22.0, ry, 9.2, false, pal.text_secondary);
             }
         }
         4 => {
             c.draw_text("WHOIS REGISTRY LOOKUP", 22.0, ry, 9.2, true, pal.text_muted);
-            ry -= 24.0;
+            ry -= 22.0;
+            if ui.busy_tool {
+                draw_progress_bar(&c, pal, 20.0, ry - 16.0, w - 40.0, None, pal.accent, ui.busy_tool_label.as_deref().unwrap_or("Querying WHOIS registry…"), "Live", ui.anim_tick);
+                ry -= 30.0;
+            }
             if let Some(ref wh) = ui.whois_tool {
                 draw_kv("Server", &format!("{} ({} ms)", wh.server, wh.elapsed_ms), ry); ry -= 20.0;
                 for line in wh.lines.iter().take(15) {
-                    c.draw_mono(&trunc_label(line, 44), 22.0, ry, 8.0, false, pal.text_primary);
+                    c.draw_mono(&trunc_label(line, 48), 22.0, ry, 8.0, false, pal.text_primary);
                     ry -= 17.5;
                 }
-            } else {
+            } else if !ui.busy_tool {
                 c.draw_text("Click ▶ Run to query authoritative WHOIS (port 43).", 22.0, ry, 9.4, false, pal.text_secondary);
             }
         }
@@ -2972,11 +3288,16 @@ fn render_network_info_panel(
         &info_owned
     };
 
-    let conn_h = 136.0;
+    let is_lan = ui.speed_test_mode == 1;
+    let iprog = ostat_core::iperf3::get_iperf3_progress();
+    let iperf_running = ui.busy_iperf3 || iprog.running;
+    let speed_running = if is_lan { iperf_running } else { ui.busy_speed };
+
+    let conn_h = if ui.busy_ext_ip { 164.0 } else { 138.0 };
     let geo_h = if ui.public_ip_geo.is_some() { 154.0 } else { 0.0 };
     let wifi_v6_extra = if !info.wifi.ipv6_addresses.is_empty() { 18.0 } else { 0.0 };
     let wifi_h = 148.0 + wifi_v6_extra;
-    let speed_h = 196.0;
+    let speed_h = (if is_lan { 268.0 } else { 236.0 }) + if speed_running { 28.0 } else { 0.0 };
     let h = 12.0 + tab_bar_h + 6.0 + conn_h + 8.0 + if geo_h > 0.0 { geo_h + 8.0 } else { 0.0 } + wifi_h + 8.0 + speed_h + 12.0 + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
@@ -2988,7 +3309,6 @@ fn render_network_info_panel(
     draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
-
     // 1. Connection Information Card
     c.draw_glass_card(10.0, y - conn_h, w - 20.0, conn_h, 10.0, pal.card_bg, pal.border, pal.specular);
     c.draw_text("CONNECTION", 22.0, y - 18.0, 9.5, true, pal.text_muted);
@@ -2998,7 +3318,7 @@ fn render_network_info_panel(
         &mut hits,
         ui,
         pal,
-        CGRect::new(w - 134.0, y - 22.0, 56.0, 17.0),
+        CGRect::new(w - 138.0, y - 22.0, 56.0, 17.0),
         "Copy",
         false,
         UiAction::CopyText(report),
@@ -3008,9 +3328,9 @@ fn render_network_info_panel(
         &mut hits,
         ui,
         pal,
-        CGRect::new(w - 74.0, y - 22.0, 54.0, 17.0),
-        "Ext IP",
-        false,
+        CGRect::new(w - 78.0, y - 22.0, 58.0, 17.0),
+        if ui.busy_ext_ip { "Loading…" } else { "Ext IP" },
+        ui.busy_ext_ip,
         UiAction::FetchExternalIps,
     );
 
@@ -3039,15 +3359,18 @@ fn render_network_info_panel(
             if let Some(ref ext4) = info.connection.external_ipv4 {
                 draw_pill_button(
                     &c, &mut hits, ui, pal,
-                    CGRect::new(w - 134.0, ry - 4.0, 112.0, 15.5),
-                    &format!("📍 {}", trunc_label(ext4, 15)),
+                    CGRect::new(w - 144.0, ry - 4.0, 122.0, 15.5),
+                    &format!("📍 {}", trunc_label(ext4, 16)),
                     true,
                     UiAction::LookupPublicIpGeo(ext4.clone()),
                 );
                 continue;
             }
         }
-        c.draw_text_right(&trunc_label(v, 24), w - 22.0, ry, 9.0, true, true, pal.text_primary);
+        c.draw_text_right(&trunc_label(v, 28), w - 22.0, ry, 9.0, true, true, pal.text_primary);
+    }
+    if ui.busy_ext_ip {
+        draw_progress_bar(&c, pal, 22.0, y - conn_h + 10.0, w - 44.0, None, pal.accent, "Resolving Public IP & GeoIP…", "Live", ui.anim_tick);
     }
     y -= conn_h + 8.0;
 
@@ -3063,13 +3386,13 @@ fn render_network_info_panel(
             gy -= 84.0;
             c.draw_mono(&format!("{:.4}°, {:.4}°", lat, lon), 22.0, gy, 8.0, false, pal.text_secondary);
             c.draw_text_right(
-                &trunc_label(&format!("{}, {}", geo.city.as_deref().unwrap_or(""), geo.country_code.as_deref().unwrap_or("")), 24),
+                &trunc_label(&format!("{}, {}", geo.city.as_deref().unwrap_or(""), geo.country_code.as_deref().unwrap_or("")), 28),
                 w - 22.0, gy, 8.2, true, true, pal.text_primary,
             );
             gy -= 16.0;
         }
-        c.draw_mono(&trunc_label(geo.hostname.as_deref().unwrap_or("—"), 26), 22.0, gy, 8.0, false, pal.text_primary);
-        c.draw_text_right(&trunc_label(geo.isp.as_deref().unwrap_or("—"), 22), w - 22.0, gy, 8.0, true, false, pal.text_secondary);
+        c.draw_mono(&trunc_label(geo.hostname.as_deref().unwrap_or("—"), 28), 22.0, gy, 8.0, false, pal.text_primary);
+        c.draw_text_right(&trunc_label(geo.isp.as_deref().unwrap_or("—"), 24), w - 22.0, gy, 8.0, true, false, pal.text_secondary);
         y -= geo_h + 8.0;
     }
 
@@ -3110,97 +3433,220 @@ fn render_network_info_panel(
     for (i, (k, v)) in wrows.iter().enumerate() {
         let ry = y - 38.0 - i as f64 * 17.5;
         c.draw_text(k, 22.0, ry, 9.2, false, pal.text_secondary);
-        c.draw_text_right(&trunc_label(v, 28), w - 22.0, ry, 8.8, true, true, pal.text_primary);
+        c.draw_text_right(&trunc_label(v, 30), w - 22.0, ry, 8.8, true, true, pal.text_primary);
     }
     y -= wifi_h + 8.0;
 
-    // 3. Unified Visual Speed Test Studio (Internet | LAN / iPerf3) with Dual Speedometers & Live Graph
-    let is_lan = ui.speed_test_mode == 1;
+    // 3. Unified Visual Speed Test Studio (Internet | LAN iPerf3) with Live Speedometers & Smooth Area Chart
     c.draw_glass_card(10.0, y - speed_h, w - 20.0, speed_h, 10.0, pal.card_bg, pal.border, pal.specular);
     c.draw_text(
-        if is_lan { "SPEED TEST · LAN / IPERF3" } else { "SPEED TEST · INTERNET" },
+        if is_lan { "SPEED TEST STUDIO · LAN IPERF3" } else { "SPEED TEST STUDIO · INTERNET" },
         22.0,
-        y - 16.0,
-        9.2,
+        y - 17.0,
+        9.0,
         true,
         pal.accent,
     );
-    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 154.0, y - 22.0, 62.0, 17.0), "Internet", !is_lan, UiAction::SelectSpeedTestMode(0));
-    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 88.0, y - 22.0, 68.0, 17.0), "LAN iPerf3", is_lan, UiAction::SelectSpeedTestMode(1));
+    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 156.0, y - 23.0, 62.0, 17.5), "Internet", !is_lan, UiAction::SelectSpeedTestMode(0));
+    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 90.0, y - 23.0, 70.0, 17.5), "LAN iPerf3", is_lan, UiAction::SelectSpeedTestMode(1));
 
-    // Action row
+    let mut sy = y - 47.0;
     if is_lan {
-        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, y - 44.0, 64.0, 17.0), if ui.iperf3_reverse { "↓ Down" } else { "Both ↓↑" }, ui.iperf3_reverse, UiAction::ToggleIperf3Reverse);
-        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(88.0, y - 44.0, 74.0, 17.0), if ui.iperf3_server_on { "● Srv :5201" } else { "Host :5201" }, ui.iperf3_server_on, UiAction::ToggleIperf3Server);
-        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 102.0, y - 44.0, 82.0, 17.0), "⚡ Run iPerf3", true, UiAction::RunIperf3);
+        // Row 1: Quick-pick LAN peer target chips (Self-Test, Gateway, Discovered LAN Host)
+        let selected_host = ui.iperf3_host.clone().unwrap_or_else(|| {
+            if ui.iperf3_server_on {
+                "127.0.0.1".to_string()
+            } else {
+                info.connection.default_gateway_v4.clone().unwrap_or_else(|| "127.0.0.1".into())
+            }
+        });
+        let mut peer_chips: Vec<(String, String)> = vec![("Self-Test".into(), "127.0.0.1".into())];
+        if let Some(ref gw) = info.connection.default_gateway_v4 {
+            peer_chips.push((format!("GW {gw}"), gw.clone()));
+        }
+        if let Some(ref lan) = ui.lan_scan {
+            if let Some(h) = lan.hosts.iter().find(|h| !h.is_self && !h.is_gateway) {
+                let lbl = h.hostname.as_deref().unwrap_or(&h.ip);
+                peer_chips.push((trunc_label(lbl, 11), h.ip.clone()));
+            }
+        }
+        let chip_n = peer_chips.len().min(3);
+        let cw = (w - 40.0 - ((chip_n.saturating_sub(1)) as f64) * 4.0) / chip_n as f64;
+        for (idx, (lbl, ip)) in peer_chips.iter().take(3).enumerate() {
+            draw_pill_button(
+                &c, &mut hits, ui, pal,
+                CGRect::new(20.0 + idx as f64 * (cw + 4.0), sy, cw, 17.5),
+                lbl, selected_host == *ip, UiAction::SelectIperf3Host(Some(ip.clone())),
+            );
+        }
+        sy -= 23.0;
+
+        // Row 2: Mode | Streams | Peer Server :5201 | Run / Stop
+        let dir_lbl = match ui.iperf3_mode { 1 => "↓ Down", 2 => "↑ Up", _ => "Both ↓↑" };
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, sy, 62.0, 18.0), dir_lbl, true, UiAction::SelectIperf3Mode((ui.iperf3_mode + 1) % 3));
+        let next_streams = match ui.iperf3_streams { 1 => 2, 2 => 4, _ => 1 };
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(86.0, sy, 42.0, 18.0), &format!("{}P", ui.iperf3_streams.max(1)), false, UiAction::SelectIperf3Streams(next_streams));
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(132.0, sy, 86.0, 18.0), if ui.iperf3_server_on { "● Srv :5201" } else { "Host :5201" }, ui.iperf3_server_on, UiAction::ToggleIperf3Server);
+        if iperf_running {
+            draw_danger_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 102.0, sy, 82.0, 18.0), "■ Stop", UiAction::CancelIperf3);
+        } else {
+            draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 102.0, sy, 82.0, 18.0), "⚡ Run iPerf3", true, UiAction::RunIperf3);
+        }
+        sy -= 10.0;
     } else {
         c.draw_mono(
-            &ui.speed_test.as_ref().and_then(|s| s.latency_ms).map(|l| format!("Latency {l:.1} ms · Cloudflare Edge")).unwrap_or_else(|| "Cloudflare Edge · 0% idle".into()),
-            22.0, y - 40.0, 8.2, false, pal.text_secondary,
+            &ui.speed_test.as_ref().and_then(|s| s.latency_ms).map(|l| format!("Cloudflare Edge · {l:.1} ms RTT")).unwrap_or_else(|| "Cloudflare Edge · 0% idle".into()),
+            22.0, sy + 4.0, 8.4, false, pal.text_secondary,
         );
-        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 102.0, y - 44.0, 82.0, 17.0), "▶ Run Test", true, UiAction::RunSpeedTest);
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(w - 106.0, sy, 86.0, 18.5),
+            if ui.busy_speed { "Testing…" } else { "▶ Run Test" },
+            !ui.busy_speed,
+            UiAction::RunSpeedTest,
+        );
+        sy -= 10.0;
     }
 
-    // Active download/upload/samples driven by whichever mode is selected
-    let (dl_mbps, ul_mbps, dl_samples, ul_samples, grade_str, err_msg): (f64, f64, Vec<f64>, Vec<f64>, String, Option<String>) = if is_lan {
-        if let Some(ref ipr) = ui.iperf3_result {
+    // Live or completed telemetry for active mode
+    let (dl_mbps, ul_mbps, dl_samples, ul_samples, grade_str, latency_ms, bytes_tx, err_msg): (
+        f64, f64, Vec<f64>, Vec<f64>, String, Option<f64>, u64, Option<String>
+    ) = if is_lan {
+        if iperf_running {
+            let d = iprog.download_mbps.unwrap_or_else(|| if iprog.phase == "download" { iprog.current_mbps } else { 0.0 });
+            let u = iprog.upload_mbps.unwrap_or_else(|| if iprog.phase == "upload" { iprog.current_mbps } else { 0.0 });
+            (d, u, iprog.download_samples_mbps.clone(), iprog.upload_samples_mbps.clone(), "LIVE".into(), iprog.latency_ms, iprog.bytes_transferred, None)
+        } else if let Some(ref ipr) = ui.iperf3_result {
             (
                 ipr.download_mbps.unwrap_or(0.0),
                 ipr.upload_mbps.unwrap_or(0.0),
                 ipr.download_samples_mbps.clone(),
                 ipr.upload_samples_mbps.clone(),
                 ipr.grade.clone(),
+                ipr.latency_ms,
+                ipr.bytes_transferred,
                 ipr.error.clone(),
             )
         } else {
-            (0.0, 0.0, Vec::new(), Vec::new(), "—".into(), None)
+            (0.0, 0.0, Vec::new(), Vec::new(), "—".into(), None, 0, None)
         }
     } else if let Some(ref st) = ui.speed_test {
         let d = st.download_mbps.unwrap_or(0.0);
         let gr = if d >= 500.0 { "S+" } else if d >= 200.0 { "A+" } else if d >= 80.0 { "A" } else if d >= 25.0 { "B" } else if d > 0.0 { "C" } else { "—" };
-        (d, st.upload_mbps.unwrap_or(0.0), st.download_samples_mbps.clone(), st.upload_samples_mbps.clone(), gr.into(), st.error.clone())
+        (d, st.upload_mbps.unwrap_or(0.0), st.download_samples_mbps.clone(), st.upload_samples_mbps.clone(), gr.into(), st.latency_ms, 0, st.error.clone())
     } else {
-        (0.0, 0.0, Vec::new(), Vec::new(), "—".into(), None)
+        (0.0, 0.0, Vec::new(), Vec::new(), "—".into(), None, 0, None)
     };
 
+    // Dual Speedometer Ring Gauges (perfectly centered readouts + Grade badge)
     let scale = (if is_lan { 1000.0_f64 } else { 500.0_f64 }).max(dl_mbps.max(ul_mbps) * 1.15);
-    let cy = y - 92.0;
-    let cx_l = w * 0.28;
-    let cx_r = w * 0.72;
-    c.draw_ring_gauge(cx_l, cy, 32.0, 6.0, (dl_mbps / scale).clamp(0.03, 1.0), pal.well_bg, pal.good);
-    c.draw_ring_gauge(cx_r, cy, 32.0, 6.0, (ul_mbps / scale).clamp(0.03, 1.0), pal.well_bg, pal.cpu_sys);
-    c.draw_text("↓ DOWN", cx_l - 17.0, cy + 10.0, 7.5, true, pal.good);
-    c.draw_mono(&format!("{dl_mbps:.0}"), cx_l - 14.0, cy - 4.0, 12.0, true, pal.text_primary);
-    c.draw_text("Mbps", cx_l - 11.0, cy - 16.0, 7.2, false, pal.text_muted);
+    let cy = sy - 38.0;
+    let cx_l = w * 0.25;
+    let cx_r = w * 0.75;
+    c.draw_ring_gauge(cx_l, cy, 35.0, 6.5, (dl_mbps / scale).clamp(0.03, 1.0), pal.well_bg, pal.good);
+    c.draw_ring_gauge(cx_r, cy, 35.0, 6.5, (ul_mbps / scale).clamp(0.03, 1.0), pal.well_bg, pal.cpu_sys);
 
-    c.draw_text("↑ UP", cx_r - 11.0, cy + 10.0, 7.5, true, pal.cpu_sys);
-    c.draw_mono(&format!("{ul_mbps:.0}"), cx_r - 14.0, cy - 4.0, 12.0, true, pal.text_primary);
-    c.draw_text("Mbps", cx_r - 11.0, cy - 16.0, 7.2, false, pal.text_muted);
-    c.draw_mono(&format!("Grade {grade_str}"), w * 0.5 - 22.0, cy - 3.0, 8.5, true, pal.accent);
-
-    // Live Throughput Graph Area (plots active Internet OR iPerf3 samples!)
-    let gx = 20.0;
-    let gy = y - speed_h + 14.0;
-    let gw = w - 40.0;
-    let gh = 48.0;
-    c.fill_rounded_rect(gx, gy, gw, gh, 6.0, pal.well_bg);
-    let plot_samples = if !dl_samples.is_empty() { &dl_samples } else { &ul_samples };
-    if !plot_samples.is_empty() {
-        let pmax = plot_samples.iter().copied().fold(10.0_f64, f64::max) * 1.15;
-        let bar_w = (gw - 8.0) / plot_samples.len().max(1) as f64;
-        let bar_col = if !dl_samples.is_empty() { pal.good } else { pal.cpu_sys };
-        for (idx, val) in plot_samples.iter().enumerate() {
-            let bh = ((val / pmax).clamp(0.06, 1.0) * (gh - 8.0)).max(2.0);
-            c.fill_rounded_rect(gx + 4.0 + idx as f64 * bar_w, gy + 4.0, (bar_w - 2.0).max(2.0), bh, 2.0, bar_col.with_alpha(0.75));
+    let fmt_speed = |mbps: f64| -> (String, &'static str) {
+        if mbps >= 1000.0 {
+            (format!("{:.1}", mbps / 1000.0), "Gbps")
+        } else {
+            (format!("{mbps:.0}"), "Mbps")
         }
+    };
+    let (dl_num, dl_unit) = fmt_speed(dl_mbps);
+    let (ul_num, ul_unit) = fmt_speed(ul_mbps);
+
+    c.draw_text_center("↓ DOWN", cx_l, cy + 12.0, 7.6, false, true, pal.good);
+    c.draw_text_center(&dl_num, cx_l, cy - 4.0, 14.0, true, true, pal.text_primary);
+    c.draw_text_center(dl_unit, cx_l, cy - 17.5, 7.4, false, false, pal.text_muted);
+
+    c.draw_text_center("↑ UP", cx_r, cy + 12.0, 7.6, false, true, pal.cpu_sys);
+    c.draw_text_center(&ul_num, cx_r, cy - 4.0, 14.0, true, true, pal.text_primary);
+    c.draw_text_center(ul_unit, cx_r, cy - 17.5, 7.4, false, false, pal.text_muted);
+
+    let gcol = match grade_str.as_str() {
+        "S+" | "A+" | "A" => pal.good,
+        "LIVE" => pal.accent,
+        "B" => pal.accent,
+        "—" => pal.text_muted,
+        _ => pal.warn,
+    };
+    c.fill_rounded_rect(w * 0.5 - 24.0, cy - 10.5, 48.0, 21.0, 10.5, gcol.with_alpha(0.18));
+    c.stroke_rounded_rect(w * 0.5 - 24.0, cy - 10.5, 48.0, 21.0, 10.5, 0.8, gcol.with_alpha(0.6));
+    c.draw_text_center(&grade_str, w * 0.5, cy - 4.0, 9.5, true, true, gcol);
+
+    // Optional Live Progress Bar directly under the gauges
+    if speed_running {
+        let prog_top = cy - 44.0;
+        if is_lan {
+            let phase_lbl = match iprog.phase.as_str() {
+                "connecting" => format!("Connecting to {}:5201…", iprog.host),
+                "download" => format!("Downloading from {}…", iprog.host),
+                "upload" => format!("Uploading to {}…", iprog.host),
+                _ => "Starting iPerf3 streams…".into(),
+            };
+            let pcol = if iprog.phase == "upload" { pal.cpu_sys } else { pal.good };
+            let frac = if iprog.pct > 0.0 { Some((iprog.pct / 100.0).clamp(0.0, 1.0)) } else { None };
+            let right = if iprog.current_mbps > 0.5 {
+                format!("{:.0}% · {:.0} Mbps", iprog.pct, iprog.current_mbps)
+            } else {
+                format!("{:.0}%", iprog.pct)
+            };
+            draw_progress_bar(&c, pal, 20.0, prog_top - 18.0, w - 40.0, frac, pcol, &phase_lbl, &right, ui.anim_tick);
+        } else {
+            draw_progress_bar(&c, pal, 20.0, prog_top - 18.0, w - 40.0, None, pal.good, "Measuring Cloudflare Edge ↓/↑…", "Live", ui.anim_tick);
+        }
+    }
+
+    // Smooth Dual-Series Gradient Area Chart (Download emerald + Upload coral-pink)
+    let gx = 20.0;
+    let gw = w - 40.0;
+    let gh = 56.0;
+    let gy = y - speed_h + 34.0;
+    let chart_rect = CGRect::new(gx, gy, gw, gh);
+    c.fill_rounded_rect(gx, gy, gw, gh, 7.0, pal.well_bg);
+    c.stroke_rounded_rect(gx, gy, gw, gh, 7.0, 0.5, pal.border.with_alpha(0.5));
+    let has_dl = !dl_samples.is_empty();
+    let has_ul = !ul_samples.is_empty();
+    if has_dl || has_ul {
+        let pmax = dl_samples
+            .iter()
+            .chain(ul_samples.iter())
+            .copied()
+            .fold(10.0_f64, f64::max)
+            * 1.15;
+        if has_dl {
+            c.draw_smooth_area_chart(chart_rect, &dl_samples, pmax, pal.good, 0.34);
+        }
+        if has_ul {
+            c.draw_smooth_area_chart(chart_rect, &ul_samples, pmax, pal.cpu_sys, 0.28);
+        }
+        let peak_lbl = if pmax >= 1000.0 {
+            format!("Peak {:.1} Gbps", pmax / 1000.0)
+        } else {
+            format!("Peak {pmax:.0} Mbps")
+        };
+        let badge_w = (peak_lbl.len() as f64 * 5.0 + 12.0).max(66.0);
+        c.fill_rounded_rect(gx + gw - badge_w - 4.0, gy + 4.0, badge_w, 13.5, 4.0, pal.window_tint.with_alpha(0.78));
+        c.draw_text_center(&peak_lbl, gx + gw - badge_w * 0.5 - 4.0, gy + 7.2, 7.4, true, true, pal.text_primary);
     } else if let Some(ref err) = err_msg {
-        c.draw_text(&trunc_label(err, 46), gx + 8.0, gy + 20.0, 8.0, false, pal.cpu_sys);
+        c.draw_text_center(&trunc_label(err, 48), gx + gw * 0.5, gy + 24.0, 8.2, false, false, pal.crit);
     } else {
-        c.draw_text(
-            if is_lan { "Select Host :5201 or target peer, then click ⚡ Run iPerf3" } else { "Click ▶ Run Test to plot live Download & Upload throughput" },
-            gx + 8.0, gy + 20.0, 8.0, false, pal.text_muted,
+        c.draw_text_center(
+            if is_lan { "Pick Self-Test or a LAN peer above, then click ⚡ Run iPerf3" } else { "Click ▶ Run Test to stream live Download & Upload throughput" },
+            gx + gw * 0.5, gy + 24.0, 8.2, false, false, pal.text_muted,
         );
     }
+
+    // Bottom Metric Strip (Latency · Transferred · Streams/Mode)
+    let foot_y = y - speed_h + 12.0;
+    let lat_s = latency_ms.map(|l| format!("RTT {l:.1}ms")).unwrap_or_else(|| "RTT —".into());
+    let xfer_s = if bytes_tx > 0 { format!("Xfer {}", format_bytes(bytes_tx)) } else if is_lan { format!("{}P TCP", ui.iperf3_streams.max(1)) } else { "Cloudflare".into() };
+    c.fill_circle(26.0, foot_y + 4.0, 2.6, pal.good);
+    c.draw_text("Down", 32.0, foot_y + 1.0, 7.8, false, pal.text_secondary);
+    c.fill_circle(64.0, foot_y + 4.0, 2.6, pal.cpu_sys);
+    c.draw_text("Up", 70.0, foot_y + 1.0, 7.8, false, pal.text_secondary);
+    c.draw_text_right(&format!("{lat_s}  ·  {xfer_s}"), w - 22.0, foot_y + 1.0, 8.0, true, true, pal.text_secondary);
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
     Some(RenderedPanel {
@@ -3219,8 +3665,9 @@ fn render_network_lan_panel(
     tab_bar_h: f64,
 ) -> Option<RenderedPanel> {
     let lprog = ostat_core::net_analyzer::get_lan_scan_progress();
-    let hdr_h = if lprog.running { 76.0 } else { 56.0 };
-    let list_h = 424.0;
+    let scanning = ui.busy_lan || lprog.running;
+    let hdr_h = if scanning { 88.0 } else { 58.0 };
+    let list_h = 428.0;
     let h = 12.0 + tab_bar_h + 6.0 + hdr_h + 8.0 + list_h + 12.0 + 38.0;
 
     let c = Canvas::new(w, h, 2.0)?;
@@ -3232,12 +3679,13 @@ fn render_network_lan_panel(
     draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
-
-    // 1. Mode Switcher + On-Demand Scan / Stop Button + Progress Bar
+    // 1. Mode Switcher + On-Demand Scan / Stop Button + Live Progress Bar
     c.draw_glass_card(10.0, y - hdr_h, w - 20.0, hdr_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("LAN DISCOVERY · ON-DEMAND", 22.0, y - 17.0, 9.5, true, pal.text_muted);
+    c.draw_text("LAN DISCOVERY · ON-DEMAND", 22.0, y - 17.0, 9.2, true, pal.text_muted);
     let scan_meta = if lprog.running {
         format!("{}/{} · {} found", lprog.done, lprog.total.max(1), lprog.found)
+    } else if ui.busy_lan {
+        "Scanning…".into()
     } else {
         match ui.lan_mode {
             0 => ui.lan_scan.as_ref().map(|r| format!("{} hosts · {} ms", r.hosts.len(), r.scan_ms)),
@@ -3246,11 +3694,11 @@ fn render_network_lan_panel(
         }
         .unwrap_or_else(|| "0% idle".into())
     };
-    c.draw_text_right(&scan_meta, w - 22.0, y - 17.0, 8.8, true, false, pal.text_secondary);
+    c.draw_text_right(&scan_meta, w - 22.0, y - 17.0, 8.6, true, false, pal.text_secondary);
 
     let mode_y = y - 47.0;
     let modes = [(0, "Hosts"), (1, "Bonjour"), (2, "UPnP")];
-    let mw = 74.0;
+    let mw = 78.0;
     for (i, (m, lbl)) in modes.iter().enumerate() {
         draw_pill_button(
             &c,
@@ -3264,16 +3712,43 @@ fn render_network_lan_panel(
         );
     }
     if lprog.running {
-        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 78.0, mode_y, 58.0, 19.0), "■ Stop", true, UiAction::CancelLanScan);
-        let frac = (lprog.done as f64 / lprog.total.max(1) as f64).clamp(0.0, 1.0);
-        c.fill_rounded_rect(20.0, y - 64.0, w - 40.0, 6.0, 3.0, pal.well_bg);
-        c.fill_rounded_rect(20.0, y - 64.0, ((w - 40.0) * frac).max(6.0), 6.0, 3.0, pal.accent);
+        draw_danger_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 82.0, mode_y, 62.0, 19.0), "■ Stop", UiAction::CancelLanScan);
     } else {
-        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 78.0, mode_y, 58.0, 19.0), "↻ Scan", true, UiAction::ScanLan);
+        draw_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(w - 82.0, mode_y, 62.0, 19.0),
+            if ui.busy_lan { "Scanning" } else { "↻ Scan" },
+            !ui.busy_lan,
+            UiAction::ScanLan,
+        );
+    }
+    if scanning {
+        if lprog.running && lprog.total > 0 {
+            let frac = (lprog.done as f64 / lprog.total as f64).clamp(0.0, 1.0);
+            let left = if !lprog.current_ip.is_empty() {
+                format!("Probing {} ({} found)", lprog.current_ip, lprog.found)
+            } else if !lprog.stage.is_empty() {
+                lprog.stage.clone()
+            } else {
+                "Sweeping local /24 subnet…".into()
+            };
+            let right = format!("{:.0}% · {}/{}", frac * 100.0, lprog.done, lprog.total);
+            draw_progress_bar(&c, pal, 20.0, y - hdr_h + 10.0, w - 40.0, Some(frac), pal.accent, &left, &right, ui.anim_tick);
+        } else {
+            let lbl = match ui.lan_mode {
+                1 => "Listening for Bonjour / mDNS services…",
+                2 => "Discovering UPnP / SSDP smart devices…",
+                _ => "Sweeping local subnet & resolving MAC/OUI…",
+            };
+            draw_progress_bar(&c, pal, 20.0, y - hdr_h + 10.0, w - 40.0, None, pal.accent, lbl, "Live", ui.anim_tick);
+        }
     }
     y -= hdr_h + 8.0;
 
-    // 2. Results Card (with Interactive Drill-Downs for Hosts, Bonjour & UPnP!)
+    // 2. Results Card (with Interactive Drill-Downs & Color Service Badges!)
     c.draw_glass_card(10.0, y - list_h, w - 20.0, list_h, 10.0, pal.card_bg, pal.border, pal.specular);
     let mut ry = y - 22.0;
 
@@ -3281,7 +3756,7 @@ fn render_network_lan_panel(
         if let Some(ref lan) = ui.lan_scan {
             if let Some(ref sel_ip) = ui.selected_lan_host {
                 if let Some(host) = lan.hosts.iter().find(|h| &h.ip == sel_ip) {
-                    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, ry - 4.0, 56.0, 17.0), "← Back", false, UiAction::SelectLanHost(None));
+                    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, ry - 4.0, 56.0, 17.5), "← Back", false, UiAction::SelectLanHost(None));
                     c.draw_text_right(&host.ip, w - 22.0, ry, 9.2, true, true, pal.accent);
                     ry -= 26.0;
                     for (k, v) in [
@@ -3291,7 +3766,7 @@ fn render_network_lan_panel(
                         ("Latency", &host.latency_ms.map(|m| format!("{m:.1} ms")).unwrap_or_else(|| "—".into())),
                     ] {
                         c.draw_text(k, 22.0, ry, 9.0, false, pal.text_secondary);
-                        c.draw_text_right(&trunc_label(v, 24), w - 22.0, ry, 8.8, true, true, pal.text_primary);
+                        c.draw_text_right(&trunc_label(v, 28), w - 22.0, ry, 8.8, true, true, pal.text_primary);
                         ry -= 19.0;
                     }
                     let bw = (w - 40.0 - 12.0) / 4.0;
@@ -3301,20 +3776,20 @@ fn render_network_lan_panel(
                         ("65K Ports", UiAction::RunHostPortScan(host.ip.clone(), "all".into())),
                         ("Route", UiAction::RunHostRoute(host.ip.clone())),
                     ].into_iter().enumerate() {
-                        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0 + i as f64 * (bw + 4.0), ry - 6.0, bw, 18.0), lbl, i == 2, act);
+                        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0 + i as f64 * (bw + 4.0), ry - 6.0, bw, 18.5), lbl, i == 2, act);
                     }
                     ry -= 28.0;
                     if !host.open_ports.is_empty() {
                         c.draw_text("DETECTED SERVICES", 22.0, ry, 8.6, true, pal.text_muted);
                         ry -= 18.0;
                         let ports_str = host.open_ports.iter().map(|p| format!(":{p}")).collect::<Vec<_>>().join("  ");
-                        c.draw_mono(&trunc_label(&ports_str, 42), 22.0, ry, 8.6, true, pal.good);
+                        c.draw_mono(&trunc_label(&ports_str, 46), 22.0, ry, 8.6, true, pal.good);
                     }
                     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
                     return Some(RenderedPanel { image: c.finish()?, hits, flyouts, width: w, height: h });
                 }
             }
-            c.draw_text(&format!("SUBNET {} (CLICK HOST FOR DRILL-DOWN)", lan.subnet_cidr), 22.0, ry, 8.6, true, pal.text_muted);
+            c.draw_text(&format!("SUBNET {} (CLICK HOST FOR DRILL-DOWN)", lan.subnet_cidr), 22.0, ry, 8.4, true, pal.text_muted);
             ry -= 24.0;
             for host in lan.hosts.iter().take(12) {
                 let row_rect = CGRect::new(16.0, ry - 10.0, w - 32.0, 28.0);
@@ -3326,11 +3801,11 @@ fn render_network_lan_panel(
                     action: UiAction::SelectLanHost(Some(host.ip.clone())),
                 });
                 let title = host.hostname.as_deref().unwrap_or(&host.ip);
-                c.draw_text(&trunc_label(title, 22), 22.0, ry + 3.0, 9.6, true, pal.text_primary);
+                c.draw_text(&trunc_label(title, 24), 22.0, ry + 3.0, 9.6, true, pal.text_primary);
                 let sub = format!(
                     "{}{}",
                     host.ip,
-                    host.vendor.as_deref().map(|v| format!(" · {}", trunc_label(v, 16))).unwrap_or_default()
+                    host.vendor.as_deref().map(|v| format!(" · {}", trunc_label(v, 18))).unwrap_or_default()
                 );
                 c.draw_mono(&sub, 22.0, ry - 8.0, 7.9, false, pal.text_muted);
 
@@ -3339,18 +3814,19 @@ fn render_network_lan_panel(
                 } else if let Some(ms) = host.latency_ms {
                     c.draw_text_right(&format!("{ms:.1} ms"), w - 22.0, ry + 3.0, 8.2, true, false, pal.good);
                 }
-                let mut tags = Vec::new();
-                if host.is_gateway { tags.push("GW"); }
-                if host.is_self { tags.push("ME"); }
-                if host.has_web || host.open_ports.contains(&80) || host.open_ports.contains(&443) { tags.push("W"); }
-                if host.open_ports.contains(&445) || host.open_ports.contains(&548) { tags.push("S"); }
-                if host.has_bonjour || host.open_ports.contains(&5353) { tags.push("B"); }
-                if !host.open_ports.is_empty() { tags.push("P"); }
-                if !tags.is_empty() {
-                    c.draw_text_right(&tags.join(" "), w - 22.0, ry - 8.0, 7.6, true, true, pal.accent);
-                }
+                // Color-coded service pill badges (matching iOS & Android!)
+                let mut rx = w - 22.0;
+                if !host.open_ports.is_empty() { rx = draw_service_badge_rtl(&c, rx, ry - 10.0, "P", pal.warn); }
+                if host.has_bonjour || host.open_ports.contains(&5353) { rx = draw_service_badge_rtl(&c, rx, ry - 10.0, "B", pal.cpu_sys); }
+                if host.open_ports.contains(&445) || host.open_ports.contains(&548) { rx = draw_service_badge_rtl(&c, rx, ry - 10.0, "S", pal.good); }
+                if host.has_web || host.open_ports.contains(&80) || host.open_ports.contains(&443) { rx = draw_service_badge_rtl(&c, rx, ry - 10.0, "W", pal.accent); }
+                if host.is_self { rx = draw_service_badge_rtl(&c, rx, ry - 10.0, "ME", pal.net_up); }
+                if host.is_gateway { let _ = draw_service_badge_rtl(&c, rx, ry - 10.0, "GW", pal.disk_write); }
                 ry -= 30.0;
             }
+        } else if scanning {
+            c.draw_text("Scanning local /24 subnet in the background…", 22.0, ry - 12.0, 9.5, false, pal.text_primary);
+            c.draw_mono("Resolving active IPs, hostnames, MACs, OUI vendors & services.", 22.0, ry - 30.0, 8.2, false, pal.text_muted);
         } else {
             c.draw_text("Click ↻ Scan to sweep your local /24 subnet", 22.0, ry - 12.0, 9.5, false, pal.text_secondary);
             c.draw_mono("Discovers IPs, hostnames, MACs, OUI vendors & open ports.", 22.0, ry - 30.0, 8.2, false, pal.text_muted);
@@ -3359,18 +3835,18 @@ fn render_network_lan_panel(
         if let Some(ref bj) = ui.bonjour_scan {
             if let Some(ref sel_svc) = ui.selected_bonjour_svc {
                 if let Some(svc) = bj.services.iter().find(|s| &s.service_type == sel_svc) {
-                    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, ry - 4.0, 56.0, 17.0), "← Back", false, UiAction::SelectBonjourService(None));
-                    c.draw_text_right(&trunc_label(&svc.service_type, 24), w - 22.0, ry, 8.8, true, true, pal.accent);
+                    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, ry - 4.0, 56.0, 17.5), "← Back", false, UiAction::SelectBonjourService(None));
+                    c.draw_text_right(&trunc_label(&svc.service_type, 26), w - 22.0, ry, 8.8, true, true, pal.accent);
                     ry -= 24.0;
-                    c.draw_text(&trunc_label(&svc.description, 44), 22.0, ry, 8.4, false, pal.text_secondary);
+                    c.draw_text(&trunc_label(&svc.description, 48), 22.0, ry, 8.4, false, pal.text_secondary);
                     ry -= 22.0;
                     for hd in svc.hosts.iter().take(9) {
                         let name = hd.hostname.as_deref().unwrap_or(&hd.ip);
-                        c.draw_text(&trunc_label(name, 22), 22.0, ry, 9.0, true, pal.text_primary);
-                        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 114.0, ry - 3.0, 44.0, 16.0), "Ping", false, UiAction::RunHostPing(hd.ip.clone()));
-                        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 66.0, ry - 3.0, 44.0, 16.0), "Ports", true, UiAction::RunHostPortScan(hd.ip.clone(), "common".into()));
+                        c.draw_text(&trunc_label(name, 24), 22.0, ry, 9.0, true, pal.text_primary);
+                        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 116.0, ry - 3.0, 44.0, 16.5), "Ping", false, UiAction::RunHostPing(hd.ip.clone()));
+                        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 68.0, ry - 3.0, 46.0, 16.5), "Ports", true, UiAction::RunHostPortScan(hd.ip.clone(), "common".into()));
                         let meta = format!("{} {} {}", hd.ip, hd.mac.as_deref().unwrap_or(""), hd.vendor.as_deref().unwrap_or(""));
-                        c.draw_mono(&trunc_label(&meta, 40), 22.0, ry - 11.0, 7.6, false, pal.text_muted);
+                        c.draw_mono(&trunc_label(&meta, 44), 22.0, ry - 11.0, 7.6, false, pal.text_muted);
                         ry -= 30.0;
                     }
                     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
@@ -3381,10 +3857,13 @@ fn render_network_lan_panel(
             ry -= 24.0;
             for svc in bj.services.iter().take(12) {
                 let row_rect = CGRect::new(16.0, ry - 10.0, w - 32.0, 28.0);
+                if hovered(ui, row_rect) {
+                    c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 6.0, pal.card_hover);
+                }
                 hits.push(HitRegion { rect: row_rect, action: UiAction::SelectBonjourService(Some(svc.service_type.clone())) });
-                c.draw_mono(&trunc_label(&svc.service_type, 28), 22.0, ry + 3.0, 9.2, true, pal.text_primary);
+                c.draw_mono(&trunc_label(&svc.service_type, 30), 22.0, ry + 3.0, 9.2, true, pal.text_primary);
                 c.draw_text_right(&format!("{} ›", svc.hosts.len().max(svc.instances.len()).max(svc.host_ips.len())), w - 22.0, ry + 3.0, 8.8, true, true, pal.accent);
-                c.draw_text(&trunc_label(&svc.description, 44), 22.0, ry - 8.0, 8.0, false, pal.text_muted);
+                c.draw_text(&trunc_label(&svc.description, 48), 22.0, ry - 8.0, 8.0, false, pal.text_muted);
                 ry -= 30.0;
             }
         } else {
@@ -3393,7 +3872,7 @@ fn render_network_lan_panel(
     } else if let Some(ref up) = ui.upnp_scan {
         if let Some(ref sel_ip) = ui.selected_upnp_dev {
             if let Some(dev) = up.devices.iter().find(|d| &d.ip == sel_ip) {
-                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, ry - 4.0, 56.0, 17.0), "← Back", false, UiAction::SelectUpnpDevice(None));
+                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, ry - 4.0, 56.0, 17.5), "← Back", false, UiAction::SelectUpnpDevice(None));
                 c.draw_text_right(&dev.ip, w - 22.0, ry, 9.0, true, true, pal.accent);
                 ry -= 26.0;
                 for (k, v) in [
@@ -3403,13 +3882,13 @@ fn render_network_lan_panel(
                     ("Location", dev.location_url.as_str()),
                 ] {
                     c.draw_text(k, 22.0, ry, 8.8, false, pal.text_secondary);
-                    c.draw_text_right(&trunc_label(v, 26), w - 22.0, ry, 8.4, true, true, pal.text_primary);
+                    c.draw_text_right(&trunc_label(v, 30), w - 22.0, ry, 8.4, true, true, pal.text_primary);
                     ry -= 20.0;
                 }
                 let bw = (w - 40.0 - 8.0) / 3.0;
-                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, ry - 6.0, bw, 18.0), "Ping", false, UiAction::RunHostPing(dev.ip.clone()));
-                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0 + bw + 4.0, ry - 6.0, bw, 18.0), "44 Ports", false, UiAction::RunHostPortScan(dev.ip.clone(), "common".into()));
-                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0 + 2.0 * (bw + 4.0), ry - 6.0, bw, 18.0), "65K Ports", true, UiAction::RunHostPortScan(dev.ip.clone(), "all".into()));
+                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, ry - 6.0, bw, 18.5), "Ping", false, UiAction::RunHostPing(dev.ip.clone()));
+                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0 + bw + 4.0, ry - 6.0, bw, 18.5), "44 Ports", false, UiAction::RunHostPortScan(dev.ip.clone(), "common".into()));
+                draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0 + 2.0 * (bw + 4.0), ry - 6.0, bw, 18.5), "65K Ports", true, UiAction::RunHostPortScan(dev.ip.clone(), "all".into()));
                 draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
                 return Some(RenderedPanel { image: c.finish()?, hits, flyouts, width: w, height: h });
             }
@@ -3418,15 +3897,18 @@ fn render_network_lan_panel(
         ry -= 24.0;
         for dev in up.devices.iter().take(10) {
             let row_rect = CGRect::new(16.0, ry - 10.0, w - 32.0, 30.0);
+            if hovered(ui, row_rect) {
+                c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 6.0, pal.card_hover);
+            }
             hits.push(HitRegion { rect: row_rect, action: UiAction::SelectUpnpDevice(Some(dev.ip.clone())) });
-            c.draw_text(&trunc_label(&dev.friendly_name, 24), 22.0, ry + 3.0, 9.6, true, pal.text_primary);
+            c.draw_text(&trunc_label(&dev.friendly_name, 26), 22.0, ry + 3.0, 9.6, true, pal.text_primary);
             c.draw_text_right(&format!("{} ›", dev.ip), w - 22.0, ry + 3.0, 8.4, true, false, pal.accent);
             let sub = format!(
                 "{} · {}",
                 dev.manufacturer.as_deref().unwrap_or("UPnP"),
                 dev.model_name.as_deref().unwrap_or("Device")
             );
-            c.draw_mono(&trunc_label(&sub, 44), 22.0, ry - 8.0, 8.0, false, pal.text_muted);
+            c.draw_mono(&trunc_label(&sub, 48), 22.0, ry - 8.0, 8.0, false, pal.text_muted);
             ry -= 32.0;
         }
     } else {
@@ -3449,8 +3931,8 @@ fn render_space_map_panel(
     w: f64,
     tab_bar_h: f64,
 ) -> Option<RenderedPanel> {
-    let summary_h = 48.0;
-    let treemap_h = 228.0;
+    let summary_h = if ui.busy_spacemap { 76.0 } else { 50.0 };
+    let treemap_h = 232.0;
     let row_count = ui
         .space_map
         .as_ref()
@@ -3468,7 +3950,7 @@ fn render_space_map_panel(
     draw_disk_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
-    // 1. Summary + Path + Up Button
+    // 1. Summary + Path + Up / Rescan Button + Live Progress Bar
     c.draw_glass_card(10.0, y - summary_h, w - 20.0, summary_h, 10.0, pal.card_bg, pal.border, pal.specular);
     if let Some(sm) = &ui.space_map {
         c.draw_text("SPACE MAP · ON-DEMAND", 22.0, y - 16.5, 9.0, true, pal.text_muted);
@@ -3488,14 +3970,24 @@ fn render_space_map_panel(
                 &mut hits,
                 ui,
                 pal,
-                CGRect::new(20.0, y - 41.0, 38.0, 17.5),
+                CGRect::new(20.0, y - 42.0, 40.0, 17.5),
                 "↑ Up",
                 false,
                 UiAction::SpaceMapGoUp,
             );
-            px = 64.0;
+            px = 66.0;
         }
-        c.draw_mono(&trunc_label(&sm.root_path, 34), px, y - 36.5, 8.5, false, pal.text_secondary);
+        c.draw_mono(&trunc_label(&sm.root_path, 30), px, y - 37.0, 8.5, false, pal.text_secondary);
+        draw_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(w - 82.0, y - 42.0, 62.0, 17.5),
+            if ui.busy_spacemap { "Scanning" } else { "↻ Scan" },
+            !ui.busy_spacemap,
+            UiAction::RefreshSpaceMap(Some(sm.root_path.clone())),
+        );
     } else {
         c.draw_text("ON-DEMAND STORAGE TREEMAP", 22.0, y - 17.0, 9.2, true, pal.text_muted);
         draw_pill_button(
@@ -3504,11 +3996,25 @@ fn render_space_map_panel(
             ui,
             pal,
             CGRect::new(w - 110.0, y - 38.0, 88.0, 22.0),
-            "↻ Scan Now",
-            true,
+            if ui.busy_spacemap { "Scanning…" } else { "↻ Scan Now" },
+            !ui.busy_spacemap,
             UiAction::RefreshSpaceMap(None),
         );
         c.draw_text("0% background I/O", 22.0, y - 36.0, 9.2, false, pal.text_secondary);
+    }
+    if ui.busy_spacemap {
+        draw_progress_bar(
+            &c,
+            pal,
+            20.0,
+            y - summary_h + 9.0,
+            w - 40.0,
+            None,
+            pal.accent,
+            "Scanning directory tree & treemap…",
+            "Live",
+            ui.anim_tick,
+        );
     }
     y -= summary_h + 8.0;
 
@@ -3643,8 +4149,8 @@ fn render_inspector_panel(
     tab_bar_h: f64,
     is_ports: bool,
 ) -> Option<RenderedPanel> {
-    let summary_h = 46.0;
-    let sankey_h = 212.0;
+    let summary_h = if ui.busy_inspector { 76.0 } else { 48.0 };
+    let sankey_h = 216.0;
     let row_count = match &ui.inspector {
         Some(ins) => {
             if is_ports {
@@ -3701,13 +4207,23 @@ fn render_inspector_panel(
             c.fill_circle(108.0, y - 32.5, 3.0, pal.warn);
             c.draw_mono(&format!("{} FDS", ins.total_open_write_files), 116.0, y - 36.0, 9.4, true, pal.text_secondary);
         }
+        draw_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(w - 152.0, y - 41.0, 52.0, 17.5),
+            "↻ Scan",
+            false,
+            UiAction::RefreshInspector,
+        );
         if ostat_core::IS_POWER_EDITION {
             draw_pill_button(
                 &c,
                 &mut hits,
                 ui,
                 pal,
-                CGRect::new(w - 94.0, y - 40.5, 74.0, 17.5),
+                CGRect::new(w - 96.0, y - 41.0, 76.0, 17.5),
                 if ins.is_elevated { "🔓 Root" } else { "Admin Scan" },
                 ins.is_elevated,
                 UiAction::RefreshInspectorElevated,
@@ -3723,11 +4239,25 @@ fn render_inspector_panel(
             ui,
             pal,
             CGRect::new(w - 110.0, y - 37.0, 88.0, 22.0),
-            "↻ Scan Now",
-            true,
+            if ui.busy_inspector { "Scanning…" } else { "↻ Scan Now" },
+            !ui.busy_inspector,
             UiAction::RefreshInspector,
         );
         c.draw_text("Zero background cost", 22.0, y - 35.0, 9.5, false, pal.text_secondary);
+    }
+    if ui.busy_inspector {
+        draw_progress_bar(
+            &c,
+            pal,
+            20.0,
+            y - summary_h + 9.0,
+            w - 40.0,
+            None,
+            pal.accent,
+            if is_ports { "Inspecting open TCP/UDP sockets…" } else { "Inspecting process file locks & FDs…" },
+            "Live",
+            ui.anim_tick,
+        );
     }
     y -= summary_h + 8.0;
 

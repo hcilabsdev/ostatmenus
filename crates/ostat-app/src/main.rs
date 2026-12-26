@@ -167,6 +167,69 @@ fn run_export_previews(dir: &str) {
         println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
     }
 
+    // 5-Min Triage preview (live report + score ring)
+    let mut tr_ui = PanelUiState::default();
+    tr_ui.cpu_tab = 2;
+    tr_ui.triage_report = Some(ostat_core::triage::run_first_five_minutes(&snap));
+    tr_ui.selected_triage_step = Some(1);
+    if let Some(p) = render_panel(PanelKind::Cpu, &snap, &collector.history, db.as_ref(), &cfg, &tr_ui) {
+        let path = out_dir.join("panel_cpu_triage.png");
+        let _ = p.image.save_png(&path);
+        println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
+    }
+
+    // Blackmagic Disk Speed Test preview (live busy progress bar + dual speedometer gauges)
+    let mut db_ui = PanelUiState::default();
+    db_ui.disk_tab = 3;
+    db_ui.busy_disk_bench = true;
+    db_ui.anim_tick = 7;
+    if let Some(p) = render_panel(PanelKind::Disks, &snap, &collector.history, db.as_ref(), &cfg, &db_ui) {
+        let path = out_dir.join("panel_disks_bench.png");
+        let _ = p.image.save_png(&path);
+        println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
+    }
+
+    // Unified Speed Test Studio (LAN iPerf3 mode with smooth area chart + dual gauges)
+    let mut sp_ui = PanelUiState::default();
+    sp_ui.network_tab = 1;
+    sp_ui.speed_test_mode = 1;
+    sp_ui.iperf3_host = Some("127.0.0.1".into());
+    sp_ui.iperf3_server_on = true;
+    sp_ui.net_info = Some(ostat_core::net_analyzer::collect_network_info());
+    sp_ui.iperf3_result = Some(ostat_core::iperf3::Iperf3Result {
+        host: "127.0.0.1".into(),
+        port: 5201,
+        direction: "both".into(),
+        parallel: 2,
+        duration_secs: 4.0,
+        latency_ms: Some(0.4),
+        mbps: 18420.0,
+        download_mbps: Some(18420.0),
+        upload_mbps: Some(16890.0),
+        bytes_transferred: 9_240_000_000,
+        download_samples_mbps: vec![12100.0, 15800.0, 17900.0, 18420.0, 18150.0, 18600.0, 18300.0, 18520.0],
+        upload_samples_mbps: vec![11400.0, 14600.0, 16200.0, 16890.0, 16540.0, 17120.0, 16780.0, 16950.0],
+        grade: "S+".into(),
+        summary: "Loopback 18.4 Gbps ↓ / 16.9 Gbps ↑".into(),
+        ..Default::default()
+    });
+    if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &sp_ui) {
+        let path = out_dir.join("panel_network_speed_lan.png");
+        let _ = p.image.save_png(&path);
+        println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
+    }
+
+    // LAN Discovery scanning progress bar preview
+    let mut lan_ui = PanelUiState::default();
+    lan_ui.network_tab = 2;
+    lan_ui.busy_lan = true;
+    lan_ui.anim_tick = 5;
+    if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &lan_ui) {
+        let path = out_dir.join("panel_network_lan_scanning.png");
+        let _ = p.image.save_png(&path);
+        println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
+    }
+
     for (tidx, tname, open_picker) in [
         (0, "general", false),
         (3, "studio_cpu", true),

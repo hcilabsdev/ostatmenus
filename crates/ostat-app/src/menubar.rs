@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 use std::ffi::{c_char, c_void, CString};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject};
@@ -114,6 +116,38 @@ struct SettingsHost {
     pending_token_remove: Option<UiAction>,
 }
 
+enum AsyncPayload {
+    LanScan(ostat_core::net_analyzer::LanScanResult),
+    BonjourScan(ostat_core::net_analyzer::BonjourScanResult),
+    UpnpScan(ostat_core::net_analyzer::UpnpScanResult),
+    PingTool(ostat_core::net_analyzer::PingToolResult),
+    DnsTool(ostat_core::net_analyzer::DnsLookupResult),
+    PortTool(ostat_core::net_analyzer::PortScanResult),
+    RouteTool(ostat_core::net_analyzer::TracerouteResult),
+    WhoisTool(ostat_core::net_analyzer::WhoisResult),
+    MacTool(ostat_core::net_analyzer::MacLookupResult),
+    IpCalcTool(ostat_core::net_analyzer::IpCalcResult),
+    SpeedTest(ostat_core::net_analyzer::SpeedTestResult),
+    Iperf3(ostat_core::iperf3::Iperf3Result),
+    DiskBench(ostat_core::disk_bench::DiskBenchResult),
+    Triage(ostat_core::triage::FirstFiveMinutesReport),
+    SpaceMap {
+        result: ostat_core::storage_map::SpaceMapSnapshot,
+        push_target: Option<String>,
+        reset_stack: bool,
+    },
+    Inspector(ostat_core::inspector::InspectorSnapshot),
+    InspectorElevated(Result<ostat_core::inspector::InspectorSnapshot, String>),
+    NetInfo(ostat_core::net_analyzer::NetworkAnalyzerInfo),
+    ExternalIps(ostat_core::net_analyzer::ExternalIpResult),
+    PublicIpGeo(ostat_core::net_analyzer::IpGeoInfo),
+}
+
+struct AsyncEnvelope {
+    detached_id: Option<u64>,
+    payload: AsyncPayload,
+}
+
 struct AppState {
     config: AppConfig,
     collector: TelemetryCollector,
@@ -121,6 +155,10 @@ struct AppState {
     alerts: AlertEngine,
     controller: Retained<OStatController>,
     timer: Option<Retained<AnyObject>>,
+    _progress_timer: Option<Retained<AnyObject>>,
+    async_inbox: Arc<Mutex<Vec<AsyncEnvelope>>>,
+    async_dirty: Arc<AtomicBool>,
+    async_in_flight: Arc<AtomicUsize>,
     slots: Vec<StatusSlot>,
     popover: PopoverHost,
     detached: Vec<DetachedHost>,
@@ -129,6 +167,233 @@ struct AppState {
     settings: SettingsHost,
     last_snapshot: Option<TelemetrySnapshot>,
     tick_count: u64,
+}
+
+impl PanelUiState {
+    fn any_busy(&self) -> bool {
+        self.busy_lan
+            || self.busy_tool
+            || self.busy_speed
+            || self.busy_iperf3
+            || self.busy_disk_bench
+            || self.busy_triage
+            || self.busy_spacemap
+            || self.busy_inspector
+            || self.busy_ext_ip
+    }
+}
+
+fn spawn_bg<F>(detached_id: Option<u64>, work: F)
+where
+    F: FnOnce() -> AsyncPayload + Send + 'static,
+{
+    let handles = STATE.with(|cell| {
+        cell.borrow().as_ref().map(|st| {
+            (
+                Arc::clone(&st.async_inbox),
+                Arc::clone(&st.async_dirty),
+                Arc::clone(&st.async_in_flight),
+            )
+        })
+    });
+    let Some((inbox, dirty, in_flight)) = handles else {
+        return;
+    };
+    in_flight.fetch_add(1, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let payload = work();
+        if let Ok(mut guard) = inbox.lock() {
+            guard.push(AsyncEnvelope {
+                detached_id,
+                payload,
+            });
+            dirty.store(true, Ordering::Release);
+        }
+        in_flight.fetch_sub(1, Ordering::SeqCst);
+    });
+}
+
+fn apply_async_payload(ui: &mut PanelUiState, payload: AsyncPayload) {
+    match payload {
+        AsyncPayload::LanScan(res) => {
+            ui.lan_scan = Some(res);
+            ui.busy_lan = false;
+        }
+        AsyncPayload::BonjourScan(res) => {
+            ui.bonjour_scan = Some(res);
+            ui.busy_lan = false;
+        }
+        AsyncPayload::UpnpScan(res) => {
+            ui.upnp_scan = Some(res);
+            ui.busy_lan = false;
+        }
+        AsyncPayload::PingTool(r) => {
+            ui.ping_tool = Some(r);
+            ui.busy_tool = false;
+            ui.busy_tool_label = None;
+        }
+        AsyncPayload::DnsTool(r) => {
+            ui.dns_tool = Some(r);
+            ui.busy_tool = false;
+            ui.busy_tool_label = None;
+        }
+        AsyncPayload::PortTool(r) => {
+            ui.port_tool = Some(r);
+            ui.busy_tool = false;
+            ui.busy_tool_label = None;
+        }
+        AsyncPayload::RouteTool(r) => {
+            ui.route_tool = Some(r);
+            ui.busy_tool = false;
+            ui.busy_tool_label = None;
+        }
+        AsyncPayload::WhoisTool(r) => {
+            ui.whois_tool = Some(r);
+            ui.busy_tool = false;
+            ui.busy_tool_label = None;
+        }
+        AsyncPayload::MacTool(r) => {
+            ui.mac_tool = Some(r);
+            ui.busy_tool = false;
+            ui.busy_tool_label = None;
+        }
+        AsyncPayload::IpCalcTool(r) => {
+            ui.ipcalc_tool = Some(r);
+            ui.busy_tool = false;
+            ui.busy_tool_label = None;
+        }
+        AsyncPayload::SpeedTest(res) => {
+            ui.speed_test = Some(res);
+            ui.busy_speed = false;
+        }
+        AsyncPayload::Iperf3(res) => {
+            ui.iperf3_result = Some(res);
+            ui.busy_iperf3 = false;
+        }
+        AsyncPayload::DiskBench(res) => {
+            ui.disk_bench_result = Some(res);
+            ui.busy_disk_bench = false;
+        }
+        AsyncPayload::Triage(rep) => {
+            ui.triage_report = Some(rep);
+            ui.busy_triage = false;
+        }
+        AsyncPayload::SpaceMap {
+            result,
+            push_target,
+            reset_stack,
+        } => {
+            if let Some(target) = push_target {
+                if let Some(cur) = ui.space_map.as_ref().map(|s| s.root_path.clone()) {
+                    if cur != target {
+                        ui.space_nav_stack.push(cur);
+                    }
+                }
+            } else if reset_stack {
+                ui.space_nav_stack.clear();
+            }
+            ui.space_map = Some(result);
+            ui.busy_spacemap = false;
+        }
+        AsyncPayload::Inspector(ins) => {
+            ui.inspector = Some(ins);
+            ui.busy_inspector = false;
+        }
+        AsyncPayload::InspectorElevated(res) => {
+            ui.busy_inspector = false;
+            match res {
+                Ok(ins) => {
+                    ui.inspector = Some(ins);
+                    ui.copied_toast = Some("Admin scan complete".into());
+                }
+                Err(msg) => {
+                    ui.copied_toast = Some(msg);
+                }
+            }
+        }
+        AsyncPayload::NetInfo(ni) => {
+            ui.net_info = Some(ni);
+        }
+        AsyncPayload::ExternalIps(ext) => {
+            let info = ui
+                .net_info
+                .get_or_insert_with(ostat_core::net_analyzer::collect_network_info);
+            if ext.ipv4.is_some() {
+                info.connection.external_ipv4 = ext.ipv4;
+            }
+            if ext.ipv6.is_some() {
+                info.connection.external_ipv6 = ext.ipv6;
+            }
+            ui.busy_ext_ip = false;
+        }
+        AsyncPayload::PublicIpGeo(g) => {
+            ui.public_ip_geo = Some(g);
+            ui.busy_ext_ip = false;
+        }
+    }
+}
+
+fn poll_async_progress() {
+    // Ultra-fast 0% idle path: check two atomics before touching any mutex or UI
+    let (redraw_pop, redraw_dets) = STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(st) = guard.as_mut() else {
+            return (false, Vec::new());
+        };
+        let in_flight = st.async_in_flight.load(Ordering::Acquire);
+        let dirty = st.async_dirty.swap(false, Ordering::AcqRel);
+        if in_flight == 0 && !dirty {
+            return (false, Vec::new());
+        }
+
+        let mut pop_dirty = false;
+        let mut det_ids: Vec<u64> = Vec::new();
+
+        if dirty {
+            let drained: Vec<AsyncEnvelope> = st
+                .async_inbox
+                .lock()
+                .map(|mut q| std::mem::take(&mut *q))
+                .unwrap_or_default();
+            for env in drained {
+                if let Some(id) = env.detached_id {
+                    if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                        apply_async_payload(&mut d.ui, env.payload);
+                        if !det_ids.contains(&id) {
+                            det_ids.push(id);
+                        }
+                    }
+                } else {
+                    apply_async_payload(&mut st.popover.ui, env.payload);
+                    pop_dirty = true;
+                }
+            }
+        }
+
+        if in_flight > 0 {
+            if st.popover.open_kind.is_some() && st.popover.ui.any_busy() {
+                st.popover.ui.anim_tick = st.popover.ui.anim_tick.wrapping_add(1);
+                pop_dirty = true;
+            }
+            for d in &mut st.detached {
+                if d.ui.any_busy() {
+                    d.ui.anim_tick = d.ui.anim_tick.wrapping_add(1);
+                    if !det_ids.contains(&d.id) {
+                        det_ids.push(d.id);
+                    }
+                }
+            }
+        }
+
+        (pop_dirty && st.popover.open_kind.is_some(), det_ids)
+    });
+
+    if redraw_pop {
+        redraw_popover_only();
+    }
+    for id in redraw_dets {
+        redraw_detached(id);
+    }
 }
 
 thread_local! {
@@ -824,6 +1089,11 @@ define_class!(
             update_all();
         }
 
+        #[unsafe(method(onProgressTick:))]
+        fn on_progress_tick(&self, _timer: *mut AnyObject) {
+            poll_async_progress();
+        }
+
         #[unsafe(method(onStatusClick:))]
         fn on_status_click(&self, sender: *mut AnyObject) {
             if sender.is_null() {
@@ -1394,6 +1664,9 @@ fn detach_current_popover(offset: (f64, f64), order_front: bool) -> Option<u64> 
             speed_test_mode: st.popover.ui.speed_test_mode,
             speed_test: st.popover.ui.speed_test.clone(),
             iperf3_result: st.popover.ui.iperf3_result.clone(),
+            iperf3_host: st.popover.ui.iperf3_host.clone(),
+            iperf3_mode: st.popover.ui.iperf3_mode,
+            iperf3_streams: st.popover.ui.iperf3_streams,
             iperf3_reverse: st.popover.ui.iperf3_reverse,
             iperf3_server_on: st.popover.ui.iperf3_server_on,
             net_tool_kind: st.popover.ui.net_tool_kind,
@@ -1424,6 +1697,7 @@ fn detach_current_popover(offset: (f64, f64), order_front: bool) -> Option<u64> 
             detached: true,
             pinned_on_top: true,
             active_flyout: None,
+            ..PanelUiState::default()
         };
         let host = create_detached_host(id, kind, frame, st.config.theme, ui);
         unsafe {
@@ -2136,31 +2410,24 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                 }
             });
             if need_info {
-                let ni = ostat_core::net_analyzer::collect_network_info();
-                STATE.with(|cell| {
-                    if let Some(st) = cell.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id {
-                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
-                                d.ui.net_info = Some(ni);
-                            }
-                        } else {
-                            st.popover.ui.net_info = Some(ni);
-                        }
-                    }
+                spawn_bg(detached_id, || {
+                    AsyncPayload::NetInfo(ostat_core::net_analyzer::collect_network_info())
                 });
             }
             if need_ports {
-                let ins = ostat_core::inspector::sample_ports_and_files();
                 STATE.with(|cell| {
                     if let Some(st) = cell.borrow_mut().as_mut() {
                         if let Some(id) = detached_id {
                             if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
-                                d.ui.inspector = Some(ins);
+                                d.ui.busy_inspector = true;
                             }
                         } else {
-                            st.popover.ui.inspector = Some(ins);
+                            st.popover.ui.busy_inspector = true;
                         }
                     }
+                });
+                spawn_bg(detached_id, || {
+                    AsyncPayload::Inspector(ostat_core::inspector::sample_ports_and_files())
                 });
             }
             if let Some(id) = detached_id {
@@ -2269,208 +2536,192 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
-        UiAction::CancelLanScan => { ostat_core::net_analyzer::cancel_lan_scan(); if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; } }
-        UiAction::CancelPortScan => { ostat_core::net_analyzer::cancel_port_scan(); if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; } }
-        UiAction::CancelPing => { ostat_core::net_analyzer::cancel_ping_tool(); if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; } }
+        UiAction::CancelLanScan => {
+            ostat_core::net_analyzer::cancel_lan_scan();
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::CancelPortScan => {
+            ostat_core::net_analyzer::cancel_port_scan();
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::CancelPing => {
+            ostat_core::net_analyzer::cancel_ping_tool();
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::CancelDiskBench => {
+            ostat_core::disk_bench::cancel_disk_bench();
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::CancelIperf3 => {
+            ostat_core::iperf3::cancel_iperf3();
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
         UiAction::LookupPublicIpGeo(ip) => {
-            let g = ostat_core::net_analyzer::lookup_ip_geo(&ip);
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
-                    if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.public_ip_geo = Some(g); } }
-                    else { st.popover.ui.public_ip_geo = Some(g); }
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.busy_ext_ip = true; }
                 }
+            });
+            spawn_bg(detached_id, move || {
+                AsyncPayload::PublicIpGeo(ostat_core::net_analyzer::lookup_ip_geo(&ip))
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
         UiAction::RunHostPing(ip) => {
-            let r = ostat_core::net_analyzer::run_ping_advanced(&ip, 4, "ICMP", 300, 56, false, 443);
+            let ip_bg = ip.clone();
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
                     let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
-                    if let Some(ui) = ui { ui.custom_tool_host = Some(ip); ui.network_tab = 3; ui.net_tool_kind = 0; ui.ping_tool = Some(r); }
+                    if let Some(ui) = ui {
+                        ui.custom_tool_host = Some(ip);
+                        ui.network_tab = 3;
+                        ui.net_tool_kind = 0;
+                        ui.busy_tool = true;
+                        ui.busy_tool_label = Some(format!("Pinging {ip_bg}…"));
+                    }
                 }
+            });
+            spawn_bg(detached_id, move || {
+                AsyncPayload::PingTool(ostat_core::net_analyzer::run_ping_advanced(&ip_bg, 4, "ICMP", 300, 56, false, 443))
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
         UiAction::RunHostPortScan(ip, mode) => {
-            let r = ostat_core::net_analyzer::run_port_scan_mode(&ip, &mode);
+            let ip_bg = ip.clone();
+            let mode_bg = mode.clone();
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
                     let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
-                    if let Some(ui) = ui { ui.custom_tool_host = Some(ip); ui.network_tab = 3; ui.net_tool_kind = 2; ui.port_tool = Some(r); }
+                    if let Some(ui) = ui {
+                        ui.custom_tool_host = Some(ip);
+                        ui.network_tab = 3;
+                        ui.net_tool_kind = 2;
+                        ui.port_scan_mode = match mode.as_str() { "top1000" => 1, "all" => 2, _ => 0 };
+                        ui.busy_tool = true;
+                        ui.busy_tool_label = Some(format!("Scanning ports on {ip_bg}…"));
+                    }
                 }
+            });
+            spawn_bg(detached_id, move || {
+                AsyncPayload::PortTool(ostat_core::net_analyzer::run_port_scan_mode(&ip_bg, &mode_bg))
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
         UiAction::RunHostRoute(ip) => {
-            let r = ostat_core::net_analyzer::run_traceroute(&ip);
+            let ip_bg = ip.clone();
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
                     let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
-                    if let Some(ui) = ui { ui.custom_tool_host = Some(ip); ui.network_tab = 3; ui.net_tool_kind = 3; ui.route_tool = Some(r); }
+                    if let Some(ui) = ui {
+                        ui.custom_tool_host = Some(ip);
+                        ui.network_tab = 3;
+                        ui.net_tool_kind = 3;
+                        ui.busy_tool = true;
+                        ui.busy_tool_label = Some(format!("Tracing route to {ip_bg}…"));
+                    }
                 }
+            });
+            spawn_bg(detached_id, move || {
+                AsyncPayload::RouteTool(ostat_core::net_analyzer::run_traceroute(&ip_bg))
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
         UiAction::RunNetTool => {
             let (kind, host, mac, ping_proto, ping_cnt, port_mode) = STATE.with(|cell| {
-                cell.borrow().as_ref().map(|st| {
-                    let ui = if let Some(id) = detached_id {
-                        st.detached.iter().find(|d| d.id == id).map(|d| &d.ui).unwrap_or(&st.popover.ui)
-                    } else {
-                        &st.popover.ui
-                    };
-                    let (h, m) = crate::panels::resolve_net_tool_target(ui);
-                    (ui.net_tool_kind, h, m, ui.ping_proto, ui.ping_count, ui.port_scan_mode)
-                }).unwrap_or((0, "1.1.1.1".into(), "00:00:5e:00:53:01".into(), 0, 0, 0))
-            });
-            match kind {
-                0 => {
-                    let proto = match ping_proto { 1 => "TCP", 2 => "UDP", _ => "ICMP" };
-                    let count = match ping_cnt { 1 => 10, 2 => 20, _ => 4 };
-                    let r = ostat_core::net_analyzer::run_ping_advanced(&host, count, proto, 280, 56, false, 443);
-                    STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.ping_tool = Some(r); } }
-                        else { st.popover.ui.ping_tool = Some(r); }
-                    });
-                }
-                1 => {
-                    let r = ostat_core::net_analyzer::run_dns_lookup(&host, "ALL", None);
-                    STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.dns_tool = Some(r); } }
-                        else { st.popover.ui.dns_tool = Some(r); }
-                    });
-                }
-                2 => {
-                    let mode_str = match port_mode { 1 => "top1000", 2 => "all", _ => "common" };
-                    let r = ostat_core::net_analyzer::run_port_scan_mode(&host, mode_str);
-                    STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.port_tool = Some(r); } }
-                        else { st.popover.ui.port_tool = Some(r); }
-                    });
-                }
-                3 => {
-                    let r = ostat_core::net_analyzer::run_traceroute(&host);
-                    STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.route_tool = Some(r); } }
-                        else { st.popover.ui.route_tool = Some(r); }
-                    });
-                }
-                4 => {
-                    let r = ostat_core::net_analyzer::run_whois(&host);
-                    STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.whois_tool = Some(r); } }
-                        else { st.popover.ui.whois_tool = Some(r); }
-                    });
-                }
-                5 => {
-                    let r = ostat_core::net_analyzer::lookup_mac(&mac);
-                    STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.mac_tool = Some(r); } }
-                        else { st.popover.ui.mac_tool = Some(r); }
-                    });
-                }
-                _ => {
-                    let r = ostat_core::net_analyzer::calculate_ip(&format!("{host}/24"), Some(25), None, None);
-                    STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id { if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.ipcalc_tool = Some(r); } }
-                        else { st.popover.ui.ipcalc_tool = Some(r); }
-                    });
-                }
-            }
-            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
-        }
-        UiAction::RefreshNetInfo => {
-            let ni = ostat_core::net_analyzer::collect_network_info();
-            STATE.with(|cell| {
-                if let Some(st) = cell.borrow_mut().as_mut() {
-                    if let Some(id) = detached_id {
-                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.net_info = Some(ni); }
-                    } else {
-                        st.popover.ui.net_info = Some(ni);
-                    }
-                }
-            });
-            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
-        }
-        UiAction::FetchExternalIps => {
-            let ext = ostat_core::net_analyzer::fetch_external_ips();
-            STATE.with(|cell| {
-                if let Some(st) = cell.borrow_mut().as_mut() {
+                cell.borrow_mut().as_mut().map(|st| {
                     let ui = if let Some(id) = detached_id {
                         st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
                     } else {
                         Some(&mut st.popover.ui)
                     };
                     if let Some(ui) = ui {
-                        let info = ui.net_info.get_or_insert_with(ostat_core::net_analyzer::collect_network_info);
-                        if ext.ipv4.is_some() { info.connection.external_ipv4 = ext.ipv4; }
-                        if ext.ipv6.is_some() { info.connection.external_ipv6 = ext.ipv6; }
+                        let (h, m) = crate::panels::resolve_net_tool_target(ui);
+                        let lbl = match ui.net_tool_kind {
+                            0 => format!("Pinging {h}…"),
+                            1 => format!("Querying DNS for {h}…"),
+                            2 => format!("Scanning ports on {h}…"),
+                            3 => format!("Tracing hops to {h}…"),
+                            4 => format!("Querying WHOIS for {h}…"),
+                            5 => format!("Looking up MAC {m}…"),
+                            _ => format!("Calculating subnet {h}…"),
+                        };
+                        ui.busy_tool = true;
+                        ui.busy_tool_label = Some(lbl);
+                        (ui.net_tool_kind, h, m, ui.ping_proto, ui.ping_count, ui.port_scan_mode)
+                    } else {
+                        (0, "1.1.1.1".into(), "00:00:5e:00:53:01".into(), 0, 0, 0)
                     }
+                }).unwrap_or((0, "1.1.1.1".into(), "00:00:5e:00:53:01".into(), 0, 0, 0))
+            });
+            spawn_bg(detached_id, move || match kind {
+                0 => {
+                    let proto = match ping_proto { 1 => "TCP", 2 => "UDP", _ => "ICMP" };
+                    let count = match ping_cnt { 1 => 10, 2 => 20, _ => 4 };
+                    AsyncPayload::PingTool(ostat_core::net_analyzer::run_ping_advanced(&host, count, proto, 280, 56, false, 443))
                 }
+                1 => AsyncPayload::DnsTool(ostat_core::net_analyzer::run_dns_lookup(&host, "ALL", None)),
+                2 => {
+                    let mode_str = match port_mode { 1 => "top1000", 2 => "all", _ => "common" };
+                    AsyncPayload::PortTool(ostat_core::net_analyzer::run_port_scan_mode(&host, mode_str))
+                }
+                3 => AsyncPayload::RouteTool(ostat_core::net_analyzer::run_traceroute(&host)),
+                4 => AsyncPayload::WhoisTool(ostat_core::net_analyzer::run_whois(&host)),
+                5 => AsyncPayload::MacTool(ostat_core::net_analyzer::lookup_mac(&mac)),
+                _ => AsyncPayload::IpCalcTool(ostat_core::net_analyzer::calculate_ip(&format!("{host}/24"), Some(25), None, None)),
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::RefreshNetInfo => {
+            spawn_bg(detached_id, || {
+                AsyncPayload::NetInfo(ostat_core::net_analyzer::collect_network_info())
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::FetchExternalIps => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.busy_ext_ip = true; }
+                }
+            });
+            spawn_bg(detached_id, || {
+                AsyncPayload::ExternalIps(ostat_core::net_analyzer::fetch_external_ips())
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
         UiAction::ScanLan => {
             let mode = STATE.with(|cell| {
-                cell.borrow().as_ref().map(|st| {
-                    if let Some(id) = detached_id {
-                        st.detached.iter().find(|d| d.id == id).map(|d| d.ui.lan_mode).unwrap_or(0)
+                cell.borrow_mut().as_mut().map(|st| {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
                     } else {
-                        st.popover.ui.lan_mode
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(ui) = ui {
+                        ui.busy_lan = true;
+                        ui.lan_mode
+                    } else {
+                        0
                     }
                 }).unwrap_or(0)
             });
-            match mode {
-                0 => {
-                    let res = ostat_core::net_analyzer::scan_lan_devices(None);
-                    STATE.with(|cell| {
-                        if let Some(st) = cell.borrow_mut().as_mut() {
-                            if let Some(id) = detached_id {
-                                if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.lan_scan = Some(res); }
-                            } else {
-                                st.popover.ui.lan_scan = Some(res);
-                            }
-                        }
-                    });
-                }
-                1 => {
-                    let res = ostat_core::net_analyzer::discover_bonjour_services(1400);
-                    STATE.with(|cell| {
-                        if let Some(st) = cell.borrow_mut().as_mut() {
-                            if let Some(id) = detached_id {
-                                if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.bonjour_scan = Some(res); }
-                            } else {
-                                st.popover.ui.bonjour_scan = Some(res);
-                            }
-                        }
-                    });
-                }
-                _ => {
-                    let res = ostat_core::net_analyzer::discover_upnp_devices(1500);
-                    STATE.with(|cell| {
-                        if let Some(st) = cell.borrow_mut().as_mut() {
-                            if let Some(id) = detached_id {
-                                if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.upnp_scan = Some(res); }
-                            } else {
-                                st.popover.ui.upnp_scan = Some(res);
-                            }
-                        }
-                    });
-                }
-            }
+            spawn_bg(detached_id, move || match mode {
+                0 => AsyncPayload::LanScan(ostat_core::net_analyzer::scan_lan_devices(None)),
+                1 => AsyncPayload::BonjourScan(ostat_core::net_analyzer::discover_bonjour_services(1400)),
+                _ => AsyncPayload::UpnpScan(ostat_core::net_analyzer::discover_upnp_devices(1500)),
+            });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
         UiAction::RunSpeedTest => {
-            let res = ostat_core::net_analyzer::run_speed_test();
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
-                    if let Some(id) = detached_id {
-                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.speed_test = Some(res); }
-                    } else {
-                        st.popover.ui.speed_test = Some(res);
-                    }
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.busy_speed = true; }
                 }
+            });
+            spawn_bg(detached_id, || {
+                AsyncPayload::SpeedTest(ostat_core::net_analyzer::run_speed_test())
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
@@ -2486,48 +2737,102 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
-        UiAction::RunIperf3 => {
-            let (host, rev) = STATE.with(|cell| {
-                cell.borrow().as_ref().map(|st| {
-                    let ui = detached_id
-                        .and_then(|id| st.detached.iter().find(|d| d.id == id).map(|d| &d.ui))
-                        .unwrap_or(&st.popover.ui);
-                    let h = if ui.iperf3_server_on {
-                        "127.0.0.1".to_string()
-                    } else {
-                        ui.custom_tool_host.clone()
-                            .or_else(|| ui.net_info.as_ref().and_then(|n| n.connection.default_gateway_v4.clone()))
-                            .unwrap_or_else(|| "127.0.0.1".into())
-                    };
-                    (h, ui.iperf3_reverse)
-                }).unwrap_or(("127.0.0.1".into(), false))
-            });
-            let res = ostat_core::iperf3::run_iperf3_client(ostat_core::iperf3::Iperf3Config {
-                host,
-                port: 5201,
-                duration_secs: 3,
-                parallel: 2,
-                reverse: rev,
-                mode: if rev { "download".into() } else { "both".into() },
-            });
+        UiAction::SelectIperf3Host(h) => {
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
-                    if let Some(id) = detached_id {
-                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.iperf3_result = Some(res); }
-                    } else {
-                        st.popover.ui.iperf3_result = Some(res);
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.iperf3_host = h; }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectIperf3Mode(m) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui {
+                        ui.iperf3_mode = m;
+                        ui.iperf3_reverse = m == 1;
                     }
                 }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::SelectIperf3Streams(p) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.iperf3_streams = p.clamp(1, 8); }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::RunIperf3 => {
+            let (host, mode_idx, streams, auto_start_srv) = STATE.with(|cell| {
+                cell.borrow_mut().as_mut().map(|st| {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(ui) = ui {
+                        let h = ui
+                            .iperf3_host
+                            .clone()
+                            .unwrap_or_else(|| {
+                                if ui.iperf3_server_on {
+                                    "127.0.0.1".to_string()
+                                } else {
+                                    ui.custom_tool_host
+                                        .clone()
+                                        .or_else(|| {
+                                            ui.net_info
+                                                .as_ref()
+                                                .and_then(|n| n.connection.default_gateway_v4.clone())
+                                        })
+                                        .unwrap_or_else(|| "127.0.0.1".into())
+                                }
+                            });
+                        let need_srv = h == "127.0.0.1" && !ui.iperf3_server_on;
+                        if need_srv {
+                            ui.iperf3_server_on = true;
+                        }
+                        ui.busy_iperf3 = true;
+                        (h, ui.iperf3_mode, ui.iperf3_streams.max(1), need_srv)
+                    } else {
+                        ("127.0.0.1".into(), 0, 2, false)
+                    }
+                }).unwrap_or(("127.0.0.1".into(), 0, 2, false))
+            });
+            spawn_bg(detached_id, move || {
+                if auto_start_srv {
+                    let _ = ostat_core::iperf3::start_iperf3_server(5201);
+                }
+                let mode_str = match mode_idx {
+                    1 => "download",
+                    2 => "upload",
+                    _ => "both",
+                };
+                AsyncPayload::Iperf3(ostat_core::iperf3::run_iperf3_client(
+                    ostat_core::iperf3::Iperf3Config {
+                        host,
+                        port: 5201,
+                        duration_secs: 4,
+                        parallel: streams,
+                        reverse: mode_idx == 1,
+                        mode: mode_str.into(),
+                    },
+                ))
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
         UiAction::ToggleIperf3Reverse => {
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
-                    if let Some(id) = detached_id {
-                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.iperf3_reverse = !d.ui.iperf3_reverse; }
-                    } else {
-                        st.popover.ui.iperf3_reverse = !st.popover.ui.iperf3_reverse;
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui {
+                        ui.iperf3_mode = (ui.iperf3_mode + 1) % 3;
+                        ui.iperf3_reverse = ui.iperf3_mode == 1;
                     }
                 }
             });
@@ -2558,7 +2863,6 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
         UiAction::SelectCpuTab(idx) => {
-            let mut need_triage = false;
             let mut snap_clone = None;
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
@@ -2569,27 +2873,16 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     };
                     if let Some(ui) = ui {
                         ui.cpu_tab = idx;
-                        if idx == 2 && ui.triage_report.is_none() {
-                            need_triage = true;
+                        if idx == 2 && ui.triage_report.is_none() && !ui.busy_triage {
+                            ui.busy_triage = true;
+                            snap_clone = st.last_snapshot.clone();
                         }
-                    }
-                    if need_triage {
-                        snap_clone = st.last_snapshot.clone();
                     }
                 }
             });
             if let Some(sp) = snap_clone {
-                let rep = ostat_core::triage::run_first_five_minutes(&sp);
-                STATE.with(|cell| {
-                    if let Some(st) = cell.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id {
-                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
-                                d.ui.triage_report = Some(rep);
-                            }
-                        } else {
-                            st.popover.ui.triage_report = Some(rep);
-                        }
-                    }
+                spawn_bg(detached_id, move || {
+                    AsyncPayload::Triage(ostat_core::triage::run_first_five_minutes(&sp))
                 });
             }
             if let Some(id) = detached_id {
@@ -2599,19 +2892,16 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             }
         }
         UiAction::RunTriage => {
-            let snap_clone = STATE.with(|cell| cell.borrow().as_ref().and_then(|st| st.last_snapshot.clone()));
+            let snap_clone = STATE.with(|cell| {
+                cell.borrow_mut().as_mut().and_then(|st| {
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.busy_triage = true; }
+                    st.last_snapshot.clone()
+                })
+            });
             if let Some(sp) = snap_clone {
-                let rep = ostat_core::triage::run_first_five_minutes(&sp);
-                STATE.with(|cell| {
-                    if let Some(st) = cell.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id {
-                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
-                                d.ui.triage_report = Some(rep);
-                            }
-                        } else {
-                            st.popover.ui.triage_report = Some(rep);
-                        }
-                    }
+                spawn_bg(detached_id, move || {
+                    AsyncPayload::Triage(ostat_core::triage::run_first_five_minutes(&sp))
                 });
             }
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
@@ -2680,14 +2970,23 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
         }
         UiAction::RunDiskBench => {
             let cfg_opt = STATE.with(|cell| {
-                cell.borrow().as_ref().map(|st| {
-                    let ui = detached_id
-                        .and_then(|id| st.detached.iter().find(|d| d.id == id).map(|d| &d.ui))
-                        .unwrap_or(&st.popover.ui);
-                    let target_path = st.last_snapshot.as_ref()
-                        .and_then(|sp| sp.disks.volumes.get(ui.disk_bench_vol_idx))
-                        .map(|v| v.mount_point.clone())
-                        .unwrap_or_default();
+                cell.borrow_mut().as_mut().and_then(|st| {
+                    let target_path = {
+                        let ui_ref = detached_id
+                            .and_then(|id| st.detached.iter().find(|d| d.id == id).map(|d| &d.ui))
+                            .unwrap_or(&st.popover.ui);
+                        st.last_snapshot
+                            .as_ref()
+                            .and_then(|sp| sp.disks.volumes.get(ui_ref.disk_bench_vol_idx))
+                            .map(|v| v.mount_point.clone())
+                            .unwrap_or_default()
+                    };
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)?
+                    } else {
+                        &mut st.popover.ui
+                    };
+                    ui.busy_disk_bench = true;
                     let (mode, block_kb) = match ui.disk_bench_mode {
                         1 => ("random".to_string(), 4),
                         2 => ("mixed".to_string(), 64),
@@ -2698,25 +2997,18 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                         2 => 1024,
                         _ => 256,
                     };
-                    ostat_core::disk_bench::DiskBenchConfig {
+                    Some(ostat_core::disk_bench::DiskBenchConfig {
                         target_path,
                         mode,
                         size_mb,
                         block_kb,
                         direct_io: ui.disk_bench_direct_io,
-                    }
+                    })
                 })
             });
             if let Some(bcfg) = cfg_opt {
-                let res = ostat_core::disk_bench::run_disk_bench(bcfg);
-                STATE.with(|cell| {
-                    if let Some(st) = cell.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id {
-                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.disk_bench_result = Some(res); }
-                        } else {
-                            st.popover.ui.disk_bench_result = Some(res);
-                        }
-                    }
+                spawn_bg(detached_id, move || {
+                    AsyncPayload::DiskBench(ostat_core::disk_bench::run_disk_bench(bcfg))
                 });
             }
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
@@ -2751,40 +3043,26 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     };
                     if let Some(ui) = ui {
                         ui.disk_tab = idx;
-                        if idx == 1 && ui.space_map.is_none() {
+                        if idx == 1 && ui.space_map.is_none() && !ui.busy_spacemap {
+                            ui.busy_spacemap = true;
                             need_space = true;
-                        } else if idx == 2 && ui.inspector.is_none() {
+                        } else if idx == 2 && ui.inspector.is_none() && !ui.busy_inspector {
+                            ui.busy_inspector = true;
                             need_inspect = true;
                         }
                     }
                 }
             });
             if need_space {
-                let sm = ostat_core::storage_map::scan_space_map(None);
-                STATE.with(|cell| {
-                    if let Some(st) = cell.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id {
-                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
-                                d.ui.space_map = Some(sm);
-                            }
-                        } else {
-                            st.popover.ui.space_map = Some(sm);
-                        }
-                    }
+                spawn_bg(detached_id, || AsyncPayload::SpaceMap {
+                    result: ostat_core::storage_map::scan_space_map(None),
+                    push_target: None,
+                    reset_stack: false,
                 });
             }
             if need_inspect {
-                let ins = ostat_core::inspector::sample_ports_and_files();
-                STATE.with(|cell| {
-                    if let Some(st) = cell.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id {
-                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
-                                d.ui.inspector = Some(ins);
-                            }
-                        } else {
-                            st.popover.ui.inspector = Some(ins);
-                        }
-                    }
+                spawn_bg(detached_id, || {
+                    AsyncPayload::Inspector(ostat_core::inspector::sample_ports_and_files())
                 });
             }
             if let Some(id) = detached_id {
@@ -2794,17 +3072,14 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             }
         }
         UiAction::RefreshInspector => {
-            let ins = ostat_core::inspector::sample_ports_and_files();
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
-                    if let Some(id) = detached_id {
-                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
-                            d.ui.inspector = Some(ins);
-                        }
-                    } else {
-                        st.popover.ui.inspector = Some(ins);
-                    }
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.busy_inspector = true; }
                 }
+            });
+            spawn_bg(detached_id, || {
+                AsyncPayload::Inspector(ostat_core::inspector::sample_ports_and_files())
             });
             if let Some(id) = detached_id {
                 need_detached = Some(id);
@@ -2813,36 +3088,15 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             }
         }
         UiAction::RefreshInspectorElevated => {
-            match ostat_core::inspector::sample_ports_and_files_elevated() {
-                Ok(ins) => {
-                    STATE.with(|cell| {
-                        if let Some(st) = cell.borrow_mut().as_mut() {
-                            if let Some(id) = detached_id {
-                                if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
-                                    d.ui.inspector = Some(ins);
-                                    d.ui.copied_toast = Some("Admin scan complete".into());
-                                }
-                            } else {
-                                st.popover.ui.inspector = Some(ins);
-                                st.popover.ui.copied_toast = Some("Admin scan complete".into());
-                            }
-                        }
-                    });
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.busy_inspector = true; }
                 }
-                Err(msg) => {
-                    STATE.with(|cell| {
-                        if let Some(st) = cell.borrow_mut().as_mut() {
-                            if let Some(id) = detached_id {
-                                if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
-                                    d.ui.copied_toast = Some(msg);
-                                }
-                            } else {
-                                st.popover.ui.copied_toast = Some(msg);
-                            }
-                        }
-                    });
-                }
-            }
+            });
+            spawn_bg(detached_id, || {
+                AsyncPayload::InspectorElevated(ostat_core::inspector::sample_ports_and_files_elevated())
+            });
             if let Some(id) = detached_id {
                 need_detached = Some(id);
             } else {
@@ -2850,26 +3104,19 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             }
         }
         UiAction::RefreshSpaceMap(root_opt) => {
-            let sm = ostat_core::storage_map::scan_space_map(root_opt.as_deref());
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
-                    let ui = if let Some(id) = detached_id {
-                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
-                    } else {
-                        Some(&mut st.popover.ui)
-                    };
-                    if let Some(ui) = ui {
-                        if let Some(ref target) = root_opt {
-                            if let Some(cur) = ui.space_map.as_ref().map(|s| s.root_path.clone()) {
-                                if cur != *target {
-                                    ui.space_nav_stack.push(cur);
-                                }
-                            }
-                        } else {
-                            ui.space_nav_stack.clear();
-                        }
-                        ui.space_map = Some(sm);
-                    }
+                    let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                    if let Some(ui) = ui { ui.busy_spacemap = true; }
+                }
+            });
+            spawn_bg(detached_id, move || {
+                let sm = ostat_core::storage_map::scan_space_map(root_opt.as_deref());
+                let reset_stack = root_opt.is_none();
+                AsyncPayload::SpaceMap {
+                    result: sm,
+                    push_target: root_opt,
+                    reset_stack,
                 }
             });
             if let Some(id) = detached_id {
@@ -2886,21 +3133,22 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     } else {
                         Some(&mut st.popover.ui)
                     };
-                    ui.and_then(|u| u.space_nav_stack.pop())
+                    if let Some(u) = ui {
+                        let p = u.space_nav_stack.pop();
+                        if p.is_some() {
+                            u.busy_spacemap = true;
+                        }
+                        p
+                    } else {
+                        None
+                    }
                 })
             });
             if let Some(path) = prev {
-                let sm = ostat_core::storage_map::scan_space_map(Some(&path));
-                STATE.with(|cell| {
-                    if let Some(st) = cell.borrow_mut().as_mut() {
-                        if let Some(id) = detached_id {
-                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
-                                d.ui.space_map = Some(sm);
-                            }
-                        } else {
-                            st.popover.ui.space_map = Some(sm);
-                        }
-                    }
+                spawn_bg(detached_id, move || AsyncPayload::SpaceMap {
+                    result: ostat_core::storage_map::scan_space_map(Some(&path)),
+                    push_target: None,
+                    reset_stack: false,
                 });
             }
             if let Some(id) = detached_id {
@@ -3434,6 +3682,25 @@ fn schedule_timer(ctrl: &OStatController, interval_secs: u64) -> Retained<AnyObj
     }
 }
 
+fn schedule_progress_timer(ctrl: &OStatController) -> Retained<AnyObject> {
+    unsafe {
+        let target_ptr: *const AnyObject = (ctrl as *const OStatController).cast();
+        let timer_raw: *mut AnyObject = msg_send![
+            class!(NSTimer),
+            timerWithTimeInterval: 0.15f64,
+            target: target_ptr,
+            selector: sel!(onProgressTick:),
+            userInfo: ptr::null::<AnyObject>(),
+            repeats: Bool::YES
+        ];
+        let timer = Retained::retain(timer_raw).expect("NSTimer");
+        let runloop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
+        let mode = ns_string("kCFRunLoopCommonModes");
+        let _: () = msg_send![runloop, addTimer: &*timer, forMode: &*mode];
+        timer
+    }
+}
+
 pub fn run_menubar_app() {
     unsafe {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
@@ -3461,6 +3728,7 @@ pub fn run_menubar_app() {
         let flyout = create_flyout_host(config.theme);
         let settings = create_settings_host(config.theme);
         let timer = schedule_timer(&controller, interval);
+        let progress_timer = schedule_progress_timer(&controller);
 
         STATE.with(|cell| {
             *cell.borrow_mut() = Some(AppState {
@@ -3470,6 +3738,10 @@ pub fn run_menubar_app() {
                 alerts: AlertEngine::new(),
                 controller,
                 timer: Some(timer),
+                _progress_timer: Some(progress_timer),
+                async_inbox: Arc::new(Mutex::new(Vec::new())),
+                async_dirty: Arc::new(AtomicBool::new(false)),
+                async_in_flight: Arc::new(AtomicUsize::new(0)),
                 slots: Vec::new(),
                 popover,
                 detached: Vec::new(),
