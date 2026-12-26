@@ -1092,7 +1092,42 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
         }
     }
 
+    val vpnStatus = remember(t.netRxBps, t.netTxBps, netInfoJson) {
+        AndroidPowerTelemetry.detectAndroidVpn(ctx)
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (vpnStatus.active) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF1EB87D).copy(alpha = if (theme.isLight) 0.16f else 0.18f))
+                    .border(1.dp, Color(0xFF2AD996).copy(alpha = 0.50f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("🔒", fontSize = 16.sp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "VPN ACTIVE · ${vpnStatus.protocol ?: "VPN"} (${vpnStatus.ifaceName ?: "tun0"})",
+                        color = Color(0xFF2AD996),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${vpnStatus.ipv4?.let { "Tunnel $it · " } ?: ""}WAN IP, DNS, Ping, Route & Speed traverse VPN; LAN uses physical Wi-Fi.",
+                        color = theme.textSecondary,
+                        fontSize = 10.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)

@@ -955,6 +955,14 @@ export default class OStatMenusExtension extends Extension {
                     tabRow.add_child(b);
                 }
                 container.add_child(tabRow);
+                if (snap.network.vpn?.active) {
+                    const cv = mkCard();
+                    const vproto = snap.network.vpn.protocol || 'VPN Tunnel';
+                    const viface = snap.network.vpn.interface || 'tun0';
+                    addHeader(cv, `🔒 VPN ACTIVE · ${vproto}`, viface);
+                    addRow(cv, 'Tunnel IP', snap.network.vpn.ipv4 || snap.network.vpn.ipv6 || 'Active');
+                    addRow(cv, 'Routing', 'WAN/DNS/Route via VPN · LAN via Wi-Fi', false);
+                }
             }
             if (modId === 'network' && ntab === 1) {
                 const ni = this.state.netInfo;

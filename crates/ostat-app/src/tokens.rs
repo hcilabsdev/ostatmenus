@@ -566,11 +566,20 @@ pub fn draw_token(
         MenubarToken::DiskIcon => c.draw_vector_icon("disks", x + 9.0, y + 11.0, 15.0, text_col),
         MenubarToken::NetIcon => {
             c.draw_wifi_icon(x + 9.0, y + 11.5, 9.5, text_col);
+            if snap.network.vpn.active {
+                c.fill_circle(x + 15.2, y + 16.5, 2.8, pal.good);
+            }
         }
-        MenubarToken::NetArrowsIcon => c.draw_vector_icon("network", x + 9.0, y + 11.0, 14.0, text_col),
+        MenubarToken::NetArrowsIcon => {
+            c.draw_vector_icon("network", x + 9.0, y + 11.0, 14.0, text_col);
+            if snap.network.vpn.active {
+                c.fill_circle(x + 15.2, y + 16.5, 2.8, pal.good);
+            }
+        }
         MenubarToken::NetVpnIcon => {
-            c.stroke_circle(x + 9.0, y + 13.5, 3.2, 1.4, text_col);
-            c.fill_rounded_rect(x + 4.5, y + 5.0, 9.0, 7.5, 1.8, text_col);
+            let col = if snap.network.vpn.active { pal.good } else { text_col.with_alpha(0.35) };
+            c.stroke_circle(x + 9.0, y + 13.5, 3.2, 1.4, col);
+            c.fill_rounded_rect(x + 4.5, y + 5.0, 9.0, 7.5, 1.8, col);
         }
         MenubarToken::SensorFanIcon => c.draw_vector_icon("sensors", x + 9.0, y + 11.0, 15.0, text_col),
         MenubarToken::SensorThermIcon => {

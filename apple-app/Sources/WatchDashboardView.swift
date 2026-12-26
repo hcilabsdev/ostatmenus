@@ -81,9 +81,17 @@ struct WatchDashboardView: View {
                     .font(.system(size: 13, weight: .bold, design: .rounded))
                     .foregroundStyle(t.accent)
                 Spacer()
-                Text(engine.thermalLabel)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color(red: 0.32, green: 0.86, blue: 0.54))
+                if engine.vpnActive {
+                    Text("🔒 VPN")
+                        .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+                        .padding(.horizontal, 5).padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color(red: 0.22, green: 0.86, blue: 0.64).opacity(0.28)))
+                        .foregroundStyle(Color(red: 0.22, green: 0.88, blue: 0.64))
+                } else {
+                    Text(engine.thermalLabel)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.32, green: 0.86, blue: 0.54))
+                }
             }
             .padding(.horizontal, 6)
 
@@ -374,6 +382,9 @@ struct WatchDashboardView: View {
                         .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
+            }
+            if engine.vpnActive {
+                watchInfoRow("🔒 VPN", engine.vpnInterface ?? engine.vpnProtocol ?? "Active")
             }
             watchInfoRow("Gateway", info?.connection.default_gateway_v4 ?? "Tap Ping")
             watchInfoRow("DNS", info?.connection.dns_servers_v4.first ?? "—")

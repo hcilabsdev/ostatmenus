@@ -575,6 +575,11 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
         return
     }
 
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val vpnStatus = remember(telemetry.netRxBps, telemetry.netTxBps, telemetry.netTotalRx) {
+        AndroidPowerTelemetry.detectAndroidVpn(ctx)
+    }
+
     val statusStrip: @Composable () -> Unit = {
         Row(
             modifier = Modifier
@@ -590,6 +595,26 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
             TickerChip("MEM", "${telemetry.memPct.toInt()}%", tab == NavTab.Memory, theme) { tab = NavTab.Memory }
             TickerChip("SSD", "${telemetry.storagePct.toInt()}%", tab == NavTab.Storage, theme) { tab = NavTab.Storage }
             TickerChip("NET", "↓${fmtRate(telemetry.netRxBps)}", tab == NavTab.Network, theme) { tab = NavTab.Network }
+            if (vpnStatus.active) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Color(0xFF2AD996).copy(alpha = 0.22f))
+                        .border(1.dp, Color(0xFF2AD996).copy(alpha = 0.55f), RoundedCornerShape(99.dp))
+                        .clickable { tab = NavTab.Network }
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        "🔒 VPN · ${(vpnStatus.ifaceName ?: "ON").uppercase()}",
+                        color = Color(0xFF2AD996),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
             TickerChip("BAT", "${telemetry.batteryPct.toInt()}%", tab == NavTab.Power, theme) { tab = NavTab.Power }
             if (weather.available) {
                 TickerChip(weather.city, fmtTemp(weather.tempC, fahrenheit), tab == NavTab.Weather, theme) { tab = NavTab.Weather }
@@ -1136,13 +1161,15 @@ fun WearOsWatchDashboard(
                         val wifi = wearNetInfo?.optJSONObject("wifi")
                         fun cleanStr(o: JSONObject?, k: String): String =
                             if (o == null || o.isNull(k)) "—" else o.optString(k, "").takeIf { it.isNotBlank() && it != "null" } ?: "—"
+                        val wearCtx = androidx.compose.ui.platform.LocalContext.current
+                        val wearVpn = AndroidPowerTelemetry.detectAndroidVpn(wearCtx)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
                         ) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("NET & HOSTS", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                Text(if (wearVpn.active) "🔒 VPN · NET" else "NET & HOSTS", color = if (wearVpn.active) Color(0xFF2AD996) else theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                                 Box(
                                     Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent)
                                         .clickable {

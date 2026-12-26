@@ -1198,6 +1198,7 @@ impl NetworkCollector {
             .unwrap_or_default();
 
         let sockets = read_linux_sockets();
+        let vpn = crate::network::detect_vpn_from_interfaces(&interfaces);
 
         NetworkStats {
             primary_interface: primary,
@@ -1209,6 +1210,7 @@ impl NetworkCollector {
             total_tx_bytes_per_sec: tot_tx,
             interfaces,
             sockets,
+            vpn,
         }
     }
 }

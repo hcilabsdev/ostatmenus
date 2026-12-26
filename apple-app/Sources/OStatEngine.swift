@@ -42,6 +42,10 @@ final class OStatEngine: ObservableObject {
     @Published var lowPowerMode: Bool = false
     @Published var deviceName: String = "Apple Device"
     @Published var publicIp: String? = nil
+    @Published var vpnActive: Bool = false
+    @Published var vpnInterface: String? = nil
+    @Published var vpnProtocol: String? = nil
+    @Published var vpnIpv4: String? = nil
     @Published var editionName: String = "Power"
     @Published var isPowerEdition: Bool = true
 
@@ -157,6 +161,7 @@ final class OStatEngine: ObservableObject {
             return
         }
         self.snapshot = decoded.snapshot
+        self.updateAppleVpnState(rustVpn: decoded.snapshot.network.vpn, interfaces: decoded.snapshot.network.interfaces)
         self.cpuHistory = decoded.history.cpu.compactMap { pair in
             pair.count >= 2 ? (pair[0], pair[1]) : nil
         }
@@ -498,22 +503,38 @@ final class OStatEngine: ObservableObject {
                     self.isScanningLan = false
                 }
             } else if mode == 1 {
-                let res: BonjourScanResult? = Self.callNetAnalyzerRaw("bonjour", "1600").flatMap {
+                let lanHosts = await MainActor.run { self.lanScan?.hosts ?? [] }
+                let nativeRes = Self.discoverAppleNativeBonjour(timeout: 1.6, lanHosts: lanHosts)
+                let rustRes: BonjourScanResult? = Self.callNetAnalyzerRaw("bonjour", "900").flatMap {
                     try? JSONDecoder().decode(BonjourScanResult.self, from: $0)
                 }
+                let merged = Self.mergeBonjourResults(native: nativeRes, rust: rustRes)
                 await MainActor.run {
                     pollTask.cancel()
-                    self.bonjourScan = res
+                    self.bonjourScan = merged
                     self.lanProgressDone = self.lanProgressTotal
                     self.isScanningLan = false
                 }
             } else {
-                let res: UpnpScanResult? = Self.callNetAnalyzerRaw("upnp", "1700").flatMap {
+                let knownIps = await MainActor.run { () -> [String] in
+                    var ips: [String] = []
+                    if let gw = self.netInfo?.connection.default_gateway_v4, !gw.isEmpty { ips.append(gw) }
+                    for h in (self.lanScan?.hosts ?? []) where !ips.contains(h.ip) { ips.append(h.ip) }
+                    for s in (self.bonjourScan?.services ?? []) {
+                        for ip in s.host_ips where !ips.contains(ip) { ips.append(ip) }
+                        for hd in (s.hosts ?? []) where !ips.contains(hd.ip) { ips.append(hd.ip) }
+                    }
+                    return ips
+                }
+                let wifiIp = await MainActor.run { self.netInfo?.wifi.ipv4 ?? self.snapshot?.network.interfaces.first(where: { $0.name == "en0" })?.ipv4 }
+                let rustRes: UpnpScanResult? = Self.callNetAnalyzerRaw("upnp", "1500").flatMap {
                     try? JSONDecoder().decode(UpnpScanResult.self, from: $0)
                 }
+                let nativeRes = await Self.discoverAppleNativeUpnp(knownIps: knownIps, wifiIp: wifiIp)
+                let merged = Self.mergeUpnpResults(rust: rustRes, native: nativeRes)
                 await MainActor.run {
                     pollTask.cancel()
-                    self.upnpScan = res
+                    self.upnpScan = merged
                     self.lanProgressDone = self.lanProgressTotal
                     self.isScanningLan = false
                 }
@@ -838,6 +859,325 @@ final class OStatEngine: ObservableObject {
             }
             self.weather = wd
         }
+    }
+
+    private func updateAppleVpnState(rustVpn: VpnInfo?, interfaces: [NetworkInterface]) {
+        if let rv = rustVpn, rv.active {
+            self.vpnActive = true
+            self.vpnInterface = rv.interface
+            self.vpnProtocol = rv.protocolName ?? "VPN Tunnel"
+            self.vpnIpv4 = rv.ipv4
+            return
+        }
+        #if canImport(CFNetwork)
+        if let cfDict = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any],
+           let scoped = cfDict["__SCOPED__"] as? [String: Any] {
+            let vpnPrefixes = ["utun", "ipsec", "ppp", "tap", "tun", "wg"]
+            for key in scoped.keys.sorted() {
+                let low = key.lowercased()
+                guard vpnPrefixes.contains(where: { low.hasPrefix($0) }) else { continue }
+                let matching = interfaces.first(where: { $0.name.lowercased() == low })
+                let hasTunnelIp = (matching?.ipv4 != nil) || (matching?.ipv6 != nil)
+                let scopedMap = scoped[key] as? [String: Any]
+                let hasScopedSettings = (scopedMap?.isEmpty == false)
+                if hasTunnelIp || (hasScopedSettings && !low.hasPrefix("utun0") && !low.hasPrefix("utun1")) {
+                    let proto: String = low.hasPrefix("ipsec") ? "IPsec / IKEv2"
+                        : (low.hasPrefix("ppp") ? "PPP / L2TP VPN"
+                        : (low.hasPrefix("wg") ? "WireGuard"
+                        : ((matching?.ipv4?.hasPrefix("100.") == true) ? "Tailscale / CGNAT VPN" : "VPN Tunnel")))
+                    self.vpnActive = true
+                    self.vpnInterface = key
+                    self.vpnProtocol = proto
+                    self.vpnIpv4 = matching?.ipv4
+                    return
+                }
+            }
+        }
+        #endif
+        self.vpnActive = false
+        self.vpnInterface = nil
+        self.vpnProtocol = nil
+        self.vpnIpv4 = nil
+    }
+
+    private nonisolated static func bonjourServiceDescription(_ stype: String) -> String {
+        switch stype {
+        case "_airplay._tcp": return "Apple AirPlay Video & Audio"
+        case "_raop._tcp": return "AirPlay Audio (RAOP)"
+        case "_hap._tcp": return "HomeKit Accessory Protocol"
+        case "_homekit._tcp": return "Apple HomeKit Hub"
+        case "_companion-link._tcp": return "Apple Continuity / Companion Link"
+        case "_device-info._tcp": return "Apple Device Model Info"
+        case "_adisk._tcp": return "Time Machine / AirDisk Backup"
+        case "_smb._tcp": return "SMB / Windows File Sharing"
+        case "_afpovertcp._tcp": return "Apple Filing Protocol (AFP)"
+        case "_ssh._tcp": return "SSH Remote Login"
+        case "_sftp-ssh._tcp": return "SFTP File Transfer"
+        case "_http._tcp": return "HTTP Web Interface"
+        case "_https._tcp": return "HTTPS Secure Web Interface"
+        case "_ipp._tcp", "_ipps._tcp": return "AirPrint / IPP Printer"
+        case "_printer._tcp": return "Network Printer (LPD)"
+        case "_googlecast._tcp": return "Chromecast / Google Cast"
+        case "_sonos._tcp": return "Sonos Audio Player"
+        case "_spotify-connect._tcp": return "Spotify Connect Speaker"
+        case "_matter._tcp": return "Matter Smart Home Device"
+        case "_androidtvremote2._tcp": return "Android TV Remote"
+        case "_mediaremotetv._tcp": return "Apple TV Media Remote"
+        case "_rdlink._tcp": return "Apple Remote Desktop / CoreDevice"
+        case "_workstation._tcp": return "Workstation / Host Advertisement"
+        case "_sleep-proxy._udp": return "Bonjour Sleep Proxy"
+        default: return "Bonjour / mDNS Service"
+        }
+    }
+
+    /// Native Apple Bonjour scanner using Foundation `NetServiceBrowser` + `NetService` resolution
+    /// (uses system mDNSResponder — works on physical iPhone/iPad/tvOS/visionOS with ZERO multicast entitlement!).
+    private nonisolated static func discoverAppleNativeBonjour(timeout: TimeInterval, lanHosts: [LanHost]) -> BonjourScanResult {
+        let t0 = Date()
+        #if os(watchOS)
+        return BonjourScanResult(scan_ms: 0, services: [])
+        #else
+        final class Collector: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+            var browsers: [NetServiceBrowser] = []
+            var pendingServices: [NetService] = []
+            var resolvedByType: [String: (instances: Set<String>, hosts: [String: BonjourHostDetail])] = [:]
+            let lanByIp: [String: LanHost]
+            init(lanHosts: [LanHost]) {
+                var m: [String: LanHost] = [:]
+                for h in lanHosts { m[h.ip] = h }
+                self.lanByIp = m
+            }
+            func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+                let stype = service.type.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                var entry = resolvedByType[stype] ?? (Set<String>(), [:])
+                if !service.name.isEmpty { entry.instances.insert(service.name) }
+                resolvedByType[stype] = entry
+                service.delegate = self
+                pendingServices.append(service)
+                service.resolve(withTimeout: 1.0)
+            }
+            func netServiceDidResolveAddress(_ sender: NetService) {
+                let stype = sender.type.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                var entry = resolvedByType[stype] ?? (Set<String>(), [:])
+                if !sender.name.isEmpty { entry.instances.insert(sender.name) }
+                let hostName = sender.hostName?.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                let port: UInt16? = sender.port > 0 ? UInt16(min(65535, sender.port)) : nil
+                for data in (sender.addresses ?? []) {
+                    if let ip = Self.extractIp(from: data) {
+                        let lan = lanByIp[ip]
+                        let cleanName = hostName?.isEmpty == false ? hostName : (lan?.hostname ?? sender.name)
+                        entry.hosts[ip] = BonjourHostDetail(
+                            ip: ip,
+                            hostname: cleanName,
+                            mac: lan?.mac,
+                            vendor: lan?.vendor,
+                            port: port
+                        )
+                    }
+                }
+                resolvedByType[stype] = entry
+            }
+            private static func extractIp(from data: Data) -> String? {
+                data.withUnsafeBytes { raw -> String? in
+                    guard let base = raw.baseAddress else { return nil }
+                    let sa = base.assumingMemoryBound(to: sockaddr.self).pointee
+                    if sa.sa_family == sa_family_t(AF_INET) {
+                        var sin = base.assumingMemoryBound(to: sockaddr_in.self).pointee
+                        var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                        guard inet_ntop(AF_INET, &sin.sin_addr, &buf, socklen_t(INET_ADDRSTRLEN)) != nil else { return nil }
+                        let s = String(cString: buf)
+                        return (s == "127.0.0.1" || s == "0.0.0.0") ? nil : s
+                    }
+                    return nil
+                }
+            }
+        }
+
+        let serviceTypes = [
+            "_airplay._tcp.", "_raop._tcp.", "_hap._tcp.", "_homekit._tcp.",
+            "_companion-link._tcp.", "_device-info._tcp.", "_adisk._tcp.",
+            "_smb._tcp.", "_afpovertcp._tcp.", "_ssh._tcp.", "_sftp-ssh._tcp.",
+            "_http._tcp.", "_https._tcp.", "_ipp._tcp.", "_ipps._tcp.",
+            "_printer._tcp.", "_googlecast._tcp.", "_sonos._tcp.",
+            "_spotify-connect._tcp.", "_matter._tcp.", "_rdlink._tcp.",
+            "_workstation._tcp.", "_androidtvremote2._tcp.", "_mediaremotetv._tcp.",
+            "_sleep-proxy._udp.",
+        ]
+
+        let collector = Collector(lanHosts: lanHosts)
+        let doneSem = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            let rl = RunLoop.current
+            for st in serviceTypes {
+                let b = NetServiceBrowser()
+                b.delegate = collector
+                b.schedule(in: rl, forMode: .default)
+                b.searchForServices(ofType: st, inDomain: "local.")
+                collector.browsers.append(b)
+            }
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                rl.run(mode: .default, before: Date().addingTimeInterval(0.08))
+            }
+            for b in collector.browsers { b.stop() }
+            for s in collector.pendingServices { s.stop() }
+            doneSem.signal()
+        }
+        thread.start()
+        _ = doneSem.wait(timeout: .now() + timeout + 1.0)
+
+        var services: [BonjourService] = []
+        for (stype, info) in collector.resolvedByType.sorted(by: { $0.key < $1.key }) {
+            let hosts = info.hosts.values.sorted { $0.ip < $1.ip }
+            let ips = hosts.map { $0.ip }
+            let insts = info.instances.sorted()
+            if !insts.isEmpty || !ips.isEmpty {
+                services.append(BonjourService(
+                    service_type: stype,
+                    description: bonjourServiceDescription(stype),
+                    instances: insts,
+                    host_ips: ips,
+                    hosts: hosts
+                ))
+            }
+        }
+        let ms = UInt64(max(1, Date().timeIntervalSince(t0) * 1000))
+        return BonjourScanResult(scan_ms: ms, services: services)
+        #endif
+    }
+
+    private nonisolated static func mergeBonjourResults(native: BonjourScanResult, rust: BonjourScanResult?) -> BonjourScanResult {
+        var byType: [String: (desc: String, inst: Set<String>, hosts: [String: BonjourHostDetail])] = [:]
+        func ingest(_ res: BonjourScanResult) {
+            for s in res.services {
+                var cur = byType[s.service_type] ?? (s.description, Set<String>(), [:])
+                for i in s.instances { cur.inst.insert(i) }
+                for hd in (s.hosts ?? []) {
+                    if let ex = cur.hosts[hd.ip] {
+                        cur.hosts[hd.ip] = BonjourHostDetail(
+                            ip: hd.ip,
+                            hostname: hd.hostname ?? ex.hostname,
+                            mac: hd.mac ?? ex.mac,
+                            vendor: hd.vendor ?? ex.vendor,
+                            port: hd.port ?? ex.port
+                        )
+                    } else {
+                        cur.hosts[hd.ip] = hd
+                    }
+                }
+                for ip in s.host_ips where cur.hosts[ip] == nil {
+                    cur.hosts[ip] = BonjourHostDetail(ip: ip, hostname: nil, mac: nil, vendor: nil, port: nil)
+                }
+                byType[s.service_type] = cur
+            }
+        }
+        ingest(native)
+        if let rust { ingest(rust) }
+        let merged = byType.sorted(by: { $0.key < $1.key }).map { (k, v) -> BonjourService in
+            let hosts = v.hosts.values.sorted { $0.ip < $1.ip }
+            return BonjourService(
+                service_type: k,
+                description: v.desc,
+                instances: v.inst.sorted(),
+                host_ips: hosts.map { $0.ip },
+                hosts: hosts
+            )
+        }
+        return BonjourScanResult(scan_ms: max(native.scan_ms, rust?.scan_ms ?? 0), services: merged)
+    }
+
+    private nonisolated static func extractXmlTag(_ xml: String, tag: String) -> String? {
+        let open = "<\(tag)>"
+        let close = "</\(tag)>"
+        guard let r1 = xml.range(of: open), let r2 = xml.range(of: close, range: r1.upperBound..<xml.endIndex) else { return nil }
+        let val = xml[r1.upperBound..<r2.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        return val.isEmpty ? nil : val
+    }
+
+    /// Native Apple UPnP XML descriptor prober over URLSession (100% App-Store-safe local network HTTP,
+    /// works on physical iPhone/iPad even when raw SSDP multicast is blocked or VPN is active!).
+    private nonisolated static func discoverAppleNativeUpnp(knownIps: [String], wifiIp: String?) async -> UpnpScanResult {
+        let t0 = Date()
+        var targets = knownIps
+        if targets.isEmpty, let wip = wifiIp {
+            let parts = wip.split(separator: ".")
+            if parts.count == 4 {
+                targets.append("\(parts[0]).\(parts[1]).\(parts[2]).1")
+            }
+        }
+        guard !targets.isEmpty else { return UpnpScanResult(scan_ms: 0, devices: []) }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 0.75
+        cfg.timeoutIntervalForResource = 1.2
+        let session = URLSession(configuration: cfg)
+        let endpoints: [(Int, String)] = [
+            (1400, "/xml/device_description.xml"), // Sonos
+            (8008, "/ssdp/device-desc.xml"),       // Chromecast / Google TV
+            (8060, "/"),                           // Roku ECP
+            (49152, "/rootDesc.xml"),              // Routers / MiniUPnP
+            (5000, "/rootDesc.xml"),               // Synology / NAS
+            (80, "/description.xml"),              // Philips Hue / Smart Bridges
+            (8200, "/rootDesc.xml"),               // MiniDLNA
+            (52235, "/dmr/SamsungMRDesc.xml"),     // Samsung Smart TV
+        ]
+
+        let found: [UpnpDevice] = await withTaskGroup(of: UpnpDevice?.self) { group in
+            for ip in targets.prefix(20) {
+                for (port, path) in endpoints {
+                    group.addTask {
+                        guard let url = URL(string: "http://\(ip):\(port)\(path)") else { return nil }
+                        guard let (data, resp) = try? await session.data(from: url),
+                              let http = resp as? HTTPURLResponse,
+                              (200...299).contains(http.statusCode),
+                              let xml = String(data: data, encoding: .utf8),
+                              (xml.contains("<friendlyName>") || xml.contains("<deviceType>") || xml.contains("<friendly-device-name>")) else {
+                            return nil
+                        }
+                        let friendly = extractXmlTag(xml, tag: "friendlyName")
+                            ?? extractXmlTag(xml, tag: "friendly-device-name")
+                            ?? extractXmlTag(xml, tag: "modelName")
+                            ?? "UPnP Device (\(ip))"
+                        return UpnpDevice(
+                            ip: ip,
+                            friendly_name: friendly,
+                            device_type: extractXmlTag(xml, tag: "deviceType"),
+                            manufacturer: extractXmlTag(xml, tag: "manufacturer"),
+                            manufacturer_url: extractXmlTag(xml, tag: "manufacturerURL"),
+                            model_description: extractXmlTag(xml, tag: "modelDescription"),
+                            model_name: extractXmlTag(xml, tag: "modelName"),
+                            model_number: extractXmlTag(xml, tag: "modelNumber"),
+                            serial_number: extractXmlTag(xml, tag: "serialNumber"),
+                            udn: extractXmlTag(xml, tag: "UDN") ?? "http://\(ip):\(port)\(path)",
+                            location_url: url.absoluteString,
+                            server: http.value(forHTTPHeaderField: "Server") ?? "UPnP / HTTP",
+                            services: []
+                        )
+                    }
+                }
+            }
+            var out: [UpnpDevice] = []
+            for await item in group {
+                if let d = item { out.append(d) }
+            }
+            return out
+        }
+        session.invalidateAndCancel()
+        let ms = UInt64(max(1, Date().timeIntervalSince(t0) * 1000))
+        return UpnpScanResult(scan_ms: ms, devices: found)
+    }
+
+    private nonisolated static func mergeUpnpResults(rust: UpnpScanResult?, native: UpnpScanResult) -> UpnpScanResult {
+        var seen = Set<String>()
+        var out: [UpnpDevice] = []
+        for dev in (rust?.devices ?? []) + native.devices {
+            let key = "\(dev.ip)|\(dev.friendly_name.lowercased())"
+            if seen.insert(key).inserted {
+                out.append(dev)
+            }
+        }
+        out.sort { $0.ip == $1.ip ? $0.friendly_name < $1.friendly_name : $0.ip < $1.ip }
+        return UpnpScanResult(scan_ms: max(rust?.scan_ms ?? 0, native.scan_ms), devices: out)
     }
 
     static func wmoLabel(_ code: Int) -> String {

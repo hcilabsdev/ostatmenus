@@ -98,6 +98,105 @@ pub struct NetworkInterface {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VpnInfo {
+    pub active: bool,
+    pub interface: Option<String>,
+    pub protocol: Option<String>,
+    pub ipv4: Option<String>,
+    pub ipv6: Option<String>,
+}
+
+/// Detects an active VPN tunnel from enumerated OS interfaces without false positives
+/// from macOS/iOS internal link-local-only `utun0..2` (iCloud/APNs/Continuity).
+pub fn detect_vpn_from_interfaces(interfaces: &[NetworkInterface]) -> VpnInfo {
+    fn is_non_link_local_v4(ip: &str) -> bool {
+        !ip.is_empty() && !ip.starts_with("127.") && !ip.starts_with("169.254.") && ip != "0.0.0.0"
+    }
+    fn is_non_link_local_v6(ip: &str) -> bool {
+        let low = ip.to_ascii_lowercase();
+        !low.is_empty() && !low.starts_with("fe80:") && low != "::1" && low != "::"
+    }
+    fn classify_vpn(name_low: &str, ipv4: Option<&str>) -> Option<&'static str> {
+        if name_low.contains("tailscale") {
+            return Some("Tailscale");
+        }
+        if name_low.starts_with("wg") || name_low.contains("wireguard") || name_low.contains("nordlynx") || name_low.contains("mullvad") {
+            return Some("WireGuard");
+        }
+        if name_low.contains("proton") {
+            return Some("Proton VPN");
+        }
+        if name_low.contains("warp") {
+            return Some("Cloudflare WARP");
+        }
+        if name_low.starts_with("ipsec") {
+            return Some("IPsec / IKEv2");
+        }
+        if name_low.starts_with("ppp") {
+            return Some("PPP / L2TP VPN");
+        }
+        if name_low.starts_with("cscotun") || name_low.contains("anyconnect") {
+            return Some("Cisco AnyConnect");
+        }
+        if name_low.starts_with("gpd") || name_low.contains("globalprotect") {
+            return Some("GlobalProtect");
+        }
+        if name_low.starts_with("zt") || name_low.contains("zerotier") {
+            return Some("ZeroTier");
+        }
+        if name_low.starts_with("utun") || name_low.starts_with("tun") || name_low.starts_with("tap")
+            || name_low.contains("openvpn") || name_low.contains("wintun") || name_low.contains("vpn")
+        {
+            if let Some(v4) = ipv4 {
+                if v4.starts_with("100.") {
+                    if let Some(oct2) = v4.split('.').nth(1).and_then(|s| s.parse::<u8>().ok()) {
+                        if (64..=127).contains(&oct2) {
+                            return Some("Tailscale / CGNAT VPN");
+                        }
+                    }
+                }
+            }
+            return Some("VPN Tunnel");
+        }
+        None
+    }
+
+    // Prefer interfaces with a routable IPv4 tunnel address over IPv6-only tunnels
+    let mut best: Option<(u8, VpnInfo)> = None;
+    for iface in interfaces {
+        if !iface.is_up {
+            continue;
+        }
+        let low = iface.name.to_ascii_lowercase();
+        let has_v4 = iface.ipv4.as_deref().map(is_non_link_local_v4).unwrap_or(false);
+        let has_v6 = iface.ipv6.as_deref().map(is_non_link_local_v6).unwrap_or(false);
+        let Some(proto) = classify_vpn(&low, iface.ipv4.as_deref()) else {
+            continue;
+        };
+        // Guard against Apple's idle link-local-only utun0..3 interfaces (no IPv4, only fe80::)
+        if !has_v4 && !has_v6 {
+            continue;
+        }
+        let score: u8 = if has_v4 { 4 } else { 2 }
+            + if proto != "VPN Tunnel" { 2 } else { 0 }
+            + if iface.total_rx_bytes + iface.total_tx_bytes > 0 { 1 } else { 0 };
+        if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+            best = Some((
+                score,
+                VpnInfo {
+                    active: true,
+                    interface: Some(iface.name.clone()),
+                    protocol: Some(proto.to_string()),
+                    ipv4: if has_v4 { iface.ipv4.clone() } else { None },
+                    ipv6: if has_v6 { iface.ipv6.clone() } else { None },
+                },
+            ));
+        }
+    }
+    best.map(|(_, v)| v).unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NetworkStats {
     pub primary_interface: Option<String>,
     pub public_ip: Option<String>,
@@ -109,6 +208,8 @@ pub struct NetworkStats {
     pub interfaces: Vec<NetworkInterface>,
     #[serde(default)]
     pub sockets: SocketStats,
+    #[serde(default)]
+    pub vpn: VpnInfo,
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -479,6 +580,7 @@ impl NetworkCollector {
         });
 
         let (ping, wifi, top_processes, sockets) = self.poll_background();
+        let vpn = detect_vpn_from_interfaces(&list);
 
         NetworkStats {
             primary_interface: primary,
@@ -490,6 +592,7 @@ impl NetworkCollector {
             total_tx_bytes_per_sec: total_tx_rate,
             interfaces: list,
             sockets,
+            vpn,
         }
     }
 }
@@ -648,4 +751,56 @@ fn sample_wifi_stats() -> WifiStats {
         }
     }
     stats
+}
+
+#[cfg(test)]
+mod vpn_tests {
+    use super::*;
+
+    #[test]
+    fn vpn_detection_avoids_apple_utun_false_positives_and_detects_real_tunnels() {
+        // Idle Apple internal utun0..2 (link-local fe80 only) MUST NOT trigger VPN
+        let idle = vec![
+            NetworkInterface {
+                name: "en0".into(),
+                is_primary: true,
+                is_up: true,
+                ipv4: Some("198.51.100.20".into()),
+                ..Default::default()
+            },
+            NetworkInterface {
+                name: "utun0".into(),
+                is_up: true,
+                ipv4: None,
+                ipv6: Some("fe80::1234".into()),
+                ..Default::default()
+            },
+        ];
+        assert!(!detect_vpn_from_interfaces(&idle).active);
+
+        // Tailscale / CGNAT utun4 with 100.x IPv4 MUST trigger VPN
+        let mut ts = idle.clone();
+        ts.push(NetworkInterface {
+            name: "utun4".into(),
+            is_up: true,
+            ipv4: Some("100.88.12.5".into()),
+            ..Default::default()
+        });
+        let v = detect_vpn_from_interfaces(&ts);
+        assert!(v.active);
+        assert_eq!(v.interface.as_deref(), Some("utun4"));
+        assert_eq!(v.protocol.as_deref(), Some("Tailscale / CGNAT VPN"));
+        assert_eq!(v.ipv4.as_deref(), Some("100.88.12.5"));
+
+        // WireGuard wg0 MUST trigger WireGuard
+        let wg = vec![NetworkInterface {
+            name: "wg0".into(),
+            is_up: true,
+            ipv4: Some("10.66.0.2".into()),
+            ..Default::default()
+        }];
+        let vw = detect_vpn_from_interfaces(&wg);
+        assert!(vw.active);
+        assert_eq!(vw.protocol.as_deref(), Some("WireGuard"));
+    }
 }

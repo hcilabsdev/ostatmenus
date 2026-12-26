@@ -589,14 +589,20 @@ fn render_frame(
     };
     let ins = &snap.insights;
     let health_badge = format!("♥ {} {}", ins.health_score, ins.grade);
+    let vpn_top = if snap.network.vpn.active {
+        format!("  🔒VPN:{}", snap.network.vpn.interface.as_deref().unwrap_or("ON"))
+    } else {
+        String::new()
+    };
     let left_hdr = format!(
-        " ◆ OpenStatMenus  ·  {}  ·  {}  ·  CPU {:>3.0}%  MEM {:>3.0}%  NET ↓{} ↑{}  {}{}",
+        " ◆ OpenStatMenus  ·  {}  ·  {}  ·  CPU {:>3.0}%  MEM {:>3.0}%  NET ↓{} ↑{}{}  {}{}",
         snap.cpu.brand,
         health_badge,
         snap.cpu.total_pct,
         snap.memory.used_pct,
         fmt_rate(snap.network.total_rx_bytes_per_sec),
         fmt_rate(snap.network.total_tx_bytes_per_sec),
+        vpn_top,
         bat_top,
         if snap.weather.available {
             format!("  {} {}", snap.weather.location_name, fmt_temp(snap.weather.temp_c, st.fahrenheit))
@@ -1309,7 +1315,12 @@ fn render_frame(
         if let Some(ni) = &st.net_info_data {
             let iw = ow.saturating_sub(4);
             let dns4 = if ni.connection.dns_servers_v4.is_empty() { "N/A".to_string() } else { ni.connection.dns_servers_v4.join(", ") };
-            g.put_str(ox + 2, oy + 1, &format!("Gateway IPv4: {}   DNS: {}   Proxy: {}", ni.connection.default_gateway_v4.as_deref().unwrap_or("N/A"), dns4, ni.connection.http_proxy.as_deref().unwrap_or("N/A")), pal.accent, pal.panel_bg, true, iw);
+            let vpn_tag = if ni.vpn.active {
+                format!("  [🔒 VPN ACTIVE: {} ({}) {}]", ni.vpn.protocol.as_deref().unwrap_or("VPN"), ni.vpn.interface.as_deref().unwrap_or("tun"), ni.vpn.ipv4.as_deref().unwrap_or(""))
+            } else {
+                String::new()
+            };
+            g.put_str(ox + 2, oy + 1, &format!("Gateway IPv4: {}   DNS: {}   Proxy: {}{}", ni.connection.default_gateway_v4.as_deref().unwrap_or("N/A"), dns4, ni.connection.http_proxy.as_deref().unwrap_or("N/A"), vpn_tag), if ni.vpn.active { pal.good } else { pal.accent }, pal.panel_bg, true, iw);
             g.put_str(ox + 2, oy + 2, &format!("Wi-Fi ({}) : {} / {}  SSID: {}  BSSID: {} ({})", ni.wifi.interface, ni.wifi.ipv4.as_deref().unwrap_or("N/A"), ni.wifi.subnet_mask.as_deref().unwrap_or("—"), ni.wifi.ssid.as_deref().unwrap_or("N/A"), ni.wifi.bssid.as_deref().unwrap_or("N/A"), ni.wifi.vendor.as_deref().unwrap_or("—")), pal.text, pal.panel_bg, false, iw);
             g.put_str(ox + 2, oy + 3, &format!("Since Boot  : RX {}  ·  TX {}  ·  IPv6: {}", fmt_bytes(ni.wifi.rx_since_boot_bytes), fmt_bytes(ni.wifi.tx_since_boot_bytes), ni.wifi.ipv6_addresses.first().map(|s| s.as_str()).unwrap_or("N/A")), pal.subtext, pal.panel_bg, false, iw);
             let max_h = oh.saturating_sub(8);

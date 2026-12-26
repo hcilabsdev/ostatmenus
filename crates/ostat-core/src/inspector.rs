@@ -402,7 +402,7 @@ fn rdns_lookup_cached(ip: &str) -> String {
         {
             use std::net::IpAddr;
             if let Ok(addr) = ip.parse::<IpAddr>() {
-                let mut host_buf = [0i8; 256];
+                let mut host_buf = [0 as libc::c_char; 256];
                 let ok = match addr {
                     IpAddr::V4(v4) => {
                         let mut sin: libc::sockaddr_in = unsafe { std::mem::zeroed() };
@@ -413,7 +413,7 @@ fn rdns_lookup_cached(ip: &str) -> String {
                                 (&sin as *const libc::sockaddr_in).cast(),
                                 std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
                                 host_buf.as_mut_ptr(),
-                                host_buf.len() as libc::socklen_t,
+                                host_buf.len() as _,
                                 std::ptr::null_mut(),
                                 0,
                                 libc::NI_NAMEREQD,
@@ -429,7 +429,7 @@ fn rdns_lookup_cached(ip: &str) -> String {
                                 (&sin6 as *const libc::sockaddr_in6).cast(),
                                 std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
                                 host_buf.as_mut_ptr(),
-                                host_buf.len() as libc::socklen_t,
+                                host_buf.len() as _,
                                 std::ptr::null_mut(),
                                 0,
                                 libc::NI_NAMEREQD,

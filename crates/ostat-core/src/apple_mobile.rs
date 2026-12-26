@@ -645,7 +645,7 @@ impl NetworkCollector {
         let mut total_tx = 0.0;
         let mut interfaces: Vec<NetworkInterface> = if_map
             .into_values()
-            .filter(|i| i.is_up && (i.ipv4.is_some() || i.total_rx_bytes > 0))
+            .filter(|i| i.is_up && (i.ipv4.is_some() || i.ipv6.is_some() || i.total_rx_bytes > 0))
             .map(|mut i| {
                 let (prx, ptx) = self
                     .prev_if
@@ -674,6 +674,8 @@ impl NetworkCollector {
             f.is_primary = true;
         }
 
+        let vpn = crate::network::detect_vpn_from_interfaces(&interfaces);
+
         NetworkStats {
             primary_interface: primary,
             public_ip,
@@ -698,6 +700,7 @@ impl NetworkCollector {
             total_tx_bytes_per_sec: total_tx,
             interfaces,
             sockets: SocketStats::default(),
+            vpn,
         }
     }
 }

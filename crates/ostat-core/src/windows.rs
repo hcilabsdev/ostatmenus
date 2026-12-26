@@ -1411,6 +1411,8 @@ impl NetworkCollector {
             (PingStats::default(), WifiStats::default())
         };
 
+        let vpn = crate::network::detect_vpn_from_interfaces(&interfaces);
+
         NetworkStats {
             primary_interface: primary,
             public_ip,
@@ -1421,6 +1423,7 @@ impl NetworkCollector {
             total_tx_bytes_per_sec: total_tx,
             interfaces,
             sockets: SocketStats::default(),
+            vpn,
         }
     }
 }

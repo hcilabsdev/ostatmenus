@@ -26,6 +26,13 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 
+data class VpnStatus(
+    val active: Boolean = false,
+    val ifaceName: String? = null,
+    val protocol: String? = null,
+    val ipv4: String? = null,
+)
+
 data class PowerProcessResult(
     val rows: List<ProcessRow>,
     val totalCount: Int,
@@ -978,5 +985,36 @@ object AndroidPowerTelemetry {
         cachedHostTrafficSource = srcLbl
         cachedHostTrafficMs = nowMono
         return flows to srcLbl
+    }
+
+    /**
+     * Authoritative Android VPN detection via ConnectivityManager `TRANSPORT_VPN`
+     * + active tunnel LinkProperties (works identically on Store & Power Editions!).
+     */
+    fun detectAndroidVpn(ctx: Context): VpnStatus {
+        return runCatching {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            @Suppress("DEPRECATION")
+            val nets = cm.allNetworks
+            for (net in nets) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                val lp = cm.getLinkProperties(net)
+                val ifName = lp?.interfaceName?.takeIf { it.isNotBlank() } ?: "tun0"
+                val v4 = lp?.linkAddresses?.firstOrNull {
+                    it.address is java.net.Inet4Address && !it.address.isLoopbackAddress
+                }?.address?.hostAddress
+                val low = ifName.lowercase()
+                val proto = when {
+                    low.contains("wg") || low.contains("wireguard") -> "WireGuard"
+                    low.contains("tailscale") || (v4?.startsWith("100.") == true) -> "Tailscale / CGNAT VPN"
+                    low.startsWith("ppp") -> "PPP / L2TP VPN"
+                    low.startsWith("ipsec") -> "IPsec / IKEv2"
+                    else -> "Android VPN Tunnel"
+                }
+                return VpnStatus(active = true, ifaceName = ifName, protocol = proto, ipv4 = v4)
+            }
+            VpnStatus()
+        }.getOrDefault(VpnStatus())
     }
 }

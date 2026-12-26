@@ -141,6 +141,8 @@ pub struct NetworkAnalyzerInfo {
     pub data_sim: Option<CellularAnalyzerInfo>,
     pub non_data_sim_type: Option<String>,
     pub interfaces: Vec<DetailedInterfaceInfo>,
+    #[serde(default)]
+    pub vpn: crate::network::VpnInfo,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -167,7 +169,7 @@ pub fn collect_network_info() -> NetworkAnalyzerInfo {
         .or_else(|| {
             interfaces
                 .iter()
-                .find(|i| i.is_up && i.ipv4.is_some() && i.kind != "Loopback" && i.kind != "Cellular")
+                .find(|i| i.is_up && i.ipv4.is_some() && i.kind != "Loopback" && i.kind != "Cellular" && i.kind != "VPN")
         });
 
     let mut wifi = WifiAnalyzerInfo::default();
@@ -204,6 +206,22 @@ pub fn collect_network_info() -> NetworkAnalyzerInfo {
         tx_since_boot_bytes: c.tx_since_boot_bytes,
     });
 
+    let net_ifaces_for_vpn: Vec<crate::network::NetworkInterface> = interfaces
+        .iter()
+        .map(|i| crate::network::NetworkInterface {
+            name: i.name.clone(),
+            is_primary: false,
+            is_up: i.is_up,
+            ipv4: i.ipv4.clone(),
+            ipv6: i.ipv6_addresses.iter().find(|v| !v.to_ascii_lowercase().starts_with("fe80:")).cloned(),
+            rx_bytes_per_sec: 0.0,
+            tx_bytes_per_sec: 0.0,
+            total_rx_bytes: i.rx_since_boot_bytes,
+            total_tx_bytes: i.tx_since_boot_bytes,
+        })
+        .collect();
+    let vpn = crate::network::detect_vpn_from_interfaces(&net_ifaces_for_vpn);
+
     NetworkAnalyzerInfo {
         timestamp,
         connection: ConnectionInfo {
@@ -219,6 +237,7 @@ pub fn collect_network_info() -> NetworkAnalyzerInfo {
         data_sim,
         non_data_sim_type: None,
         interfaces,
+        vpn,
     }
 }
 
@@ -265,6 +284,21 @@ fn http_get_plain_body(host: &str, port: u16, path: &str, want_v6: bool) -> Opti
 pub fn format_network_info_report(info: &NetworkAnalyzerInfo) -> String {
     let mut out = String::new();
     out.push_str(&format!("OpenStatMenus Network Analyzer ({})\n\n", info.timestamp));
+    if info.vpn.active {
+        out.push_str("VPN Tunnel (ACTIVE)\n");
+        out.push_str(&format!(
+            "- Protocol / Interface: {} ({})\n",
+            info.vpn.protocol.as_deref().unwrap_or("VPN"),
+            info.vpn.interface.as_deref().unwrap_or("tunnel")
+        ));
+        if let Some(ref v4) = info.vpn.ipv4 {
+            out.push_str(&format!("- Tunnel IPv4: {v4}\n"));
+        }
+        if let Some(ref v6) = info.vpn.ipv6 {
+            out.push_str(&format!("- Tunnel IPv6: {v6}\n"));
+        }
+        out.push('\n');
+    }
     out.push_str("Connection\n");
     out.push_str(&format!(
         "- Default Gateway IP: {}\n",
@@ -2551,16 +2585,29 @@ fn fetch_http_url_plain(url: &str) -> Option<String> {
 }
 
 /// Discovers UPnP / SSDP devices on the LAN and parses their XML device descriptors.
+/// Uses BOTH multicast SSDP (239.255.255.250:1900 pinned to physical Wi-Fi/LAN) AND
+/// unicast SSDP M-SEARCH across the local subnet + direct UPnP XML descriptor probing
+/// so discovery works reliably on iOS (where raw multicast is kernel-restricted without
+/// Apple's special multicast entitlement) and even while a VPN tunnel is active!
 pub fn discover_upnp_devices(timeout_ms: u64) -> UpnpScanResult {
     let t0 = Instant::now();
     let mut locs: BTreeMap<String, (String, Option<String>)> = BTreeMap::new(); // location -> (ip, server)
+    let net_info = collect_network_info();
+    let wifi_ip4 = net_info.wifi.ipv4.as_deref().and_then(|s| s.parse::<Ipv4Addr>().ok());
+    let gw_ip4 = net_info.connection.default_gateway_v4.as_deref().and_then(|s| s.parse::<Ipv4Addr>().ok());
 
-    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
-        let _ = sock.set_read_timeout(Some(Duration::from_millis(250)));
+    let bind_addr = wifi_ip4
+        .map(|ip| format!("{ip}:0"))
+        .unwrap_or_else(|| "0.0.0.0:0".to_string());
+    let sock_opt = UdpSocket::bind(&bind_addr).or_else(|_| UdpSocket::bind("0.0.0.0:0"));
+
+    if let Ok(sock) = sock_opt {
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(200)));
         let _ = sock.set_multicast_ttl_v4(4);
-        // Pin SSDP multicast egress to the active Wi-Fi/LAN IPv4 (critical on iOS dual-SIM!)
+        let _ = sock.set_broadcast(true);
+        // Pin SSDP multicast egress to the physical Wi-Fi/LAN IPv4 (critical on iOS dual-SIM & VPN!)
         #[cfg(unix)]
-        if let Some(ip4) = collect_network_info().wifi.ipv4.and_then(|s| s.parse::<Ipv4Addr>().ok()) {
+        if let Some(ip4) = wifi_ip4 {
             unsafe {
                 use std::os::unix::io::AsRawFd;
                 let addr = libc::in_addr { s_addr: u32::from(ip4).to_be() };
@@ -2593,6 +2640,27 @@ pub fn discover_upnp_devices(timeout_ms: u64) -> UpnpScanResult {
         );
         let _ = sock.send_to(req2.as_bytes(), ssdp_dest);
 
+        // Unicast SSDP M-SEARCH to gateway & local /24 hosts (works on iOS without multicast entitlement!)
+        if let Some(base_ip) = wifi_ip4.or(gw_ip4) {
+            let octs = base_ip.octets();
+            if let Some(gw) = gw_ip4 {
+                let u_req = format!(
+                    "M-SEARCH * HTTP/1.1\r\nHOST: {gw}:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: upnp:rootdevice\r\n\r\n"
+                );
+                let _ = sock.send_to(u_req.as_bytes(), SocketAddr::from((gw, 1900)));
+            }
+            for last in 1u8..=254u8 {
+                if last == octs[3] {
+                    continue;
+                }
+                let target = Ipv4Addr::new(octs[0], octs[1], octs[2], last);
+                let _ = sock.send_to(req2.as_bytes(), SocketAddr::from((target, 1900)));
+            }
+            // Also try subnet directed broadcast
+            let bcast = Ipv4Addr::new(octs[0], octs[1], octs[2], 255);
+            let _ = sock.send_to(req2.as_bytes(), SocketAddr::from((bcast, 1900)));
+        }
+
         let deadline = Instant::now() + Duration::from_millis(timeout_ms.clamp(800, 3000));
         let mut buf = [0u8; 4096];
         while Instant::now() < deadline {
@@ -2618,6 +2686,56 @@ pub fn discover_upnp_devices(timeout_ms: u64) -> UpnpScanResult {
                 _ => continue,
             }
         }
+    }
+
+    // Fallback direct HTTP UPnP XML probe on gateway + ARP neighbors (catches Chromecast, Sonos, Hue, routers when UDP 1900 is filtered)
+    if locs.len() < 2 {
+        let mut probe_ips: Vec<String> = Vec::new();
+        if let Some(gw) = gw_ip4 {
+            probe_ips.push(gw.to_string());
+        }
+        for (ip, _) in read_arp_table() {
+            if !probe_ips.contains(&ip) && probe_ips.len() < 16 {
+                probe_ips.push(ip);
+            }
+        }
+        let found_locs: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+        let mut phandles = Vec::new();
+        let candidates: &[(u16, &str)] = &[
+            (1400, "/xml/device_description.xml"), // Sonos
+            (8008, "/ssdp/device-desc.xml"),       // Chromecast / Google TV
+            (49152, "/rootDesc.xml"),              // MiniUPnP / Routers
+            (5000, "/rootDesc.xml"),               // Synology / MiniUPnP
+            (80, "/description.xml"),              // Philips Hue / Smart Bridges
+            (8200, "/rootDesc.xml"),               // MiniDLNA
+        ];
+        for ip in probe_ips {
+            let fl = Arc::clone(&found_locs);
+            phandles.push(thread::spawn(move || {
+                let Ok(ip_addr) = ip.parse::<IpAddr>() else { return };
+                for &(port, path) in candidates {
+                    if TcpStream::connect_timeout(&SocketAddr::new(ip_addr, port), Duration::from_millis(180)).is_ok() {
+                        if let Some(body) = http_get_plain_body(&ip, port, path, false) {
+                            if body.contains("<friendlyName>") || body.contains("<deviceType>") {
+                                let url = format!("http://{ip}:{port}{path}");
+                                if let Ok(mut g) = fl.lock() {
+                                    g.push((url, ip.clone()));
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }));
+        }
+        for h in phandles {
+            let _ = h.join();
+        }
+        if let Ok(g) = found_locs.lock() {
+            for (url, ip) in g.iter() {
+                locs.entry(url.clone()).or_insert((ip.clone(), Some("HTTP UPnP Probe".into())));
+            }
+        };
     }
 
     // Fetch each unique LOCATION XML concurrently

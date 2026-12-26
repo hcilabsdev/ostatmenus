@@ -242,6 +242,16 @@ def check_parity_matrix() -> Tuple[str, str]:
             ["rust_core", "desktop", "gnome", "apple", "android"],
             r"IS_POWER_EDITION|feature = \"power\"|isPowerEdition|InspectElevated|inspect_elevated",
         ),
+        (
+            "VPN Awareness & Clear Active VPN Indicator",
+            ["rust_core", "desktop", "gnome", "tui", "apple", "watchos", "android"],
+            r"detect_vpn_from_interfaces|detectAndroidVpn|vpnActive|VPN ACTIVE|🔒 VPN|🔒VPN",
+        ),
+        (
+            "iOS Native Bonjour + Unicast/HTTP UPnP Discovery",
+            ["rust_core", "apple"],
+            r"discoverAppleNativeBonjour|discoverAppleNativeUpnp|Unicast SSDP M-SEARCH",
+        ),
     ]
 
     cache = {}
@@ -330,6 +340,15 @@ def check_brand_and_compliance() -> Tuple[str, str]:
     ]:
         if "OpenStatMenus" not in (ROOT / rel).read_text(errors="ignore"):
             failures.append(f"Brand label 'OpenStatMenus' missing in {rel}")
+
+    # 5. iOS Info.plist Local Network & Bonjour Service declarations (required for native iOS Bonjour!)
+    info_plist = ROOT / "apple-app/Info.plist"
+    if info_plist.exists():
+        ptxt = info_plist.read_text(errors="ignore")
+        if "NSLocalNetworkUsageDescription" not in ptxt or "NSBonjourServices" not in ptxt:
+            failures.append("apple-app/Info.plist missing NSLocalNetworkUsageDescription or NSBonjourServices")
+        elif ptxt.count("._tcp") < 12:
+            failures.append("apple-app/Info.plist NSBonjourServices list unexpectedly sparse (< 12 TCP types)")
 
     if failures:
         return "FAIL", "\n".join(failures)

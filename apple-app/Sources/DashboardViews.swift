@@ -96,6 +96,15 @@ struct LiveTickerStrip: View {
                         value: "↓\(OStatFmt.rate(s.network.total_rx_bytes_per_sec))",
                         tint: t.accent
                     )
+                    if engine.vpnActive {
+                        tickerPill(
+                            module: .network,
+                            icon: "lock.shield.fill",
+                            title: "VPN",
+                            value: engine.vpnInterface?.uppercased() ?? "ON",
+                            tint: Color(red: 0.22, green: 0.86, blue: 0.64)
+                        )
+                    }
                     tickerPill(
                         module: .power,
                         icon: engine.nativeBatteryCharging ? "bolt.fill" : "battery.100",
@@ -1398,6 +1407,46 @@ struct ModuleDetailView: View {
 
     // MARK: Network
 
+    private var vpnBannerCard: some View {
+        let proto = engine.vpnProtocol ?? "VPN Tunnel"
+        let iface = engine.vpnInterface ?? "tunnel"
+        let tip = engine.vpnIpv4
+        return HStack(spacing: 10) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(Color(red: 0.22, green: 0.88, blue: 0.64))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("VPN ACTIVE")
+                        .font(.system(size: 11, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Color(red: 0.22, green: 0.88, blue: 0.64))
+                    Text("· \(proto) (\(iface))")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(engine.theme.primaryText)
+                        .lineLimit(1)
+                }
+                Text(
+                    (tip.map { "Tunnel \($0) · " } ?? "") +
+                    "WAN IP, DNS, Ping, Route & Speed traverse VPN; LAN uses physical Wi-Fi."
+                )
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(engine.theme.secondaryText)
+                .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(red: 0.14, green: 0.72, blue: 0.52).opacity(engine.theme.isLight ? 0.16 : 0.18))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color(red: 0.22, green: 0.88, blue: 0.64).opacity(0.45), lineWidth: 1)
+                )
+        )
+    }
+
     private var networkSection: some View {
         let tabs: [(Int, String, String)] = [
             (0, "Traffic", "waveform.path.ecg"),
@@ -1408,6 +1457,9 @@ struct ModuleDetailView: View {
             (5, "Ports", "network"),
         ]
         return VStack(spacing: 14) {
+            if engine.vpnActive {
+                vpnBannerCard
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
                     ForEach(tabs, id: \.0) { idx, title, icon in

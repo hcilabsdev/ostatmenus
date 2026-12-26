@@ -1817,6 +1817,7 @@ fn render_network_panel(
         return render_inspector_panel(ui, pal, w, tab_bar_h, true);
     }
 
+    let vpn_h = if snap.network.vpn.active { 46.0 } else { 0.0 };
     let wave_h = 138.0;
     let sankey_h = 172.0;
     let wifi_h = if snap.network.wifi.connected { 46.0 } else { 0.0 };
@@ -1833,6 +1834,7 @@ fn render_network_panel(
     let h = 12.0
         + tab_bar_h
         + 6.0
+        + if vpn_h > 0.0 { vpn_h + 8.0 } else { 0.0 }
         + wave_h
         + 8.0
         + sankey_h
@@ -1855,6 +1857,21 @@ fn render_network_panel(
 
     draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
+
+    // 0. Clear VPN Active Banner Card (when VPN tunnel is active!)
+    if snap.network.vpn.active {
+        c.draw_glass_card(10.0, y - vpn_h, w - 20.0, vpn_h, 10.0, pal.good.with_alpha(0.16), pal.good.with_alpha(0.55), pal.specular);
+        let proto = snap.network.vpn.protocol.as_deref().unwrap_or("VPN Tunnel");
+        let ifn = snap.network.vpn.interface.as_deref().unwrap_or("tunnel");
+        c.draw_text(&format!("🔒 VPN ACTIVE · {proto}"), 22.0, y - 17.5, 9.2, true, pal.good);
+        c.draw_text_right(ifn, w - 22.0, y - 17.5, 8.8, true, true, pal.text_primary);
+        let sub = match snap.network.vpn.ipv4.as_deref() {
+            Some(ip) => format!("Tunnel {ip} · WAN/DNS/Route via VPN · LAN via Wi-Fi"),
+            None => "WAN IP, DNS, Ping & Route traverse VPN tunnel".to_string(),
+        };
+        c.draw_mono(&trunc_label(&sub, 44), 22.0, y - 35.0, 8.0, false, pal.text_secondary);
+        y -= vpn_h + 8.0;
+    }
 
     // 1. Centered Mirrored Bandwidth Waveform Card (Screenshot 5!)
     let net_wave_rect = CGRect::new(10.0, y - wave_h, w - 20.0, wave_h);
@@ -2325,6 +2342,7 @@ fn render_network_tools_panel(
     draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
+
     // 1. Target & Tool Control Card
     let (target_host, target_mac) = resolve_net_tool_target(ui);
     c.draw_glass_card(10.0, y - ctrl_h, w - 20.0, ctrl_h, 10.0, pal.card_bg, pal.border, pal.specular);
@@ -2650,6 +2668,7 @@ fn render_network_info_panel(
     draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
+
     // 1. Connection Information Card
     c.draw_glass_card(10.0, y - conn_h, w - 20.0, conn_h, 10.0, pal.card_bg, pal.border, pal.specular);
     c.draw_text("CONNECTION", 22.0, y - 18.0, 9.5, true, pal.text_muted);
@@ -2835,6 +2854,7 @@ fn render_network_lan_panel(
 
     draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
+
 
     // 1. Mode Switcher + On-Demand Scan / Stop Button + Progress Bar
     c.draw_glass_card(10.0, y - hdr_h, w - 20.0, hdr_h, 10.0, pal.card_bg, pal.border, pal.specular);

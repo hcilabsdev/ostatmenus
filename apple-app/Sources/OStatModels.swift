@@ -189,11 +189,25 @@ struct NetworkInterface: Decodable, Identifiable {
     let total_tx_bytes: UInt64
 }
 
+struct VpnInfo: Decodable {
+    let active: Bool
+    let interface: String?
+    let protocolName: String?
+    let ipv4: String?
+    let ipv6: String?
+
+    enum CodingKeys: String, CodingKey {
+        case active, interface, ipv4, ipv6
+        case protocolName = "protocol"
+    }
+}
+
 struct NetworkStats: Decodable {
     let primary_interface: String?
     let total_rx_bytes_per_sec: Double
     let total_tx_bytes_per_sec: Double
     let interfaces: [NetworkInterface]
+    let vpn: VpnInfo?
 }
 
 struct SensorReading: Decodable, Identifiable {
@@ -427,6 +441,7 @@ struct NetworkAnalyzerInfo: Decodable {
     var data_sim: NetCellularAnalyzerInfo?
     var non_data_sim_type: String?
     var interfaces: [NetDetailedInterfaceInfo]
+    var vpn: VpnInfo?
 }
 
 struct ExternalIpResult: Decodable {
