@@ -27,6 +27,7 @@ done
 
 # Apple Watch Ultra (Gen 1) & Series 4–8 / SE use arm64_32 (ILP32); fat-lipo arm64 + arm64_32 for universal watchOS support!
 WATCH_LIB="$ROOT/target/aarch64-apple-watchos/release/libostat_mobile.a"
+WATCH_SIM_LIB="$ROOT/target/aarch64-apple-watchos-sim/release/libostat_mobile.a"
 if rustup toolchain list 2>/dev/null | grep -q '^nightly'; then
     echo "==> Building arm64_32-apple-watchos (Apple Watch Ultra Gen 1 / Series 4–8 / SE)..."
     cargo +nightly build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"} -Z build-std=std,panic_abort --target arm64_32-apple-watchos
@@ -36,9 +37,18 @@ if rustup toolchain list 2>/dev/null | grep -q '^nightly'; then
         "$ROOT/target/arm64_32-apple-watchos/release/libostat_mobile.a" \
         -output "$ROOT/target/watchos-universal/libostat_mobile.a"
     WATCH_LIB="$ROOT/target/watchos-universal/libostat_mobile.a"
+
+    echo "==> Building x86_64-apple-watchos-sim (universal watchOS Simulator arm64 + x86_64)..."
+    cargo +nightly build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"} -Z build-std=std,panic_abort --target x86_64-apple-watchos-sim
+    mkdir -p "$ROOT/target/watchos-sim-universal"
+    lipo -create \
+        "$ROOT/target/aarch64-apple-watchos-sim/release/libostat_mobile.a" \
+        "$ROOT/target/x86_64-apple-watchos-sim/release/libostat_mobile.a" \
+        -output "$ROOT/target/watchos-sim-universal/libostat_mobile.a"
+    WATCH_SIM_LIB="$ROOT/target/watchos-sim-universal/libostat_mobile.a"
 fi
 
-echo "==> Creating universal OStatMobile.xcframework (8 slices, universal arm64+arm64_32 watchOS)..."
+echo "==> Creating universal OStatMobile.xcframework (8 slices, universal arm64+arm64_32 watchOS & arm64+x86_64 watchOS-sim)..."
 rm -rf "$OUT"
 mkdir -p "$(dirname "$OUT")"
 
@@ -50,7 +60,7 @@ xcodebuild -create-xcframework \
     -library "$ROOT/target/aarch64-apple-visionos/release/libostat_mobile.a" -headers "$HEADERS" \
     -library "$ROOT/target/aarch64-apple-visionos-sim/release/libostat_mobile.a" -headers "$HEADERS" \
     -library "$WATCH_LIB" -headers "$HEADERS" \
-    -library "$ROOT/target/aarch64-apple-watchos-sim/release/libostat_mobile.a" -headers "$HEADERS" \
+    -library "$WATCH_SIM_LIB" -headers "$HEADERS" \
     -output "$OUT"
 
 echo "Done! Created $OUT"
