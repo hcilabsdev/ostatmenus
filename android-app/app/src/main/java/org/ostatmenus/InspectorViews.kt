@@ -296,10 +296,10 @@ private fun catColor(cat: String): Color {
 
 private fun tagColor(tag: String, theme: GlassTheme): Color = when (tag) {
     "LISTEN" -> Color(0xFF47DB8F)
-    "ESTABLISHED" -> theme.accent
+    "ESTABLISHED", "RX" -> theme.accent
     "UDP", "Database" -> Color(0xFFFAB342)
     "LOCK" -> Color(0xFFF55775)
-    "RW" -> theme.secondary
+    "RW", "TX" -> theme.secondary
     else -> Color(0xFFA88AFA)
 }
 
@@ -692,6 +692,8 @@ private fun PortScanLiveProgressBox(
 @Composable
 fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var subTab by remember { mutableIntStateOf(0) } // 0 Traffic, 1 Info, 2 LAN, 3 Tools, 4 Speed, 5 Ports
+    var trafficSankeyMode by remember { mutableIntStateOf(0) } // 0 Interfaces (Boot), 1 Live Rate, 2 Top Apps (24h)
+    var appTrafficFlows by remember { mutableStateOf<List<FlowRibbon>>(emptyList()) }
     var inspector by remember { mutableStateOf<InspectorData?>(null) }
     var portsSource by remember { mutableStateOf("App Sandbox") }
     var portsEscMsg by remember { mutableStateOf<String?>(null) }
@@ -1110,7 +1112,83 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
         }
 
         when (subTab) {
-            0 -> NetworkGlassCard(t, theme)
+            0 -> {
+                NetworkGlassCard(t, theme)
+                LaunchedEffect(trafficSankeyMode, privGen) {
+                    if (trafficSankeyMode == 2) {
+                        appTrafficFlows = withContext(Dispatchers.IO) {
+                            AndroidPowerTelemetry.collectAppTrafficFlows(ctx)
+                        }
+                    }
+                }
+                val trafficFlows = remember(trafficSankeyMode, t.netRxBps, t.netTxBps, t.netTotalRx, t.netTotalTx, appTrafficFlows) {
+                    when (trafficSankeyMode) {
+                        1 -> AndroidPowerTelemetry.collectInterfaceTrafficFlows(t, liveRate = true)
+                        2 -> appTrafficFlows
+                        else -> AndroidPowerTelemetry.collectInterfaceTrafficFlows(t, liveRate = false)
+                    }
+                }
+                GlassCardBox(
+                    "TRAFFIC FLOW SANKEY",
+                    when (trafficSankeyMode) {
+                        1 -> "↓${fmtNetRate(t.netRxBps)} · ↑${fmtNetRate(t.netTxBps)}"
+                        2 -> "24h Per-App"
+                        else -> "Boot Volume"
+                    },
+                    theme
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0 to "Interfaces", 1 to "Live", 2 to "Top Apps").forEach { (m, l) ->
+                            val act = trafficSankeyMode == m
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
+                                    .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
+                                    .clickable { trafficSankeyMode = m }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                        }
+                    }
+                    if (trafficSankeyMode == 2 && BuildConfig.IS_POWER_EDITION && !AndroidPowerTelemetry.hasUsageAccess(ctx)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFFFAAD42).copy(alpha = 0.16f))
+                                .clickable { AndroidPowerTelemetry.openUsageAccessSettings(ctx) }
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                "Unlock Per-App Traffic Flow (Usage Access) →",
+                                color = Color(0xFFFAAD42),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    SankeyDiagramCanvas(
+                        flows = trafficFlows,
+                        theme = theme,
+                        emptyMsg = if (trafficSankeyMode == 2) {
+                            "Grant Usage Access in Power Edition to map 24h per-app Download / Upload ribbons."
+                        } else {
+                            "Waiting for active network traffic…"
+                        }
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(theme.accent))
+                            Text("↓ Download (RX)", color = theme.textSecondary, fontSize = 10.sp)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(theme.secondary))
+                            Text("↑ Upload (TX)", color = theme.textSecondary, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
             1 -> {
                 val conn = netInfoJson?.optJSONObject("connection")
                 val wifi = netInfoJson?.optJSONObject("wifi")

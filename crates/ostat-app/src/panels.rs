@@ -1513,6 +1513,8 @@ fn sankey_tag_color(tag: &str, pal: &ThemePalette) -> Rgba {
         "Database" => pal.warn,
         "Workspace" => pal.cpu_user,
         "RW" => pal.cpu_sys,
+        "RX" => pal.net_down,
+        "TX" => pal.net_up,
         _ => pal.accent,
     }
 }
@@ -1779,6 +1781,7 @@ fn render_network_panel(
     }
 
     let wave_h = 138.0;
+    let sankey_h = 148.0;
     let wifi_h = if snap.network.wifi.connected { 46.0 } else { 0.0 };
     let ip_h = 74.0;
     let has_sockets = snap.network.sockets.tcp_established > 0
@@ -1794,6 +1797,8 @@ fn render_network_panel(
         + tab_bar_h
         + 6.0
         + wave_h
+        + 8.0
+        + sankey_h
         + 8.0
         + if wifi_h > 0.0 { wifi_h + 8.0 } else { 0.0 }
         + ip_h
@@ -1897,6 +1902,65 @@ fn render_network_panel(
         pal.text_secondary,
     );
     y -= wave_h + 8.0;
+
+    // 1b. Traffic Flow Sankey Card (Interfaces / Active Processes -> Download / Upload)
+    c.draw_glass_card(10.0, y - sankey_h, w - 20.0, sankey_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    let mut traffic_flows: Vec<ostat_core::inspector::SankeyFlow> = Vec::new();
+    let has_live_procs = snap
+        .network
+        .top_processes
+        .iter()
+        .any(|p| p.rx_bytes_per_sec + p.tx_bytes_per_sec >= 128.0);
+    let sankey_subtitle = if has_live_procs {
+        for p in snap.network.top_processes.iter().take(6) {
+            if p.rx_bytes_per_sec >= 64.0 {
+                traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                    source: p.name.clone(),
+                    target: "↓ Download".into(),
+                    weight: ((p.rx_bytes_per_sec / 64.0).round() as u32).max(1),
+                    tag: "RX".into(),
+                });
+            }
+            if p.tx_bytes_per_sec >= 64.0 {
+                traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                    source: p.name.clone(),
+                    target: "↑ Upload".into(),
+                    weight: ((p.tx_bytes_per_sec / 64.0).round() as u32).max(1),
+                    tag: "TX".into(),
+                });
+            }
+        }
+        "LIVE APPS → RX/TX"
+    } else {
+        for iface in &snap.network.interfaces {
+            let rx_mb = (iface.total_rx_bytes / (1024 * 1024)).min(u32::MAX as u64) as u32;
+            let tx_mb = (iface.total_tx_bytes / (1024 * 1024)).min(u32::MAX as u64) as u32;
+            let rx_w = if rx_mb > 0 { rx_mb } else if iface.total_rx_bytes > 0 { 1 } else { 0 };
+            let tx_w = if tx_mb > 0 { tx_mb } else if iface.total_tx_bytes > 0 { 1 } else { 0 };
+            if rx_w > 0 {
+                traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                    source: iface.name.clone(),
+                    target: "↓ Download".into(),
+                    weight: rx_w,
+                    tag: "RX".into(),
+                });
+            }
+            if tx_w > 0 {
+                traffic_flows.push(ostat_core::inspector::SankeyFlow {
+                    source: iface.name.clone(),
+                    target: "↑ Upload".into(),
+                    weight: tx_w,
+                    tag: "TX".into(),
+                });
+            }
+        }
+        "INTERFACES → RX/TX"
+    };
+    c.draw_text("TRAFFIC FLOW · SANKEY", 22.0, y - 18.0, 9.4, true, pal.text_muted);
+    c.draw_text_right(sankey_subtitle, w - 22.0, y - 18.0, 8.6, true, false, pal.text_secondary);
+    let srect = CGRect::new(18.0, y - sankey_h + 10.0, w - 36.0, sankey_h - 34.0);
+    draw_sankey_diagram(&c, pal, srect, &traffic_flows, "Waiting for traffic flow…");
+    y -= sankey_h + 8.0;
 
     // 2. Wi-Fi Card (when connected)
     if snap.network.wifi.connected {

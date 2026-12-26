@@ -1,11 +1,15 @@
 package org.ostatmenus
 
 import android.app.AppOpsManager
+import android.app.usage.NetworkStats
+import android.app.usage.NetworkStatsManager
 import android.app.usage.StorageStatsManager
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.TrafficStats
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -35,6 +39,9 @@ object AndroidPowerTelemetry {
 
     @Volatile private var cachedStorageMs: Long = 0L
     @Volatile private var cachedStorageBreakdown: StorageBreakdownData? = null
+
+    @Volatile private var cachedAppTrafficMs: Long = 0L
+    @Volatile private var cachedAppTrafficFlows: List<FlowRibbon> = emptyList()
 
     fun isRootAvailable(): Boolean = PowerPrivilegeBridge.isRootPresent()
 
@@ -617,5 +624,115 @@ object AndroidPowerTelemetry {
             cachedStorageMs = nowMono
             result
         }.getOrNull()
+    }
+
+    /**
+     * Builds real interface-level Traffic Sankey flows from Android TrafficStats
+     * (Wi-Fi vs Cellular boot counters, or live instantaneous RX/TX rates).
+     */
+    fun collectInterfaceTrafficFlows(t: MobileTelemetry, liveRate: Boolean): List<FlowRibbon> {
+        val flows = mutableListOf<FlowRibbon>()
+        if (liveRate) {
+            val rxK = max(0, (t.netRxBps / 1024.0).toInt())
+            val txK = max(0, (t.netTxBps / 1024.0).toInt())
+            val rxW = if (t.netRxBps > 0.0) max(1, rxK) else 0
+            val txW = if (t.netTxBps > 0.0) max(1, txK) else 0
+            if (rxW > 0) flows.add(FlowRibbon("Active Link", "↓ Download", rxW, "RX"))
+            if (txW > 0) flows.add(FlowRibbon("Active Link", "↑ Upload", txW, "TX"))
+            if (flows.isEmpty()) {
+                val totRx = max(1, (t.netTotalRx / (1024L * 1024L)).toInt())
+                val totTx = max(1, (t.netTotalTx / (1024L * 1024L)).toInt())
+                flows.add(FlowRibbon("Active Link", "↓ Download", totRx, "RX"))
+                flows.add(FlowRibbon("Active Link", "↑ Upload", totTx, "TX"))
+            }
+            return flows
+        }
+
+        val totRx = TrafficStats.getTotalRxBytes().coerceAtLeast(0L)
+        val totTx = TrafficStats.getTotalTxBytes().coerceAtLeast(0L)
+        val mobRx = TrafficStats.getMobileRxBytes().coerceAtLeast(0L)
+        val mobTx = TrafficStats.getMobileTxBytes().coerceAtLeast(0L)
+        val wifiRx = (totRx - mobRx).coerceAtLeast(0L)
+        val wifiTx = (totTx - mobTx).coerceAtLeast(0L)
+
+        fun toWeight(bytes: Long): Int = ((bytes / 1024L).coerceAtMost(Int.MAX_VALUE.toLong())).toInt()
+
+        if (wifiRx > 0L) flows.add(FlowRibbon("Wi-Fi", "↓ Download", max(1, toWeight(wifiRx)), "RX"))
+        if (wifiTx > 0L) flows.add(FlowRibbon("Wi-Fi", "↑ Upload", max(1, toWeight(wifiTx)), "TX"))
+        if (mobRx > 0L) flows.add(FlowRibbon("Cellular", "↓ Download", max(1, toWeight(mobRx)), "RX"))
+        if (mobTx > 0L) flows.add(FlowRibbon("Cellular", "↑ Upload", max(1, toWeight(mobTx)), "TX"))
+        return flows
+    }
+
+    /**
+     * When Usage Access is granted in Power Edition, queries NetworkStatsManager for exact
+     * per-app RX & TX bytes over the last 24 hours across Wi-Fi & Mobile (zero root required!).
+     */
+    fun collectAppTrafficFlows(ctx: Context): List<FlowRibbon> {
+        if (!BuildConfig.IS_POWER_EDITION || !hasUsageAccess(ctx)) return emptyList()
+        val nowMono = SystemClock.elapsedRealtime()
+        if (nowMono - cachedAppTrafficMs < 15_000L && cachedAppTrafficFlows.isNotEmpty()) {
+            return cachedAppTrafficFlows
+        }
+        return runCatching {
+            val nsm = ctx.getSystemService(Context.NETWORK_STATS_SERVICE) as NetworkStatsManager
+            val pm = ctx.packageManager
+            val now = System.currentTimeMillis()
+            val start = now - 24L * 3600L * 1000L
+            val byUid = HashMap<Int, Pair<Long, Long>>() // uid -> (rx, tx)
+
+            @Suppress("DEPRECATION")
+            val types = listOf(ConnectivityManager.TYPE_WIFI, ConnectivityManager.TYPE_MOBILE)
+            for (nt in types) {
+                runCatching {
+                    val ns = nsm.querySummary(nt, null, start, now)
+                    val bucket = NetworkStats.Bucket()
+                    while (ns.hasNextBucket()) {
+                        ns.getNextBucket(bucket)
+                        val uid = bucket.uid
+                        if (uid < 0) continue
+                        val prev = byUid[uid] ?: (0L to 0L)
+                        byUid[uid] = (prev.first + bucket.rxBytes) to (prev.second + bucket.txBytes)
+                    }
+                    ns.close()
+                }
+            }
+
+            fun uidLabel(uid: Int): String = when (uid) {
+                NetworkStats.Bucket.UID_REMOVED -> "Removed Apps"
+                NetworkStats.Bucket.UID_TETHERING -> "Hotspot / Tether"
+                0 -> "Android Kernel"
+                1000 -> "Android System"
+                else -> runCatching {
+                    val pkg = pm.getPackagesForUid(uid)?.firstOrNull()
+                    if (pkg != null) {
+                        val ai = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pm.getApplicationInfo(pkg, 0)
+                        }
+                        pm.getApplicationLabel(ai).toString().takeIf { it.isNotBlank() } ?: pkg.substringAfterLast('.')
+                    } else "UID $uid"
+                }.getOrDefault("UID $uid")
+            }
+
+            val top = byUid.entries
+                .filter { it.value.first + it.value.second > 4096L }
+                .sortedByDescending { it.value.first + it.value.second }
+                .take(7)
+
+            val out = mutableListOf<FlowRibbon>()
+            for ((uid, pair) in top) {
+                val name = uidLabel(uid)
+                val rxKb = (pair.first / 1024L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                val txKb = (pair.second / 1024L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                if (rxKb > 0) out.add(FlowRibbon(name, "↓ Download", rxKb, "RX"))
+                if (txKb > 0) out.add(FlowRibbon(name, "↑ Upload", txKb, "TX"))
+            }
+            cachedAppTrafficFlows = out
+            cachedAppTrafficMs = nowMono
+            out
+        }.getOrDefault(emptyList())
     }
 }

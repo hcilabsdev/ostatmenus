@@ -219,6 +219,7 @@ struct ModuleDetailView: View {
     @ObservedObject var engine: OStatEngine
     let module: OStatModule
     @State private var networkSubTab: Int = 0 // 0 = Traffic, 1 = Info, 2 = LAN, 3 = Tools, 4 = Speed, 5 = Open Ports
+    @State private var trafficSankeyLive: Bool = false
     @State private var lanSubMode: Int = 0 // 0 = Hosts, 1 = Bonjour, 2 = UPnP
     @State private var netToolKind: Int = 0 // 0 = Ping, 1 = Route, 2 = Ports, 3 = Whois, 4 = DNS
     @State private var portScanMode: String = "common" // "common" or "all"
@@ -1477,11 +1478,76 @@ struct ModuleDetailView: View {
         }
     }
 
+    private var trafficSankeyFlows: [SankeyFlow] {
+        guard let net = engine.snapshot?.network else { return [] }
+        var out: [SankeyFlow] = []
+        if trafficSankeyLive {
+            let rxW = net.total_rx_bytes_per_sec > 0 ? max(1, UInt32(min(Double(UInt32.max / 2), net.total_rx_bytes_per_sec / 256.0))) : 0
+            let txW = net.total_tx_bytes_per_sec > 0 ? max(1, UInt32(min(Double(UInt32.max / 2), net.total_tx_bytes_per_sec / 256.0))) : 0
+            let src = net.interfaces.first(where: { $0.is_primary })?.name ?? "Active Link"
+            if rxW > 0 { out.append(SankeyFlow(source: src, target: "↓ Download", weight: rxW, tag: "RX")) }
+            if txW > 0 { out.append(SankeyFlow(source: src, target: "↑ Upload", weight: txW, tag: "TX")) }
+            if !out.isEmpty { return out }
+        }
+        for iface in net.interfaces.prefix(7) {
+            let rxKb = UInt32(min(UInt64(UInt32.max / 4), iface.total_rx_bytes / 1024))
+            let txKb = UInt32(min(UInt64(UInt32.max / 4), iface.total_tx_bytes / 1024))
+            let label = iface.name.hasPrefix("en") ? "Wi-Fi (\(iface.name))"
+                : (iface.name.hasPrefix("pdp_ip") ? "Cellular (\(iface.name))"
+                : (iface.name.hasPrefix("utun") ? "VPN (\(iface.name))" : iface.name))
+            if rxKb > 0 { out.append(SankeyFlow(source: label, target: "↓ Download", weight: rxKb, tag: "RX")) }
+            if txKb > 0 { out.append(SankeyFlow(source: label, target: "↑ Upload", weight: txKb, tag: "TX")) }
+        }
+        return out
+    }
+
+    @ViewBuilder
+    private var trafficSankeyCard: some View {
+        GlassCard(
+            theme: engine.theme,
+            title: "Traffic Flow Sankey",
+            trailing: trafficSankeyLive ? "Live Rate" : "Boot Volume"
+        ) {
+            HStack(spacing: 8) {
+                ForEach([(false, "Boot Volume"), (true, "Live Rate")], id: \.0) { isLive, lbl in
+                    let act = trafficSankeyLive == isLive
+                    Button { trafficSankeyLive = isLive } label: {
+                        Text(lbl)
+                            .font(.system(size: 11.5, weight: .bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(act ? engine.theme.accent : Color.white.opacity(0.08)))
+                            .foregroundStyle(act ? .white : engine.theme.primaryText)
+                    }.buttonStyle(.plain)
+                }
+            }
+            SankeyDiagramView(
+                flows: trafficSankeyFlows,
+                theme: engine.theme,
+                emptyMessage: "Waiting for interface RX/TX traffic counters…"
+            )
+            HStack(spacing: 14) {
+                HStack(spacing: 4) {
+                    Circle().fill(engine.theme.accent).frame(width: 7, height: 7)
+                    Text("↓ Download (RX)").font(.caption2).foregroundStyle(engine.theme.secondaryText)
+                }
+                HStack(spacing: 4) {
+                    Circle().fill(engine.theme.secondary).frame(width: 7, height: 7)
+                    Text("↑ Upload (TX)").font(.caption2).foregroundStyle(engine.theme.secondaryText)
+                }
+                Spacer()
+            }
+        }
+    }
+
     @ViewBuilder
     private var networkTrafficView: some View {
         #if os(tvOS)
-        HStack(alignment: .top, spacing: 24) {
-            networkCard.frame(maxWidth: .infinity)
+        VStack(spacing: 20) {
+            HStack(alignment: .top, spacing: 24) {
+                networkCard.frame(maxWidth: .infinity)
+                trafficSankeyCard.frame(maxWidth: .infinity)
+            }
             if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
                 GlassCard(theme: engine.theme, title: "Interfaces") {
                     ForEach(ifaces) { iface in
@@ -1505,12 +1571,12 @@ struct ModuleDetailView: View {
                         .padding(.vertical, 6)
                     }
                 }
-                .frame(maxWidth: .infinity)
             }
         }
         #else
         VStack(spacing: 14) {
             networkCard
+            trafficSankeyCard
             if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
                 GlassCard(theme: engine.theme, title: "Interfaces") {
                     ForEach(ifaces) { iface in

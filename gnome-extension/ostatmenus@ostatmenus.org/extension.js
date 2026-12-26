@@ -1108,6 +1108,32 @@ export default class OStatMenusExtension extends Extension {
                 });
                 c1.add_child(canvas);
                 if (modId === 'network') {
+                    const cSankey = mkCard();
+                    const tFlows = [];
+                    const hasLiveProcs = (snap.network.top_processes || []).some(p => (p.rx_bytes_per_sec + p.tx_bytes_per_sec) >= 128);
+                    if (hasLiveProcs) {
+                        for (const p of (snap.network.top_processes || []).slice(0, 6)) {
+                            if (p.rx_bytes_per_sec >= 64) tFlows.push({source: p.name, target: '↓ Download', weight: Math.max(1, Math.round(p.rx_bytes_per_sec / 64)), tag: 'RX'});
+                            if (p.tx_bytes_per_sec >= 64) tFlows.push({source: p.name, target: '↑ Upload', weight: Math.max(1, Math.round(p.tx_bytes_per_sec / 64)), tag: 'TX'});
+                        }
+                    } else {
+                        for (const iface of (snap.network.interfaces || [])) {
+                            const rxW = iface.total_rx_bytes > 0 ? Math.max(1, Math.round(iface.total_rx_bytes / (1024 * 1024))) : 0;
+                            const txW = iface.total_tx_bytes > 0 ? Math.max(1, Math.round(iface.total_tx_bytes / (1024 * 1024))) : 0;
+                            if (rxW > 0) tFlows.push({source: iface.name, target: '↓ Download', weight: rxW, tag: 'RX'});
+                            if (txW > 0) tFlows.push({source: iface.name, target: '↑ Upload', weight: txW, tag: 'TX'});
+                        }
+                    }
+                    addHeader(cSankey, 'TRAFFIC FLOW · SANKEY', hasLiveProcs ? 'Live Apps' : 'Interfaces');
+                    const tsCanvas = new St.DrawingArea({width: 296, height: 136});
+                    tsCanvas.connect('repaint', a => {
+                        const cr = a.get_context();
+                        const [w, h] = a.get_surface_size();
+                        drawSankeyDiagram(cr, w, h, tFlows, pal);
+                        cr.$dispose();
+                    });
+                    cSankey.add_child(tsCanvas);
+
                     const c2 = mkCard();
                     addHeader(c2, 'ADDRESSES & PING');
                     const prim = snap.network.interfaces.find(i => i.is_primary) || snap.network.interfaces[0];

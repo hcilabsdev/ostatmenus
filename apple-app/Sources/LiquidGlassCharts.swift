@@ -321,12 +321,12 @@ struct SankeyDiagramView: View {
     static func tagColor(_ tag: String, theme: OStatTheme) -> Color {
         switch tag {
         case "LISTEN": return Color(red: 0.28, green: 0.86, blue: 0.56)
-        case "ESTABLISHED": return theme.accent
+        case "ESTABLISHED", "RX": return theme.accent
         case "UDP": return Color(red: 0.98, green: 0.70, blue: 0.26)
         case "LOCK": return Color(red: 0.96, green: 0.34, blue: 0.46)
         case "Database": return Color(red: 0.98, green: 0.68, blue: 0.28)
         case "Workspace": return theme.accent
-        case "RW": return theme.secondary
+        case "RW", "TX": return theme.secondary
         default: return Color(red: 0.66, green: 0.54, blue: 0.98)
         }
     }
