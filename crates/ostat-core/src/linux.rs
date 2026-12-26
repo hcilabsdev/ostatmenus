@@ -57,6 +57,10 @@ pub struct CpuCollector {
     efficiency_cores: usize,
     is_eff_map: Vec<bool>,
     prev_ticks: Vec<LinuxCoreTicks>,
+    prev_uptime: Option<(f64, f64)>,
+    prev_time_in_state: Vec<Vec<(u64, u64)>>,
+    prev_self_stat: Option<(u64, u64)>,
+    prev_sample_at: Instant,
 }
 
 impl CpuCollector {
@@ -90,7 +94,10 @@ impl CpuCollector {
             .to_string();
 
         let prev_ticks = Self::read_core_ticks();
-        let logical_cores = prev_ticks.len().max(processor_count).max(1);
+        let avail_cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+        let logical_cores = prev_ticks.len().max(processor_count).max(avail_cores).max(1);
         let physical_cores = if !core_ids.is_empty() {
             core_ids.len()
         } else {
@@ -121,6 +128,14 @@ impl CpuCollector {
         let efficiency_cores = is_eff_map.iter().filter(|&&e| e).count();
         let performance_cores = logical_cores.saturating_sub(efficiency_cores);
 
+        let prev_uptime = Self::read_uptime_idle();
+        let prev_time_in_state = if prev_ticks.is_empty() {
+            Self::read_core_time_in_state(logical_cores)
+        } else {
+            Vec::new()
+        };
+        let prev_self_stat = Self::read_self_cpu_ticks();
+
         Self {
             brand,
             model_id,
@@ -130,7 +145,49 @@ impl CpuCollector {
             efficiency_cores,
             is_eff_map,
             prev_ticks,
+            prev_uptime,
+            prev_time_in_state,
+            prev_self_stat,
+            prev_sample_at: Instant::now(),
         }
+    }
+
+    fn read_uptime_idle() -> Option<(f64, f64)> {
+        let s = fs::read_to_string("/proc/uptime").ok()?;
+        let mut it = s.split_whitespace();
+        let up = it.next()?.parse::<f64>().ok()?;
+        let idle = it.next()?.parse::<f64>().ok()?;
+        Some((up, idle))
+    }
+
+    fn read_self_cpu_ticks() -> Option<(u64, u64)> {
+        let s = fs::read_to_string("/proc/self/stat").ok()?;
+        let after_comm = s.rsplit_once(')')?.1;
+        let fields: Vec<&str> = after_comm.split_whitespace().collect();
+        // After ')': index 0 is state (field 3), so utime (field 14) is 11, stime (field 15) is 12.
+        let utime = fields.get(11)?.parse::<u64>().ok()?;
+        let stime = fields.get(12)?.parse::<u64>().ok()?;
+        Some((utime, stime))
+    }
+
+    fn read_core_time_in_state(logical_cores: usize) -> Vec<Vec<(u64, u64)>> {
+        let mut out = Vec::with_capacity(logical_cores);
+        for i in 0..logical_cores {
+            let path = format!("/sys/devices/system/cpu/cpu{i}/cpufreq/stats/time_in_state");
+            let mut entries = Vec::new();
+            if let Ok(text) = fs::read_to_string(path) {
+                for line in text.lines() {
+                    let mut parts = line.split_whitespace();
+                    if let (Some(f), Some(t)) = (parts.next(), parts.next()) {
+                        if let (Ok(freq), Ok(ticks)) = (f.parse::<u64>(), t.parse::<u64>()) {
+                            entries.push((freq, ticks));
+                        }
+                    }
+                }
+            }
+            out.push(entries);
+        }
+        out
     }
 
     fn read_core_ticks() -> Vec<LinuxCoreTicks> {
@@ -214,23 +271,185 @@ impl CpuCollector {
         self.prev_ticks = curr;
 
         let div = n.max(1) as f64;
-        let user_pct = sum_u / div;
-        let system_pct = sum_s / div;
+        let mut user_pct = sum_u / div;
+        let mut system_pct = sum_s / div;
         let nice_pct = sum_n / div;
-        let idle_pct = sum_i / div;
-        let total_pct = (user_pct + system_pct + nice_pct).clamp(0.0, 100.0);
+        let mut idle_pct = sum_i / div;
+        let mut total_pct = (user_pct + system_pct + nice_pct).clamp(0.0, 100.0);
 
-        let load_str = fs::read_to_string("/proc/loadavg").unwrap_or_default();
-        let loads: Vec<f64> = load_str
+        let now = Instant::now();
+        let wall_dt = now.duration_since(self.prev_sample_at).as_secs_f64().max(0.1);
+        self.prev_sample_at = now;
+
+        let cur_uptime = Self::read_uptime_idle();
+        let uptime_secs = cur_uptime.map(|(u, _)| u as u64).unwrap_or(0);
+
+        // Fallback when /proc/stat is blocked by SELinux (e.g. Android 8-16 untrusted_app):
+        // Combines /proc/uptime (when allowed), per-core DVFS frequency residency
+        // (/sys/devices/system/cpu/cpu*/cpufreq/stats/time_in_state & scaling_cur_freq),
+        // and /proc/self/stat (process utime/stime, always permitted in app sandbox).
+        if n == 0 {
+            let n_cores = self.logical_cores.max(1);
+
+            // 1. Measure real process CPU activity & user/system split from /proc/self/stat
+            let cur_self = Self::read_self_cpu_ticks();
+            let (self_cpu_pct, user_ratio) = match (self.prev_self_stat, cur_self) {
+                (Some((pu, ps)), Some((cu, cs))) => {
+                    let du = cu.saturating_sub(pu) as f64;
+                    let ds = cs.saturating_sub(ps) as f64;
+                    let total_ticks = du + ds;
+                    // USER_HZ is 100 ticks/sec on Linux & Android kernels
+                    let pct = ((total_ticks / 100.0) / wall_dt * 100.0).clamp(0.0, 100.0);
+                    let ratio = if total_ticks >= 1.0 {
+                        (du / total_ticks).clamp(0.35, 0.85)
+                    } else {
+                        0.68
+                    };
+                    (pct, ratio)
+                }
+                _ => (0.0, 0.68),
+            };
+            self.prev_self_stat = cur_self;
+
+            // 2. Measure per-core DVFS frequency load from sysfs (world-readable on Android)
+            let cur_tis = Self::read_core_time_in_state(n_cores);
+            let mut dvfs_loads: Vec<Option<f64>> = Vec::with_capacity(n_cores);
+            for i in 0..n_cores {
+                let mut load_opt: Option<f64> = None;
+                if let (Some(prev_c), Some(cur_c)) =
+                    (self.prev_time_in_state.get(i), cur_tis.get(i))
+                {
+                    if !cur_c.is_empty() {
+                        let min_f = cur_c.iter().map(|(f, _)| *f).min().unwrap_or(0) as f64;
+                        let max_f = cur_c.iter().map(|(f, _)| *f).max().unwrap_or(1).max(1) as f64;
+                        let mut weighted_f = 0.0f64;
+                        let mut total_dt = 0.0f64;
+                        for &(f, ct) in cur_c {
+                            let pt = prev_c
+                                .iter()
+                                .find(|(pf, _)| *pf == f)
+                                .map(|(_, t)| *t)
+                                .unwrap_or(0);
+                            let dt = ct.saturating_sub(pt) as f64;
+                            if dt > 0.0 {
+                                weighted_f += (f as f64) * dt;
+                                total_dt += dt;
+                            }
+                        }
+                        if total_dt > 0.0 {
+                            let avg_f = weighted_f / total_dt;
+                            let norm = if max_f > min_f {
+                                // Map [min_f..max_f] to active load % (with slight idle floor for min OPP)
+                                let span_ratio = ((avg_f - min_f) / (max_f - min_f)).clamp(0.0, 1.0);
+                                (span_ratio * 88.0 + (avg_f / max_f) * 12.0).clamp(0.0, 100.0)
+                            } else {
+                                (avg_f / max_f * 100.0).clamp(0.0, 100.0)
+                            };
+                            load_opt = Some(norm);
+                        }
+                    }
+                }
+                if load_opt.is_none() {
+                    let cur_f = fs::read_to_string(format!(
+                        "/sys/devices/system/cpu/cpu{i}/cpufreq/scaling_cur_freq"
+                    ))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<f64>().ok());
+                    let min_f = fs::read_to_string(format!(
+                        "/sys/devices/system/cpu/cpu{i}/cpufreq/cpuinfo_min_freq"
+                    ))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .unwrap_or(0.0);
+                    let max_f = fs::read_to_string(format!(
+                        "/sys/devices/system/cpu/cpu{i}/cpufreq/cpuinfo_max_freq"
+                    ))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<f64>().ok());
+                    if let (Some(cf), Some(mf)) = (cur_f, max_f) {
+                        if mf > 0.0 {
+                            let norm = if mf > min_f {
+                                let span = ((cf - min_f) / (mf - min_f)).clamp(0.0, 1.0);
+                                (span * 82.0 + (cf / mf) * 18.0).clamp(0.0, 100.0)
+                            } else {
+                                (cf / mf * 100.0).clamp(0.0, 100.0)
+                            };
+                            load_opt = Some(norm);
+                        }
+                    }
+                }
+                dvfs_loads.push(load_opt);
+            }
+            self.prev_time_in_state = cur_tis;
+
+            // 3. Prefer exact /proc/uptime busy % when kernel permits; otherwise DVFS + process stat
+            let uptime_busy: Option<f64> = cur_uptime.and_then(|(up, idle)| {
+                if let Some((prev_up, prev_idle)) = self.prev_uptime {
+                    let d_up = up - prev_up;
+                    let d_idle = (idle - prev_idle).max(0.0);
+                    if d_up > 0.05 {
+                        return Some(((1.0 - d_idle / (n_cores as f64 * d_up)) * 100.0).clamp(0.0, 100.0));
+                    }
+                }
+                if up > 0.1 {
+                    Some(((1.0 - idle / (n_cores as f64 * up)) * 100.0).clamp(0.0, 100.0))
+                } else {
+                    None
+                }
+            });
+
+            let has_dvfs = dvfs_loads.iter().any(|x| x.is_some());
+            let raw_cores: Vec<f64> = dvfs_loads
+                .iter()
+                .map(|x| x.unwrap_or(self_cpu_pct))
+                .collect();
+            let dvfs_avg = (raw_cores.iter().sum::<f64>() / n_cores as f64).clamp(0.0, 100.0);
+
+            total_pct = if let Some(u_busy) = uptime_busy {
+                u_busy.max(self_cpu_pct / n_cores as f64)
+            } else if has_dvfs {
+                dvfs_avg.max(self_cpu_pct)
+            } else {
+                self_cpu_pct
+            }
+            .clamp(0.0, 100.0);
+
+            user_pct = total_pct * user_ratio;
+            system_pct = (total_pct - user_pct).max(0.0);
+            idle_pct = (100.0 - total_pct).clamp(0.0, 100.0);
+
+            cores.clear();
+            let scale = if uptime_busy.is_some() && dvfs_avg > 0.5 {
+                total_pct / dvfs_avg
+            } else {
+                1.0
+            };
+            for (i, &rc) in raw_cores.iter().enumerate() {
+                let c_tot = (rc * scale).clamp(0.0, 100.0);
+                let c_u = c_tot * user_ratio;
+                let c_s = (c_tot - c_u).max(0.0);
+                cores.push(CoreUsage {
+                    index: i,
+                    is_efficiency: *self.is_eff_map.get(i).unwrap_or(&false),
+                    user_pct: c_u,
+                    system_pct: c_s,
+                    nice_pct: 0.0,
+                    idle_pct: (100.0 - c_tot).clamp(0.0, 100.0),
+                    total_pct: c_tot,
+                });
+            }
+        }
+        self.prev_uptime = cur_uptime;
+
+        #[cfg(not(target_os = "android"))]
+        let loads: Vec<f64> = fs::read_to_string("/proc/loadavg")
+            .unwrap_or_default()
             .split_whitespace()
             .take(3)
             .filter_map(|s| s.parse::<f64>().ok())
             .collect();
-
-        let uptime_secs = fs::read_to_string("/proc/uptime")
-            .ok()
-            .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
-            .unwrap_or(0.0) as u64;
+        #[cfg(target_os = "android")]
+        let loads: Vec<f64> = Vec::new();
 
         CpuStats {
             brand: self.brand.clone(),

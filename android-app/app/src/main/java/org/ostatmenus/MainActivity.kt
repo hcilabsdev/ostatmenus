@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color as AndroidColor
 import android.net.TrafficStats
 import android.os.BatteryManager
 import android.os.Build
@@ -13,6 +14,7 @@ import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
@@ -172,7 +174,10 @@ enum class NavTab(val title: String) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
         OStatBridge.safeInit(filesDir.absolutePath + "/history.sqlite")
         setContent {
             OStatMenusAndroidApp(this)
@@ -181,12 +186,23 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun OStatMenusAndroidApp(context: Context) {
+fun OStatMenusAndroidApp(activity: ComponentActivity) {
+    val context: Context = activity
     var theme by remember { mutableStateOf(GlassTheme.LiquidGlassDark) }
     var fahrenheit by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(NavTab.Overview) }
+    var timeframe by remember { mutableStateOf("Live") }
     var telemetry by remember { mutableStateOf(MobileTelemetry()) }
     var weather by remember { mutableStateOf(WeatherState()) }
+
+    SideEffect {
+        val barStyle = if (theme.isLight) {
+            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+        } else {
+            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        }
+        activity.enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+    }
 
     val cpuHist = remember { mutableStateListOf<Pair<Double, Double>>() }
     val netHist = remember { mutableStateListOf<Pair<Double, Double>>() }
@@ -359,8 +375,8 @@ fun OStatMenusAndroidApp(context: Context) {
                 .background(theme.cardBg)
                 .border(1.dp, theme.border, RoundedCornerShape(99.dp))
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             TickerChip("CPU", "${telemetry.cpuTotalPct.toInt()}%", tab == NavTab.Cpu, theme) { tab = NavTab.Cpu }
             TickerChip("MEM", "${telemetry.memPct.toInt()}%", tab == NavTab.Memory, theme) { tab = NavTab.Memory }
@@ -384,12 +400,12 @@ fun OStatMenusAndroidApp(context: Context) {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        item { CpuGlassCard(telemetry, theme) }
-                        item { MemoryGlassCard(telemetry, theme) }
-                        item { StorageGlassCard(telemetry, theme) }
-                        item { NetworkGlassCard(telemetry, theme) }
-                        item { ThermalPowerGlassCard(telemetry, theme, fahrenheit) }
-                        item { WeatherAstroGlassCard(telemetry, weather, theme, fahrenheit) }
+                        item { CpuGlassCard(telemetry, theme, timeframe, { timeframe = it }) { tab = NavTab.Cpu } }
+                        item { MemoryGlassCard(telemetry, theme) { tab = NavTab.Memory } }
+                        item { StorageGlassCard(telemetry, theme) { tab = NavTab.Storage } }
+                        item { NetworkGlassCard(telemetry, theme) { tab = NavTab.Network } }
+                        item { ThermalPowerGlassCard(telemetry, theme, fahrenheit) { tab = NavTab.Power } }
+                        item { WeatherAstroGlassCard(telemetry, weather, theme, fahrenheit) { tab = NavTab.Weather } }
                     }
                 }
                 NavTab.Settings -> {
@@ -440,13 +456,16 @@ fun OStatMenusAndroidApp(context: Context) {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         when (tab) {
-                            NavTab.Cpu -> CpuGlassCard(telemetry, theme)
+                            NavTab.Cpu -> {
+                                CpuGlassCard(telemetry, theme, timeframe, { timeframe = it })
+                                PerCoreGlassCard(telemetry, theme)
+                            }
                             NavTab.Memory -> MemoryGlassCard(telemetry, theme)
                             NavTab.Storage -> StorageGlassCard(telemetry, theme)
                             NavTab.Network -> NetworkGlassCard(telemetry, theme)
                             NavTab.Thermal, NavTab.Power -> ThermalPowerGlassCard(telemetry, theme, fahrenheit)
                             NavTab.Weather, NavTab.Astronomy -> WeatherAstroGlassCard(telemetry, weather, theme, fahrenheit)
-                            else -> CpuGlassCard(telemetry, theme)
+                            else -> CpuGlassCard(telemetry, theme, timeframe, { timeframe = it })
                         }
                     }
                 }
@@ -495,15 +514,17 @@ fun GlassCardBox(
     title: String,
     trailing: String,
     theme: GlassTheme,
+    onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val baseMod = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(18.dp))
+        .background(theme.cardBg)
+        .border(1.dp, theme.border, RoundedCornerShape(18.dp))
+    val clickMod = if (onClick != null) baseMod.clickable(onClick = onClick) else baseMod
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(theme.cardBg)
-            .border(1.dp, theme.border, RoundedCornerShape(18.dp))
-            .padding(14.dp),
+        modifier = clickMod.padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -520,38 +541,70 @@ fun TickerChip(label: String, value: String, active: Boolean, theme: GlassTheme,
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(99.dp))
-            .background(if (active) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
+            .background(
+                if (active) theme.accent.copy(alpha = 0.28f)
+                else if (theme.isLight) Color.Black.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.06f)
+            )
             .border(1.dp, if (active) theme.accent else Color.Transparent, RoundedCornerShape(99.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(label, color = theme.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        Text(value, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+        Text(label, color = theme.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Text(value, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
-fun RingGaugeBox(frac: Double, label: String, value: String, tint: Color, theme: GlassTheme) {
-    Box(modifier = Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+fun RingGaugeBox(frac: Double, label: String, value: String, tint: Color, theme: GlassTheme, sizeDp: Int = 72) {
+    Box(modifier = Modifier.size(sizeDp.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val stroke = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
-            drawArc(Color.White.copy(alpha = 0.12f), 0f, 360f, false, style = stroke)
+            val stroke = Stroke(width = (if (sizeDp >= 64) 7 else 6).dp.toPx(), cap = StrokeCap.Round)
+            val track = if (theme.isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.12f)
+            drawArc(track, 0f, 360f, false, style = stroke)
             drawArc(tint, -90f, (frac.coerceIn(0.0, 1.0) * 360.0).toFloat(), false, style = stroke)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, color = theme.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+            Text(value, color = theme.textPrimary, fontSize = (if (sizeDp >= 64) 13 else 12).sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1)
             if (label.isNotEmpty()) {
-                Text(label, color = theme.textSecondary, fontSize = 9.sp)
+                Text(label, color = theme.textSecondary, fontSize = 9.sp, maxLines = 1)
             }
         }
     }
 }
 
 @Composable
-fun CpuGlassCard(t: MobileTelemetry, theme: GlassTheme) {
-    GlassCardBox("CPU & CORES", "${t.cpuTotalPct.toInt()}% · ${t.cpuCores} Cores", theme) {
+fun CpuGlassCard(
+    t: MobileTelemetry,
+    theme: GlassTheme,
+    timeframe: String = "Live",
+    onTimeframe: (String) -> Unit = {},
+    onClick: (() -> Unit)? = null
+) {
+    GlassCardBox("CPU & CORES", "${t.cpuTotalPct.toInt()}% · ${t.cpuCores} Cores", theme, onClick) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Live", "1h", "24h", "7d", "30d").forEach { tf ->
+                val active = timeframe == tf
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(
+                            if (active) theme.accent
+                            else if (theme.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.08f)
+                        )
+                        .clickable { onTimeframe(tf) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        tf,
+                        color = if (active) Color.White else theme.textSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+        }
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -577,19 +630,49 @@ fun CpuGlassCard(t: MobileTelemetry, theme: GlassTheme) {
                 }
             }
         }
-        Row(Modifier.fillMaxWidth()) {
-            Text("● User ${"%.1f".format(t.cpuUserPct)}%", color = theme.accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("● User ${"%.1f".format(t.cpuUserPct)}%", color = theme.accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
             Spacer(Modifier.weight(1f))
-            Text("● System ${"%.1f".format(t.cpuSysPct)}%", color = theme.secondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Text("● Sys ${"%.1f".format(t.cpuSysPct)}%", color = theme.secondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
             Spacer(Modifier.weight(1f))
-            Text("Up ${fmtUptime(t.uptimeSecs)}", color = theme.textSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Text("Up ${fmtUptime(t.uptimeSecs)}", color = theme.textSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
         }
     }
 }
 
 @Composable
-fun MemoryGlassCard(t: MobileTelemetry, theme: GlassTheme) {
-    GlassCardBox("MEMORY", "${fmtBytes(t.memUsedBytes)} / ${fmtBytes(t.memTotalBytes)}", theme) {
+fun PerCoreGlassCard(t: MobileTelemetry, theme: GlassTheme) {
+    val values = if (t.coreValues.isNotEmpty()) t.coreValues else List(t.cpuCores) { t.cpuTotalPct }
+    val cols = when {
+        values.size <= 4 -> 2
+        values.size == 6 -> 3
+        else -> 4
+    }
+    GlassCardBox("PER-CORE ACTIVITY", "${values.size} Cores", theme) {
+        values.withIndex().toList().chunked(cols).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                rowItems.forEach { (idx, pct) ->
+                    val tint = if (pct >= 50.0 || idx < (values.size / 2).coerceAtLeast(1)) theme.secondary else theme.accent
+                    RingGaugeBox(
+                        frac = pct / 100.0,
+                        label = "C$idx",
+                        value = "${pct.toInt()}%",
+                        tint = tint,
+                        theme = theme,
+                        sizeDp = 64
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MemoryGlassCard(t: MobileTelemetry, theme: GlassTheme, onClick: (() -> Unit)? = null) {
+    GlassCardBox("MEMORY", "${fmtBytes(t.memUsedBytes)} / ${fmtBytes(t.memTotalBytes)}", theme, onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             RingGaugeBox(t.memPct / 100.0, "RAM", "${t.memPct.toInt()}%", theme.accent, theme)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -602,8 +685,8 @@ fun MemoryGlassCard(t: MobileTelemetry, theme: GlassTheme) {
 }
 
 @Composable
-fun StorageGlassCard(t: MobileTelemetry, theme: GlassTheme) {
-    GlassCardBox("STORAGE", "${t.storagePct.toInt()}% Used", theme) {
+fun StorageGlassCard(t: MobileTelemetry, theme: GlassTheme, onClick: (() -> Unit)? = null) {
+    GlassCardBox("STORAGE", "${t.storagePct.toInt()}% Used", theme, onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             RingGaugeBox(t.storagePct / 100.0, "SSD", "${t.storagePct.toInt()}%", Color(0xFF47D6A3), theme)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -616,8 +699,8 @@ fun StorageGlassCard(t: MobileTelemetry, theme: GlassTheme) {
 }
 
 @Composable
-fun NetworkGlassCard(t: MobileTelemetry, theme: GlassTheme) {
-    GlassCardBox("NETWORK", "↓${fmtRate(t.netRxBps)}  ↑${fmtRate(t.netTxBps)}", theme) {
+fun NetworkGlassCard(t: MobileTelemetry, theme: GlassTheme, onClick: (() -> Unit)? = null) {
+    GlassCardBox("NETWORK", "↓${fmtRate(t.netRxBps)}  ↑${fmtRate(t.netTxBps)}", theme, onClick) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -650,8 +733,8 @@ fun NetworkGlassCard(t: MobileTelemetry, theme: GlassTheme) {
 }
 
 @Composable
-fun ThermalPowerGlassCard(t: MobileTelemetry, theme: GlassTheme, fahrenheit: Boolean) {
-    GlassCardBox("POWER & THERMAL", "${t.thermalStatus} · ${fmtTemp(t.batteryTempC, fahrenheit)}", theme) {
+fun ThermalPowerGlassCard(t: MobileTelemetry, theme: GlassTheme, fahrenheit: Boolean, onClick: (() -> Unit)? = null) {
+    GlassCardBox("POWER & THERMAL", "${t.thermalStatus} · ${fmtTemp(t.batteryTempC, fahrenheit)}", theme, onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             RingGaugeBox(
                 t.batteryPct / 100.0,
@@ -670,8 +753,8 @@ fun ThermalPowerGlassCard(t: MobileTelemetry, theme: GlassTheme, fahrenheit: Boo
 }
 
 @Composable
-fun WeatherAstroGlassCard(t: MobileTelemetry, w: WeatherState, theme: GlassTheme, fahrenheit: Boolean) {
-    GlassCardBox("WEATHER & SKY", "${w.city} · ${t.moonName}", theme) {
+fun WeatherAstroGlassCard(t: MobileTelemetry, w: WeatherState, theme: GlassTheme, fahrenheit: Boolean, onClick: (() -> Unit)? = null) {
+    GlassCardBox("WEATHER & SKY", "${w.city} · ${t.moonName}", theme, onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Canvas(Modifier.size(52.dp)) {
                 val r = size.minDimension * 0.45f
