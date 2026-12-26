@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - run: ./scripts/bundle_app.sh
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - run: cargo build --release
+      - name: Validate GNOME Shell extension
+        run: |
+          node --check gnome-extension/ostatmenus@ostatmenus.org/drawing.js
+          node --check gnome-extension/ostatmenus@ostatmenus.org/extension.js
+          node --check gnome-extension/ostatmenus@ostatmenus.org/prefs.js
+          python3 -c 'import json; json.load(open("gnome-extension/ostatmenus@ostatmenus.org/metadata.json"))'
+          bash -n scripts/install_gnome.sh
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - run: .\target\release\ostatmenus.exe snapshot
+      - run: .\target\release\ostatmenus.exe test-panels

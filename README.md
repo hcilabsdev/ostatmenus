@@ -35,7 +35,20 @@ OStatMenus brings real-time hardware telemetry, composable status bar widgets, i
 
 ---
 
-## Quick Start
+## Download & Install (No Compiler Required)
+
+Grab the ready-to-run build for your OS from [**GitHub Releases**](https://github.com/hcilabsdev/ostatmenus/releases/latest):
+
+| Platform | Download | How to Install |
+| :--- | :--- | :--- |
+| **macOS (Apple Silicon)** | `OStatMenus-v0.1.0-macos-arm64.dmg` (or `.zip`) | Open the `.dmg`, drag **OStatMenus.app** into **Applications**, and launch. *(If macOS Gatekeeper prompts on an ad-hoc signed app: right-click → Open, or run `xattr -cr /Applications/OStatMenus.app`.)* |
+| **Windows 11 (x64 · Intel/AMD)** | `OStatMenus-v0.1.0-windows-x64.exe` | Double-click `OStatMenus.exe`—no installer or DLLs required. Appears in the upper-right corner and System Tray. |
+| **Windows 11 (ARM64)** | `OStatMenus-v0.1.0-windows-arm64.exe` | Double-click `OStatMenus.exe`—native ARM64 binary, zero dependencies. |
+| **Linux (GNOME Shell 45–48)** | `OStatMenus-v0.1.0-linux-gnome.tar.gz` | Extract and run `./scripts/install_gnome.sh`, log out/in once on Wayland, then `gnome-extensions enable ostatmenus@ostatmenus.org`. |
+
+---
+
+## Build from Source
 
 ### macOS
 ```bash
