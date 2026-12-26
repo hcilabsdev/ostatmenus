@@ -99,6 +99,15 @@ enum DaemonCmd {
         #[serde(default)]
         root_path: Option<String>,
     },
+    NetAnalyzer {
+        action: String,
+        #[serde(default)]
+        arg1: String,
+        #[serde(default)]
+        arg2: String,
+        #[serde(default)]
+        arg3: String,
+    },
 }
 
 fn default_buckets() -> usize {
@@ -374,6 +383,19 @@ pub fn run_daemon(override_interval: Option<u64>) {
                     let data = ostat_core::storage_map::scan_space_map(root_path.as_deref());
                     let resp = serde_json::json!({
                         "type": "space_map",
+                        "data": data,
+                    });
+                    let mut lock = stdout.lock();
+                    if !emit_json(&mut lock, &resp) {
+                        return;
+                    }
+                }
+                DaemonCmd::NetAnalyzer { action, arg1, arg2, arg3 } => {
+                    let raw = ostat_core::net_analyzer::dispatch_net_analyzer_json(&action, &arg1, &arg2, &arg3);
+                    let data: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::json!({}));
+                    let resp = serde_json::json!({
+                        "type": "net_analyzer",
+                        "action": action,
                         "data": data,
                     });
                     let mut lock = stdout.lock();

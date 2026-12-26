@@ -27,6 +27,23 @@
         <key>UISceneConfigurations</key>
         <dict/>
     </dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>OpenStatMenus scans your local network on demand to discover LAN devices, Bonjour services, and UPnP media/router descriptors.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_services._dns-sd._udp</string>
+        <string>_airplay._tcp</string>
+        <string>_raop._tcp</string>
+        <string>_adisk._tcp</string>
+        <string>_companion-link._tcp</string>
+        <string>_device-info._tcp</string>
+        <string>_googlecast._tcp</string>
+        <string>_hap._tcp</string>
+        <string>_http._tcp</string>
+        <string>_smb._tcp</string>
+        <string>_ssh._tcp</string>
+        <string>_ipp._tcp</string>
+    </array>
     <key>UILaunchScreen</key>
     <dict/>
     <key>UISupportedInterfaceOrientations</key>

@@ -119,10 +119,19 @@ fn run_export_previews(dir: &str) {
         println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
     }
 
-    // Also render on-demand Open Ports Sankey, Disk Space Map Treemap, and Disk File Locks Sankey!
+    // Also render on-demand Network Analyzer Info, Open Ports Sankey, Disk Space Map Treemap, and Disk File Locks Sankey!
+    let mut ninfo_ui = PanelUiState::default();
+    ninfo_ui.network_tab = 1;
+    ninfo_ui.net_info = Some(ostat_core::net_analyzer::collect_network_info());
+    if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &ninfo_ui) {
+        let path = out_dir.join("panel_network_info.png");
+        let _ = p.image.save_png(&path);
+        println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
+    }
+
     let ins_snap = ostat_core::inspector::sample_ports_and_files();
     let mut net_ui = PanelUiState::default();
-    net_ui.network_tab = 1;
+    net_ui.network_tab = 3;
     net_ui.inspector = Some(ins_snap.clone());
     if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &net_ui) {
         let path = out_dir.join("panel_network_ports.png");
@@ -395,6 +404,18 @@ fn main() {
             let json = args.iter().any(|a| a == "--json");
             let root = args.iter().skip(1).find(|a| !a.starts_with('-')).map(|s| s.as_str());
             cli::run_spacemap(root, json);
+        }
+        "net" | "net-analyzer" => {
+            let action = args.get(1).map(|s| s.as_str()).unwrap_or("info");
+            let a1 = args.get(2).map(|s| s.as_str()).unwrap_or("");
+            let a2 = args.get(3).map(|s| s.as_str()).unwrap_or("");
+            let a3 = args.get(4).map(|s| s.as_str()).unwrap_or("");
+            if action == "report" {
+                let info = ostat_core::net_analyzer::collect_network_info();
+                println!("{}", ostat_core::net_analyzer::format_network_info_report(&info));
+            } else {
+                println!("{}", ostat_core::net_analyzer::dispatch_net_analyzer_json(action, a1, a2, a3));
+            }
         }
         "watch" => {
             let mut interval = 2u64;

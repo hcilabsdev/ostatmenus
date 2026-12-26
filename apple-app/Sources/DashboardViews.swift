@@ -218,7 +218,20 @@ struct RangePillBar: View {
 struct ModuleDetailView: View {
     @ObservedObject var engine: OStatEngine
     let module: OStatModule
-    @State private var networkSubTab: Int = 0 // 0 = Traffic, 1 = Open Ports
+    @State private var networkSubTab: Int = 0 // 0 = Traffic, 1 = Info, 2 = LAN, 3 = Tools, 4 = Speed, 5 = Open Ports
+    @State private var lanSubMode: Int = 0 // 0 = Hosts, 1 = Bonjour, 2 = UPnP
+    @State private var netToolKind: Int = 0 // 0 = Ping, 1 = Route, 2 = Ports, 3 = Whois, 4 = DNS
+    @State private var netToolHost: String = "1.1.1.1"
+    @State private var dnsRecordType: String = "ALL"
+    @State private var dnsServerInput: String = ""
+    @State private var showMacBrowserSheet: Bool = false
+    @State private var macInput: String = "00:00:5e:00:53:01"
+    @State private var showIpCalcSheet: Bool = false
+    @State private var ipCalcInput: String = "198.51.100.20/24"
+    @State private var ipCalcSplitPrefix: Int = 25
+    @State private var ipCalcSupernetOther: String = ""
+    @State private var ipCalcMemberTest: String = ""
+    @State private var expandedLanHostIp: String? = nil
     @State private var storageSubTab: Int = 0 // 0 = Overview, 1 = Space Map, 2 = File Locks
     @State private var cpuSubTab: Int = 0 // 0 = Overview, 1 = Activity Monitor
     @State private var procSort: Int = 0 // 0 = CPU, 1 = Size, 2 = Threads, 3 = Time
@@ -1375,103 +1388,66 @@ struct ModuleDetailView: View {
     // MARK: Network
 
     private var networkSection: some View {
-        VStack(spacing: 14) {
-            // Spacious 2-tab switcher: Traffic | Open Ports (File Locks now lives under Storage!)
-            HStack(spacing: 8) {
-                ForEach([(0, "Traffic", "waveform.path.ecg"), (1, "Open Ports", "network")], id: \.0) { idx, title, icon in
-                    let active = networkSubTab == idx
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            networkSubTab = idx
+        let tabs: [(Int, String, String)] = [
+            (0, "Traffic", "waveform.path.ecg"),
+            (1, "Info", "info.circle"),
+            (2, "LAN", "dot.radiowaves.left.and.right"),
+            (3, "Tools", "wrench.and.screwdriver"),
+            (4, "Speed", "gauge.with.dots.needle.67percent"),
+            (5, "Ports", "network"),
+        ]
+        return VStack(spacing: 14) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(tabs, id: \.0) { idx, title, icon in
+                        let active = networkSubTab == idx
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                networkSubTab = idx
+                            }
+                            if idx == 1 && engine.netInfo == nil {
+                                engine.refreshNetworkAnalyzerInfo()
+                            } else if idx == 5 && engine.inspector == nil {
+                                engine.runOnDemandInspect()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: icon)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text(title)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 12)
+                            .background(
+                                Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
+                            )
+                            .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                         }
-                        if idx == 1 && engine.inspector == nil {
-                            engine.runOnDemandInspect()
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: icon)
-                                .font(.system(size: 12, weight: .semibold))
-                            Text(title)
-                                .font(.system(size: 13, weight: .semibold))
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .padding(.horizontal, 10)
-                        .background(
-                            Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
-                        )
-                        .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                        #if os(tvOS)
+                        .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
+                        .tvGlassFocusClean()
+                        #else
+                        .buttonStyle(.plain)
+                        #endif
                     }
-                    #if os(tvOS)
-                    .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
-                    .tvGlassFocusClean()
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
                 }
             }
 
-            if networkSubTab == 0 {
-                #if os(tvOS)
-                HStack(alignment: .top, spacing: 24) {
-                    networkCard.frame(maxWidth: .infinity)
-                    if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
-                        GlassCard(theme: engine.theme, title: "Interfaces") {
-                            ForEach(ifaces) { iface in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack {
-                                        Text(iface.name + (iface.is_primary ? " ★" : ""))
-                                            .font(.system(size: 18, weight: .bold))
-                                        Spacer()
-                                        Text(iface.ipv4 ?? iface.ipv6 ?? "No IP")
-                                            .font(.system(size: 16, design: .monospaced))
-                                            .foregroundStyle(engine.theme.secondaryText)
-                                    }
-                                    HStack {
-                                        Text("Total ↓ \(OStatFmt.bytes(iface.total_rx_bytes))")
-                                        Spacer()
-                                        Text("Total ↑ \(OStatFmt.bytes(iface.total_tx_bytes))")
-                                    }
-                                    .font(.system(size: 14, design: .monospaced))
-                                    .foregroundStyle(engine.theme.secondaryText)
-                                }
-                                .padding(.vertical, 6)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                }
-                #else
-                VStack(spacing: 14) {
-                    networkCard
-                    if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
-                        GlassCard(theme: engine.theme, title: "Interfaces") {
-                            ForEach(ifaces) { iface in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack {
-                                        Text(iface.name + (iface.is_primary ? " ★" : ""))
-                                            .font(.system(size: 13, weight: .bold))
-                                        Spacer()
-                                        Text(iface.ipv4 ?? iface.ipv6 ?? "No IP")
-                                            .font(.system(size: 12, design: .monospaced))
-                                            .foregroundStyle(engine.theme.secondaryText)
-                                    }
-                                    HStack {
-                                        Text("Total ↓ \(OStatFmt.bytes(iface.total_rx_bytes))")
-                                        Spacer()
-                                        Text("Total ↑ \(OStatFmt.bytes(iface.total_tx_bytes))")
-                                    }
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(engine.theme.secondaryText)
-                                }
-                                .padding(.vertical, 4)
-                            }
-                        }
-                    }
-                }
-                #endif
-            } else {
+            switch networkSubTab {
+            case 0:
+                networkTrafficView
+            case 1:
+                networkInfoAnalyzerView
+            case 2:
+                networkLanDiscoveryView
+            case 3:
+                networkToolsQueryView
+            case 4:
+                networkSpeedTestView
+            default:
                 networkInspectorSection(isPorts: true)
             }
         }
@@ -1482,8 +1458,1105 @@ struct ModuleDetailView: View {
         )) {
             fullscreenSankeySheet(isPorts: fullscreenSankeyIsPorts ?? true)
         }
+        .sheet(isPresented: $showMacBrowserSheet) {
+            macBrowserSheetView
+        }
+        .sheet(isPresented: $showIpCalcSheet) {
+            ipCalculatorSheetView
+        }
         #endif
     }
+
+    @ViewBuilder
+    private var networkTrafficView: some View {
+        #if os(tvOS)
+        HStack(alignment: .top, spacing: 24) {
+            networkCard.frame(maxWidth: .infinity)
+            if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
+                GlassCard(theme: engine.theme, title: "Interfaces") {
+                    ForEach(ifaces) { iface in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(iface.name + (iface.is_primary ? " ★" : ""))
+                                    .font(.system(size: 18, weight: .bold))
+                                Spacer()
+                                Text(iface.ipv4 ?? iface.ipv6 ?? "No IP")
+                                    .font(.system(size: 16, design: .monospaced))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                            }
+                            HStack {
+                                Text("Total ↓ \(OStatFmt.bytes(iface.total_rx_bytes))")
+                                Spacer()
+                                Text("Total ↑ \(OStatFmt.bytes(iface.total_tx_bytes))")
+                            }
+                            .font(.system(size: 14, design: .monospaced))
+                            .foregroundStyle(engine.theme.secondaryText)
+                        }
+                        .padding(.vertical, 6)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        #else
+        VStack(spacing: 14) {
+            networkCard
+            if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
+                GlassCard(theme: engine.theme, title: "Interfaces") {
+                    ForEach(ifaces) { iface in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(iface.name + (iface.is_primary ? " ★" : ""))
+                                    .font(.system(size: 13, weight: .bold))
+                                Spacer()
+                                Text(iface.ipv4 ?? iface.ipv6 ?? "No IP")
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                            }
+                            HStack {
+                                Text("Total ↓ \(OStatFmt.bytes(iface.total_rx_bytes))")
+                                Spacer()
+                                Text("Total ↑ \(OStatFmt.bytes(iface.total_tx_bytes))")
+                            }
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(engine.theme.secondaryText)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+        }
+        #endif
+    }
+
+    // MARK: Network Analyzer — Info, MAC Browser, IP Calculator
+
+    @ViewBuilder
+    private var networkInfoAnalyzerView: some View {
+        let info = engine.netInfo
+        VStack(spacing: 14) {
+            // Full-width 50/50 Primary Utility Buttons (zero truncation!)
+            HStack(spacing: 10) {
+                Button {
+                    if let b = info?.wifi.bssid { macInput = b }
+                    engine.runMacLookup(macInput)
+                    showMacBrowserSheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "barcode.viewfinder")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("MAC Browser")
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 10)
+                    .background(Capsule().fill(engine.theme.accent.opacity(0.18)))
+                    .foregroundStyle(engine.theme.accent)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    if let ip = info?.wifi.ipv4 {
+                        ipCalcInput = "\(ip)/24"
+                        ipCalcSplitPrefix = 25
+                    }
+                    engine.runIpCalc(ipCalcInput, splitPrefix: ipCalcSplitPrefix, supernet: ipCalcSupernetOther, member: ipCalcMemberTest)
+                    showIpCalcSheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "number.square")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("IP Calculator")
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 10)
+                    .background(Capsule().fill(engine.theme.accent.opacity(0.18)))
+                    .foregroundStyle(engine.theme.accent)
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Connection Card
+            GlassCard(
+                theme: engine.theme,
+                title: "Connection",
+                trailing: info.map { String($0.timestamp.suffix(8)) } ?? "On-Demand"
+            ) {
+                if let conn = info?.connection {
+                    HStack(spacing: 8) {
+                        Button {
+                            engine.refreshNetworkAnalyzerInfo()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text("Refresh")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Color.white.opacity(0.10)))
+                            .foregroundStyle(engine.theme.primaryText)
+                        }
+                        .buttonStyle(.plain)
+
+                        #if !os(tvOS)
+                        ShareLink(item: engine.buildNetworkReportText()) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text("Share Report")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(engine.theme.accent.opacity(0.18)))
+                            .foregroundStyle(engine.theme.accent)
+                        }
+                        #endif
+                        Spacer()
+                    }
+                    Divider().opacity(0.16)
+                    infoRow("Gateway IPv4", conn.default_gateway_v4 ?? "N/A")
+                    infoRow("DNS Server IP", conn.dns_servers_v4.isEmpty ? "N/A" : conn.dns_servers_v4.joined(separator: ", "))
+                    HStack(spacing: 8) {
+                        Text("External IP")
+                            .font(.caption)
+                            .foregroundStyle(engine.theme.secondaryText)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 4)
+                        Text(conn.external_ipv4 ?? "N/A")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(engine.theme.primaryText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Button {
+                            engine.fetchExternalIps()
+                        } label: {
+                            Text(engine.isFetchingExtIp ? "…" : "Reload")
+                                .font(.caption2.bold())
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
+                                .foregroundStyle(engine.theme.accent)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if let gw6 = conn.default_gateway_v6, gw6.count > 20 {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Gateway IPv6")
+                                .font(.caption)
+                                .foregroundStyle(engine.theme.secondaryText)
+                            Text(gw6)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(engine.theme.primaryText)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        infoRow("Gateway IPv6", conn.default_gateway_v6 ?? "N/A")
+                    }
+                    infoRow("DNS IPv6", conn.dns_servers_v6.isEmpty ? "N/A" : conn.dns_servers_v6.joined(separator: ", "))
+                    infoRow("External IPv6", conn.external_ipv6 ?? "N/A")
+                    infoRow("HTTP Proxy", conn.http_proxy ?? "N/A")
+                } else {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Inspecting local routing, DNS, and interfaces…")
+                            .font(.caption)
+                            .foregroundStyle(engine.theme.secondaryText)
+                    }
+                }
+            }
+
+            // Wi-Fi Information Card
+            if let wifi = info?.wifi {
+                GlassCard(
+                    theme: engine.theme,
+                    title: "Wi-Fi Information",
+                    trailing: wifi.connected ? "Connected · \(wifi.interface)" : "Disconnected"
+                ) {
+                    infoRow("Network Connected", wifi.connected ? "Yes" : "No")
+                    if let ssid = wifi.ssid { infoRow("SSID", ssid) }
+                    if let bssid = wifi.bssid { infoRow("BSSID", bssid) }
+                    if let vendor = wifi.vendor { infoRow("Vendor", vendor) }
+                    if let sec = wifi.security_type { infoRow("Security Type", sec) }
+                    infoRow("IP Address", wifi.ipv4 ?? "N/A")
+                    infoRow("Subnet Mask", wifi.subnet_mask ?? "N/A")
+                    if !wifi.ipv6_addresses.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("IPv6 Addresses")
+                                .font(.caption)
+                                .foregroundStyle(engine.theme.secondaryText)
+                            ForEach(wifi.ipv6_addresses, id: \.self) { v6 in
+                                Text(v6)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(engine.theme.primaryText)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    infoRow("Received Since Boot", OStatFmt.bytes(wifi.rx_since_boot_bytes))
+                    infoRow("Sent Since Boot", OStatFmt.bytes(wifi.tx_since_boot_bytes))
+                }
+            }
+
+            // Data SIM Information Card
+            if let sim = info?.data_sim {
+                GlassCard(
+                    theme: engine.theme,
+                    title: "Data SIM Information",
+                    trailing: sim.network_type ?? sim.interface
+                ) {
+                    infoRow("Network Connected", sim.connected ? "Yes" : "No")
+                    if let nt = sim.network_type { infoRow("Network Type", nt) }
+                    infoRow("IP Address", sim.ipv4 ?? "N/A")
+                    if !sim.ipv6_addresses.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("IPv6 Addresses")
+                                .font(.caption)
+                                .foregroundStyle(engine.theme.secondaryText)
+                            ForEach(sim.ipv6_addresses, id: \.self) { v6 in
+                                Text(v6)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(engine.theme.primaryText)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    infoRow("Received Since Boot", OStatFmt.bytes(sim.rx_since_boot_bytes))
+                    infoRow("Sent Since Boot", OStatFmt.bytes(sim.tx_since_boot_bytes))
+                }
+            }
+
+            // Non-Data SIM Card
+            if let nd = info?.non_data_sim_type {
+                GlassCard(theme: engine.theme, title: "Non-Data SIM Information") {
+                    infoRow("Network Type", nd)
+                }
+            }
+        }
+    }
+
+    // MARK: Network Analyzer — LAN Hosts / Bonjour / UPnP Discovery
+
+    @ViewBuilder
+    private var networkLanDiscoveryView: some View {
+        VStack(spacing: 14) {
+            GlassCard(
+                theme: engine.theme,
+                title: "LAN Discovery",
+                trailing: engine.isScanningLan ? "Scanning…" : "0% idle"
+            ) {
+                VStack(spacing: 10) {
+                    // Row 1: Full-width 3-way segmented mode selector (zero squeezing!)
+                    HStack(spacing: 8) {
+                        ForEach([(0, "Hosts"), (1, "Bonjour"), (2, "UPnP")], id: \.0) { idx, lbl in
+                            let active = lanSubMode == idx
+                            Button {
+                                lanSubMode = idx
+                            } label: {
+                                Text(lbl)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
+                                    .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Row 2: Dedicated full-width Scan action pill (never wraps!)
+                    Button {
+                        engine.runLanDiscovery(mode: lanSubMode)
+                    } label: {
+                        HStack(spacing: 7) {
+                            if engine.isScanningLan {
+                                ProgressView().controlSize(.mini).tint(.white)
+                            } else {
+                                Image(systemName: "dot.radiowaves.left.and.right")
+                                    .font(.system(size: 12.5, weight: .bold))
+                            }
+                            let modeLabel = lanSubMode == 0 ? "Scan LAN Hosts" : (lanSubMode == 1 ? "Scan Bonjour Services" : "Scan UPnP Devices")
+                            Text(engine.isScanningLan ? "Scanning Network…" : modeLabel)
+                                .font(.system(size: 13, weight: .bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48)))
+                        .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if lanSubMode == 0 {
+                let res = engine.lanScan
+                GlassCard(
+                    theme: engine.theme,
+                    title: res.map { "\($0.subnet_cidr) (\($0.hosts.count) hosts)" } ?? "LAN Devices",
+                    trailing: res.map { "\($0.scan_ms) ms" } ?? "Tap Scan"
+                ) {
+                    if let hosts = res?.hosts, !hosts.isEmpty {
+                        VStack(spacing: 8) {
+                            ForEach(hosts) { h in
+                                let expanded = expandedLanHostIp == h.ip
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack(alignment: .top, spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(h.hostname ?? h.ip)
+                                                .font(.system(size: 13, weight: .bold))
+                                                .lineLimit(1)
+                                            Text(h.ip + (h.vendor.map { " · \($0)" } ?? ""))
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .foregroundStyle(engine.theme.secondaryText)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                        VStack(alignment: .trailing, spacing: 4) {
+                                            if let mac = h.mac {
+                                                Text(mac)
+                                                    .font(.system(size: 10.5, design: .monospaced))
+                                                    .foregroundStyle(engine.theme.secondaryText)
+                                            }
+                                            HStack(spacing: 4) {
+                                                if h.is_gateway { lanBadge("G", color: .red) }
+                                                if h.is_self { lanBadge("S", color: .orange) }
+                                                if h.has_web == true { lanBadge("W", color: .cyan) }
+                                                if h.has_bonjour == true { lanBadge("B", color: Color(red: 0.72, green: 0.48, blue: 0.24)) }
+                                                if h.latency_ms != nil { lanBadge("P", color: Color(red: 0.22, green: 0.78, blue: 0.48)) }
+                                            }
+                                        }
+                                    }
+                                    if expanded {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            if let ms = h.latency_ms {
+                                                infoRow("Latency", String(format: "%.1f ms", ms))
+                                            }
+                                            if !h.open_ports.isEmpty {
+                                                infoRow("Open Ports", h.open_ports.map(String.init).joined(separator: ", "))
+                                            }
+                                            HStack(spacing: 8) {
+                                                Button {
+                                                    netToolHost = h.ip
+                                                    netToolKind = 0
+                                                    networkSubTab = 3
+                                                    engine.runNetDiagnosticTool(kind: 0, host: h.ip)
+                                                } label: {
+                                                    Text("Ping")
+                                                        .font(.caption2.bold())
+                                                        .padding(.horizontal, 10).padding(.vertical, 5)
+                                                        .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
+                                                        .foregroundStyle(engine.theme.accent)
+                                                }.buttonStyle(.plain)
+
+                                                Button {
+                                                    netToolHost = h.ip
+                                                    netToolKind = 2
+                                                    networkSubTab = 3
+                                                    engine.runNetDiagnosticTool(kind: 2, host: h.ip)
+                                                } label: {
+                                                    Text("Port Scan")
+                                                        .font(.caption2.bold())
+                                                        .padding(.horizontal, 10).padding(.vertical, 5)
+                                                        .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
+                                                        .foregroundStyle(engine.theme.accent)
+                                                }.buttonStyle(.plain)
+
+                                                if let mac = h.mac {
+                                                    Button {
+                                                        macInput = mac
+                                                        engine.runMacLookup(mac)
+                                                        showMacBrowserSheet = true
+                                                    } label: {
+                                                        Text("MAC Lookup")
+                                                            .font(.caption2.bold())
+                                                            .padding(.horizontal, 10).padding(.vertical, 5)
+                                                            .background(Capsule().fill(Color.white.opacity(0.12)))
+                                                            .foregroundStyle(engine.theme.primaryText)
+                                                    }.buttonStyle(.plain)
+                                                }
+                                            }
+                                        }
+                                        .padding(8)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        expandedLanHostIp = expanded ? nil : h.ip
+                                    }
+                                }
+                                Divider().opacity(0.14)
+                            }
+                        }
+                    } else {
+                        Text("Tap Scan to sweep your local /24 subnet for routers, Macs, phones, TVs, and IoT devices.")
+                            .font(.caption)
+                            .foregroundStyle(engine.theme.secondaryText)
+                    }
+                }
+            } else if lanSubMode == 1 {
+                let res = engine.bonjourScan
+                GlassCard(
+                    theme: engine.theme,
+                    title: "Bonjour Services",
+                    trailing: res.map { "\($0.services.count) · \($0.scan_ms) ms" } ?? "Idle"
+                ) {
+                    if let svcs = res?.services, !svcs.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(svcs) { s in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Text(s.service_type)
+                                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                        Spacer()
+                                        Text("\(max(s.instances.count, s.host_ips.count))")
+                                            .font(.caption2.monospaced().bold())
+                                            .padding(.horizontal, 7).padding(.vertical, 2)
+                                            .background(Capsule().fill(engine.theme.accent.opacity(0.20)))
+                                            .foregroundStyle(engine.theme.accent)
+                                    }
+                                    Text(s.description)
+                                        .font(.caption)
+                                        .foregroundStyle(engine.theme.secondaryText)
+                                    if !s.instances.isEmpty {
+                                        Text(s.instances.prefix(4).joined(separator: " · "))
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(engine.theme.accent)
+                                            .lineLimit(2)
+                                    } else if !s.host_ips.isEmpty {
+                                        Text(s.host_ips.prefix(4).joined(separator: " · "))
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(engine.theme.secondaryText)
+                                    }
+                                }
+                                Divider().opacity(0.14)
+                            }
+                        }
+                    } else {
+                        Text("Tap Scan to query local mDNS / DNS-SD services (_airplay._tcp, _adisk._tcp, _companion-link._tcp, _googlecast._tcp, etc.).")
+                            .font(.caption)
+                            .foregroundStyle(engine.theme.secondaryText)
+                    }
+                }
+            } else {
+                let res = engine.upnpScan
+                GlassCard(
+                    theme: engine.theme,
+                    title: "UPnP Devices",
+                    trailing: res.map { "\($0.devices.count) · \($0.scan_ms) ms" } ?? "Idle"
+                ) {
+                    if let devs = res?.devices, !devs.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(devs) { d in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text(d.friendly_name)
+                                            .font(.system(size: 14, weight: .bold))
+                                        Spacer()
+                                        Text(d.ip)
+                                            .font(.caption.monospaced())
+                                            .foregroundStyle(engine.theme.accent)
+                                    }
+                                    if let dt = d.device_type { upnpLine("deviceType", dt) }
+                                    if let mf = d.manufacturer { upnpLine("manufacturer", mf) }
+                                    if let mn = d.model_name { upnpLine("modelName", mn) }
+                                    if let md = d.model_description { upnpLine("modelDescription", md) }
+                                    if let sn = d.serial_number { upnpLine("serialNumber", sn) }
+                                    if let udn = d.udn { upnpLine("UDN", udn) }
+                                    if !d.services.isEmpty {
+                                        Text("Services (\(d.services.count)): \(d.services.prefix(3).map { $0.split(separator: ":").dropLast().last.map(String.init) ?? $0 }.joined(separator: ", "))")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(engine.theme.accent)
+                                    }
+                                }
+                                .padding(10)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
+                            }
+                        }
+                    } else {
+                        Text("Tap Scan to discover UPnP/SSDP smart TVs, streamers, routers, and media renderers with XML metadata.")
+                            .font(.caption)
+                            .foregroundStyle(engine.theme.secondaryText)
+                    }
+                }
+            }
+        }
+    }
+
+    private func lanBadge(_ letter: String, color: Color) -> some View {
+        Text(letter)
+            .font(.system(size: 9.5, weight: .black, design: .monospaced))
+            .foregroundStyle(.white)
+            .frame(width: 17, height: 17)
+            .background(RoundedRectangle(cornerRadius: 4).fill(color))
+    }
+
+    private func upnpLine(_ k: String, _ v: String) -> some View {
+        Text("\(k) = \(v)")
+            .font(.system(size: 10.5, design: .monospaced))
+            .foregroundStyle(engine.theme.secondaryText)
+            .lineLimit(2)
+    }
+
+    // MARK: Network Analyzer — Query Tools (Ping, Route, Ports, Whois, DNS)
+
+    @ViewBuilder
+    private var networkToolsQueryView: some View {
+        let toolKinds: [(Int, String)] = [(0, "Ping"), (1, "Route"), (2, "Ports"), (3, "Whois"), (4, "DNS")]
+        VStack(spacing: 14) {
+            GlassCard(theme: engine.theme, title: "Network Query Tools", trailing: engine.isRunningNetTool ? "Running…" : "On-Demand") {
+                VStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(engine.theme.secondaryText)
+                        TextField("Domain Name or IP Address", text: $netToolHost)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            #endif
+                            .font(.system(size: 14, design: .monospaced))
+                            .submitLabel(.go)
+                            .onSubmit {
+                                engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput)
+                            }
+                        Button {
+                            engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput)
+                        } label: {
+                            Text(engine.isRunningNetTool ? "…" : "Start")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(engine.theme.accent))
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+
+                    HStack(spacing: 5) {
+                        ForEach(toolKinds, id: \.0) { idx, lbl in
+                            let active = netToolKind == idx
+                            Button {
+                                netToolKind = idx
+                            } label: {
+                                Text(lbl)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.82)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
+                                    .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // DNS Record Type Selector when DNS tool selected
+                    if netToolKind == 4 {
+                        let rtypes = ["ALL", "A", "AAAA", "CAA", "CNAME", "MX", "NS", "PTR", "SOA", "SRV", "TXT"]
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 5) {
+                                ForEach(rtypes, id: \.self) { rt in
+                                    let active = dnsRecordType == rt
+                                    Button {
+                                        dnsRecordType = rt
+                                    } label: {
+                                        Text(rt)
+                                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
+                                            .foregroundStyle(active ? .white : engine.theme.primaryText)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            Text("DNS Server")
+                                .font(.caption)
+                                .foregroundStyle(engine.theme.secondaryText)
+                            TextField("System / 1.1.1.1", text: $dnsServerInput)
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                #endif
+                                .font(.caption.monospaced())
+                                .padding(.horizontal, 8).padding(.vertical, 5)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.07)))
+                        }
+                    }
+
+                    // Quick History & Starred Chips
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(engine.netToolHistory, id: \.self) { item in
+                                HStack(spacing: 4) {
+                                    Button {
+                                        if engine.starredNetTargets.contains(item) {
+                                            engine.starredNetTargets.remove(item)
+                                        } else {
+                                            engine.starredNetTargets.insert(item)
+                                        }
+                                    } label: {
+                                        Image(systemName: engine.starredNetTargets.contains(item) ? "star.fill" : "star")
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(engine.starredNetTargets.contains(item) ? .yellow : engine.theme.secondaryText)
+                                    }.buttonStyle(.plain)
+                                    Button {
+                                        netToolHost = item
+                                        engine.runNetDiagnosticTool(kind: netToolKind, host: item, dnsType: dnsRecordType, dnsServer: dnsServerInput)
+                                    } label: {
+                                        Text(item)
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(engine.theme.primaryText)
+                                    }.buttonStyle(.plain)
+                                }
+                                .padding(.horizontal, 9).padding(.vertical, 5)
+                                .background(Capsule().fill(Color.white.opacity(0.08)))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Results card per tool
+            if netToolKind == 0, let p = engine.pingTool {
+                GlassCard(theme: engine.theme, title: "Ping · \(p.host)", trailing: p.method) {
+                    infoRow("Resolved IP", p.resolved_ip ?? "Unresolved")
+                    infoRow("Packets", "\(p.received)/\(p.sent) received (\(String(format: "%.0f%%", p.loss_pct)) loss)")
+                    if let avg = p.avg_ms {
+                        infoRow("Min / Avg / Max", String(format: "%.1f / %.1f / %.1f ms", p.min_ms ?? avg, avg, p.max_ms ?? avg))
+                    }
+                    if let j = p.jitter_ms {
+                        infoRow("Jitter", String(format: "%.2f ms", j))
+                    }
+                    if !p.samples_ms.isEmpty {
+                        let mx = max(1.0, p.samples_ms.max() ?? 1.0)
+                        HStack(alignment: .bottom, spacing: 6) {
+                            ForEach(Array(p.samples_ms.enumerated()), id: \.offset) { idx, ms in
+                                VStack(spacing: 3) {
+                                    RoundedRectangle(cornerRadius: 4)
+                                        .fill(engine.theme.accent)
+                                        .frame(height: max(8, CGFloat(ms / mx) * 52))
+                                    Text(String(format: "%.0f", ms))
+                                        .font(.system(size: 9, design: .monospaced))
+                                        .foregroundStyle(engine.theme.secondaryText)
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .padding(.top, 6)
+                    }
+                }
+            } else if netToolKind == 1, let tr = engine.tracerouteResult {
+                GlassCard(theme: engine.theme, title: "Route · \(tr.host)", trailing: "\(tr.hops.count) hops · \(tr.elapsed_ms) ms") {
+                    ForEach(tr.hops) { hop in
+                        HStack {
+                            Text("#\(hop.hop)")
+                                .font(.caption.monospaced().bold())
+                                .foregroundStyle(engine.theme.accent)
+                                .frame(width: 28, alignment: .leading)
+                            Text(hop.ip)
+                                .font(.caption.monospaced())
+                            Spacer()
+                            Text(hop.latency_ms.map { String(format: "%.1f ms", $0) } ?? "*")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(engine.theme.secondaryText)
+                        }
+                    }
+                    if let note = tr.note {
+                        Text(note).font(.caption2).foregroundStyle(engine.theme.secondaryText)
+                    }
+                }
+            } else if netToolKind == 2, let ps = engine.portScan {
+                GlassCard(theme: engine.theme, title: "Open Ports · \(ps.host)", trailing: "\(ps.open_ports.count)/\(ps.scanned_count) · \(ps.scan_ms) ms") {
+                    if ps.open_ports.isEmpty {
+                        Text("No open TCP ports detected among \(ps.scanned_count) common service ports.")
+                            .font(.caption)
+                            .foregroundStyle(engine.theme.secondaryText)
+                    } else {
+                        ForEach(ps.open_ports) { sp in
+                            HStack {
+                                Text(":\(sp.port)")
+                                    .font(.caption.monospaced().bold())
+                                    .foregroundStyle(Color(red: 0.25, green: 0.85, blue: 0.55))
+                                    .frame(width: 58, alignment: .leading)
+                                Text(sp.service)
+                                    .font(.caption)
+                                Spacer()
+                                Text(String(format: "%.1f ms", sp.latency_ms))
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(engine.theme.secondaryText)
+                            }
+                        }
+                    }
+                }
+            } else if netToolKind == 3, let w = engine.whoisResult {
+                GlassCard(theme: engine.theme, title: "WHOIS · \(w.query)", trailing: "\(w.server) · \(w.elapsed_ms) ms") {
+                    if let err = w.error {
+                        Text(err).font(.caption).foregroundStyle(.red)
+                    } else {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(w.lines.prefix(24).enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(engine.theme.primaryText)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            } else if netToolKind == 4, let d = engine.dnsLookup {
+                GlassCard(theme: engine.theme, title: "DNS · \(d.host)", trailing: "\(d.server) · \(d.query_ms) ms") {
+                    if let err = d.error {
+                        Text(err).font(.caption).foregroundStyle(.red)
+                    } else if d.records.isEmpty {
+                        Text("No DNS records returned for \(dnsRecordType).")
+                            .font(.caption)
+                            .foregroundStyle(engine.theme.secondaryText)
+                    } else {
+                        ForEach(d.records) { r in
+                            HStack(alignment: .top, spacing: 8) {
+                                Text(r.rtype)
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Capsule().fill(engine.theme.accent.opacity(0.20)))
+                                    .foregroundStyle(engine.theme.accent)
+                                Text(r.value)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .lineLimit(2)
+                                Spacer()
+                                Text("\(r.ttl)s")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(engine.theme.secondaryText)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Network Analyzer — Internet Speed Test
+
+    @ViewBuilder
+    private var networkSpeedTestView: some View {
+        let st = engine.speedTest
+        VStack(spacing: 14) {
+            GlassCard(
+                theme: engine.theme,
+                title: "Internet Speed Test",
+                trailing: st?.server ?? "Cloudflare Edge"
+            ) {
+                VStack(spacing: 10) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Latency & Jitter")
+                                .font(.caption)
+                                .foregroundStyle(engine.theme.secondaryText)
+                            Text(st?.latency_ms.map { String(format: "%.1f ms (jitter %.1f ms)", $0, st?.jitter_ms ?? 0) } ?? "N/A")
+                                .font(.system(size: 14, weight: .bold, design: .monospaced))
+                        }
+                        Spacer()
+                        Button {
+                            engine.runInternetSpeedTest()
+                        } label: {
+                            HStack(spacing: 6) {
+                                if engine.isRunningSpeedTest {
+                                    ProgressView().controlSize(.mini).tint(.white)
+                                } else {
+                                    Image(systemName: "play.fill").font(.system(size: 11))
+                                }
+                                Text(engine.isRunningSpeedTest ? "Testing…" : "Test")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48)))
+                            .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if let err = st?.error {
+                        Text(err).font(.caption).foregroundStyle(.orange)
+                    }
+                }
+            }
+
+            speedChartCard(
+                title: "Download",
+                mbps: st?.download_mbps,
+                bps: st?.download_bytes_per_sec ?? 0,
+                samples: st?.download_samples_mbps ?? [],
+                tint: Color(red: 0.26, green: 0.86, blue: 0.52)
+            )
+            speedChartCard(
+                title: "Upload",
+                mbps: st?.upload_mbps,
+                bps: st?.upload_bytes_per_sec ?? 0,
+                samples: st?.upload_samples_mbps ?? [],
+                tint: Color(red: 0.96, green: 0.40, blue: 0.46)
+            )
+        }
+    }
+
+    private func speedChartCard(title: String, mbps: Double?, bps: Double, samples: [Double], tint: Color) -> some View {
+        GlassCard(
+            theme: engine.theme,
+            title: title,
+            trailing: mbps.map { String(format: "%.2f Mbps", $0) } ?? "0 Mbps"
+        ) {
+            VStack(spacing: 8) {
+                let mx = max(10.0, (samples.max() ?? 0.0) * 1.15)
+                GeometryReader { geo in
+                    ZStack(alignment: .bottomLeading) {
+                        // Subtle grid lines
+                        VStack {
+                            ForEach(0..<4, id: \.self) { _ in
+                                Divider().opacity(0.14)
+                                Spacer()
+                            }
+                        }
+                        if samples.count >= 2 {
+                            Path { path in
+                                let stepX = geo.size.width / CGFloat(samples.count - 1)
+                                for (i, v) in samples.enumerated() {
+                                    let x = CGFloat(i) * stepX
+                                    let y = geo.size.height * (1.0 - CGFloat(min(v / mx, 1.0)))
+                                    if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+                                }
+                            }
+                            .stroke(tint, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                        }
+                    }
+                }
+                .frame(height: 82)
+                HStack {
+                    HStack(spacing: 5) {
+                        RoundedRectangle(cornerRadius: 3).fill(tint).frame(width: 9, height: 9)
+                        Text(mbps.map { String(format: "%.2f Mbps", $0) } ?? "0 kbps")
+                            .font(.caption.monospaced().bold())
+                    }
+                    Spacer()
+                    Text(OStatFmt.rate(bps))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(engine.theme.secondaryText)
+                }
+            }
+        }
+    }
+
+    // MARK: MAC Browser & IP Calculator Sheets
+
+    #if !os(tvOS)
+    private var macBrowserSheetView: some View {
+        NavigationStack {
+            ZStack {
+                LinearGradient(colors: engine.theme.bgGradient, startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 14) {
+                        GlassCard(theme: engine.theme, title: "MAC Address") {
+                            HStack(spacing: 8) {
+                                TextField("00:00:5e:00:53:01", text: $macInput)
+                                    #if os(iOS)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    #endif
+                                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                    .onChange(of: macInput) { _, newVal in engine.runMacLookup(newVal) }
+                                Button("Lookup") { engine.runMacLookup(macInput) }
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .background(Capsule().fill(engine.theme.accent))
+                                    .foregroundStyle(.white)
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                        if let m = engine.macLookup {
+                            GlassCard(theme: engine.theme, title: "Information", trailing: m.oui) {
+                                infoRow("Vendor", m.vendor)
+                                infoRow("Registry", m.registry)
+                                infoRow("Type", m.mac_type)
+                                infoRow("Administration", m.administration)
+                                infoRow("SLAP Quadrant", m.slap_quadrant)
+                                infoRow("Known Use", m.known_use)
+                                infoRow("Multicast Group", m.multicast_group)
+                                infoRow("IPv6 Link-Local", m.ipv6_link_local)
+                                infoRow("Base Vendor", m.base_vendor)
+                            }
+                        }
+                    }
+                    .padding()
+                    .foregroundStyle(engine.theme.primaryText)
+                }
+            }
+            .navigationTitle("MAC Browser")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showMacBrowserSheet = false }
+                }
+            }
+        }
+    }
+
+    private var ipCalculatorSheetView: some View {
+        NavigationStack {
+            ZStack {
+                LinearGradient(colors: engine.theme.bgGradient, startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 14) {
+                        GlassCard(theme: engine.theme, title: "IP / CIDR Input") {
+                            VStack(spacing: 10) {
+                                HStack(spacing: 8) {
+                                    TextField("198.51.100.20/24 or 2600::/64", text: $ipCalcInput)
+                                        #if os(iOS)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        #endif
+                                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                        .onSubmit {
+                                            engine.runIpCalc(ipCalcInput, splitPrefix: ipCalcSplitPrefix, supernet: ipCalcSupernetOther, member: ipCalcMemberTest)
+                                        }
+                                    Button("Calc") {
+                                        engine.runIpCalc(ipCalcInput, splitPrefix: ipCalcSplitPrefix, supernet: ipCalcSupernetOther, member: ipCalcMemberTest)
+                                    }
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .background(Capsule().fill(engine.theme.accent))
+                                    .foregroundStyle(.white)
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        if let c = engine.ipCalc, c.valid {
+                            GlassCard(theme: engine.theme, title: c.is_ipv6 ? "IPv6 Network" : "IPv4 Network", trailing: "/\(c.prefix_len)") {
+                                infoRow("Network", c.network_cidr)
+                                infoRow("Subnet Mask", c.subnet_mask)
+                                infoRow("Wildcard Mask", c.wildcard_mask)
+                                infoRow("Broadcast", c.broadcast)
+                                infoRow("First Host", c.first_host)
+                                infoRow("Last Host", c.last_host)
+                                infoRow("Usable Hosts", c.usable_hosts)
+                                infoRow("Total Addresses", c.total_addresses)
+                            }
+                            GlassCard(theme: engine.theme, title: "Address & Representation") {
+                                infoRow("Address", c.address)
+                                infoRow("Type", c.address_type)
+                                infoRow("Registry Block", c.registry_block)
+                                infoRow("Class", c.ip_class)
+                                infoRow("Binary", c.binary_network + c.binary_host)
+                                infoRow("Hexadecimal", c.hexadecimal)
+                                infoRow("Decimal", c.decimal)
+                                infoRow("Reverse DNS", c.reverse_dns)
+                                if !c.is_ipv6 {
+                                    infoRow("IPv4-Mapped", c.ipv4_mapped)
+                                    infoRow("6to4", c.six_to_four)
+                                    infoRow("NAT64", c.nat64)
+                                }
+                            }
+                            GlassCard(theme: engine.theme, title: "Subnets (/\(c.subnet_split_prefix))", trailing: "\(c.subnet_count) subnets") {
+                                HStack {
+                                    Text("Subnet Prefix /\(ipCalcSplitPrefix)").font(.caption)
+                                    Spacer()
+                                    Stepper("", value: $ipCalcSplitPrefix, in: Int(c.prefix_len)...(c.is_ipv6 ? 128 : 32))
+                                        .labelsHidden()
+                                        .onChange(of: ipCalcSplitPrefix) { _, nv in
+                                            engine.runIpCalc(ipCalcInput, splitPrefix: nv, supernet: ipCalcSupernetOther, member: ipCalcMemberTest)
+                                        }
+                                }
+                                ForEach(c.subnets.prefix(16)) { sub in
+                                    Button {
+                                        ipCalcInput = sub.cidr
+                                        ipCalcSplitPrefix = min(Int(c.is_ipv6 ? 128 : 32), Int(c.subnet_split_prefix) + 1)
+                                        engine.runIpCalc(sub.cidr, splitPrefix: ipCalcSplitPrefix, supernet: ipCalcSupernetOther, member: ipCalcMemberTest)
+                                    } label: {
+                                        HStack {
+                                            Text(sub.cidr).font(.caption.monospaced().bold()).foregroundStyle(engine.theme.accent)
+                                            Spacer()
+                                            Text(sub.range).font(.caption2.monospaced()).foregroundStyle(engine.theme.secondaryText)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            GlassCard(theme: engine.theme, title: "Supernet & Membership Test") {
+                                HStack {
+                                    Text("Supernet With").font(.caption).foregroundStyle(engine.theme.secondaryText)
+                                    TextField("e.g. 192.168.3.0/24", text: $ipCalcSupernetOther)
+                                        .font(.caption.monospaced())
+                                        .onSubmit {
+                                            engine.runIpCalc(ipCalcInput, splitPrefix: ipCalcSplitPrefix, supernet: ipCalcSupernetOther, member: ipCalcMemberTest)
+                                        }
+                                }
+                                infoRow("Supernet", c.supernet ?? "N/A")
+                                Divider().opacity(0.16)
+                                HStack {
+                                    Text("Member Test").font(.caption).foregroundStyle(engine.theme.secondaryText)
+                                    TextField("e.g. 192.168.2.99", text: $ipCalcMemberTest)
+                                        .font(.caption.monospaced())
+                                        .onSubmit {
+                                            engine.runIpCalc(ipCalcInput, splitPrefix: ipCalcSplitPrefix, supernet: ipCalcSupernetOther, member: ipCalcMemberTest)
+                                        }
+                                }
+                                infoRow("In Network", c.membership_result.map { $0 ? "Yes (Inside)" : "No (Outside)" } ?? "N/A")
+                            }
+                        }
+                    }
+                    .padding()
+                    .foregroundStyle(engine.theme.primaryText)
+                }
+            }
+            .navigationTitle("IP Calculator")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showIpCalcSheet = false }
+                }
+            }
+        }
+    }
+    #endif
 
     @ViewBuilder
     private func networkInspectorSection(isPorts: Bool) -> some View {

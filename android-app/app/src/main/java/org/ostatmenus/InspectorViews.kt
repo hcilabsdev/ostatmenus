@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -536,76 +538,404 @@ fun SankeyDiagramCanvas(flows: List<FlowRibbon>, theme: GlassTheme, emptyMsg: St
     }
 }
 
+private fun fmtNetBytes(b: Long): String {
+    val v = b.toDouble().coerceAtLeast(0.0)
+    return when {
+        v >= 1_000_000_000.0 -> String.format("%.2f GB", v / 1_000_000_000.0)
+        v >= 1_000_000.0 -> String.format("%.1f MB", v / 1_000_000.0)
+        v >= 1_000.0 -> String.format("%.1f KB", v / 1_000.0)
+        else -> "$b B"
+    }
+}
+
+private fun fmtNetRate(bps: Double): String = "${fmtNetBytes(bps.toLong())}/s"
+
 @Composable
 fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
-    var subTab by remember { mutableIntStateOf(0) }
+    var subTab by remember { mutableIntStateOf(0) } // 0 Traffic, 1 Info, 2 LAN, 3 Tools, 4 Speed, 5 Ports
     var inspector by remember { mutableStateOf<InspectorData?>(null) }
-    var scanning by remember { mutableStateOf(false) }
+    var netInfoJson by remember { mutableStateOf<JSONObject?>(null) }
+    var lanMode by remember { mutableIntStateOf(0) }
+    var lanJson by remember { mutableStateOf<JSONObject?>(null) }
+    var bonjourJson by remember { mutableStateOf<JSONObject?>(null) }
+    var upnpJson by remember { mutableStateOf<JSONObject?>(null) }
+    var toolKind by remember { mutableIntStateOf(0) } // 0 Ping, 1 Route, 2 Ports, 3 Whois, 4 DNS, 5 MAC, 6 IPCalc
+    var toolInput by remember { mutableStateOf("1.1.1.1") }
+    var dnsType by remember { mutableStateOf("ALL") }
+    var toolOutJson by remember { mutableStateOf<JSONObject?>(null) }
+    var speedJson by remember { mutableStateOf<JSONObject?>(null) }
+    var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    fun runScan() {
-        if (scanning) return
-        scanning = true
+    fun runInspect() {
+        if (busy) return
+        busy = true
         scope.launch {
             inspector = withContext(Dispatchers.IO) { parseInspectorJson(OStatBridge.safeInspectJson()) }
-            scanning = false
+            busy = false
+        }
+    }
+
+    fun runNetInfo(fetchExt: Boolean = false) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val base = withContext(Dispatchers.IO) {
+                OStatBridge.safeNetAnalyzerJson("info")?.let { runCatching { JSONObject(it) }.getOrNull() }
+            }
+            if (fetchExt && base != null) {
+                val ext = withContext(Dispatchers.IO) {
+                    OStatBridge.safeNetAnalyzerJson("external_ip")?.let { runCatching { JSONObject(it) }.getOrNull() }
+                }
+                val conn = base.optJSONObject("connection")
+                if (conn != null && ext != null) {
+                    if (!ext.isNull("ipv4")) conn.put("external_ipv4", ext.optString("ipv4"))
+                    if (!ext.isNull("ipv6")) conn.put("external_ipv6", ext.optString("ipv6"))
+                }
+            }
+            netInfoJson = base
+            busy = false
+        }
+    }
+
+    fun runLan() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val action = when (lanMode) { 0 -> "lan"; 1 -> "bonjour"; else -> "upnp" }
+            val obj = withContext(Dispatchers.IO) {
+                OStatBridge.safeNetAnalyzerJson(action)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            }
+            when (lanMode) {
+                0 -> lanJson = obj
+                1 -> bonjourJson = obj
+                else -> upnpJson = obj
+            }
+            busy = false
+        }
+    }
+
+    fun runTool() {
+        if (busy || toolInput.isBlank()) return
+        busy = true
+        scope.launch {
+            val obj = withContext(Dispatchers.IO) {
+                val raw = when (toolKind) {
+                    0 -> OStatBridge.safeNetAnalyzerJson("ping", toolInput, "4")
+                    1 -> OStatBridge.safeNetAnalyzerJson("route", toolInput)
+                    2 -> OStatBridge.safeNetAnalyzerJson("ports", toolInput)
+                    3 -> OStatBridge.safeNetAnalyzerJson("whois", toolInput)
+                    4 -> OStatBridge.safeNetAnalyzerJson("dns", toolInput, dnsType)
+                    5 -> OStatBridge.safeNetAnalyzerJson("mac", toolInput)
+                    else -> OStatBridge.safeNetAnalyzerJson("ipcalc", toolInput)
+                }
+                raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+            }
+            toolOutJson = obj
+            busy = false
+        }
+    }
+
+    fun runSpeed() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            speedJson = withContext(Dispatchers.IO) {
+                OStatBridge.safeNetAnalyzerJson("speed")?.let { runCatching { JSONObject(it) }.getOrNull() }
+            }
+            busy = false
         }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(0 to "Traffic", 1 to "Open Ports").forEach { (idx, lbl) ->
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(0 to "Traffic", 1 to "Info", 2 to "LAN", 3 to "Tools", 4 to "Speed", 5 to "Ports").forEach { (idx, lbl) ->
                 val active = subTab == idx
                 Box(
                     modifier = Modifier
-                        .weight(1f)
                         .clip(RoundedCornerShape(99.dp))
                         .background(if (active) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
                         .clickable {
                             subTab = idx
-                            if (idx == 1 && inspector == null) runScan()
+                            if (idx == 1 && netInfoJson == null) runNetInfo()
+                            if (idx == 5 && inspector == null) runInspect()
                         }
-                        .padding(vertical = 9.dp),
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
         }
-        if (subTab == 0) {
-            NetworkGlassCard(t, theme)
-        } else {
-            GlassCardBox(
-                "OPEN PORTS · ON-DEMAND",
-                inspector?.let { "${it.scanMs} ms · 0% idle" } ?: "Idle",
-                theme
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        inspector?.let { "${it.totalListening} LISTEN · ${it.totalActive} ACTIVE" } ?: "Zero idle polling",
-                        color = theme.textPrimary,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(theme.accent)
-                            .clickable { runScan() }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+
+        when (subTab) {
+            0 -> NetworkGlassCard(t, theme)
+            1 -> {
+                val conn = netInfoJson?.optJSONObject("connection")
+                val wifi = netInfoJson?.optJSONObject("wifi")
+                val sim = netInfoJson?.optJSONObject("data_sim")
+                GlassCardBox("CONNECTION", netInfoJson?.optString("timestamp") ?: "On-Demand", theme) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent)
+                                .clickable { runNetInfo(fetchExt = true) }.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) { Text(if (busy) "Loading…" else "↻ Refresh & Ext IP", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        Box(
+                            Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
+                                .clickable { toolKind = 5; toolInput = wifi?.optString("bssid")?.takeIf { it.isNotBlank() } ?: "00:00:5e:00:53:01"; subTab = 3; runTool() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) { Text("MAC", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        Box(
+                            Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
+                                .clickable { toolKind = 6; toolInput = (wifi?.optString("ipv4")?.takeIf { it.isNotBlank() } ?: "198.51.100.20") + "/24"; subTab = 3; runTool() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) { Text("IP Calc", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    }
+                    if (conn != null) {
+                        val dns4 = (0 until (conn.optJSONArray("dns_servers_v4")?.length() ?: 0))
+                            .mapNotNull { conn.optJSONArray("dns_servers_v4")?.optString(it) }.joinToString(", ").ifBlank { "N/A" }
+                        InfoRow("Default Gateway IP", conn.optString("default_gateway_v4", "").ifBlank { "N/A" }, theme)
+                        InfoRow("DNS Server IP", dns4, theme)
+                        InfoRow("External IPv4", conn.optString("external_ipv4", "").ifBlank { "Tap Refresh" }, theme)
+                        InfoRow("Gateway IPv6", conn.optString("default_gateway_v6", "").ifBlank { "N/A" }, theme)
+                        InfoRow("HTTP Proxy", conn.optString("http_proxy", "").ifBlank { "N/A" }, theme)
                     }
                 }
-                SankeyDiagramCanvas(
-                    flows = inspector?.portFlows ?: emptyList(),
-                    theme = theme,
-                    emptyMsg = "Tap Scan to map open sockets & processes."
-                )
-                inspector?.ports?.take(12)?.forEach { p ->
-                    InfoRow(":${p.port} ${p.protocol} · ${p.process}", p.state, theme)
+                if (wifi != null) {
+                    GlassCardBox("WI-FI INFORMATION", wifi.optString("interface", "wlan0"), theme) {
+                        InfoRow("Connected", if (wifi.optBoolean("connected")) "Yes" else "No", theme)
+                        InfoRow("IP Address", wifi.optString("ipv4", "").ifBlank { "N/A" }, theme)
+                        InfoRow("Subnet Mask", wifi.optString("subnet_mask", "").ifBlank { "N/A" }, theme)
+                        val v6s = wifi.optJSONArray("ipv6_addresses")
+                        if (v6s != null && v6s.length() > 0) {
+                            InfoRow("IPv6", v6s.optString(0), theme)
+                        }
+                        InfoRow("Received Since Boot", fmtNetBytes(wifi.optLong("rx_since_boot_bytes")), theme)
+                        InfoRow("Sent Since Boot", fmtNetBytes(wifi.optLong("tx_since_boot_bytes")), theme)
+                    }
+                }
+                if (sim != null) {
+                    GlassCardBox("DATA SIM INFORMATION", sim.optString("interface", "rmnet"), theme) {
+                        InfoRow("Connected", if (sim.optBoolean("connected")) "Yes" else "No", theme)
+                        InfoRow("IP Address", sim.optString("ipv4", "").ifBlank { "N/A" }, theme)
+                        InfoRow("Received Since Boot", fmtNetBytes(sim.optLong("rx_since_boot_bytes")), theme)
+                        InfoRow("Sent Since Boot", fmtNetBytes(sim.optLong("tx_since_boot_bytes")), theme)
+                    }
+                }
+            }
+            2 -> {
+                GlassCardBox("LAN DISCOVERY · ON-DEMAND", if (busy) "Scanning…" else "0% idle", theme) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf(0 to "Hosts", 1 to "Bonjour", 2 to "UPnP").forEach { (m, l) ->
+                            val act = lanMode == m
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
+                                    .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
+                                    .clickable { lanMode = m }.padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        }
+                        Box(
+                            Modifier.clip(RoundedCornerShape(99.dp)).background(Color(0xFF38C77A))
+                                .clickable { runLan() }.padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) { Text(if (busy) "…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    }
+                    when (lanMode) {
+                        0 -> {
+                            val hosts = lanJson?.optJSONArray("hosts")
+                            if (hosts != null && hosts.length() > 0) {
+                                Text("${lanJson?.optString("subnet_cidr")} · ${hosts.length()} hosts (${lanJson?.optLong("scan_ms")} ms)", color = theme.accent, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                                for (i in 0 until minOf(hosts.length(), 20)) {
+                                    val h = hosts.getJSONObject(i)
+                                    val lbl = h.optString("hostname", "").ifBlank { h.optString("ip") }
+                                    val sub = listOfNotNull(
+                                        h.optString("ip").takeIf { it != lbl },
+                                        h.optString("vendor", "").takeIf { it.isNotBlank() },
+                                        if (h.optBoolean("is_gateway")) "[GW]" else null,
+                                        if (h.optBoolean("is_self")) "[ME]" else null
+                                    ).joinToString(" · ")
+                                    InfoRow(lbl, sub.ifBlank { h.optString("mac", "UP") }, theme)
+                                }
+                            } else {
+                                Text("Tap Scan to sweep your local /24 subnet.", color = theme.textSecondary, fontSize = 11.sp)
+                            }
+                        }
+                        1 -> {
+                            val svcs = bonjourJson?.optJSONArray("services")
+                            if (svcs != null && svcs.length() > 0) {
+                                for (i in 0 until minOf(svcs.length(), 20)) {
+                                    val s = svcs.getJSONObject(i)
+                                    InfoRow(s.optString("service_type"), s.optString("description"), theme)
+                                }
+                            } else {
+                                Text("Tap Scan to discover Bonjour / mDNS services.", color = theme.textSecondary, fontSize = 11.sp)
+                            }
+                        }
+                        else -> {
+                            val devs = upnpJson?.optJSONArray("devices")
+                            if (devs != null && devs.length() > 0) {
+                                for (i in 0 until minOf(devs.length(), 15)) {
+                                    val d = devs.getJSONObject(i)
+                                    InfoRow("${d.optString("friendly_name")} (${d.optString("ip")})", d.optString("model_name", d.optString("manufacturer", "UPnP")), theme)
+                                }
+                            } else {
+                                Text("Tap Scan to discover UPnP / SSDP smart TVs & routers.", color = theme.textSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            3 -> {
+                GlassCardBox("NETWORK QUERY TOOLS", if (busy) "Running…" else "On-Demand", theme) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf(0 to "Ping", 1 to "Route", 2 to "Ports", 3 to "Whois", 4 to "DNS", 5 to "MAC", 6 to "IP Calc").forEach { (k, l) ->
+                            val act = toolKind == k
+                            Box(
+                                Modifier.clip(RoundedCornerShape(99.dp))
+                                    .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
+                                    .clickable {
+                                        toolKind = k
+                                        if (k == 5 && !toolInput.contains(":")) toolInput = "00:00:5e:00:53:01"
+                                        if (k == 6 && !toolInput.contains("/")) toolInput = "198.51.100.20/24"
+                                    }.padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = toolInput,
+                            onValueChange = { toolInput = it },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                        )
+                        Box(
+                            Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent)
+                                .clickable { runTool() }.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) { Text(if (busy) "…" else "Run", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    }
+                    if (toolKind == 4) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            listOf("ALL", "A", "AAAA", "CNAME", "MX", "NS", "TXT", "CAA", "SOA").forEach { rt ->
+                                val act = dnsType == rt
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(99.dp))
+                                        .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
+                                        .clickable { dnsType = rt }.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) { Text(rt, color = if (act) Color.White else theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+                    toolOutJson?.let { res ->
+                        when (toolKind) {
+                            0 -> {
+                                InfoRow("Resolved IP", res.optString("resolved_ip", "—"), theme)
+                                InfoRow("Received", "${res.optInt("received")}/${res.optInt("sent")} (${res.optDouble("loss_pct").toInt()}% loss)", theme)
+                                InfoRow("Avg / Jitter", "${String.format("%.1f", res.optDouble("avg_ms"))} ms · ±${String.format("%.1f", res.optDouble("jitter_ms"))} ms", theme)
+                            }
+                            1 -> {
+                                val hops = res.optJSONArray("hops")
+                                if (hops != null) for (i in 0 until hops.length()) {
+                                    val h = hops.getJSONObject(i)
+                                    InfoRow("#${h.optInt("hop")} ${h.optString("ip")}", if (h.isNull("latency_ms")) "*" else "${String.format("%.1f", h.optDouble("latency_ms"))} ms", theme)
+                                }
+                            }
+                            2 -> {
+                                val ps = res.optJSONArray("open_ports")
+                                InfoRow("Scanned", "${res.optInt("scanned_count")} ports (${res.optLong("scan_ms")} ms)", theme)
+                                if (ps != null) for (i in 0 until ps.length()) {
+                                    val sp = ps.getJSONObject(i)
+                                    InfoRow(":${sp.optInt("port")} ${sp.optString("service")}", "${String.format("%.1f", sp.optDouble("latency_ms"))} ms", theme)
+                                }
+                            }
+                            3 -> {
+                                val ls = res.optJSONArray("lines")
+                                if (ls != null) for (i in 0 until minOf(ls.length(), 14)) {
+                                    Text(ls.optString(i), color = theme.textPrimary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                }
+                            }
+                            4 -> {
+                                InfoRow("Server · Time", "${res.optString("server")} · ${res.optLong("query_ms")} ms", theme)
+                                val recs = res.optJSONArray("records")
+                                if (recs != null) for (i in 0 until minOf(recs.length(), 16)) {
+                                    val r = recs.getJSONObject(i)
+                                    InfoRow("${r.optString("rtype")} (${r.optInt("ttl")}s)", r.optString("value"), theme)
+                                }
+                            }
+                            5 -> {
+                                InfoRow("Vendor", res.optString("vendor"), theme)
+                                InfoRow("Registry", res.optString("registry"), theme)
+                                InfoRow("Type · Admin", "${res.optString("mac_type")} · ${res.optString("administration")}", theme)
+                                InfoRow("SLAP Quadrant", res.optString("slap_quadrant"), theme)
+                                InfoRow("IPv6 Link-Local", res.optString("ipv6_link_local"), theme)
+                            }
+                            else -> {
+                                InfoRow("Network", res.optString("network_cidr"), theme)
+                                InfoRow("Mask / Wildcard", "${res.optString("subnet_mask")} / ${res.optString("wildcard_mask")}", theme)
+                                InfoRow("Range", "${res.optString("first_host")} – ${res.optString("last_host")}", theme)
+                                InfoRow("Usable / Total", "${res.optString("usable_hosts")} / ${res.optString("total_addresses")}", theme)
+                                InfoRow("Type / Block", "${res.optString("address_type")} · ${res.optString("registry_block")}", theme)
+                                InfoRow("Hex / Dec", "${res.optString("hexadecimal")} · ${res.optString("decimal")}", theme)
+                                InfoRow("Reverse DNS", res.optString("reverse_dns"), theme)
+                            }
+                        }
+                    }
+                }
+            }
+            4 -> {
+                GlassCardBox("INTERNET SPEED TEST", speedJson?.optString("server") ?: "Cloudflare Edge", theme) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            speedJson?.let { "Latency ${String.format("%.1f", it.optDouble("latency_ms"))} ms" } ?: "0% idle · Tap Test",
+                            color = theme.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            Modifier.clip(RoundedCornerShape(99.dp)).background(Color(0xFF38C77A))
+                                .clickable { runSpeed() }.padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) { Text(if (busy) "Testing…" else "▶ Test", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                    }
+                    speedJson?.let { sp ->
+                        InfoRow("Download", if (sp.isNull("download_mbps")) "—" else "${String.format("%.2f", sp.optDouble("download_mbps"))} Mbps (${fmtNetRate(sp.optDouble("download_bytes_per_sec"))})", theme)
+                        InfoRow("Upload", if (sp.isNull("upload_mbps")) "—" else "${String.format("%.2f", sp.optDouble("upload_mbps"))} Mbps (${fmtNetRate(sp.optDouble("upload_bytes_per_sec"))})", theme)
+                    }
+                }
+            }
+            else -> {
+                GlassCardBox(
+                    "OPEN PORTS · ON-DEMAND",
+                    inspector?.let { "${it.scanMs} ms · 0% idle" } ?: "Idle",
+                    theme
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            inspector?.let { "${it.totalListening} LISTEN · ${it.totalActive} ACTIVE" } ?: "Zero idle polling",
+                            color = theme.textPrimary,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(theme.accent)
+                                .clickable { runInspect() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(if (busy) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    SankeyDiagramCanvas(
+                        flows = inspector?.portFlows ?: emptyList(),
+                        theme = theme,
+                        emptyMsg = "Tap Scan to map open sockets & processes."
+                    )
+                    inspector?.ports?.take(12)?.forEach { p ->
+                        InfoRow(":${p.port} ${p.protocol} · ${p.process}", p.state, theme)
+                    }
                 }
             }
         }

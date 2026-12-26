@@ -1381,6 +1381,12 @@ fn detach_current_popover(offset: (f64, f64), order_front: bool) -> Option<u64> 
             cpu_tab: st.popover.ui.cpu_tab,
             proc_sort: st.popover.ui.proc_sort,
             inspector: st.popover.ui.inspector.clone(),
+            net_info: st.popover.ui.net_info.clone(),
+            lan_mode: st.popover.ui.lan_mode,
+            lan_scan: st.popover.ui.lan_scan.clone(),
+            bonjour_scan: st.popover.ui.bonjour_scan.clone(),
+            upnp_scan: st.popover.ui.upnp_scan.clone(),
+            speed_test: st.popover.ui.speed_test.clone(),
             space_map: st.popover.ui.space_map.clone(),
             space_nav_stack: st.popover.ui.space_nav_stack.clone(),
             hover_pos: None,
@@ -2081,7 +2087,8 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             }
         }
         UiAction::SelectNetworkTab(idx) => {
-            let mut need_scan = false;
+            let mut need_ports = false;
+            let mut need_info = false;
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
                     let ui = if let Some(id) = detached_id {
@@ -2091,13 +2098,29 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     };
                     if let Some(ui) = ui {
                         ui.network_tab = idx;
-                        if (idx == 1 || idx == 2) && ui.inspector.is_none() {
-                            need_scan = true;
+                        if idx == 1 && ui.net_info.is_none() {
+                            need_info = true;
+                        } else if idx == 3 && ui.inspector.is_none() {
+                            need_ports = true;
                         }
                     }
                 }
             });
-            if need_scan {
+            if need_info {
+                let ni = ostat_core::net_analyzer::collect_network_info();
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let Some(id) = detached_id {
+                            if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                                d.ui.net_info = Some(ni);
+                            }
+                        } else {
+                            st.popover.ui.net_info = Some(ni);
+                        }
+                    }
+                });
+            }
+            if need_ports {
                 let ins = ostat_core::inspector::sample_ports_and_files();
                 STATE.with(|cell| {
                     if let Some(st) = cell.borrow_mut().as_mut() {
@@ -2116,6 +2139,112 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             } else {
                 need_popover = true;
             }
+        }
+        UiAction::SelectLanMode(m) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.lan_mode = m; }
+                    } else {
+                        st.popover.ui.lan_mode = m;
+                    }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::RefreshNetInfo => {
+            let ni = ostat_core::net_analyzer::collect_network_info();
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.net_info = Some(ni); }
+                    } else {
+                        st.popover.ui.net_info = Some(ni);
+                    }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::FetchExternalIps => {
+            let ext = ostat_core::net_analyzer::fetch_external_ips();
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(ui) = ui {
+                        let info = ui.net_info.get_or_insert_with(ostat_core::net_analyzer::collect_network_info);
+                        if ext.ipv4.is_some() { info.connection.external_ipv4 = ext.ipv4; }
+                        if ext.ipv6.is_some() { info.connection.external_ipv6 = ext.ipv6; }
+                    }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::ScanLan => {
+            let mode = STATE.with(|cell| {
+                cell.borrow().as_ref().map(|st| {
+                    if let Some(id) = detached_id {
+                        st.detached.iter().find(|d| d.id == id).map(|d| d.ui.lan_mode).unwrap_or(0)
+                    } else {
+                        st.popover.ui.lan_mode
+                    }
+                }).unwrap_or(0)
+            });
+            match mode {
+                0 => {
+                    let res = ostat_core::net_analyzer::scan_lan_devices(None);
+                    STATE.with(|cell| {
+                        if let Some(st) = cell.borrow_mut().as_mut() {
+                            if let Some(id) = detached_id {
+                                if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.lan_scan = Some(res); }
+                            } else {
+                                st.popover.ui.lan_scan = Some(res);
+                            }
+                        }
+                    });
+                }
+                1 => {
+                    let res = ostat_core::net_analyzer::discover_bonjour_services(1400);
+                    STATE.with(|cell| {
+                        if let Some(st) = cell.borrow_mut().as_mut() {
+                            if let Some(id) = detached_id {
+                                if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.bonjour_scan = Some(res); }
+                            } else {
+                                st.popover.ui.bonjour_scan = Some(res);
+                            }
+                        }
+                    });
+                }
+                _ => {
+                    let res = ostat_core::net_analyzer::discover_upnp_devices(1500);
+                    STATE.with(|cell| {
+                        if let Some(st) = cell.borrow_mut().as_mut() {
+                            if let Some(id) = detached_id {
+                                if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.upnp_scan = Some(res); }
+                            } else {
+                                st.popover.ui.upnp_scan = Some(res);
+                            }
+                        }
+                    });
+                }
+            }
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::RunSpeedTest => {
+            let res = ostat_core::net_analyzer::run_speed_test();
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) { d.ui.speed_test = Some(res); }
+                    } else {
+                        st.popover.ui.speed_test = Some(res);
+                    }
+                }
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
         UiAction::SelectCpuTab(idx) => {
             STATE.with(|cell| {

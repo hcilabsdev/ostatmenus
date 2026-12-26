@@ -20,6 +20,7 @@ object OStatBridge {
     @JvmStatic external fun nativeInspectJson(): String
     @JvmStatic external fun nativeStorageBreakdownJson(): String
     @JvmStatic external fun nativeSpaceMapJson(rootPath: String): String
+    @JvmStatic external fun nativeNetAnalyzerJson(action: String, arg1: String, arg2: String, arg3: String): String
     @JvmStatic external fun nativeEditionJson(): String
 
     fun safeInit(dbPath: String) {
@@ -46,5 +47,10 @@ object OStatBridge {
     fun safeSpaceMapJson(rootPath: String = ""): String? {
         if (!loaded) return null
         return try { nativeSpaceMapJson(rootPath) } catch (_: Throwable) { null }
+    }
+
+    fun safeNetAnalyzerJson(action: String, arg1: String = "", arg2: String = "", arg3: String = ""): String? {
+        if (!loaded) return null
+        return try { nativeNetAnalyzerJson(action, arg1, arg2, arg3) } catch (_: Throwable) { null }
     }
 }

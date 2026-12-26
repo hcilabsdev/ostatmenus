@@ -12,6 +12,7 @@ pub mod format;
 pub mod gpu;
 pub mod insights;
 pub mod inspector;
+pub mod net_analyzer;
 pub mod storage_map;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod linux;

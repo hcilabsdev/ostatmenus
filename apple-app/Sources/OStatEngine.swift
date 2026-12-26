@@ -1,5 +1,11 @@
 import Combine
 import Foundation
+#if canImport(CoreTelephony) && !os(tvOS) && !os(watchOS)
+import CoreTelephony
+#endif
+#if canImport(CFNetwork)
+import CFNetwork
+#endif
 #if canImport(Metal)
 import Metal
 #endif
@@ -49,6 +55,27 @@ final class OStatEngine: ObservableObject {
     @Published var isScanningSpace: Bool = false
     @Published var spaceNavStack: [String] = []
     private var scopedSecurityURL: URL? = nil
+
+    // Strictly on-demand Network Analyzer suite (0% background overhead)
+    @Published var netInfo: NetworkAnalyzerInfo? = nil
+    @Published var isLoadingNetInfo: Bool = false
+    @Published var isFetchingExtIp: Bool = false
+    @Published var macLookup: MacLookupResult? = nil
+    @Published var ipCalc: IpCalcResult? = nil
+    @Published var lanScan: LanScanResult? = nil
+    @Published var bonjourScan: BonjourScanResult? = nil
+    @Published var upnpScan: UpnpScanResult? = nil
+    @Published var isScanningLan: Bool = false
+    @Published var pingTool: PingToolResult? = nil
+    @Published var dnsLookup: DnsLookupResult? = nil
+    @Published var portScan: PortScanResult? = nil
+    @Published var whoisResult: WhoisResult? = nil
+    @Published var tracerouteResult: TracerouteResult? = nil
+    @Published var isRunningNetTool: Bool = false
+    @Published var speedTest: SpeedTestResult? = nil
+    @Published var isRunningSpeedTest: Bool = false
+    @Published var netToolHistory: [String] = ["1.1.1.1", "8.8.8.8", "cloudflare.com", "apple.com"]
+    @Published var starredNetTargets: Set<String> = ["1.1.1.1"]
 
     private var timer: Timer?
 
@@ -214,6 +241,255 @@ final class OStatEngine: ObservableObject {
         }
         spaceNavStack.removeAll()
         runOnDemandSpaceMap(rootPath: url.path, pushNav: false)
+    }
+
+    // MARK: - On-Demand Network Analyzer Engine Calls (0% idle overhead)
+
+    nonisolated private static func callNetAnalyzerRaw(_ action: String, _ a1: String = "", _ a2: String = "", _ a3: String = "") -> Data? {
+        let ptr: UnsafeMutablePointer<CChar>? = action.withCString { ca in
+            a1.withCString { c1 in
+                a2.withCString { c2 in
+                    a3.withCString { c3 in
+                        ostat_mobile_net_analyzer_json(ca, c1, c2, c3)
+                    }
+                }
+            }
+        }
+        guard let ptr else { return nil }
+        defer { ostat_mobile_free_string(ptr) }
+        return String(cString: ptr).data(using: .utf8)
+    }
+
+    func refreshNetworkAnalyzerInfo() {
+        guard !isLoadingNetInfo else { return }
+        isLoadingNetInfo = true
+        let prevExt4 = netInfo?.connection.external_ipv4 ?? publicIp
+        let prevExt6 = netInfo?.connection.external_ipv6
+        Task.detached(priority: .userInitiated) {
+            guard let data = Self.callNetAnalyzerRaw("info"),
+                  var decoded = try? JSONDecoder().decode(NetworkAnalyzerInfo.self, from: data) else {
+                await MainActor.run { self.isLoadingNetInfo = false }
+                return
+            }
+            if decoded.connection.external_ipv4 == nil {
+                decoded.connection.external_ipv4 = prevExt4
+            }
+            if decoded.connection.external_ipv6 == nil {
+                decoded.connection.external_ipv6 = prevExt6
+            }
+            // Native iOS CFNetwork HTTP Proxy check
+            #if canImport(CFNetwork) && !os(watchOS)
+            if decoded.connection.http_proxy == nil,
+               let dict = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any],
+               let enabled = dict["HTTPEnable"] as? Int, enabled == 1,
+               let host = dict["HTTPProxy"] as? String {
+                let port = (dict["HTTPPort"] as? Int).map { ":\($0)" } ?? ""
+                decoded.connection.http_proxy = "\(host)\(port)"
+            }
+            #endif
+            // Native iOS Dual-SIM CoreTelephony radio tech enrichment (LTE / 5G / 5G NSA)
+            #if canImport(CoreTelephony) && !os(tvOS) && !os(watchOS)
+            let ct = CTTelephonyNetworkInfo()
+            if let radios = ct.serviceCurrentRadioAccessTechnology, !radios.isEmpty {
+                let dataId = ct.dataServiceIdentifier
+                let friendly: (String) -> String = { raw in
+                    switch raw {
+                    case CTRadioAccessTechnologyLTE: return "LTE"
+                    case "CTRadioAccessTechnologyNRNSA": return "5G NSA"
+                    case "CTRadioAccessTechnologyNR": return "5G"
+                    case CTRadioAccessTechnologyWCDMA, CTRadioAccessTechnologyHSDPA, CTRadioAccessTechnologyHSUPA: return "3G"
+                    case CTRadioAccessTechnologyEdge, CTRadioAccessTechnologyGPRS: return "2G"
+                    default: return raw.replacingOccurrences(of: "CTRadioAccessTechnology", with: "")
+                    }
+                }
+                if let dId = dataId, let dTech = radios[dId] {
+                    if decoded.data_sim != nil {
+                        decoded.data_sim?.network_type = friendly(dTech)
+                    } else {
+                        decoded.data_sim = NetCellularAnalyzerInfo(
+                            connected: true, interface: "pdp_ip0", network_type: friendly(dTech),
+                            ipv4: nil, subnet_mask: nil, ipv6_addresses: [],
+                            rx_since_boot_bytes: 0, tx_since_boot_bytes: 0
+                        )
+                    }
+                } else if let firstTech = radios.values.first {
+                    decoded.data_sim?.network_type = friendly(firstTech)
+                }
+                for (sid, tech) in radios where sid != dataId {
+                    decoded.non_data_sim_type = friendly(tech)
+                    break
+                }
+            }
+            #endif
+            let finalInfo = decoded
+            await MainActor.run {
+                self.netInfo = finalInfo
+                if self.ipCalc == nil, let ip = finalInfo.wifi.ipv4 {
+                    self.runIpCalc(ip + "/24")
+                }
+                if self.macLookup == nil {
+                    self.runMacLookup(finalInfo.wifi.bssid ?? "00:00:5e:00:53:01")
+                }
+                self.isLoadingNetInfo = false
+            }
+        }
+    }
+
+    func fetchExternalIps() {
+        guard !isFetchingExtIp else { return }
+        isFetchingExtIp = true
+        Task.detached(priority: .userInitiated) {
+            let decoded: ExternalIpResult? = Self.callNetAnalyzerRaw("external_ip").flatMap {
+                try? JSONDecoder().decode(ExternalIpResult.self, from: $0)
+            }
+            await MainActor.run {
+                if let d = decoded {
+                    if let v4 = d.ipv4 {
+                        self.netInfo?.connection.external_ipv4 = v4
+                        self.publicIp = v4
+                    }
+                    if let v6 = d.ipv6 {
+                        self.netInfo?.connection.external_ipv6 = v6
+                    }
+                }
+                self.isFetchingExtIp = false
+            }
+        }
+    }
+
+    func buildNetworkReportText() -> String {
+        guard let info = netInfo else { return "OpenStatMenus Network Analyzer" }
+        var s = "OpenStatMenus Network Analyzer (\(info.timestamp))\n\nConnection\n"
+        s += "- Default Gateway IP: \(info.connection.default_gateway_v4 ?? "N/A")\n"
+        s += "- DNS Server IP: \(info.connection.dns_servers_v4.isEmpty ? "N/A" : info.connection.dns_servers_v4.joined(separator: ", "))\n"
+        s += "- External IP: \(info.connection.external_ipv4 ?? "N/A")\n"
+        s += "- Default Gateway IPv6: \(info.connection.default_gateway_v6 ?? "N/A")\n"
+        s += "- DNS Server IPv6: \(info.connection.dns_servers_v6.isEmpty ? "N/A" : info.connection.dns_servers_v6.joined(separator: ", "))\n"
+        s += "- External IPv6: \(info.connection.external_ipv6 ?? "N/A")\n"
+        s += "- HTTP Proxy: \(info.connection.http_proxy ?? "N/A")\n\nWi-Fi Information\n"
+        s += "- Network Connected: \(info.wifi.connected ? "Yes" : "No")\n"
+        if let ssid = info.wifi.ssid { s += "- SSID: \(ssid)\n" }
+        if let bssid = info.wifi.bssid { s += "- BSSID: \(bssid)\n" }
+        if let vendor = info.wifi.vendor { s += "- Vendor: \(vendor)\n" }
+        s += "- IP Address: \(info.wifi.ipv4 ?? "N/A")\n"
+        s += "- Subnet Mask: \(info.wifi.subnet_mask ?? "N/A")\n"
+        s += "- IPv6 Addresses: \(info.wifi.ipv6_addresses.isEmpty ? "N/A" : info.wifi.ipv6_addresses.joined(separator: ", "))\n"
+        s += "- Received Since Boot: \(OStatFmt.bytes(info.wifi.rx_since_boot_bytes))\n"
+        s += "- Sent Since Boot: \(OStatFmt.bytes(info.wifi.tx_since_boot_bytes))\n"
+        if let sim = info.data_sim {
+            s += "\nData SIM Information\n"
+            s += "- Network Connected: \(sim.connected ? "Yes" : "No")\n"
+            if let nt = sim.network_type { s += "- Network Type: \(nt)\n" }
+            s += "- IP Address: \(sim.ipv4 ?? "N/A")\n"
+            s += "- IPv6 Addresses: \(sim.ipv6_addresses.isEmpty ? "N/A" : sim.ipv6_addresses.joined(separator: ", "))\n"
+            s += "- Received Since Boot: \(OStatFmt.bytes(sim.rx_since_boot_bytes))\n"
+            s += "- Sent Since Boot: \(OStatFmt.bytes(sim.tx_since_boot_bytes))\n"
+        }
+        if let nd = info.non_data_sim_type {
+            s += "\nNon-Data SIM Information\n- Network Type: \(nd)\n"
+        }
+        return s
+    }
+
+    func runMacLookup(_ mac: String) {
+        let q = mac
+        Task.detached(priority: .userInitiated) {
+            let res: MacLookupResult? = Self.callNetAnalyzerRaw("mac", q).flatMap {
+                try? JSONDecoder().decode(MacLookupResult.self, from: $0)
+            }
+            await MainActor.run { self.macLookup = res }
+        }
+    }
+
+    func runIpCalc(_ cidr: String, splitPrefix: Int? = nil, supernet: String = "", member: String = "") {
+        let pStr = splitPrefix.map { String($0) } ?? ""
+        let a3 = "\(supernet)|\(member)"
+        Task.detached(priority: .userInitiated) {
+            let res: IpCalcResult? = Self.callNetAnalyzerRaw("ipcalc", cidr, pStr, a3).flatMap {
+                try? JSONDecoder().decode(IpCalcResult.self, from: $0)
+            }
+            await MainActor.run { self.ipCalc = res }
+        }
+    }
+
+    func runLanDiscovery(mode: Int) {
+        guard !isScanningLan else { return }
+        isScanningLan = true
+        Task.detached(priority: .userInitiated) {
+            if mode == 0 {
+                let res: LanScanResult? = Self.callNetAnalyzerRaw("lan").flatMap {
+                    try? JSONDecoder().decode(LanScanResult.self, from: $0)
+                }
+                await MainActor.run {
+                    self.lanScan = res
+                    self.isScanningLan = false
+                }
+            } else if mode == 1 {
+                let res: BonjourScanResult? = Self.callNetAnalyzerRaw("bonjour", "1600").flatMap {
+                    try? JSONDecoder().decode(BonjourScanResult.self, from: $0)
+                }
+                await MainActor.run {
+                    self.bonjourScan = res
+                    self.isScanningLan = false
+                }
+            } else {
+                let res: UpnpScanResult? = Self.callNetAnalyzerRaw("upnp", "1700").flatMap {
+                    try? JSONDecoder().decode(UpnpScanResult.self, from: $0)
+                }
+                await MainActor.run {
+                    self.upnpScan = res
+                    self.isScanningLan = false
+                }
+            }
+        }
+    }
+
+    func recordNetTarget(_ host: String) {
+        let clean = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        netToolHistory.removeAll { $0.caseInsensitiveCompare(clean) == .orderedSame }
+        netToolHistory.insert(clean, at: 0)
+        if netToolHistory.count > 12 { netToolHistory.removeLast() }
+    }
+
+    func runNetDiagnosticTool(kind: Int, host: String, dnsType: String = "ALL", dnsServer: String = "") {
+        let target = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty, !isRunningNetTool else { return }
+        recordNetTarget(target)
+        isRunningNetTool = true
+        Task.detached(priority: .userInitiated) {
+            switch kind {
+            case 0: // Ping
+                let r: PingToolResult? = Self.callNetAnalyzerRaw("ping", target, "5").flatMap { try? JSONDecoder().decode(PingToolResult.self, from: $0) }
+                await MainActor.run { self.pingTool = r; self.isRunningNetTool = false }
+            case 1: // Route
+                let r: TracerouteResult? = Self.callNetAnalyzerRaw("route", target).flatMap { try? JSONDecoder().decode(TracerouteResult.self, from: $0) }
+                await MainActor.run { self.tracerouteResult = r; self.isRunningNetTool = false }
+            case 2: // Ports
+                let r: PortScanResult? = Self.callNetAnalyzerRaw("ports", target).flatMap { try? JSONDecoder().decode(PortScanResult.self, from: $0) }
+                await MainActor.run { self.portScan = r; self.isRunningNetTool = false }
+            case 3: // Whois
+                let r: WhoisResult? = Self.callNetAnalyzerRaw("whois", target).flatMap { try? JSONDecoder().decode(WhoisResult.self, from: $0) }
+                await MainActor.run { self.whoisResult = r; self.isRunningNetTool = false }
+            default: // DNS
+                let r: DnsLookupResult? = Self.callNetAnalyzerRaw("dns", target, dnsType, dnsServer).flatMap { try? JSONDecoder().decode(DnsLookupResult.self, from: $0) }
+                await MainActor.run { self.dnsLookup = r; self.isRunningNetTool = false }
+            }
+        }
+    }
+
+    func runInternetSpeedTest() {
+        guard !isRunningSpeedTest else { return }
+        isRunningSpeedTest = true
+        Task.detached(priority: .userInitiated) {
+            let r: SpeedTestResult? = Self.callNetAnalyzerRaw("speed").flatMap {
+                try? JSONDecoder().decode(SpeedTestResult.self, from: $0)
+            }
+            await MainActor.run {
+                self.speedTest = r
+                self.isRunningSpeedTest = false
+            }
+        }
     }
 
     func refreshHistoryRange(_ r: HistoryWindow) {

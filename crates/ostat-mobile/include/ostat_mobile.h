@@ -36,6 +36,11 @@ char *ostat_mobile_storage_breakdown_json(void);
 /// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
 char *ostat_mobile_space_map_json(const char *root_path_utf8);
 
+/// Strictly on-demand Network Analyzer dispatcher:
+/// `action`: "info" | "report" | "external_ip" | "mac" | "ipcalc" | "lan" | "bonjour" | "upnp" | "ping" | "dns" | "ports" | "whois" | "route" | "speed"
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_net_analyzer_json(const char *action_utf8, const char *arg1_utf8, const char *arg2_utf8, const char *arg3_utf8);
+
 /// Returns JSON `{"edition":"Power"|"Store","is_power":true|false}`.
 /// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
 char *ostat_mobile_edition_json(void);

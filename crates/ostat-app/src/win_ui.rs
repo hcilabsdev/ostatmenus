@@ -1558,16 +1558,97 @@ impl WinAppState {
                 if let Some(k) = detached_key {
                     if let Some(dw) = self.detached.get_mut(&k) {
                         dw.ui.network_tab = t;
-                        if (t == 1 || t == 2) && dw.ui.inspector.is_none() {
+                        if t == 1 && dw.ui.net_info.is_none() {
+                            dw.ui.net_info = Some(ostat_core::net_analyzer::collect_network_info());
+                        } else if t == 3 && dw.ui.inspector.is_none() {
                             dw.ui.inspector = Some(ostat_core::inspector::sample_ports_and_files());
                         }
                     }
                     self.render_detached_window(k, false);
                 } else {
                     self.pop_ui.network_tab = t;
-                    if (t == 1 || t == 2) && self.pop_ui.inspector.is_none() {
+                    if t == 1 && self.pop_ui.net_info.is_none() {
+                        self.pop_ui.net_info = Some(ostat_core::net_analyzer::collect_network_info());
+                    } else if t == 3 && self.pop_ui.inspector.is_none() {
                         self.pop_ui.inspector = Some(ostat_core::inspector::sample_ports_and_files());
                     }
+                    self.render_popover(false);
+                }
+            }
+            UiAction::SelectLanMode(m) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.lan_mode = m; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.lan_mode = m;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::RefreshNetInfo => {
+                let ni = ostat_core::net_analyzer::collect_network_info();
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.net_info = Some(ni); }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.net_info = Some(ni);
+                    self.render_popover(false);
+                }
+            }
+            UiAction::FetchExternalIps => {
+                let ext = ostat_core::net_analyzer::fetch_external_ips();
+                let ui = if let Some(k) = detached_key {
+                    self.detached.get_mut(&k).map(|d| &mut d.ui)
+                } else {
+                    Some(&mut self.pop_ui)
+                };
+                if let Some(ui) = ui {
+                    let info = ui.net_info.get_or_insert_with(ostat_core::net_analyzer::collect_network_info);
+                    if ext.ipv4.is_some() { info.connection.external_ipv4 = ext.ipv4; }
+                    if ext.ipv6.is_some() { info.connection.external_ipv6 = ext.ipv6; }
+                }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
+            UiAction::ScanLan => {
+                let mode = if let Some(k) = detached_key {
+                    self.detached.get(&k).map(|d| d.ui.lan_mode).unwrap_or(0)
+                } else {
+                    self.pop_ui.lan_mode
+                };
+                match mode {
+                    0 => {
+                        let r = ostat_core::net_analyzer::scan_lan_devices(None);
+                        if let Some(k) = detached_key {
+                            if let Some(dw) = self.detached.get_mut(&k) { dw.ui.lan_scan = Some(r); }
+                        } else {
+                            self.pop_ui.lan_scan = Some(r);
+                        }
+                    }
+                    1 => {
+                        let r = ostat_core::net_analyzer::discover_bonjour_services(1400);
+                        if let Some(k) = detached_key {
+                            if let Some(dw) = self.detached.get_mut(&k) { dw.ui.bonjour_scan = Some(r); }
+                        } else {
+                            self.pop_ui.bonjour_scan = Some(r);
+                        }
+                    }
+                    _ => {
+                        let r = ostat_core::net_analyzer::discover_upnp_devices(1500);
+                        if let Some(k) = detached_key {
+                            if let Some(dw) = self.detached.get_mut(&k) { dw.ui.upnp_scan = Some(r); }
+                        } else {
+                            self.pop_ui.upnp_scan = Some(r);
+                        }
+                    }
+                }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
+            UiAction::RunSpeedTest => {
+                let r = ostat_core::net_analyzer::run_speed_test();
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.speed_test = Some(r); }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.speed_test = Some(r);
                     self.render_popover(false);
                 }
             }

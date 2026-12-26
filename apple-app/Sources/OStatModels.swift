@@ -368,6 +368,263 @@ struct SpaceMapSnapshot: Decodable {
     let largest_items: [SpaceItem]
 }
 
+// MARK: - Network Analyzer Models (Info, MAC/OUI, IP Calc, LAN/Bonjour/UPnP, Tools, Speed)
+
+struct NetConnectionInfo: Decodable {
+    var default_gateway_v4: String?
+    var dns_servers_v4: [String]
+    var external_ipv4: String?
+    var default_gateway_v6: String?
+    var dns_servers_v6: [String]
+    var external_ipv6: String?
+    var http_proxy: String?
+}
+
+struct NetWifiAnalyzerInfo: Decodable {
+    var connected: Bool
+    var interface: String
+    var ssid: String?
+    var bssid: String?
+    var vendor: String?
+    var security_type: String?
+    var ipv4: String?
+    var subnet_mask: String?
+    var ipv6_addresses: [String]
+    var rx_since_boot_bytes: UInt64
+    var tx_since_boot_bytes: UInt64
+}
+
+struct NetCellularAnalyzerInfo: Decodable {
+    var connected: Bool
+    var interface: String
+    var network_type: String?
+    var ipv4: String?
+    var subnet_mask: String?
+    var ipv6_addresses: [String]
+    var rx_since_boot_bytes: UInt64
+    var tx_since_boot_bytes: UInt64
+}
+
+struct NetDetailedInterfaceInfo: Decodable, Identifiable {
+    var id: String { name }
+    let name: String
+    let kind: String
+    let is_up: Bool
+    let mac: String?
+    let vendor: String?
+    let ipv4: String?
+    let subnet_mask: String?
+    let ipv6_addresses: [String]
+    let rx_since_boot_bytes: UInt64
+    let tx_since_boot_bytes: UInt64
+}
+
+struct NetworkAnalyzerInfo: Decodable {
+    var timestamp: String
+    var connection: NetConnectionInfo
+    var wifi: NetWifiAnalyzerInfo
+    var data_sim: NetCellularAnalyzerInfo?
+    var non_data_sim_type: String?
+    var interfaces: [NetDetailedInterfaceInfo]
+}
+
+struct ExternalIpResult: Decodable {
+    let ipv4: String?
+    let ipv6: String?
+    let elapsed_ms: UInt64
+}
+
+struct MacLookupResult: Decodable {
+    let valid: Bool
+    let normalized_mac: String
+    let oui: String
+    let vendor: String
+    let registry: String
+    let mac_type: String
+    let is_multicast: Bool
+    let administration: String
+    let is_locally_administered: Bool
+    let slap_quadrant: String
+    let known_use: String
+    let multicast_group: String
+    let ipv6_link_local: String
+    let base_vendor: String
+}
+
+struct SubnetSlice: Decodable, Identifiable {
+    var id: String { cidr }
+    let cidr: String
+    let range: String
+}
+
+struct IpCalcResult: Decodable {
+    let valid: Bool
+    let error: String?
+    let is_ipv6: Bool
+    let address: String
+    let prefix_len: UInt8
+    let network_cidr: String
+    let subnet_mask: String
+    let wildcard_mask: String
+    let broadcast: String
+    let first_host: String
+    let last_host: String
+    let usable_hosts: String
+    let total_addresses: String
+    let address_type: String
+    let registry_block: String
+    let ip_class: String
+    let binary_network: String
+    let binary_host: String
+    let hexadecimal: String
+    let decimal: String
+    let reverse_dns: String
+    let ipv4_mapped: String
+    let six_to_four: String
+    let nat64: String
+    let subnet_split_prefix: UInt8
+    let subnet_count: String
+    let subnets: [SubnetSlice]
+    let supernet: String?
+    let membership_result: Bool?
+}
+
+struct LanHost: Decodable, Identifiable {
+    var id: String { ip }
+    let ip: String
+    let hostname: String?
+    let mac: String?
+    let vendor: String?
+    let latency_ms: Double?
+    let open_ports: [UInt16]
+    let is_gateway: Bool
+    let is_self: Bool
+    let has_web: Bool?
+    let has_bonjour: Bool?
+}
+
+struct LanScanResult: Decodable {
+    let subnet_cidr: String
+    let scan_ms: UInt64
+    let hosts: [LanHost]
+}
+
+struct BonjourService: Decodable, Identifiable {
+    var id: String { service_type }
+    let service_type: String
+    let description: String
+    let instances: [String]
+    let host_ips: [String]
+}
+
+struct BonjourScanResult: Decodable {
+    let scan_ms: UInt64
+    let services: [BonjourService]
+}
+
+struct UpnpDevice: Decodable, Identifiable {
+    var id: String { udn ?? location_url }
+    let ip: String
+    let friendly_name: String
+    let device_type: String?
+    let manufacturer: String?
+    let manufacturer_url: String?
+    let model_description: String?
+    let model_name: String?
+    let model_number: String?
+    let serial_number: String?
+    let udn: String?
+    let location_url: String
+    let server: String?
+    let services: [String]
+}
+
+struct UpnpScanResult: Decodable {
+    let scan_ms: UInt64
+    let devices: [UpnpDevice]
+}
+
+struct PingToolResult: Decodable {
+    let host: String
+    let resolved_ip: String?
+    let sent: Int
+    let received: Int
+    let loss_pct: Double
+    let min_ms: Double?
+    let avg_ms: Double?
+    let max_ms: Double?
+    let jitter_ms: Double?
+    let samples_ms: [Double]
+    let method: String
+}
+
+struct DnsRecord: Decodable, Identifiable {
+    var id: String { "\(name)-\(rtype)-\(value)" }
+    let name: String
+    let rtype: String
+    let ttl: UInt32
+    let value: String
+}
+
+struct DnsLookupResult: Decodable {
+    let host: String
+    let server: String
+    let query_ms: UInt64
+    let records: [DnsRecord]
+    let error: String?
+}
+
+struct ScannedPort: Decodable, Identifiable {
+    var id: UInt16 { port }
+    let port: UInt16
+    let service: String
+    let latency_ms: Double
+}
+
+struct PortScanResult: Decodable {
+    let host: String
+    let resolved_ip: String?
+    let scanned_count: Int
+    let scan_ms: UInt64
+    let open_ports: [ScannedPort]
+}
+
+struct WhoisResult: Decodable {
+    let query: String
+    let server: String
+    let elapsed_ms: UInt64
+    let lines: [String]
+    let error: String?
+}
+
+struct TraceHop: Decodable, Identifiable {
+    var id: UInt8 { hop }
+    let hop: UInt8
+    let ip: String
+    let latency_ms: Double?
+}
+
+struct TracerouteResult: Decodable {
+    let host: String
+    let elapsed_ms: UInt64
+    let hops: [TraceHop]
+    let note: String?
+}
+
+struct SpeedTestResult: Decodable {
+    let latency_ms: Double?
+    let jitter_ms: Double?
+    let download_mbps: Double?
+    let upload_mbps: Double?
+    let download_bytes_per_sec: Double?
+    let upload_bytes_per_sec: Double?
+    let download_samples_mbps: [Double]?
+    let upload_samples_mbps: [Double]?
+    let server: String
+    let elapsed_ms: UInt64
+    let error: String?
+}
+
 // MARK: - Themes & Navigation
 
 enum OStatTheme: String, CaseIterable, Identifiable {

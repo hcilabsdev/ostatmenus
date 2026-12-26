@@ -538,6 +538,9 @@ struct TuiState {
     inspector_data: Option<ostat_core::inspector::InspectorSnapshot>,
     show_spacemap: bool,
     spacemap_data: Option<ostat_core::storage_map::SpaceMapSnapshot>,
+    show_net_analyzer: bool,
+    net_info_data: Option<ostat_core::net_analyzer::NetworkAnalyzerInfo>,
+    lan_scan_data: Option<ostat_core::net_analyzer::LanScanResult>,
     inspect_proc: bool,
     filtering: bool,
     filter: String,
@@ -1264,6 +1267,35 @@ fn render_frame(
                 g.put_str(ox + 2, leg_y, &format!("Gross: {}", cats.join(" · ")), pal.subtext, pal.panel_bg, false, map_w);
             }
         }
+    } else if st.show_net_analyzer && w >= 66 && h >= 18 {
+        let ow = (w * 84 / 100).clamp(64, 110).min(w.saturating_sub(2));
+        let oh = (h * 80 / 100).clamp(16, 30).min(h.saturating_sub(3));
+        let ox = (w - ow) / 2;
+        let oy = (h - oh) / 2;
+        g.draw_box(ox, oy, ow, oh, "NETWORK ANALYZER (ON-DEMAND)", "[l] LAN Scan · [r] Refresh · [n/Esc] Close", &pal);
+        if let Some(ni) = &st.net_info_data {
+            let iw = ow.saturating_sub(4);
+            let dns4 = if ni.connection.dns_servers_v4.is_empty() { "N/A".to_string() } else { ni.connection.dns_servers_v4.join(", ") };
+            g.put_str(ox + 2, oy + 1, &format!("Gateway IPv4: {}   DNS: {}   Proxy: {}", ni.connection.default_gateway_v4.as_deref().unwrap_or("N/A"), dns4, ni.connection.http_proxy.as_deref().unwrap_or("N/A")), pal.accent, pal.panel_bg, true, iw);
+            g.put_str(ox + 2, oy + 2, &format!("Wi-Fi ({}) : {} / {}  SSID: {}  BSSID: {} ({})", ni.wifi.interface, ni.wifi.ipv4.as_deref().unwrap_or("N/A"), ni.wifi.subnet_mask.as_deref().unwrap_or("—"), ni.wifi.ssid.as_deref().unwrap_or("N/A"), ni.wifi.bssid.as_deref().unwrap_or("N/A"), ni.wifi.vendor.as_deref().unwrap_or("—")), pal.text, pal.panel_bg, false, iw);
+            g.put_str(ox + 2, oy + 3, &format!("Since Boot  : RX {}  ·  TX {}  ·  IPv6: {}", fmt_bytes(ni.wifi.rx_since_boot_bytes), fmt_bytes(ni.wifi.tx_since_boot_bytes), ni.wifi.ipv6_addresses.first().map(|s| s.as_str()).unwrap_or("N/A")), pal.subtext, pal.panel_bg, false, iw);
+            if let Some(lan) = &st.lan_scan_data {
+                g.put_str(ox + 2, oy + 5, &format!("LAN HOSTS ({} · {} found in {} ms):", lan.subnet_cidr, lan.hosts.len(), lan.scan_ms), pal.good, pal.panel_bg, true, iw);
+                let max_h = oh.saturating_sub(8);
+                for (hi, host) in lan.hosts.iter().take(max_h).enumerate() {
+                    let line = format!(
+                        " {:<15} {:<20} {:<17} {}",
+                        host.ip,
+                        host.hostname.as_deref().unwrap_or("—").chars().take(19).collect::<String>(),
+                        host.mac.as_deref().unwrap_or("—"),
+                        host.vendor.as_deref().unwrap_or(if host.is_gateway { "Gateway" } else { "" })
+                    );
+                    g.put_str(ox + 2, oy + 6 + hi, &line, pal.text, pal.panel_bg, false, iw);
+                }
+            } else {
+                g.put_str(ox + 2, oy + 5, "Press [l] to run on-demand LAN subnet discovery (0% idle overhead).", pal.muted, pal.panel_bg, false, iw);
+            }
+        }
     } else if st.inspect_proc && w >= 60 && h >= 16 {
         if let Some(p) = procs.get(st.selected_proc) {
             let ow = 64.min(w.saturating_sub(4));
@@ -1288,7 +1320,7 @@ fn render_frame(
     // Footer Keybind Strip
     // -----------------------------------------------------------------------
     g.fill_rect(0, h - 1, w, 1, pal.panel_bg);
-    let keys = " [t] Theme [1-5] Range [s] Sort [/] Filter [i] Insights [o] Ports/Locks [m] SpaceMap [f] °C/°F [q] Quit ";
+    let keys = " [t] Theme [1-5] Range [s] Sort [/] Filter [i] Insights [n] NetAnalyzer [o] Ports [m] SpaceMap [q] Quit ";
     g.put_str(0, h - 1, keys, pal.subtext, pal.panel_bg, false, w);
 
     g
@@ -1489,6 +1521,9 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
         inspector_data: None,
         show_spacemap: false,
         spacemap_data: None,
+        show_net_analyzer: false,
+        net_info_data: None,
+        lan_scan_data: None,
         inspect_proc: false,
         filtering: false,
         filter: String::new(),
@@ -1572,10 +1607,11 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
             match k {
                 b'q' | b'Q' | 0x03 => break,
                 0x1b => {
-                    if st.show_insights || st.show_inspector || st.show_spacemap || st.inspect_proc || !st.filter.is_empty() {
+                    if st.show_insights || st.show_inspector || st.show_spacemap || st.show_net_analyzer || st.inspect_proc || !st.filter.is_empty() {
                         st.show_insights = false;
                         st.show_inspector = false;
                         st.show_spacemap = false;
+                        st.show_net_analyzer = false;
                         st.inspect_proc = false;
                         st.filter.clear();
                         dirty = true;
@@ -1612,11 +1648,29 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                     st.show_spacemap = !st.show_spacemap;
                     st.show_insights = false;
                     st.show_inspector = false;
+                    st.show_net_analyzer = false;
                     st.inspect_proc = false;
                     if st.show_spacemap && st.spacemap_data.is_none() {
                         st.spacemap_data = Some(ostat_core::storage_map::scan_space_map(None));
                     }
                     dirty = true;
+                }
+                b'n' | b'N' => {
+                    st.show_net_analyzer = !st.show_net_analyzer;
+                    st.show_insights = false;
+                    st.show_inspector = false;
+                    st.show_spacemap = false;
+                    st.inspect_proc = false;
+                    if st.show_net_analyzer && st.net_info_data.is_none() {
+                        st.net_info_data = Some(ostat_core::net_analyzer::collect_network_info());
+                    }
+                    dirty = true;
+                }
+                b'l' | b'L' => {
+                    if st.show_net_analyzer {
+                        st.lan_scan_data = Some(ostat_core::net_analyzer::scan_lan_devices(None));
+                        dirty = true;
+                    }
                 }
                 b'\t' => {
                     if st.show_inspector {
@@ -1630,6 +1684,9 @@ pub fn run_tui(interval_ms: u64, once: bool, fixed_size: Option<(usize, usize)>,
                         dirty = true;
                     } else if st.show_spacemap {
                         st.spacemap_data = Some(ostat_core::storage_map::scan_space_map(None));
+                        dirty = true;
+                    } else if st.show_net_analyzer {
+                        st.net_info_data = Some(ostat_core::net_analyzer::collect_network_info());
                         dirty = true;
                     }
                 }

@@ -269,6 +269,18 @@ export default class OStatMenusExtension extends Extension {
             this._refreshOpenPanelsIdle();
             return;
         }
+        if (msg.type === 'net_analyzer') {
+            if (msg.action === 'info') this.state.netInfo = msg.data || null;
+            else if (msg.action === 'external_ip' && this.state.netInfo?.connection) {
+                if (msg.data?.ipv4) this.state.netInfo.connection.external_ipv4 = msg.data.ipv4;
+                if (msg.data?.ipv6) this.state.netInfo.connection.external_ipv6 = msg.data.ipv6;
+            } else if (msg.action === 'lan') this.state.lanScan = msg.data || null;
+            else if (msg.action === 'bonjour') this.state.bonjourScan = msg.data || null;
+            else if (msg.action === 'upnp') this.state.upnpScan = msg.data || null;
+            else if (msg.action === 'speed') this.state.speedTest = msg.data || null;
+            this._refreshOpenPanelsIdle();
+            return;
+        }
         if (msg.type === 'snapshot') {
             this.state.snapshot = msg.snapshot;
             this.state.history = msg.history;
@@ -905,12 +917,11 @@ export default class OStatMenusExtension extends Extension {
         }
 
         if (modId === 'network' || modId === 'combined') {
-            let showPorts = false;
+            let ntab = 0;
             if (modId === 'network') {
-                const ntab = this.state.netTab || 0;
-                showPorts = ntab === 1;
+                ntab = this.state.netTab || 0;
                 const tabRow = new St.BoxLayout({style_class: 'ostat-row'});
-                for (const [idx, lbl] of [[0, 'Traffic'], [1, 'Open Ports']]) {
+                for (const [idx, lbl] of [[0, 'Traffic'], [1, 'Info'], [2, 'LAN'], [3, 'Ports']]) {
                     const b = new St.Button({
                         label: lbl,
                         x_expand: true,
@@ -918,7 +929,9 @@ export default class OStatMenusExtension extends Extension {
                     });
                     b.connect('clicked', () => {
                         this.state.netTab = idx;
-                        if (idx === 1 && !this.state.inspector) {
+                        if (idx === 1 && !this.state.netInfo) {
+                            this.sendCommand({cmd: 'net_analyzer', action: 'info'});
+                        } else if (idx === 3 && !this.state.inspector) {
                             this.sendCommand({cmd: 'inspect_ports_files'});
                         }
                         this._refreshOpenPanelsIdle();
@@ -927,7 +940,71 @@ export default class OStatMenusExtension extends Extension {
                 }
                 container.add_child(tabRow);
             }
-            if (showPorts) {
+            if (modId === 'network' && ntab === 1) {
+                const ni = this.state.netInfo;
+                const cc = mkCard();
+                addHeader(cc, 'CONNECTION · ANALYZER', ni ? ni.timestamp.slice(11) : 'Loading…');
+                const bRow = new St.BoxLayout({style_class: 'ostat-row'});
+                const rBtn = new St.Button({label: '↻ Refresh', style_class: 'ostat-pill ostat-pill-active'});
+                rBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'info'}));
+                const eBtn = new St.Button({label: 'Ext IP', style_class: 'ostat-pill'});
+                eBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'external_ip'}));
+                const sBtn = new St.Button({label: '▶ Speed', style_class: 'ostat-pill'});
+                sBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'speed'}));
+                bRow.add_child(rBtn); bRow.add_child(eBtn); bRow.add_child(sBtn);
+                cc.add_child(bRow);
+                if (ni) {
+                    addRow(cc, 'Gateway IPv4', ni.connection?.default_gateway_v4 || 'N/A');
+                    addRow(cc, 'DNS Server', (ni.connection?.dns_servers_v4 || []).join(', ') || 'N/A');
+                    addRow(cc, 'External IPv4', ni.connection?.external_ipv4 || 'Click Ext IP');
+                    addRow(cc, 'HTTP Proxy', ni.connection?.http_proxy || 'N/A');
+                    const cw = mkCard();
+                    addHeader(cw, `INTERFACE · ${ni.wifi?.interface || 'eth0'}`, ni.wifi?.connected ? 'Connected' : 'Offline');
+                    if (ni.wifi?.ssid) addRow(cw, 'SSID', ni.wifi.ssid);
+                    if (ni.wifi?.bssid) addRow(cw, 'BSSID', ni.wifi.bssid);
+                    if (ni.wifi?.vendor) addRow(cw, 'Vendor (OUI)', ni.wifi.vendor);
+                    addRow(cw, 'IPv4 / Mask', `${ni.wifi?.ipv4 || 'N/A'} / ${ni.wifi?.subnet_mask || '—'}`);
+                    addRow(cw, 'Boot RX / TX', `${formatBytes(ni.wifi?.rx_since_boot_bytes || 0)} / ${formatBytes(ni.wifi?.tx_since_boot_bytes || 0)}`);
+                }
+                if (this.state.speedTest) {
+                    const st = this.state.speedTest;
+                    const cs = mkCard();
+                    addHeader(cs, 'INTERNET SPEED', st.latency_ms ? `${st.latency_ms.toFixed(1)} ms` : '—');
+                    addRow(cs, 'Download', st.download_mbps ? `${st.download_mbps.toFixed(2)} Mbps` : '—');
+                    addRow(cs, 'Upload', st.upload_mbps ? `${st.upload_mbps.toFixed(2)} Mbps` : '—');
+                }
+            } else if (modId === 'network' && ntab === 2) {
+                const lmode = this.state.lanMode || 0;
+                const cl = mkCard();
+                addHeader(cl, 'LAN DISCOVERY · ON-DEMAND', '0% idle');
+                const mRow = new St.BoxLayout({style_class: 'ostat-row'});
+                for (const [m, lbl, act] of [[0, 'Hosts', 'lan'], [1, 'Bonjour', 'bonjour'], [2, 'UPnP', 'upnp']]) {
+                    const b = new St.Button({label: lbl, x_expand: true, style_class: `ostat-pill ${lmode === m ? 'ostat-pill-active' : ''}`});
+                    b.connect('clicked', () => {
+                        this.state.lanMode = m;
+                        this.sendCommand({cmd: 'net_analyzer', action: act});
+                        this._refreshOpenPanelsIdle();
+                    });
+                    mRow.add_child(b);
+                }
+                cl.add_child(mRow);
+                if (lmode === 0 && this.state.lanScan) {
+                    addRow(cl, `Subnet ${this.state.lanScan.subnet_cidr}`, `${this.state.lanScan.hosts.length} hosts · ${this.state.lanScan.scan_ms} ms`);
+                    for (const h of this.state.lanScan.hosts.slice(0, 10)) {
+                        addRow(cl, `${(h.hostname || h.ip).slice(0, 18)}`, `${h.ip}${h.is_gateway ? ' [GW]' : ''}`);
+                    }
+                } else if (lmode === 1 && this.state.bonjourScan) {
+                    for (const s of this.state.bonjourScan.services.slice(0, 10)) {
+                        addRow(cl, s.service_type.slice(0, 22), `${s.instances.length || s.host_ips.length}`);
+                    }
+                } else if (lmode === 2 && this.state.upnpScan) {
+                    for (const d of this.state.upnpScan.devices.slice(0, 8)) {
+                        addRow(cl, d.friendly_name.slice(0, 20), d.ip);
+                    }
+                } else {
+                    addRow(cl, 'Click Hosts / Bonjour / UPnP above', 'On-Demand');
+                }
+            } else if (modId === 'network' && ntab === 3) {
                 const ins = this.state.inspector;
                 const cp = mkCard();
                 addHeader(cp, 'OPEN PORTS · SANKEY (ON-DEMAND)', ins ? `${ins.scan_ms} ms` : 'Idle');

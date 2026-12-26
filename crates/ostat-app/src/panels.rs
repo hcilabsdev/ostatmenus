@@ -70,6 +70,11 @@ pub enum UiAction {
     SetFanPreset(&'static str),
     SelectSensorTab(usize),
     SelectNetworkTab(usize),
+    SelectLanMode(usize),
+    RefreshNetInfo,
+    FetchExternalIps,
+    ScanLan,
+    RunSpeedTest,
     SelectDiskTab(usize),
     SelectCpuTab(usize),
     SelectProcSort(usize),
@@ -121,6 +126,12 @@ pub struct PanelUiState {
     pub cpu_tab: usize,
     pub proc_sort: usize,
     pub inspector: Option<ostat_core::inspector::InspectorSnapshot>,
+    pub net_info: Option<ostat_core::net_analyzer::NetworkAnalyzerInfo>,
+    pub lan_mode: usize,
+    pub lan_scan: Option<ostat_core::net_analyzer::LanScanResult>,
+    pub bonjour_scan: Option<ostat_core::net_analyzer::BonjourScanResult>,
+    pub upnp_scan: Option<ostat_core::net_analyzer::UpnpScanResult>,
+    pub speed_test: Option<ostat_core::net_analyzer::SpeedTestResult>,
     pub space_map: Option<ostat_core::storage_map::SpaceMapSnapshot>,
     pub space_nav_stack: Vec<String>,
     pub hover_pos: Option<(f64, f64)>,
@@ -142,6 +153,12 @@ impl Default for PanelUiState {
             cpu_tab: 0,
             proc_sort: 0,
             inspector: None,
+            net_info: None,
+            lan_mode: 0,
+            lan_scan: None,
+            bonjour_scan: None,
+            upnp_scan: None,
+            speed_test: None,
             space_map: None,
             space_nav_stack: Vec::new(),
             hover_pos: None,
@@ -1728,6 +1745,12 @@ fn render_network_panel(
     let tab_bar_h = 28.0;
 
     if ui.network_tab == 1 {
+        return render_network_info_panel(ui, pal, w, tab_bar_h);
+    }
+    if ui.network_tab == 2 {
+        return render_network_lan_panel(ui, pal, w, tab_bar_h);
+    }
+    if ui.network_tab == 3 {
         return render_inspector_panel(ui, pal, w, tab_bar_h, true);
     }
 
@@ -1984,42 +2007,333 @@ fn draw_network_tab_strip(
     y_top: f64,
 ) {
     c.draw_glass_card(10.0, y_top - 28.0, w - 20.0, 28.0, 9.0, pal.card_bg, pal.border, pal.specular);
-    let show_refresh = ui.network_tab == 1;
-    let avail = if show_refresh { w - 20.0 - 44.0 } else { w - 20.0 - 12.0 };
-    let tw = (avail - 6.0) / 2.0;
+    let tabs = [(0, "Traffic"), (1, "Info"), (2, "LAN"), (3, "Ports")];
+    let gap = 4.0;
+    let avail = w - 20.0 - 12.0;
+    let tw = (avail - gap * (tabs.len() as f64 - 1.0)) / tabs.len() as f64;
     let py = y_top - 23.5;
-    draw_pill_button(
-        c,
-        hits,
-        ui,
-        pal,
-        CGRect::new(16.0, py, tw, 19.0),
-        "Traffic",
-        ui.network_tab == 0,
-        UiAction::SelectNetworkTab(0),
-    );
-    draw_pill_button(
-        c,
-        hits,
-        ui,
-        pal,
-        CGRect::new(16.0 + tw + 6.0, py, tw, 19.0),
-        "Open Ports",
-        ui.network_tab == 1,
-        UiAction::SelectNetworkTab(1),
-    );
-    if show_refresh {
+    for (i, (idx, lbl)) in tabs.iter().enumerate() {
+        let tx = 16.0 + i as f64 * (tw + gap);
         draw_pill_button(
             c,
             hits,
             ui,
             pal,
-            CGRect::new(w - 42.0, py, 26.0, 19.0),
-            "↻",
-            false,
-            UiAction::RefreshInspector,
+            CGRect::new(tx, py, tw, 19.0),
+            lbl,
+            ui.network_tab == *idx,
+            UiAction::SelectNetworkTab(*idx),
         );
     }
+}
+
+fn render_network_info_panel(
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    tab_bar_h: f64,
+) -> Option<RenderedPanel> {
+    let info_owned;
+    let info = if let Some(ref ni) = ui.net_info {
+        ni
+    } else {
+        info_owned = ostat_core::net_analyzer::collect_network_info();
+        &info_owned
+    };
+
+    let conn_h = 136.0;
+    let wifi_v6_extra = if !info.wifi.ipv6_addresses.is_empty() { 18.0 } else { 0.0 };
+    let wifi_h = 148.0 + wifi_v6_extra;
+    let speed_h = 74.0;
+    let h = 12.0 + tab_bar_h + 6.0 + conn_h + 8.0 + wifi_h + 8.0 + speed_h + 12.0 + 38.0;
+
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let flyouts = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+
+    draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
+    y -= tab_bar_h + 6.0;
+
+    // 1. Connection Information Card
+    c.draw_glass_card(10.0, y - conn_h, w - 20.0, conn_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("CONNECTION", 22.0, y - 18.0, 9.5, true, pal.text_muted);
+    let report = ostat_core::net_analyzer::format_network_info_report(info);
+    draw_pill_button(
+        &c,
+        &mut hits,
+        ui,
+        pal,
+        CGRect::new(w - 134.0, y - 22.0, 56.0, 17.0),
+        "Copy",
+        false,
+        UiAction::CopyText(report),
+    );
+    draw_pill_button(
+        &c,
+        &mut hits,
+        ui,
+        pal,
+        CGRect::new(w - 74.0, y - 22.0, 54.0, 17.0),
+        "Ext IP",
+        false,
+        UiAction::FetchExternalIps,
+    );
+
+    let dns4 = if info.connection.dns_servers_v4.is_empty() {
+        "N/A".to_string()
+    } else {
+        info.connection.dns_servers_v4.join(", ")
+    };
+    let dns6 = if info.connection.dns_servers_v6.is_empty() {
+        "N/A".to_string()
+    } else {
+        info.connection.dns_servers_v6.join(", ")
+    };
+    let conn_rows = [
+        ("Default Gateway", info.connection.default_gateway_v4.as_deref().unwrap_or("N/A")),
+        ("DNS Server IP", dns4.as_str()),
+        ("External IPv4", info.connection.external_ipv4.as_deref().unwrap_or("Click Ext IP")),
+        ("Gateway IPv6", info.connection.default_gateway_v6.as_deref().unwrap_or("N/A")),
+        ("DNS Server IPv6", dns6.as_str()),
+        ("HTTP Proxy", info.connection.http_proxy.as_deref().unwrap_or("N/A")),
+    ];
+    for (i, (k, v)) in conn_rows.iter().enumerate() {
+        let ry = y - 38.0 - i as f64 * 16.5;
+        c.draw_text(k, 22.0, ry, 9.2, false, pal.text_secondary);
+        c.draw_text_right(&trunc_label(v, 24), w - 22.0, ry, 9.0, true, true, pal.text_primary);
+    }
+    y -= conn_h + 8.0;
+
+    // 2. Wi-Fi / Primary Interface Card
+    c.draw_glass_card(10.0, y - wifi_h, w - 20.0, wifi_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    let wtitle = if info.wifi.interface.is_empty() {
+        "WI-FI INFORMATION".to_string()
+    } else {
+        format!("WI-FI INFORMATION · {}", info.wifi.interface)
+    };
+    c.draw_text(&wtitle, 22.0, y - 18.0, 9.5, true, pal.text_muted);
+    c.draw_text_right(
+        if info.wifi.connected { "Connected" } else { "Offline" },
+        w - 22.0,
+        y - 18.0,
+        9.0,
+        false,
+        true,
+        if info.wifi.connected { pal.good } else { pal.text_muted },
+    );
+    let rx_s = format_bytes(info.wifi.rx_since_boot_bytes);
+    let tx_s = format_bytes(info.wifi.tx_since_boot_bytes);
+    let mut wrows: Vec<(&str, String)> = vec![
+        ("SSID", info.wifi.ssid.clone().unwrap_or_else(|| "N/A".into())),
+        ("BSSID", info.wifi.bssid.clone().unwrap_or_else(|| "N/A".into())),
+        ("Vendor (OUI)", info.wifi.vendor.clone().unwrap_or_else(|| "N/A".into())),
+        ("IPv4 / Mask", format!(
+            "{} / {}",
+            info.wifi.ipv4.as_deref().unwrap_or("N/A"),
+            info.wifi.subnet_mask.as_deref().unwrap_or("—")
+        )),
+        ("Received Since Boot", rx_s),
+        ("Sent Since Boot", tx_s),
+    ];
+    if let Some(v6) = info.wifi.ipv6_addresses.first() {
+        wrows.push(("IPv6", v6.clone()));
+    }
+    for (i, (k, v)) in wrows.iter().enumerate() {
+        let ry = y - 38.0 - i as f64 * 17.5;
+        c.draw_text(k, 22.0, ry, 9.2, false, pal.text_secondary);
+        c.draw_text_right(&trunc_label(v, 28), w - 22.0, ry, 8.8, true, true, pal.text_primary);
+    }
+    y -= wifi_h + 8.0;
+
+    // 3. On-Demand Internet Speed Test Card
+    c.draw_glass_card(10.0, y - speed_h, w - 20.0, speed_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("INTERNET SPEED TEST", 22.0, y - 18.0, 9.5, true, pal.text_muted);
+    draw_pill_button(
+        &c,
+        &mut hits,
+        ui,
+        pal,
+        CGRect::new(w - 78.0, y - 22.0, 58.0, 17.0),
+        "▶ Test",
+        true,
+        UiAction::RunSpeedTest,
+    );
+    if let Some(ref st) = ui.speed_test {
+        let dl = st.download_mbps.map(|v| format!("{v:.1} Mbps")).unwrap_or_else(|| "—".into());
+        let ul = st.upload_mbps.map(|v| format!("{v:.1} Mbps")).unwrap_or_else(|| "—".into());
+        let lat = st.latency_ms.map(|v| format!("{v:.1} ms")).unwrap_or_else(|| "—".into());
+        c.draw_mono(&format!("↓ {dl}   ↑ {ul}"), 22.0, y - 42.0, 11.2, true, pal.good);
+        c.draw_mono(
+            &format!("Latency {lat} · {}", trunc_label(&st.server, 28)),
+            22.0,
+            y - 60.0,
+            8.4,
+            false,
+            pal.text_secondary,
+        );
+    } else {
+        c.draw_text("Click ▶ Test for on-demand Download / Upload / Latency", 22.0, y - 44.0, 9.0, false, pal.text_secondary);
+        c.draw_mono("0% idle overhead · Cloudflare Edge", 22.0, y - 60.0, 8.2, false, pal.text_muted);
+    }
+
+    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    Some(RenderedPanel {
+        image: c.finish()?,
+        hits,
+        flyouts,
+        width: w,
+        height: h,
+    })
+}
+
+fn render_network_lan_panel(
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    tab_bar_h: f64,
+) -> Option<RenderedPanel> {
+    let hdr_h = 56.0;
+    let list_h = 398.0;
+    let h = 12.0 + tab_bar_h + 6.0 + hdr_h + 8.0 + list_h + 12.0 + 38.0;
+
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let flyouts = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+
+    draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
+    y -= tab_bar_h + 6.0;
+
+    // 1. Mode Switcher + On-Demand Scan Button
+    c.draw_glass_card(10.0, y - hdr_h, w - 20.0, hdr_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("LAN DISCOVERY · ON-DEMAND", 22.0, y - 17.0, 9.5, true, pal.text_muted);
+    let scan_meta = match ui.lan_mode {
+        0 => ui.lan_scan.as_ref().map(|r| format!("{} hosts · {} ms", r.hosts.len(), r.scan_ms)),
+        1 => ui.bonjour_scan.as_ref().map(|r| format!("{} types · {} ms", r.services.len(), r.scan_ms)),
+        _ => ui.upnp_scan.as_ref().map(|r| format!("{} devs · {} ms", r.devices.len(), r.scan_ms)),
+    }
+    .unwrap_or_else(|| "0% idle".into());
+    c.draw_text_right(&scan_meta, w - 22.0, y - 17.0, 8.8, true, false, pal.text_secondary);
+
+    let mode_y = y - 47.0;
+    let modes = [(0, "Hosts"), (1, "Bonjour"), (2, "UPnP")];
+    let mw = 74.0;
+    for (i, (m, lbl)) in modes.iter().enumerate() {
+        draw_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(20.0 + i as f64 * (mw + 4.0), mode_y, mw, 19.0),
+            lbl,
+            ui.lan_mode == *m,
+            UiAction::SelectLanMode(*m),
+        );
+    }
+    draw_pill_button(
+        &c,
+        &mut hits,
+        ui,
+        pal,
+        CGRect::new(w - 78.0, mode_y, 58.0, 19.0),
+        "↻ Scan",
+        true,
+        UiAction::ScanLan,
+    );
+    y -= hdr_h + 8.0;
+
+    // 2. Results Card
+    c.draw_glass_card(10.0, y - list_h, w - 20.0, list_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    let mut ry = y - 22.0;
+
+    if ui.lan_mode == 0 {
+        if let Some(ref lan) = ui.lan_scan {
+            c.draw_text(&format!("SUBNET {}", lan.subnet_cidr), 22.0, ry, 9.0, true, pal.text_muted);
+            ry -= 24.0;
+            for host in lan.hosts.iter().take(12) {
+                let row_rect = CGRect::new(16.0, ry - 10.0, w - 32.0, 28.0);
+                if ui.hover_pos.map_or(false, |(hx, hy)| row_rect.contains(hx, hy)) {
+                    c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 6.0, pal.card_hover);
+                }
+                hits.push(HitRegion {
+                    rect: row_rect,
+                    action: UiAction::CopyText(format!(
+                        "{} {} {}",
+                        host.ip,
+                        host.mac.as_deref().unwrap_or(""),
+                        host.vendor.as_deref().unwrap_or("")
+                    )),
+                });
+                let title = host.hostname.as_deref().unwrap_or(&host.ip);
+                c.draw_text(&trunc_label(title, 22), 22.0, ry + 3.0, 9.6, true, pal.text_primary);
+                let sub = format!(
+                    "{}{}",
+                    host.ip,
+                    host.vendor.as_deref().map(|v| format!(" · {}", trunc_label(v, 16))).unwrap_or_default()
+                );
+                c.draw_mono(&sub, 22.0, ry - 8.0, 7.9, false, pal.text_muted);
+
+                if let Some(ref mac) = host.mac {
+                    c.draw_text_right(mac, w - 22.0, ry + 3.0, 8.0, true, false, pal.text_secondary);
+                } else if let Some(ms) = host.latency_ms {
+                    c.draw_text_right(&format!("{ms:.1} ms"), w - 22.0, ry + 3.0, 8.2, true, false, pal.good);
+                }
+                let mut tags = Vec::new();
+                if host.is_gateway { tags.push("GW"); }
+                if host.is_self { tags.push("ME"); }
+                if host.has_web { tags.push("WEB"); }
+                if host.has_bonjour { tags.push("mDNS"); }
+                if !tags.is_empty() {
+                    c.draw_text_right(&tags.join(" "), w - 22.0, ry - 8.0, 7.6, true, true, pal.accent);
+                }
+                ry -= 30.0;
+            }
+        } else {
+            c.draw_text("Click ↻ Scan to sweep your local /24 subnet", 22.0, ry - 12.0, 9.5, false, pal.text_secondary);
+            c.draw_mono("Discovers IPs, hostnames, MACs, OUI vendors & open ports.", 22.0, ry - 30.0, 8.2, false, pal.text_muted);
+        }
+    } else if ui.lan_mode == 1 {
+        if let Some(ref bj) = ui.bonjour_scan {
+            c.draw_text("BONJOUR / mDNS SERVICES", 22.0, ry, 9.0, true, pal.text_muted);
+            ry -= 24.0;
+            for svc in bj.services.iter().take(12) {
+                c.draw_mono(&trunc_label(&svc.service_type, 28), 22.0, ry + 3.0, 9.2, true, pal.text_primary);
+                c.draw_text_right(&format!("{}", svc.instances.len().max(svc.host_ips.len())), w - 22.0, ry + 3.0, 8.8, true, true, pal.accent);
+                c.draw_text(&trunc_label(&svc.description, 44), 22.0, ry - 8.0, 8.0, false, pal.text_muted);
+                ry -= 30.0;
+            }
+        } else {
+            c.draw_text("Click ↻ Scan to discover local Bonjour / mDNS services", 22.0, ry - 12.0, 9.5, false, pal.text_secondary);
+        }
+    } else if let Some(ref up) = ui.upnp_scan {
+        c.draw_text("UPnP / SSDP DEVICES", 22.0, ry, 9.0, true, pal.text_muted);
+        ry -= 24.0;
+        for dev in up.devices.iter().take(10) {
+            c.draw_text(&trunc_label(&dev.friendly_name, 26), 22.0, ry + 3.0, 9.6, true, pal.text_primary);
+            c.draw_text_right(&dev.ip, w - 22.0, ry + 3.0, 8.4, true, false, pal.accent);
+            let sub = format!(
+                "{} · {}",
+                dev.manufacturer.as_deref().unwrap_or("UPnP"),
+                dev.model_name.as_deref().unwrap_or("Device")
+            );
+            c.draw_mono(&trunc_label(&sub, 44), 22.0, ry - 8.0, 8.0, false, pal.text_muted);
+            ry -= 32.0;
+        }
+    } else {
+        c.draw_text("Click ↻ Scan to discover UPnP / SSDP TVs & routers", 22.0, ry - 12.0, 9.5, false, pal.text_secondary);
+    }
+
+    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    Some(RenderedPanel {
+        image: c.finish()?,
+        hits,
+        flyouts,
+        width: w,
+        height: h,
+    })
 }
 
 fn render_space_map_panel(

@@ -204,6 +204,30 @@ pub extern "C" fn ostat_mobile_history_json(
     CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
 }
 
+/// Strictly on-demand Network Analyzer dispatcher (info, external_ip, mac, ipcalc, lan, bonjour, upnp, ping, dns, ports, whois, route, speed).
+#[no_mangle]
+pub extern "C" fn ostat_mobile_net_analyzer_json(
+    action: *const c_char,
+    arg1: *const c_char,
+    arg2: *const c_char,
+    arg3: *const c_char,
+) -> *mut c_char {
+    let read_c = |p: *const c_char| -> String {
+        if p.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+        }
+    };
+    let s = ostat_core::net_analyzer::dispatch_net_analyzer_json(
+        &read_c(action),
+        &read_c(arg1),
+        &read_c(arg2),
+        &read_c(arg3),
+    );
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
 /// Returns JSON `{"edition":"Power"|"Store","is_power":true|false}`.
 #[no_mangle]
 pub extern "C" fn ostat_mobile_edition_json() -> *mut c_char {
@@ -347,6 +371,23 @@ mod android_jni {
         let opt = if rp.is_empty() { None } else { Some(rp) };
         let snap = ostat_core::storage_map::scan_space_map(opt.as_deref());
         let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
+        string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeNetAnalyzerJson(
+        env: JNIEnv,
+        _cls: jclass,
+        action: jstring,
+        arg1: jstring,
+        arg2: jstring,
+        arg3: jstring,
+    ) -> jstring {
+        let a = jstr_to_string(env, action);
+        let p1 = jstr_to_string(env, arg1);
+        let p2 = jstr_to_string(env, arg2);
+        let p3 = jstr_to_string(env, arg3);
+        let json = ostat_core::net_analyzer::dispatch_net_analyzer_json(&a, &p1, &p2, &p3);
         string_to_jstr(env, &json)
     }
 
