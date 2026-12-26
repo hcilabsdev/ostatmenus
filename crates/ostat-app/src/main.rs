@@ -129,9 +129,18 @@ fn run_export_previews(dir: &str) {
         println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
     }
 
+    let mut ntools_ui = PanelUiState::default();
+    ntools_ui.network_tab = 3;
+    ntools_ui.net_tool_kind = 6; // IP Calculator preview
+    if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &ntools_ui) {
+        let path = out_dir.join("panel_network_tools.png");
+        let _ = p.image.save_png(&path);
+        println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
+    }
+
     let ins_snap = ostat_core::inspector::sample_ports_and_files();
     let mut net_ui = PanelUiState::default();
-    net_ui.network_tab = 3;
+    net_ui.network_tab = 4;
     net_ui.inspector = Some(ins_snap.clone());
     if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &net_ui) {
         let path = out_dir.join("panel_network_ports.png");

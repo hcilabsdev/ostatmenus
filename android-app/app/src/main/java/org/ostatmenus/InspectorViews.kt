@@ -1,5 +1,10 @@
 package org.ostatmenus
 
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.os.Build
+import android.telephony.TelephonyManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -566,6 +572,52 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
     var speedJson by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+
+    fun enrichAndroidNetInfo(base: JSONObject) {
+        try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val active = cm?.activeNetwork
+            val lp = active?.let { cm.getLinkProperties(it) }
+            val conn = base.optJSONObject("connection")
+            if (lp != null && conn != null) {
+                val dns4 = org.json.JSONArray()
+                val dns6 = org.json.JSONArray()
+                lp.dnsServers.forEach { addr ->
+                    val ha = addr.hostAddress ?: return@forEach
+                    if (ha.contains(":")) dns6.put(ha) else dns4.put(ha)
+                }
+                if (dns4.length() > 0) conn.put("dns_servers_v4", dns4)
+                if (dns6.length() > 0) conn.put("dns_servers_v6", dns6)
+                lp.routes.firstOrNull { it.isDefaultRoute && it.gateway != null }?.gateway?.hostAddress?.let { gw ->
+                    if (!gw.contains(":") && conn.optString("default_gateway_v4", "").isBlank()) {
+                        conn.put("default_gateway_v4", gw)
+                    }
+                }
+                lp.httpProxy?.let { px ->
+                    if (!px.host.isNullOrBlank()) conn.put("http_proxy", "${px.host}:${px.port}")
+                }
+            }
+            val tm = ctx.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            val netType = runCatching {
+                @Suppress("DEPRECATION")
+                val nt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) tm?.dataNetworkType else tm?.networkType
+                when (nt) {
+                    TelephonyManager.NETWORK_TYPE_NR -> "5G"
+                    TelephonyManager.NETWORK_TYPE_LTE -> "LTE"
+                    TelephonyManager.NETWORK_TYPE_HSPAP, TelephonyManager.NETWORK_TYPE_HSPA, TelephonyManager.NETWORK_TYPE_UMTS -> "3G"
+                    TelephonyManager.NETWORK_TYPE_EDGE, TelephonyManager.NETWORK_TYPE_GPRS -> "2G"
+                    else -> null
+                }
+            }.getOrNull()
+            if (netType != null) {
+                val sim = base.optJSONObject("data_sim") ?: JSONObject().also {
+                    it.put("connected", true); it.put("interface", "rmnet"); base.put("data_sim", it)
+                }
+                sim.put("network_type", netType)
+            }
+        } catch (_: Throwable) {}
+    }
 
     fun runInspect() {
         if (busy) return
@@ -583,14 +635,17 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
             val base = withContext(Dispatchers.IO) {
                 OStatBridge.safeNetAnalyzerJson("info")?.let { runCatching { JSONObject(it) }.getOrNull() }
             }
-            if (fetchExt && base != null) {
-                val ext = withContext(Dispatchers.IO) {
-                    OStatBridge.safeNetAnalyzerJson("external_ip")?.let { runCatching { JSONObject(it) }.getOrNull() }
-                }
-                val conn = base.optJSONObject("connection")
-                if (conn != null && ext != null) {
-                    if (!ext.isNull("ipv4")) conn.put("external_ipv4", ext.optString("ipv4"))
-                    if (!ext.isNull("ipv6")) conn.put("external_ipv6", ext.optString("ipv6"))
+            if (base != null) {
+                enrichAndroidNetInfo(base)
+                if (fetchExt) {
+                    val ext = withContext(Dispatchers.IO) {
+                        OStatBridge.safeNetAnalyzerJson("external_ip")?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    }
+                    val conn = base.optJSONObject("connection")
+                    if (conn != null && ext != null) {
+                        if (!ext.isNull("ipv4")) conn.put("external_ipv4", ext.optString("ipv4"))
+                        if (!ext.isNull("ipv6")) conn.put("external_ipv6", ext.optString("ipv6"))
+                    }
                 }
             }
             netInfoJson = base
@@ -678,21 +733,35 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                 val wifi = netInfoJson?.optJSONObject("wifi")
                 val sim = netInfoJson?.optJSONObject("data_sim")
                 GlassCardBox("CONNECTION", netInfoJson?.optString("timestamp") ?: "On-Demand", theme) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent)
                                 .clickable { runNetInfo(fetchExt = true) }.padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) { Text(if (busy) "Loading…" else "↻ Refresh & Ext IP", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text(if (busy) "Loading…" else "↻ Refresh & Ext IP", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         Box(
                             Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
                                 .clickable { toolKind = 5; toolInput = wifi?.optString("bssid")?.takeIf { it.isNotBlank() } ?: "00:00:5e:00:53:01"; subTab = 3; runTool() }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) { Text("MAC", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text("MAC", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         Box(
                             Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
                                 .clickable { toolKind = 6; toolInput = (wifi?.optString("ipv4")?.takeIf { it.isNotBlank() } ?: "198.51.100.20") + "/24"; subTab = 3; runTool() }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) { Text("IP Calc", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text("IP Calc", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                        Box(
+                            Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
+                                .clickable {
+                                    val rep = OStatBridge.safeNetAnalyzerJson("report")?.let { runCatching { JSONObject(it).optString("report") }.getOrNull() } ?: ""
+                                    if (rep.isNotBlank()) {
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, rep)
+                                        }
+                                        ctx.startActivity(Intent.createChooser(sendIntent, "Share Network Report"))
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) { Text("Share", color = theme.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                     }
                     if (conn != null) {
                         val dns4 = (0 until (conn.optJSONArray("dns_servers_v4")?.length() ?: 0))
@@ -718,8 +787,10 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     }
                 }
                 if (sim != null) {
-                    GlassCardBox("DATA SIM INFORMATION", sim.optString("interface", "rmnet"), theme) {
+                    GlassCardBox("DATA SIM INFORMATION", sim.optString("network_type", "").ifBlank { sim.optString("interface", "rmnet") }, theme) {
                         InfoRow("Connected", if (sim.optBoolean("connected")) "Yes" else "No", theme)
+                        val nt = sim.optString("network_type", "")
+                        if (nt.isNotBlank()) InfoRow("Network Type", nt, theme)
                         InfoRow("IP Address", sim.optString("ipv4", "").ifBlank { "N/A" }, theme)
                         InfoRow("Received Since Boot", fmtNetBytes(sim.optLong("rx_since_boot_bytes")), theme)
                         InfoRow("Sent Since Boot", fmtNetBytes(sim.optLong("tx_since_boot_bytes")), theme)
@@ -870,6 +941,8 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                 InfoRow("Registry", res.optString("registry"), theme)
                                 InfoRow("Type · Admin", "${res.optString("mac_type")} · ${res.optString("administration")}", theme)
                                 InfoRow("SLAP Quadrant", res.optString("slap_quadrant"), theme)
+                                InfoRow("Known Use", res.optString("known_use"), theme)
+                                InfoRow("Multicast Group", res.optString("multicast_group"), theme)
                                 InfoRow("IPv6 Link-Local", res.optString("ipv6_link_local"), theme)
                             }
                             else -> {
@@ -880,6 +953,18 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                 InfoRow("Type / Block", "${res.optString("address_type")} · ${res.optString("registry_block")}", theme)
                                 InfoRow("Hex / Dec", "${res.optString("hexadecimal")} · ${res.optString("decimal")}", theme)
                                 InfoRow("Reverse DNS", res.optString("reverse_dns"), theme)
+                                if (!res.optBoolean("is_ipv6")) {
+                                    InfoRow("IPv4-Mapped", res.optString("ipv4_mapped"), theme)
+                                    InfoRow("6to4 · NAT64", "${res.optString("six_to_four")} · ${res.optString("nat64")}", theme)
+                                }
+                                val subs = res.optJSONArray("subnets")
+                                if (subs != null && subs.length() > 0) {
+                                    InfoRow("Subnets (/${res.optInt("subnet_split_prefix")})", "${res.optString("subnet_count")} total", theme)
+                                    for (i in 0 until minOf(subs.length(), 4)) {
+                                        val s = subs.getJSONObject(i)
+                                        InfoRow(s.optString("cidr"), s.optString("range"), theme)
+                                    }
+                                }
                             }
                         }
                     }

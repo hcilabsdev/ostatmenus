@@ -1458,13 +1458,13 @@ struct ModuleDetailView: View {
         )) {
             fullscreenSankeySheet(isPorts: fullscreenSankeyIsPorts ?? true)
         }
+        #endif
         .sheet(isPresented: $showMacBrowserSheet) {
             macBrowserSheetView
         }
         .sheet(isPresented: $showIpCalcSheet) {
             ipCalculatorSheetView
         }
-        #endif
     }
 
     @ViewBuilder
@@ -2381,9 +2381,8 @@ struct ModuleDetailView: View {
         }
     }
 
-    // MARK: MAC Browser & IP Calculator Sheets
+    // MARK: MAC Browser & IP Calculator Sheets (iOS, iPadOS, visionOS & tvOS)
 
-    #if !os(tvOS)
     private var macBrowserSheetView: some View {
         NavigationStack {
             ZStack {
@@ -2494,14 +2493,39 @@ struct ModuleDetailView: View {
                                 }
                             }
                             GlassCard(theme: engine.theme, title: "Subnets (/\(c.subnet_split_prefix))", trailing: "\(c.subnet_count) subnets") {
-                                HStack {
+                                HStack(spacing: 8) {
                                     Text("Subnet Prefix /\(ipCalcSplitPrefix)").font(.caption)
                                     Spacer()
-                                    Stepper("", value: $ipCalcSplitPrefix, in: Int(c.prefix_len)...(c.is_ipv6 ? 128 : 32))
-                                        .labelsHidden()
-                                        .onChange(of: ipCalcSplitPrefix) { _, nv in
-                                            engine.runIpCalc(ipCalcInput, splitPrefix: nv, supernet: ipCalcSupernetOther, member: ipCalcMemberTest)
+                                    let minP = Int(c.prefix_len)
+                                    let maxP = c.is_ipv6 ? 128 : 32
+                                    HStack(spacing: 6) {
+                                        Button {
+                                            if ipCalcSplitPrefix > minP {
+                                                ipCalcSplitPrefix -= 1
+                                                engine.runIpCalc(ipCalcInput, splitPrefix: ipCalcSplitPrefix, supernet: ipCalcSupernetOther, member: ipCalcMemberTest)
+                                            }
+                                        } label: {
+                                            Image(systemName: "minus")
+                                                .font(.system(size: 11, weight: .bold))
+                                                .frame(width: 28, height: 24)
+                                                .background(Capsule().fill(Color.white.opacity(0.12)))
+                                                .foregroundStyle(engine.theme.primaryText)
                                         }
+                                        .buttonStyle(.plain)
+                                        Button {
+                                            if ipCalcSplitPrefix < maxP {
+                                                ipCalcSplitPrefix += 1
+                                                engine.runIpCalc(ipCalcInput, splitPrefix: ipCalcSplitPrefix, supernet: ipCalcSupernetOther, member: ipCalcMemberTest)
+                                            }
+                                        } label: {
+                                            Image(systemName: "plus")
+                                                .font(.system(size: 11, weight: .bold))
+                                                .frame(width: 28, height: 24)
+                                                .background(Capsule().fill(Color.white.opacity(0.12)))
+                                                .foregroundStyle(engine.theme.primaryText)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
                                 }
                                 ForEach(c.subnets.prefix(16)) { sub in
                                     Button {
@@ -2556,7 +2580,6 @@ struct ModuleDetailView: View {
             }
         }
     }
-    #endif
 
     @ViewBuilder
     private func networkInspectorSection(isPorts: Bool) -> some View {

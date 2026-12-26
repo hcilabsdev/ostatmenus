@@ -535,6 +535,19 @@ fn enumerate_detailed_interfaces() -> Vec<DetailedInterfaceInfo> {
             out.push(prev);
         }
     }
+    // Hydrate Received/Sent Since Boot counters from `netstat -e` on primary Windows interface
+    if let Some(primary) = out.first_mut() {
+        if let Ok(ns) = std::process::Command::new("netstat").arg("-e").output() {
+            for line in String::from_utf8_lossy(&ns.stdout).lines() {
+                let cols: Vec<&str> = line.split_whitespace().collect();
+                if cols.len() >= 3 && cols[0].eq_ignore_ascii_case("Bytes") {
+                    primary.rx_since_boot_bytes = cols[1].parse().unwrap_or(0);
+                    primary.tx_since_boot_bytes = cols[2].parse().unwrap_or(0);
+                    break;
+                }
+            }
+        }
+    }
     out
 }
 
@@ -2314,8 +2327,8 @@ pub fn discover_upnp_devices(timeout_ms: u64) -> UpnpScanResult {
         let _ = sock.set_read_timeout(Some(Duration::from_millis(250)));
         let _ = sock.set_multicast_ttl_v4(4);
         // Pin SSDP multicast egress to the active Wi-Fi/LAN IPv4 (critical on iOS dual-SIM!)
+        #[cfg(unix)]
         if let Some(ip4) = collect_network_info().wifi.ipv4.and_then(|s| s.parse::<Ipv4Addr>().ok()) {
-            #[cfg(unix)]
             unsafe {
                 use std::os::unix::io::AsRawFd;
                 let addr = libc::in_addr { s_addr: u32::from(ip4).to_be() };

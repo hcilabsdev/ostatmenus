@@ -278,6 +278,10 @@ export default class OStatMenusExtension extends Extension {
             else if (msg.action === 'bonjour') this.state.bonjourScan = msg.data || null;
             else if (msg.action === 'upnp') this.state.upnpScan = msg.data || null;
             else if (msg.action === 'speed') this.state.speedTest = msg.data || null;
+            else {
+                this.state.netToolAction = msg.action;
+                this.state.netToolOut = msg.data || null;
+            }
             this._refreshOpenPanelsIdle();
             return;
         }
@@ -921,7 +925,7 @@ export default class OStatMenusExtension extends Extension {
             if (modId === 'network') {
                 ntab = this.state.netTab || 0;
                 const tabRow = new St.BoxLayout({style_class: 'ostat-row'});
-                for (const [idx, lbl] of [[0, 'Traffic'], [1, 'Info'], [2, 'LAN'], [3, 'Ports']]) {
+                for (const [idx, lbl] of [[0, 'Traffic'], [1, 'Info'], [2, 'LAN'], [3, 'Tools'], [4, 'Ports']]) {
                     const b = new St.Button({
                         label: lbl,
                         x_expand: true,
@@ -931,7 +935,7 @@ export default class OStatMenusExtension extends Extension {
                         this.state.netTab = idx;
                         if (idx === 1 && !this.state.netInfo) {
                             this.sendCommand({cmd: 'net_analyzer', action: 'info'});
-                        } else if (idx === 3 && !this.state.inspector) {
+                        } else if (idx === 4 && !this.state.inspector) {
                             this.sendCommand({cmd: 'inspect_ports_files'});
                         }
                         this._refreshOpenPanelsIdle();
@@ -1005,6 +1009,65 @@ export default class OStatMenusExtension extends Extension {
                     addRow(cl, 'Click Hosts / Bonjour / UPnP above', 'On-Demand');
                 }
             } else if (modId === 'network' && ntab === 3) {
+                const ct = mkCard();
+                const gw = this.state.netInfo?.connection?.default_gateway_v4 || '1.1.1.1';
+                const ip = this.state.netInfo?.wifi?.ipv4 || (snap.network.interfaces[0]?.ipv4 || '192.168.1.1');
+                const mac = this.state.netInfo?.wifi?.bssid || this.state.netInfo?.interfaces?.[0]?.mac || '00:00:5e:00:53:01';
+                addHeader(ct, 'NETWORK QUERY TOOLS', 'On-Demand');
+                const r1 = new St.BoxLayout({style_class: 'ostat-row'});
+                for (const [lbl, act, a1, a2] of [
+                    ['Ping', 'ping', '1.1.1.1', '4'],
+                    ['DNS', 'dns', 'cloudflare.com', 'A'],
+                    ['Ports', 'ports', gw, ''],
+                    ['Route', 'route', '1.1.1.1', ''],
+                ]) {
+                    const b = new St.Button({label: lbl, x_expand: true, style_class: `ostat-pill ${this.state.netToolAction === act ? 'ostat-pill-active' : ''}`});
+                    b.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: act, arg1: a1, arg2: a2}));
+                    r1.add_child(b);
+                }
+                ct.add_child(r1);
+                const r2 = new St.BoxLayout({style_class: 'ostat-row'});
+                for (const [lbl, act, a1, a2] of [
+                    ['Whois', 'whois', 'cloudflare.com', ''],
+                    ['MAC', 'mac', mac, ''],
+                    ['IP Calc', 'ipcalc', `${ip}/24`, '25'],
+                ]) {
+                    const b = new St.Button({label: lbl, x_expand: true, style_class: `ostat-pill ${this.state.netToolAction === act ? 'ostat-pill-active' : ''}`});
+                    b.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: act, arg1: a1, arg2: a2}));
+                    r2.add_child(b);
+                }
+                ct.add_child(r2);
+                const out = this.state.netToolOut;
+                const act = this.state.netToolAction;
+                if (out) {
+                    if (act === 'ping') {
+                        addRow(ct, `Ping ${out.host}`, `${out.received}/${out.sent} (${Math.round(out.loss_pct || 0)}% loss)`);
+                        if (out.avg_ms != null) addRow(ct, 'Avg / Jitter', `${out.avg_ms.toFixed(1)} ms / ±${(out.jitter_ms || 0).toFixed(1)} ms`);
+                    } else if (act === 'dns') {
+                        addRow(ct, `DNS ${out.host}`, `${out.server} · ${out.query_ms} ms`);
+                        for (const rec of (out.records || []).slice(0, 6)) addRow(ct, `${rec.rtype} (${rec.ttl}s)`, rec.value.slice(0, 22));
+                    } else if (act === 'ports') {
+                        addRow(ct, `Ports ${out.host}`, `${(out.open_ports || []).length}/${out.scanned_count} open`);
+                        for (const p of (out.open_ports || []).slice(0, 8)) addRow(ct, `:${p.port} ${p.service}`, `${p.latency_ms} ms`);
+                    } else if (act === 'route') {
+                        for (const h of (out.hops || []).slice(0, 8)) addRow(ct, `#${h.hop} ${h.ip}`, h.latency_ms != null ? `${h.latency_ms.toFixed(1)} ms` : '*');
+                    } else if (act === 'whois') {
+                        for (const ln of (out.lines || []).slice(0, 8)) addRow(ct, ln.slice(0, 34), '', false);
+                    } else if (act === 'mac') {
+                        addRow(ct, 'Vendor', (out.vendor || 'Unknown').slice(0, 22));
+                        addRow(ct, 'Type · Admin', `${out.mac_type} · ${out.is_locally_administered ? 'LAA' : 'UAA'}`);
+                        addRow(ct, 'IPv6 Link-Local', (out.ipv6_link_local || 'N/A').slice(0, 24));
+                    } else if (act === 'ipcalc') {
+                        addRow(ct, 'Network', out.network_cidr || '—');
+                        addRow(ct, 'Mask / Wildcard', `${out.subnet_mask || '—'}`);
+                        addRow(ct, 'Hosts', `${out.first_host} – ${out.last_host}`);
+                        addRow(ct, 'Usable / Class', `${out.usable_hosts} · Class ${out.ip_class}`);
+                        addRow(ct, 'Hex / rDNS', `${out.hexadecimal}`);
+                    }
+                } else {
+                    addRow(ct, 'Click any tool above to run on demand', '0% idle');
+                }
+            } else if (modId === 'network' && ntab === 4) {
                 const ins = this.state.inspector;
                 const cp = mkCard();
                 addHeader(cp, 'OPEN PORTS · SANKEY (ON-DEMAND)', ins ? `${ins.scan_ms} ms` : 'Idle');
@@ -1095,6 +1158,13 @@ export default class OStatMenusExtension extends Extension {
                     if (b.power_watts) bits.push(`${b.power_watts.toFixed(1)}W`);
                     if (b.temperature_c) bits.push(formatTemp(b.temperature_c, cfg.fahrenheit));
                     addRow(c1, 'Cell Diagnostics', bits.join(' · '));
+                }
+            }
+            if (snap.bluetooth && snap.bluetooth.length > 0) {
+                const cbt = mkCard();
+                addHeader(cbt, 'BLUETOOTH BATTERIES', `${snap.bluetooth.length}`);
+                for (const dev of snap.bluetooth.slice(0, 5)) {
+                    addRow(cbt, `${dev.name.slice(0, 20)} (${dev.kind})`, `${dev.battery_pct}%`);
                 }
             }
         }

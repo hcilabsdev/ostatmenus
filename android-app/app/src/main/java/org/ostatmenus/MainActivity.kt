@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -855,7 +856,10 @@ fun WearOsWatchDashboard(
     onCycleTheme: () -> Unit,
     onToggleUnit: () -> Unit,
 ) {
-    val pagerState = rememberPagerState(pageCount = { 5 })
+    val pagerState = rememberPagerState(pageCount = { 7 })
+    var wearNetInfo by remember { mutableStateOf<JSONObject?>(null) }
+    var wearPingMs by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -937,8 +941,24 @@ fun WearOsWatchDashboard(
                             }
                         }
                     }
-                    // Page 1: Live CPU Stacked Histogram + Core Count
+                    // Page 1: System Health Score & Live Bottleneck Insights
                     1 -> {
+                        val hCol = if (telemetry.healthScore >= 80) Color(0xFF47D6A3) else if (telemetry.healthScore >= 58) Color(0xFFFCBE48) else Color(0xFFF55C7A)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                        ) {
+                            Text("HEALTH · ${telemetry.healthGrade}", color = hCol, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            RingGaugeBox(telemetry.healthScore / 100.0, "/100", "${telemetry.healthScore}", hCol, theme, 78)
+                            Text(telemetry.bottleneck, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            telemetry.insights.firstOrNull()?.let { f ->
+                                Text(f.title, color = theme.textSecondary, fontSize = 9.sp, maxLines = 2)
+                            }
+                        }
+                    }
+                    // Page 2: Live CPU Stacked Histogram + Activity Monitor Top Process
+                    2 -> {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -971,10 +991,13 @@ fun WearOsWatchDashboard(
                                 Text("S ${telemetry.cpuSysPct.toInt()}%", color = theme.secondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                                 Text("${telemetry.cpuCores}C", color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                             }
+                            telemetry.processes.firstOrNull()?.let { p ->
+                                Text("${p.name.take(12)} ${String.format("%.0f%%", p.cpuPct)} · ${fmtBytes(p.memoryBytes)}", color = theme.textSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+                            }
                         }
                     }
-                    // Page 2: Memory & Storage Rings
-                    2 -> {
+                    // Page 3: Memory & Storage Rings
+                    3 -> {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -992,21 +1015,58 @@ fun WearOsWatchDashboard(
                             )
                         }
                     }
-                    // Page 3: Thermal, Power & Network
-                    3 -> {
+                    // Page 4: Thermal & Battery Cell Health
+                    4 -> {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
                         ) {
-                            Text("POWER & NET", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            InfoRow("Battery", "${telemetry.batteryPct.toInt()}%", theme)
+                            Text("POWER & HEALTH", color = theme.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            InfoRow("Battery", "${telemetry.batteryPct.toInt()}% (${if (telemetry.batteryCharging) "CHG" else "BAT"})", theme)
+                            InfoRow("Health", telemetry.batteryHealthLabel, theme)
+                            telemetry.batteryCycles?.let { InfoRow("Cycles", "$it", theme) }
                             InfoRow("Thermal", "${telemetry.thermalStatus} · ${fmtTemp(telemetry.batteryTempC, fahrenheit)}", theme)
-                            InfoRow("Net ↓", fmtRate(telemetry.netRxBps), theme)
-                            InfoRow("Net ↑", fmtRate(telemetry.netTxBps), theme)
                         }
                     }
-                    // Page 4: Weather, Moon & Quick Theme Toggle
+                    // Page 5: Network Analyzer Quick Glance (On-Demand)
+                    5 -> {
+                        LaunchedEffect(Unit) {
+                            if (wearNetInfo == null) {
+                                wearNetInfo = withContext(Dispatchers.IO) {
+                                    OStatBridge.safeNetAnalyzerJson("info")?.let { runCatching { JSONObject(it) }.getOrNull() }
+                                }
+                            }
+                        }
+                        val conn = wearNetInfo?.optJSONObject("connection")
+                        val wifi = wearNetInfo?.optJSONObject("wifi")
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("NET ANALYZER", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent)
+                                        .clickable {
+                                            wearPingMs = "…"
+                                            scope.launch {
+                                                val p = withContext(Dispatchers.IO) {
+                                                    OStatBridge.safeNetAnalyzerJson("ping", "1.1.1.1", "3")?.let { runCatching { JSONObject(it) }.getOrNull() }
+                                                }
+                                                wearPingMs = p?.let { if (it.isNull("avg_ms")) "Err" else "${String.format("%.0f", it.optDouble("avg_ms"))}ms" } ?: "—"
+                                            }
+                                        }.padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) { Text(wearPingMs ?: "Ping", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                            }
+                            InfoRow("↓ / ↑", "${fmtRate(telemetry.netRxBps)} / ${fmtRate(telemetry.netTxBps)}", theme)
+                            InfoRow("GW", conn?.optString("default_gateway_v4", "").orEmpty().ifBlank { "—" }, theme)
+                            InfoRow("IP", wifi?.optString("ipv4", "").orEmpty().ifBlank { "—" }, theme)
+                            InfoRow("Boot RX", fmtBytes(wifi?.optLong("rx_since_boot_bytes") ?: 0L), theme)
+                        }
+                    }
+                    // Page 6: Weather, Moon & Quick Theme Toggle
                     else -> {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1053,7 +1113,7 @@ fun WearOsWatchDashboard(
                 .padding(end = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            repeat(5) { idx ->
+            repeat(7) { idx ->
                 Box(
                     Modifier
                         .size(if (pagerState.currentPage == idx) 5.dp else 3.5.dp)

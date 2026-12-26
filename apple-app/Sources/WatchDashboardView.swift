@@ -42,7 +42,14 @@ struct WatchDashboardView: View {
                     for: .tabView
                 )
 
-            // Page 5: Weather & Astronomy Moon Disc
+            // Page 5: Network Analyzer Glance (Gateway, DNS, Boot RX/TX, 1-Tap Ping)
+            watchNetAnalyzerPage
+                .containerBackground(
+                    LinearGradient(colors: t.bgGradient, startPoint: .top, endPoint: .bottom),
+                    for: .tabView
+                )
+
+            // Page 6: Weather & Astronomy Moon Disc
             watchWeatherSkyPage
                 .containerBackground(
                     LinearGradient(colors: t.bgGradient, startPoint: .top, endPoint: .bottom),
@@ -222,6 +229,9 @@ struct WatchDashboardView: View {
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundStyle(t.secondary)
                 }
+                if let ps = engine.snapshot?.processes, let top = ps.top_cpu.first {
+                    watchInfoRow("Top (\(ps.total_threads)t)", "\(OStatFmt.bytes(top.memory_bytes))")
+                }
 
                 // Compact per-core row (up to 4 cores)
                 HStack(spacing: 6) {
@@ -340,6 +350,43 @@ struct WatchDashboardView: View {
             watchInfoRow("Power", engine.nativeBatteryState)
         }
         .padding(.horizontal, 8)
+    }
+
+    // MARK: Page 5 — Network Analyzer Glance (On-Demand)
+
+    private var watchNetAnalyzerPage: some View {
+        let t = engine.theme
+        let info = engine.netInfo
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("NET ANALYZER")
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(t.accent)
+                Spacer()
+                Button {
+                    engine.refreshNetworkAnalyzerInfo()
+                    engine.runNetDiagnosticTool(kind: 0, host: "1.1.1.1")
+                } label: {
+                    Text(engine.isRunningNetTool ? "…" : "Ping")
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(t.accent))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            }
+            watchInfoRow("Gateway", info?.connection.default_gateway_v4 ?? "Tap Ping")
+            watchInfoRow("DNS", info?.connection.dns_servers_v4.first ?? "—")
+            watchInfoRow("Wi-Fi IP", info?.wifi.ipv4 ?? "—")
+            watchInfoRow("Boot RX", info.map { OStatFmt.bytes($0.wifi.rx_since_boot_bytes) } ?? "—")
+            if let p = engine.pingTool, let avg = p.avg_ms {
+                watchInfoRow("1.1.1.1", String(format: "%.1f ms", avg))
+            }
+        }
+        .padding(.horizontal, 8)
+        .onAppear {
+            if engine.netInfo == nil { engine.refreshNetworkAnalyzerInfo() }
+        }
     }
 
     // MARK: Page 5 — Weather & Sky

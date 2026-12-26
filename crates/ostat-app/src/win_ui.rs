@@ -1560,7 +1560,7 @@ impl WinAppState {
                         dw.ui.network_tab = t;
                         if t == 1 && dw.ui.net_info.is_none() {
                             dw.ui.net_info = Some(ostat_core::net_analyzer::collect_network_info());
-                        } else if t == 3 && dw.ui.inspector.is_none() {
+                        } else if t == 4 && dw.ui.inspector.is_none() {
                             dw.ui.inspector = Some(ostat_core::inspector::sample_ports_and_files());
                         }
                     }
@@ -1569,11 +1569,49 @@ impl WinAppState {
                     self.pop_ui.network_tab = t;
                     if t == 1 && self.pop_ui.net_info.is_none() {
                         self.pop_ui.net_info = Some(ostat_core::net_analyzer::collect_network_info());
-                    } else if t == 3 && self.pop_ui.inspector.is_none() {
+                    } else if t == 4 && self.pop_ui.inspector.is_none() {
                         self.pop_ui.inspector = Some(ostat_core::inspector::sample_ports_and_files());
                     }
                     self.render_popover(false);
                 }
+            }
+            UiAction::SelectNetToolKind(kind) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.net_tool_kind = kind; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.net_tool_kind = kind;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::SelectNetToolTarget(tgt) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.net_tool_target = tgt; }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.net_tool_target = tgt;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::RunNetTool => {
+                let ui = if let Some(k) = detached_key {
+                    self.detached.get_mut(&k).map(|d| &mut d.ui)
+                } else {
+                    Some(&mut self.pop_ui)
+                };
+                if let Some(ui) = ui {
+                    let (host, mac) = crate::panels::resolve_net_tool_target(ui);
+                    match ui.net_tool_kind {
+                        0 => ui.ping_tool = Some(ostat_core::net_analyzer::run_ping_tool(&host, 4)),
+                        1 => ui.dns_tool = Some(ostat_core::net_analyzer::run_dns_lookup(&host, "ALL", None)),
+                        2 => ui.port_tool = Some(ostat_core::net_analyzer::run_port_scan(&host)),
+                        3 => ui.route_tool = Some(ostat_core::net_analyzer::run_traceroute(&host)),
+                        4 => ui.whois_tool = Some(ostat_core::net_analyzer::run_whois(&host)),
+                        5 => ui.mac_tool = Some(ostat_core::net_analyzer::lookup_mac(&mac)),
+                        _ => ui.ipcalc_tool = Some(ostat_core::net_analyzer::calculate_ip(&format!("{host}/24"), Some(25), None, None)),
+                    }
+                }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::SelectLanMode(m) => {
                 if let Some(k) = detached_key {

@@ -56,24 +56,59 @@ OpenStatMenus brings real-time hardware telemetry, composable status bar widgets
   </tr>
 </table>
 
-### On-Demand Deep Inspectors (0% Background Overhead)
+### On-Demand Deep Inspectors, Activity Monitor & Network Analyzer (0% Background Overhead)
 
 <table>
   <tr>
-    <td width="33%" align="center">
+    <td width="25%" align="center">
+      <strong>CPU Activity Monitor</strong><br/>
+      <img src="assets/screenshots/macos_cpu_activity.jpg" alt="OpenStatMenus CPU Activity Monitor" />
+    </td>
+    <td width="25%" align="center">
+      <strong>Network Analyzer · Info &amp; Speed</strong><br/>
+      <img src="assets/screenshots/macos_network_info.jpg" alt="OpenStatMenus Network Analyzer Info and Speed Test" />
+    </td>
+    <td width="25%" align="center">
+      <strong>Network Tools · IP Calc / MAC / DNS</strong><br/>
+      <img src="assets/screenshots/macos_network_tools.jpg" alt="OpenStatMenus Network Analyzer Tools and IP Calculator" />
+    </td>
+    <td width="25%" align="center">
       <strong>Process ⇄ Open Port Sankey</strong><br/>
       <img src="assets/screenshots/macos_sankey_ports.jpg" alt="OpenStatMenus On-Demand Process to Open Port Sankey Diagram" />
     </td>
-    <td width="33%" align="center">
+  </tr>
+  <tr>
+    <td width="50%" colspan="2" align="center">
       <strong>Storage Treemap (Space Map)</strong><br/>
       <img src="assets/screenshots/macos_spacemap_treemap.jpg" alt="OpenStatMenus On-Demand Storage Treemap" />
     </td>
-    <td width="33%" align="center">
+    <td width="50%" colspan="2" align="center">
       <strong>Gross Breakdown &amp; NVMe SMART Health</strong><br/>
       <img src="assets/screenshots/macos_disks_smart.jpg" alt="OpenStatMenus Storage Breakdown and NVMe SMART Drive Health" />
     </td>
   </tr>
 </table>
+
+---
+
+## 12-Platform Feature Parity Matrix
+
+Every platform runs the same 100% pure-Rust `ostat-core` engine and implements maximum feature parity within each operating system's sandbox and hardware capabilities:
+
+| Feature Suite | macOS | Windows 11 | Linux / GNOME 46 | Terminal (`btop` TUI) | iOS / iPadOS / visionOS | tvOS | Android / Pixel Tablet | watchOS / Wear OS |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **CPU, GPU, Per-Core, Load & 30d History** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ *(live)* |
+| **Activity Monitor** *(PID, User, State, Size, Threads, CPU Time, Sort)* | ✅ | ✅ | ✅ | ✅ | ✅ *(Mach threads)* | ✅ *(Mach threads)* | ✅ | ✅ *(top proc)* |
+| **Memory Pressure, Segments & Swap** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Storage Breakdown & On-Demand Treemap** | ✅ | ✅ | ✅ | ✅ | ✅ *(+ Files Picker)* | ✅ | ✅ | ✅ *(SSD ring)* |
+| **SSD / NVMe SMART Health** *(Wear, Temp, POH, TBW)* | ✅ | ✅ *(WMI)* | ✅ *(smartctl)* | ✅ | ℹ️ *(sandbox API)* | ℹ️ *(sandbox API)* | ℹ️ *(sandbox API)* | — |
+| **Open Ports & File Locks Sankey** *(+ Desktop Admin Scan)* | ✅ | ✅ | ✅ | ✅ | ✅ *(sandbox FDs)* | ✅ *(sandbox FDs)* | ✅ | — |
+| **Network Analyzer — Info** *(GW, DNS, Ext IP, Proxy, Boot RX/TX, SIM)* | ✅ | ✅ | ✅ | ✅ | ✅ *(+ Dual-SIM)* | ✅ | ✅ *(+ LinkProps/SIM)* | ✅ *(glance)* |
+| **LAN Scanner + Bonjour (mDNS) + UPnP (SSDP)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| **Query Tools** *(Ping, Route, Ports, Whois, DNS, MAC/OUI, IP Calc)* | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ *(Ping)* |
+| **Internet Speed Test** *(Latency, Jitter, Down/Up Mbps)* | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| **Sensors, Battery Cell Health & Bluetooth Batteries** | ✅ | ✅ *(WMI/PnP)* | ✅ *(sysfs/upower)* | ✅ | ✅ *(IOKit Power / UIDevice)* | ✅ | ✅ *(+ Android 14 cycles)* | ✅ |
+| **System Insights, Weather, Astronomy & 5 Liquid Glass Themes** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ---
 

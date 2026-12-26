@@ -71,6 +71,9 @@ pub enum UiAction {
     SelectSensorTab(usize),
     SelectNetworkTab(usize),
     SelectLanMode(usize),
+    SelectNetToolKind(usize),
+    SelectNetToolTarget(usize),
+    RunNetTool,
     RefreshNetInfo,
     FetchExternalIps,
     ScanLan,
@@ -132,6 +135,15 @@ pub struct PanelUiState {
     pub bonjour_scan: Option<ostat_core::net_analyzer::BonjourScanResult>,
     pub upnp_scan: Option<ostat_core::net_analyzer::UpnpScanResult>,
     pub speed_test: Option<ostat_core::net_analyzer::SpeedTestResult>,
+    pub net_tool_kind: usize,   // 0=Ping, 1=DNS, 2=Ports, 3=Route, 4=Whois, 5=MAC, 6=IPCalc
+    pub net_tool_target: usize, // 0=Gateway, 1=1.1.1.1, 2=cloudflare.com, 3=Local
+    pub ping_tool: Option<ostat_core::net_analyzer::PingToolResult>,
+    pub dns_tool: Option<ostat_core::net_analyzer::DnsLookupResult>,
+    pub port_tool: Option<ostat_core::net_analyzer::PortScanResult>,
+    pub route_tool: Option<ostat_core::net_analyzer::TracerouteResult>,
+    pub whois_tool: Option<ostat_core::net_analyzer::WhoisResult>,
+    pub mac_tool: Option<ostat_core::net_analyzer::MacLookupResult>,
+    pub ipcalc_tool: Option<ostat_core::net_analyzer::IpCalcResult>,
     pub space_map: Option<ostat_core::storage_map::SpaceMapSnapshot>,
     pub space_nav_stack: Vec<String>,
     pub hover_pos: Option<(f64, f64)>,
@@ -159,6 +171,15 @@ impl Default for PanelUiState {
             bonjour_scan: None,
             upnp_scan: None,
             speed_test: None,
+            net_tool_kind: 0,
+            net_tool_target: 0,
+            ping_tool: None,
+            dns_tool: None,
+            port_tool: None,
+            route_tool: None,
+            whois_tool: None,
+            mac_tool: None,
+            ipcalc_tool: None,
             space_map: None,
             space_nav_stack: Vec::new(),
             hover_pos: None,
@@ -1751,6 +1772,9 @@ fn render_network_panel(
         return render_network_lan_panel(ui, pal, w, tab_bar_h);
     }
     if ui.network_tab == 3 {
+        return render_network_tools_panel(ui, pal, w, tab_bar_h);
+    }
+    if ui.network_tab == 4 {
         return render_inspector_panel(ui, pal, w, tab_bar_h, true);
     }
 
@@ -2007,8 +2031,8 @@ fn draw_network_tab_strip(
     y_top: f64,
 ) {
     c.draw_glass_card(10.0, y_top - 28.0, w - 20.0, 28.0, 9.0, pal.card_bg, pal.border, pal.specular);
-    let tabs = [(0, "Traffic"), (1, "Info"), (2, "LAN"), (3, "Ports")];
-    let gap = 4.0;
+    let tabs = [(0, "Traffic"), (1, "Info"), (2, "LAN"), (3, "Tools"), (4, "Ports")];
+    let gap = 3.5;
     let avail = w - 20.0 - 12.0;
     let tw = (avail - gap * (tabs.len() as f64 - 1.0)) / tabs.len() as f64;
     let py = y_top - 23.5;
@@ -2025,6 +2049,259 @@ fn draw_network_tab_strip(
             UiAction::SelectNetworkTab(*idx),
         );
     }
+}
+
+pub fn resolve_net_tool_target(ui: &PanelUiState) -> (String, String) {
+    let info_owned;
+    let info = if let Some(ref ni) = ui.net_info {
+        ni
+    } else {
+        info_owned = ostat_core::net_analyzer::collect_network_info();
+        &info_owned
+    };
+    let gw = info.connection.default_gateway_v4.clone().unwrap_or_else(|| "192.168.1.1".into());
+    let local_ip = info.wifi.ipv4.clone().unwrap_or_else(|| "192.168.1.10".into());
+    let mac = info
+        .wifi
+        .bssid
+        .clone()
+        .or_else(|| info.interfaces.first().and_then(|i| i.mac.clone()))
+        .unwrap_or_else(|| "00:00:5e:00:53:01".into());
+    let host = match ui.net_tool_target {
+        0 => gw,
+        1 => "1.1.1.1".to_string(),
+        2 => "cloudflare.com".to_string(),
+        _ => local_ip,
+    };
+    (host, mac)
+}
+
+fn render_network_tools_panel(
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    tab_bar_h: f64,
+) -> Option<RenderedPanel> {
+    let ctrl_h = 98.0;
+    let res_h = 374.0;
+    let h = 12.0 + tab_bar_h + 6.0 + ctrl_h + 8.0 + res_h + 12.0 + 38.0;
+
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let flyouts = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+
+    draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
+    y -= tab_bar_h + 6.0;
+
+    // 1. Target & Tool Control Card
+    let (target_host, target_mac) = resolve_net_tool_target(ui);
+    c.draw_glass_card(10.0, y - ctrl_h, w - 20.0, ctrl_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("NETWORK QUERY TOOLS", 22.0, y - 17.0, 9.5, true, pal.text_muted);
+    c.draw_text_right(&trunc_label(&target_host, 20), w - 22.0, y - 17.0, 8.8, true, true, pal.accent);
+
+    // Target selector pills
+    let tgts = [(0, "Gateway"), (1, "1.1.1.1"), (2, "Cloudflare"), (3, "Local IP")];
+    let tgw = (w - 40.0 - 12.0) / 4.0;
+    for (i, (ti, lbl)) in tgts.iter().enumerate() {
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 43.0, tgw, 18.0),
+            lbl, ui.net_tool_target == *ti, UiAction::SelectNetToolTarget(*ti),
+        );
+    }
+
+    // Tool row 1: Ping | DNS | Ports | Route
+    let r1 = [(0, "Ping"), (1, "DNS"), (2, "Ports"), (3, "Route")];
+    for (i, (ki, lbl)) in r1.iter().enumerate() {
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 66.0, tgw, 18.0),
+            lbl, ui.net_tool_kind == *ki, UiAction::SelectNetToolKind(*ki),
+        );
+    }
+    // Tool row 2: Whois | MAC | IP Calc | ▶ Run
+    let r2 = [(4, "Whois"), (5, "MAC"), (6, "IP Calc")];
+    for (i, (ki, lbl)) in r2.iter().enumerate() {
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 89.0, tgw, 18.0),
+            lbl, ui.net_tool_kind == *ki, UiAction::SelectNetToolKind(*ki),
+        );
+    }
+    draw_pill_button(
+        &c, &mut hits, ui, pal,
+        CGRect::new(20.0 + 3.0 * (tgw + 4.0), y - 89.0, tgw, 18.0),
+        "▶ Run", true, UiAction::RunNetTool,
+    );
+    y -= ctrl_h + 8.0;
+
+    // 2. Results Card
+    c.draw_glass_card(10.0, y - res_h, w - 20.0, res_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    let mut ry = y - 22.0;
+    let draw_kv = |k: &str, v: &str, yy: f64| {
+        c.draw_text(k, 22.0, yy, 9.0, false, pal.text_secondary);
+        c.draw_text_right(&trunc_label(v, 28), w - 22.0, yy, 8.8, true, true, pal.text_primary);
+    };
+
+    match ui.net_tool_kind {
+        0 => {
+            c.draw_text("PING DIAGNOSTIC", 22.0, ry, 9.2, true, pal.text_muted);
+            ry -= 24.0;
+            if let Some(ref p) = ui.ping_tool {
+                draw_kv("Target / IP", &format!("{} ({})", p.host, p.resolved_ip.as_deref().unwrap_or("—")), ry); ry -= 19.0;
+                draw_kv("Packets", &format!("{}/{} ({:.0}% loss)", p.received, p.sent, p.loss_pct), ry); ry -= 19.0;
+                draw_kv("Method", &p.method, ry); ry -= 19.0;
+                if let Some(avg) = p.avg_ms {
+                    draw_kv("Min / Avg / Max", &format!("{:.1} / {:.1} / {:.1} ms", p.min_ms.unwrap_or(avg), avg, p.max_ms.unwrap_or(avg)), ry); ry -= 19.0;
+                }
+                if let Some(j) = p.jitter_ms {
+                    draw_kv("Jitter", &format!("{j:.2} ms"), ry); ry -= 24.0;
+                }
+                if !p.samples_ms.is_empty() {
+                    let mx = p.samples_ms.iter().copied().fold(1.0_f64, f64::max);
+                    let bw = ((w - 48.0) / p.samples_ms.len().max(1) as f64) - 6.0;
+                    for (idx, &ms) in p.samples_ms.iter().enumerate() {
+                        let bx = 24.0 + idx as f64 * (bw + 6.0);
+                        let bh = ((ms / mx) * 72.0).max(8.0);
+                        c.fill_rounded_rect(bx, ry - 72.0, bw, bh, 4.0, pal.accent);
+                        c.draw_text_center(&format!("{ms:.0}ms"), bx + bw * 0.5, ry - 86.0, 8.0, true, false, pal.text_secondary);
+                    }
+                }
+            } else {
+                c.draw_text("Click ▶ Run to ping selected target.", 22.0, ry, 9.4, false, pal.text_secondary);
+            }
+        }
+        1 => {
+            c.draw_text("DNS LOOKUP (WIRE UDP)", 22.0, ry, 9.2, true, pal.text_muted);
+            ry -= 24.0;
+            if let Some(ref d) = ui.dns_tool {
+                draw_kv("Query · Server", &format!("{} @ {}", d.host, d.server), ry); ry -= 18.0;
+                draw_kv("Latency", &format!("{} ms · {} records", d.query_ms, d.records.len()), ry); ry -= 22.0;
+                for rec in d.records.iter().take(13) {
+                    c.draw_mono(&format!("{:<5}", rec.rtype), 22.0, ry, 8.6, true, pal.accent);
+                    c.draw_mono(&trunc_label(&rec.value, 28), 64.0, ry, 8.4, false, pal.text_primary);
+                    c.draw_text_right(&format!("{}s", rec.ttl), w - 22.0, ry, 8.0, true, false, pal.text_muted);
+                    ry -= 19.0;
+                }
+            } else {
+                c.draw_text("Click ▶ Run to query A/AAAA/MX/NS/TXT/CAA records.", 22.0, ry, 9.4, false, pal.text_secondary);
+            }
+        }
+        2 => {
+            c.draw_text("TCP PORT SCANNER", 22.0, ry, 9.2, true, pal.text_muted);
+            ry -= 24.0;
+            if let Some(ref ps) = ui.port_tool {
+                draw_kv("Target", &format!("{} ({} ports · {} ms)", ps.host, ps.scanned_count, ps.scan_ms), ry); ry -= 22.0;
+                if ps.open_ports.is_empty() {
+                    c.draw_text("No open common TCP ports detected.", 22.0, ry, 9.2, false, pal.text_secondary);
+                } else {
+                    for sp in ps.open_ports.iter().take(13) {
+                        c.draw_mono(&format!(":{}", sp.port), 22.0, ry, 9.0, true, pal.good);
+                        c.draw_text(&sp.service, 78.0, ry, 9.0, false, pal.text_primary);
+                        c.draw_text_right(&format!("{:.1} ms", sp.latency_ms), w - 22.0, ry, 8.4, true, false, pal.text_secondary);
+                        ry -= 20.0;
+                    }
+                }
+            } else {
+                c.draw_text("Click ▶ Run to scan 44 well-known TCP service ports.", 22.0, ry, 9.4, false, pal.text_secondary);
+            }
+        }
+        3 => {
+            c.draw_text("TRACEROUTE (HOP LATENCY)", 22.0, ry, 9.2, true, pal.text_muted);
+            ry -= 24.0;
+            if let Some(ref tr) = ui.route_tool {
+                draw_kv("Target", &format!("{} ({} hops · {} ms)", tr.host, tr.hops.len(), tr.elapsed_ms), ry); ry -= 22.0;
+                for hop in tr.hops.iter().take(14) {
+                    c.draw_mono(&format!("#{:02}", hop.hop), 22.0, ry, 8.8, true, pal.accent);
+                    c.draw_mono(&trunc_label(&hop.ip, 24), 56.0, ry, 8.6, false, pal.text_primary);
+                    let ms = hop.latency_ms.map(|v| format!("{v:.1} ms")).unwrap_or_else(|| "*".into());
+                    c.draw_text_right(&ms, w - 22.0, ry, 8.4, true, false, pal.text_secondary);
+                    ry -= 19.0;
+                }
+            } else {
+                c.draw_text("Click ▶ Run to trace route hops to selected target.", 22.0, ry, 9.4, false, pal.text_secondary);
+            }
+        }
+        4 => {
+            c.draw_text("WHOIS REGISTRY LOOKUP", 22.0, ry, 9.2, true, pal.text_muted);
+            ry -= 24.0;
+            if let Some(ref wh) = ui.whois_tool {
+                draw_kv("Server", &format!("{} ({} ms)", wh.server, wh.elapsed_ms), ry); ry -= 20.0;
+                for line in wh.lines.iter().take(15) {
+                    c.draw_mono(&trunc_label(line, 44), 22.0, ry, 8.0, false, pal.text_primary);
+                    ry -= 17.5;
+                }
+            } else {
+                c.draw_text("Click ▶ Run to query authoritative WHOIS (port 43).", 22.0, ry, 9.4, false, pal.text_secondary);
+            }
+        }
+        5 => {
+            c.draw_text("IEEE MAC / OUI ANALYZER", 22.0, ry, 9.2, true, pal.text_muted);
+            ry -= 24.0;
+            let owned;
+            let m = if let Some(ref x) = ui.mac_tool { x } else { owned = ostat_core::net_analyzer::lookup_mac(&target_mac); &owned };
+            for (k, v) in [
+                ("MAC Address", m.normalized_mac.as_str()),
+                ("OUI Prefix", m.oui.as_str()),
+                ("Vendor", m.vendor.as_str()),
+                ("Registry", m.registry.as_str()),
+                ("Type", m.mac_type.as_str()),
+                ("Administration", m.administration.as_str()),
+                ("SLAP Quadrant", m.slap_quadrant.as_str()),
+                ("Known Use", m.known_use.as_str()),
+                ("Multicast Group", m.multicast_group.as_str()),
+                ("IPv6 Link-Local", m.ipv6_link_local.as_str()),
+                ("Base Vendor", m.base_vendor.as_str()),
+            ] {
+                draw_kv(k, v, ry);
+                ry -= 22.0;
+            }
+        }
+        _ => {
+            c.draw_text("IPv4 / IPv6 SUBNET CALCULATOR", 22.0, ry, 9.2, true, pal.text_muted);
+            ry -= 24.0;
+            let owned;
+            let ic = if let Some(ref x) = ui.ipcalc_tool {
+                x
+            } else {
+                owned = ostat_core::net_analyzer::calculate_ip(&format!("{target_host}/24"), Some(25), None, None);
+                &owned
+            };
+            if ic.valid {
+                for (k, v) in [
+                    ("Network CIDR", ic.network_cidr.as_str()),
+                    ("Subnet Mask", ic.subnet_mask.as_str()),
+                    ("Wildcard Mask", ic.wildcard_mask.as_str()),
+                    ("Broadcast", ic.broadcast.as_str()),
+                    ("Host Range", &format!("{} – {}", ic.first_host, ic.last_host)),
+                    ("Usable / Total", &format!("{} / {}", ic.usable_hosts, ic.total_addresses)),
+                    ("Type · Class", &format!("{} (Class {})", ic.address_type, ic.ip_class)),
+                    ("Registry Block", ic.registry_block.as_str()),
+                    ("Hex · Decimal", &format!("{} · {}", ic.hexadecimal, ic.decimal)),
+                    ("Reverse DNS", ic.reverse_dns.as_str()),
+                    ("IPv4-Mapped", ic.ipv4_mapped.as_str()),
+                    ("6to4 · NAT64", &format!("{} · {}", ic.six_to_four, ic.nat64)),
+                ] {
+                    draw_kv(k, v, ry);
+                    ry -= 21.0;
+                }
+                if let Some(sub) = ic.subnets.first() {
+                    draw_kv(&format!("Subnets (/{})", ic.subnet_split_prefix), &format!("{}x · {}", ic.subnet_count, sub.cidr), ry);
+                }
+            }
+        }
+    }
+
+    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    Some(RenderedPanel {
+        image: c.finish()?,
+        hits,
+        flyouts,
+        width: w,
+        height: h,
+    })
 }
 
 fn render_network_info_panel(

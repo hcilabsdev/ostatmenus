@@ -808,12 +808,12 @@ struct RawDiskIo {
 
 pub struct DiskCollector {
     prev_io: RawDiskIo,
-    smart_drives: Vec<SmartDriveInfo>,
+    smart_drives: Arc<Mutex<Vec<SmartDriveInfo>>>,
 }
 
 impl DiskCollector {
     pub fn new() -> Self {
-        let mut smart_drives = Vec::new();
+        let mut initial = Vec::new();
         for idx in 0..4 {
             if let Some(name) = reg_read_string(
                 HKEY_LOCAL_MACHINE,
@@ -834,7 +834,7 @@ impl DiskCollector {
                 } else {
                     "SATA / SCSI"
                 };
-                smart_drives.push(SmartDriveInfo {
+                initial.push(SmartDriveInfo {
                     model,
                     protocol: proto.to_string(),
                     smart_capable: true,
@@ -843,6 +843,52 @@ impl DiskCollector {
                 });
             }
         }
+        let smart_drives = Arc::new(Mutex::new(initial));
+        // Background non-blocking SMART Reliability query (Get-PhysicalDisk + Get-StorageReliabilityCounter)
+        let smart_bg = Arc::clone(&smart_drives);
+        std::thread::spawn(move || {
+            let ps = r#"Get-PhysicalDisk -ErrorAction SilentlyContinue | ForEach-Object { $r = $_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue; "$($_.FriendlyName)|$($_.BusType)|$($_.HealthStatus)|$($_.FirmwareVersion)|$($r.Wear)|$($r.Temperature)|$($r.PowerOnHours)|$($r.ReadErrorsUncorrected)|$($r.WriteErrorsUncorrected)" }"#;
+            if let Ok(out) = Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", ps])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                if out.status.success() {
+                    let mut parsed = Vec::new();
+                    for line in String::from_utf8_lossy(&out.stdout).lines() {
+                        let c: Vec<&str> = line.split('|').collect();
+                        if c.len() >= 9 && !c[0].trim().is_empty() {
+                            let wear = c[4].trim().parse::<u8>().ok().map(|w| w.min(100));
+                            let health_pct = wear.map(|w| (100 - w) as f64).or_else(|| {
+                                if c[2].trim().eq_ignore_ascii_case("Healthy") { Some(100.0) } else { Some(70.0) }
+                            });
+                            let temp = c[5].trim().parse::<f64>().ok().filter(|&t| (5.0..120.0).contains(&t));
+                            let poh = c[6].trim().parse::<u64>().ok().filter(|&h| h > 0);
+                            let rerr = c[7].trim().parse::<u64>().unwrap_or(0);
+                            let werr = c[8].trim().parse::<u64>().unwrap_or(0);
+                            parsed.push(SmartDriveInfo {
+                                model: c[0].trim().to_string(),
+                                protocol: if c[1].trim().is_empty() { "NVMe".into() } else { c[1].trim().to_string() },
+                                smart_capable: true,
+                                status: if c[2].trim().is_empty() { "Healthy".into() } else { c[2].trim().to_string() },
+                                health_pct,
+                                percentage_used: wear,
+                                temperature_c: temp,
+                                power_on_hours: poh,
+                                media_errors: Some(rerr + werr),
+                                firmware: if c[3].trim().is_empty() { None } else { Some(c[3].trim().to_string()) },
+                                ..Default::default()
+                            });
+                        }
+                    }
+                    if !parsed.is_empty() {
+                        if let Ok(mut g) = smart_bg.lock() {
+                            *g = parsed;
+                        }
+                    }
+                }
+            }
+        });
         let prev_io = Self::read_total_io();
         Self {
             prev_io,
@@ -1043,7 +1089,7 @@ impl DiskCollector {
                 read_latency_ms: 0.0,
                 write_latency_ms: 0.0,
             },
-            smart_drives: self.smart_drives.clone(),
+            smart_drives: self.smart_drives.lock().map(|g| g.clone()).unwrap_or_default(),
         }
     }
 }
@@ -1545,6 +1591,59 @@ impl SensorCollector {
 // 7. Battery & Bluetooth Collectors
 // ---------------------------------------------------------------------------
 
+#[derive(Clone, Default)]
+struct WinBatteryDetail {
+    cycle_count: Option<i64>,
+    design_mah: Option<i64>,
+    max_mah: Option<i64>,
+    voltage_v: Option<f64>,
+    power_watts: Option<f64>,
+}
+
+fn cached_win_battery_detail() -> WinBatteryDetail {
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<Arc<Mutex<(WinBatteryDetail, Option<Instant>, bool)>>> = OnceLock::new();
+    let cell = CACHE.get_or_init(|| Arc::new(Mutex::new((WinBatteryDetail::default(), None, false))));
+    let need_poll = {
+        let Ok(mut g) = cell.lock() else { return WinBatteryDetail::default(); };
+        let stale = g.1.map(|t| t.elapsed() >= Duration::from_secs(30)).unwrap_or(true);
+        if stale && !g.2 { g.2 = true; true } else { false }
+    };
+    if need_poll {
+        let bg = Arc::clone(cell);
+        std::thread::spawn(move || {
+            let ps = r#"$s=Get-CimInstance -Namespace root\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1; $f=Get-CimInstance -Namespace root\wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1; $c=Get-CimInstance -Namespace root\wmi -ClassName BatteryCycleCount -ErrorAction SilentlyContinue | Select-Object -First 1; $b=Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus -ErrorAction SilentlyContinue | Select-Object -First 1; "$($c.CycleCount)|$($s.DesignedCapacity)|$($f.FullChargedCapacity)|$($b.Voltage)|$($b.ChargeRate)|$($b.DischargeRate)""#;
+            let mut det = WinBatteryDetail::default();
+            if let Ok(out) = Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", ps])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                if let Some(line) = String::from_utf8_lossy(&out.stdout).lines().next() {
+                    let p: Vec<&str> = line.split('|').collect();
+                    if p.len() >= 6 {
+                        det.cycle_count = p[0].trim().parse::<i64>().ok().filter(|&v| v > 0);
+                        let volt = p[3].trim().parse::<f64>().ok().filter(|&v| v > 1000.0).map(|mv| mv / 1000.0);
+                        let v_nom = volt.unwrap_or(11.4);
+                        det.voltage_v = volt;
+                        det.design_mah = p[1].trim().parse::<f64>().ok().filter(|&v| v > 0.0).map(|mwh| (mwh / v_nom).round() as i64);
+                        det.max_mah = p[2].trim().parse::<f64>().ok().filter(|&v| v > 0.0).map(|mwh| (mwh / v_nom).round() as i64);
+                        let chg = p[4].trim().parse::<f64>().ok().filter(|&v| v > 0.0 && v < 250_000.0);
+                        let dis = p[5].trim().parse::<f64>().ok().filter(|&v| v > 0.0 && v < 250_000.0);
+                        det.power_watts = chg.map(|mw| mw / 1000.0).or_else(|| dis.map(|mw| -(mw / 1000.0)));
+                    }
+                }
+            }
+            if let Ok(mut g) = bg.lock() {
+                g.0 = det;
+                g.1 = Some(Instant::now());
+                g.2 = false;
+            }
+        });
+    }
+    cell.lock().map(|g| g.0.clone()).unwrap_or_default()
+}
+
 pub fn sample_battery() -> BatteryStats {
     let mut sps = SYSTEM_POWER_STATUS::default();
     if unsafe { GetSystemPowerStatus(&mut sps) } == 0 {
@@ -1569,6 +1668,12 @@ pub fn sample_battery() -> BatteryStats {
         None
     };
 
+    let det = if present { cached_win_battery_detail() } else { WinBatteryDetail::default() };
+    let health_pct = match (det.max_mah, det.design_mah) {
+        (Some(mx), Some(ds)) if ds > 0 => Some(((mx as f64 / ds as f64) * 100.0).clamp(0.0, 100.0)),
+        _ => None,
+    };
+
     BatteryStats {
         present,
         percentage: pct,
@@ -1581,14 +1686,14 @@ pub fn sample_battery() -> BatteryStats {
             "Battery".to_string()
         },
         time_remaining_mins,
-        cycle_count: None,
-        health_pct: None,
-        design_capacity_mah: None,
-        max_capacity_mah: None,
-        current_capacity_mah: None,
-        voltage_v: None,
+        cycle_count: det.cycle_count,
+        health_pct,
+        design_capacity_mah: det.design_mah,
+        max_capacity_mah: det.max_mah,
+        current_capacity_mah: det.max_mah.map(|mx| ((mx as f64 * pct) / 100.0).round() as i64),
+        voltage_v: det.voltage_v,
         amperage_a: None,
-        power_watts: None,
+        power_watts: det.power_watts,
         temperature_c: None,
         adapter_watts: None,
         low_power_mode: sps.SystemStatusFlag != 0,
@@ -1598,7 +1703,47 @@ pub fn sample_battery() -> BatteryStats {
 }
 
 pub fn sample_bluetooth_batteries() -> Vec<BluetoothDeviceBattery> {
-    Vec::new()
+    use std::sync::OnceLock;
+    static BT_CACHE: OnceLock<Arc<Mutex<(Vec<BluetoothDeviceBattery>, Option<Instant>, bool)>>> = OnceLock::new();
+    let cell = BT_CACHE.get_or_init(|| Arc::new(Mutex::new((Vec::new(), None, false))));
+    let need_poll = {
+        let Ok(mut g) = cell.lock() else { return Vec::new(); };
+        let stale = g.1.map(|t| t.elapsed() >= Duration::from_secs(30)).unwrap_or(true);
+        if stale && !g.2 { g.2 = true; true } else { false }
+    };
+    if need_poll {
+        let bg = Arc::clone(cell);
+        std::thread::spawn(move || {
+            let ps = r#"Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue | ForEach-Object { $b = (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue).Data; if ($null -ne $b) { "$($_.FriendlyName)|$b" } }"#;
+            let mut list = Vec::new();
+            if let Ok(out) = Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", ps])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    if let Some((name, pct_s)) = line.split_once('|') {
+                        if let Ok(pct) = pct_s.trim().parse::<i64>() {
+                            if (0..=100).contains(&pct) && !name.trim().is_empty() {
+                                list.push(BluetoothDeviceBattery {
+                                    name: name.trim().to_string(),
+                                    transport: "Bluetooth".to_string(),
+                                    device_kind: "Accessory".to_string(),
+                                    battery_pct: pct,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            if let Ok(mut g) = bg.lock() {
+                g.0 = list;
+                g.1 = Some(Instant::now());
+                g.2 = false;
+            }
+        });
+    }
+    cell.lock().map(|g| g.0.clone()).unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
