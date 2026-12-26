@@ -1,5 +1,58 @@
 import SwiftUI
 
+// MARK: - Custom Liquid Glass Focus Button Style (replaces ugly tvOS white halo)
+
+struct LiquidGlassFocusButtonStyle: ButtonStyle {
+    var active: Bool = false
+    var accent: Color
+    var cornerRadius: CGFloat = 999
+
+    #if os(tvOS)
+    @Environment(\.isFocused) private var isFocused
+    #else
+    private var isFocused: Bool { false }
+    #endif
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return configuration.label
+            .background(
+                shape.fill(
+                    active
+                        ? accent
+                        : (isFocused ? accent.opacity(0.28) : Color.white.opacity(0.08))
+                )
+            )
+            .overlay(
+                shape.strokeBorder(
+                    isFocused
+                        ? Color.white.opacity(0.90)
+                        : (active ? Color.white.opacity(0.26) : Color.white.opacity(0.10)),
+                    lineWidth: isFocused ? 2.0 : 1.0
+                )
+            )
+            .shadow(
+                color: isFocused ? accent.opacity(0.55) : .clear,
+                radius: 14,
+                y: 4
+            )
+            .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.05 : 1.0))
+            .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isFocused)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func tvGlassFocusClean() -> some View {
+        #if os(tvOS)
+        self.focusEffectDisabled()
+        #else
+        self
+        #endif
+    }
+}
+
 // MARK: - Live Composable Top Telemetry Strip (iPhone / iPad / Vision Pro)
 
 struct LiveTickerStrip: View {
@@ -94,14 +147,9 @@ struct LiveTickerStrip: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(
-                Capsule().fill(active ? engine.theme.accent.opacity(0.28) : Color.white.opacity(0.06))
-            )
-            .overlay(
-                Capsule().strokeBorder(active ? engine.theme.accent : Color.clear, lineWidth: 1)
-            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent.opacity(0.32)))
+        .tvGlassFocusClean()
     }
 }
 
@@ -111,20 +159,20 @@ struct RangePillBar: View {
     @ObservedObject var engine: OStatEngine
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             ForEach(HistoryWindow.allCases) { r in
                 let active = engine.selectedRange == r
-                Button(r.rawValue) {
+                Button {
                     engine.selectRange(r)
+                } label: {
+                    Text(r.rawValue)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(active ? Color.white : engine.theme.secondaryText)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
                 }
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(active ? Color.white : engine.theme.secondaryText)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08))
-                )
-                .buttonStyle(.plain)
+                .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent))
+                .tvGlassFocusClean()
             }
         }
     }
@@ -582,6 +630,7 @@ struct ModuleDetailView: View {
         VStack(spacing: 14) {
             GlassCard(theme: engine.theme, title: "Liquid Glass Theme") {
                 ForEach(OStatTheme.allCases) { th in
+                    let selected = engine.theme == th
                     Button {
                         withAnimation(.easeInOut(duration: 0.25)) {
                             engine.theme = th
@@ -592,16 +641,18 @@ struct ModuleDetailView: View {
                             Circle().fill(th.secondary).frame(width: 12, height: 12)
                             Text(th.rawValue)
                                 .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(engine.theme.primaryText)
+                                .foregroundStyle(selected ? Color.white : engine.theme.primaryText)
                             Spacer()
-                            if engine.theme == th {
+                            if selected {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(engine.theme.accent)
+                                    .foregroundStyle(Color.white)
                             }
                         }
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: selected, accent: engine.theme.accent.opacity(0.55), cornerRadius: 12))
+                    .tvGlassFocusClean()
                 }
             }
 

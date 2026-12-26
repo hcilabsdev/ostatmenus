@@ -184,9 +184,9 @@ struct RootShellView: View {
             .padding(.horizontal, 48)
             .padding(.top, 24)
 
-            // Focus-navigable module bar for Siri Remote
+            // Focus-navigable module bar for Siri Remote (clean Liquid Glass focus ring, no white box)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
+                HStack(spacing: 16) {
                     ForEach(OStatModule.allCases) { mod in
                         let active = selectedModule == mod
                         Button {
@@ -200,18 +200,16 @@ struct RootShellView: View {
                                 Text(mod.rawValue)
                                     .font(.system(size: 19, weight: .semibold, design: .rounded))
                             }
-                            .foregroundStyle(active ? Color.white : engine.theme.primaryText.opacity(0.85))
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
-                            .background(
-                                Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08))
-                            )
+                            .foregroundStyle(active ? Color.white : engine.theme.primaryText.opacity(0.88))
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 11)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent))
+                        .tvGlassFocusClean()
                     }
                 }
                 .padding(.horizontal, 48)
-                .padding(.vertical, 6)
+                .padding(.vertical, 14)
             }
 
             LiveTickerStrip(engine: engine, selectedModule: $selectedModule)
