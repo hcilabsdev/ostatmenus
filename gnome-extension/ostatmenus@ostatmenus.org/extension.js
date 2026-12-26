@@ -252,6 +252,14 @@ export default class OStatMenusExtension extends Extension {
             this.state.snapshot = msg.snapshot;
             this.state.history = msg.history;
             this.state.config = msg.config;
+            // Share live snapshot + full 60-sample history with prefs.js Studio for 1:1 instant sync
+            try {
+                const livePath = `${GLib.get_user_runtime_dir()}/ostatmenus-live.json`;
+                GLib.file_set_contents(livePath, JSON.stringify({
+                    snapshot: msg.snapshot,
+                    history: msg.history,
+                }));
+            } catch (_e) {}
             this._syncIndicators();
             for (const ind of this._indicators.values()) ind.refreshBar();
             for (const det of this._detached) this._refreshDetached(det);
@@ -275,11 +283,14 @@ export default class OStatMenusExtension extends Extension {
     _syncIndicators() {
         const cfg = this.state.config;
         if (!cfg) return;
+        const snap = this.state.snapshot;
+        const hasSensors = snap?.sensors?.cpu_temp_c != null
+            || (snap?.sensors?.temperatures?.length || 0) > 0;
         const desired = cfg.combined_mode
             ? [{id: 'combined', cfgKey: 'combined_mode', tokensKey: 'combined_tokens', title: 'Combined'}]
             : this._moduleOrder
                 .map(id => MODULE_META.find(m => m.id === id))
-                .filter(m => m && cfg[m.cfgKey]);
+                .filter(m => m && cfg[m.cfgKey] && (m.id !== 'sensors' || hasSensors));
 
         const desiredIds = new Set(desired.map(m => m.id));
         for (const [id, ind] of this._indicators.entries()) {
@@ -373,7 +384,14 @@ export default class OStatMenusExtension extends Extension {
     // Hover-Over-Charts Expanded Liquid Glass Detail Flyout
     // -----------------------------------------------------------------------
     showFlyout(kind, anchorActor, cardActor, range, onRangeSync) {
-        this._flyoutMeta = {kind, anchorActor, cardActor, range, hoverIdx: -1, onRangeSync};
+        let cachedCy = 60;
+        try {
+            if (cardActor) {
+                const [, cy] = cardActor.get_transformed_position();
+                if (Number.isFinite(cy)) cachedCy = cy;
+            }
+        } catch (_e) {}
+        this._flyoutMeta = {kind, anchorActor, cachedCy, range, hoverIdx: -1, onRangeSync};
         if (!this._flyout) {
             this._flyout = new St.BoxLayout({
                 vertical: true,
@@ -390,8 +408,10 @@ export default class OStatMenusExtension extends Extension {
 
     hideFlyout() {
         if (this._flyout) {
-            Main.layoutManager.uiGroup.remove_child(this._flyout);
-            this._flyout.destroy();
+            try {
+                Main.layoutManager.uiGroup.remove_child(this._flyout);
+                this._flyout.destroy();
+            } catch (_e) {}
             this._flyout = null;
         }
         this._flyoutMeta = null;
@@ -399,23 +419,34 @@ export default class OStatMenusExtension extends Extension {
 
     _redrawFlyout() {
         if (!this._flyout || !this._flyoutMeta || !this.state.snapshot) return;
-        const {kind, anchorActor, cardActor, range, onRangeSync} = this._flyoutMeta;
+        const {kind, anchorActor, cachedCy, range, onRangeSync} = this._flyoutMeta;
         const snap = this.state.snapshot;
         const hist = this.state.history;
         const cfg = this.state.config;
         const pal = getPalette(cfg.theme);
 
+        let px = 400;
+        let pw = 340;
+        try {
+            if (!anchorActor || !anchorActor.mapped) {
+                this.hideFlyout();
+                return;
+            }
+            [px] = anchorActor.get_transformed_position();
+            [pw] = anchorActor.get_transformed_size();
+        } catch (_e) {
+            this.hideFlyout();
+            return;
+        }
+
         this._flyout.destroy_all_children();
         this._flyout.set_style_class_name(`ostat-glass-shell ostat-flyout-shell ${pal.cls}`);
 
         // Position left of panel if space allows, else right
-        const [px, py] = anchorActor.get_transformed_position();
-        const [pw] = anchorActor.get_transformed_size();
-        const [, cy] = cardActor.get_transformed_position();
         const mon = Main.layoutManager.primaryMonitor;
         let fx = px - 396 - 10;
         if (fx < mon.x + 8) fx = Math.min(mon.x + mon.width - 404, px + pw + 10);
-        const fy = Math.max(mon.y + 34, Math.min(mon.y + mon.height - 240, cy));
+        const fy = Math.max(mon.y + 34, Math.min(mon.y + mon.height - 240, cachedCy));
         this._flyout.set_position(Math.round(fx), Math.round(fy));
 
         const card = new St.BoxLayout({vertical: true, style_class: 'ostat-card'});
@@ -748,19 +779,25 @@ export default class OStatMenusExtension extends Extension {
 
         // Bottom App Launcher & Detach/Theme/Settings Dock
         const dock = new St.BoxLayout({style_class: 'ostat-dock', x_align: Clutter.ActorAlign.CENTER});
+        const safeOpenPrefs = () => {
+            try {
+                const res = this.openPreferences();
+                if (res && typeof res.catch === 'function') res.catch(() => {});
+            } catch (_e) {}
+        };
         const dockItems = opts.detached
             ? [
-                {lbl: '📊', tip: 'System Monitor', fn: () => GLib.spawn_command_line_async('gnome-system-monitor')},
+                {lbl: '∿', tip: 'System Monitor', fn: () => GLib.spawn_command_line_async('gnome-system-monitor')},
                 {lbl: '⌨', tip: 'Terminal', fn: () => GLib.spawn_command_line_async('gnome-terminal')},
-                {lbl: '⚙', tip: 'Settings', fn: () => this.openPreferences()},
+                {lbl: '⚙', tip: 'Settings Studio', fn: safeOpenPrefs},
                 {lbl: '◐', tip: 'Cycle Theme', fn: () => this.sendCommand({cmd: 'cycle_theme'})},
                 {lbl: '✕', tip: 'Close Widget', fn: opts.onCloseDetached},
             ]
             : [
-                {lbl: '📊', tip: 'System Monitor', fn: () => GLib.spawn_command_line_async('gnome-system-monitor')},
+                {lbl: '∿', tip: 'System Monitor', fn: () => GLib.spawn_command_line_async('gnome-system-monitor')},
                 {lbl: '⌨', tip: 'Terminal', fn: () => GLib.spawn_command_line_async('gnome-terminal')},
                 {lbl: '↗', tip: 'Detach to Desktop', fn: opts.onDetach},
-                {lbl: '⚙', tip: 'Settings', fn: () => this.openPreferences()},
+                {lbl: '⚙', tip: 'Settings Studio', fn: safeOpenPrefs},
                 {lbl: '◐', tip: 'Cycle Theme', fn: () => this.sendCommand({cmd: 'cycle_theme'})},
             ];
         for (const it of dockItems) {

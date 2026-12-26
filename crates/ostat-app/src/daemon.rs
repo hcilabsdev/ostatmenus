@@ -137,6 +137,22 @@ pub fn run_daemon(override_interval: Option<u64>) {
     } else {
         None
     };
+    // Seed live rolling history from SQLite so GNOME top-bar & Studio graphs render immediately
+    if let Some(ref db) = history {
+        let now_ts = chrono::Utc::now().timestamp();
+        for (u, s) in db.query_cpu_series(HistoryRange::OneHour, now_ts, 48) {
+            collector.history.cpu.push_back((u, s));
+        }
+        for p in db.query_memory_pressure_series(HistoryRange::OneHour, now_ts, 48) {
+            collector.history.memory_pressure.push_back(p);
+        }
+        for (r, w) in db.query_disk_series(HistoryRange::OneHour, now_ts, 48) {
+            collector.history.disk_io.push_back((r, w));
+        }
+        for (rx, tx) in db.query_network_series(HistoryRange::OneHour, now_ts, 48) {
+            collector.history.network.push_back((rx, tx));
+        }
+    }
     let mut alerts = AlertEngine::new();
 
     // Non-blocking stdin command reader thread
@@ -344,6 +360,15 @@ pub fn run_daemon(override_interval: Option<u64>) {
                     history: HistoryWire::from_history(&collector.history),
                     config: &cfg,
                 };
+                if let Ok(json_str) = serde_json::to_string(&pkt) {
+                    if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR") {
+                        let tmp = std::path::PathBuf::from(&rt).join("ostatmenus-live.json.tmp");
+                        let dst = std::path::PathBuf::from(&rt).join("ostatmenus-live.json");
+                        if std::fs::write(&tmp, &json_str).is_ok() {
+                            let _ = std::fs::rename(&tmp, &dst);
+                        }
+                    }
+                }
                 let mut lock = stdout.lock();
                 if !emit_json(&mut lock, &pkt) {
                     return;
