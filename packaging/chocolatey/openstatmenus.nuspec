@@ -4,11 +4,11 @@
     <id>openstatmenus</id>
     <version>0.3.2</version>
     <packageSourceUrl>https://github.com/hcilabsdev/ostatmenus/tree/main/packaging/chocolatey</packageSourceUrl>
-    <owners>OpenStatMenus</owners>
+    <owners>hcilabsdev</owners>
     <title>OpenStatMenus</title>
     <authors>OpenStatMenus Contributors</authors>
     <projectUrl>https://github.com/hcilabsdev/ostatmenus</projectUrl>
-    <iconUrl>https://raw.githubusercontent.com/hcilabsdev/ostatmenus/main/assets/ostatmenus-256.png</iconUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/hcilabsdev/ostatmenus@v0.3.2/assets/ostatmenus-256.png</iconUrl>
     <copyright>Copyright (c) 2025-2026 OpenStatMenus Contributors</copyright>
     <licenseUrl>https://github.com/hcilabsdev/ostatmenus/blob/main/LICENSE</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
