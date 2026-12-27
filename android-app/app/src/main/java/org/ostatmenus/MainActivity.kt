@@ -680,6 +680,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                                 PowerPrivilegesCard(theme)
                             }
                             GlassCardBox("PREFERENCES", "Apache-2.0", theme) {
+                                LanguageSelectorRow(theme)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
@@ -726,6 +727,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                             }
                         }
                         GlassCardBox("PREFERENCES", "Apache-2.0", theme) {
+                            LanguageSelectorRow(theme)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
@@ -1728,5 +1730,61 @@ private fun fetchAndroidWeather(): WeatherState {
         )
     } catch (_: Throwable) {
         WeatherState()
+    }
+}
+
+@Composable
+private fun LanguageSelectorRow(theme: GlassTheme) {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("ostatmenus", Context.MODE_PRIVATE) }
+    val langs = remember {
+        listOf(
+            "auto" to "Auto", "en" to "English", "es" to "Español", "pt" to "Português",
+            "fr" to "Français", "de" to "Deutsch", "ja" to "日本語", "zh-CN" to "简体中文",
+            "ko" to "한국어", "it" to "Italiano", "nl" to "Nederlands", "pl" to "Polski", "ru" to "Русский"
+        )
+    }
+    var selected by remember { mutableStateOf(prefs.getString("language", "auto") ?: "auto") }
+    var activeLabel by remember { mutableStateOf("Language") }
+    LaunchedEffect(selected) {
+        val code = if (selected == "auto") java.util.Locale.getDefault().toLanguageTag() else selected
+        val raw = OStatBridge.safeI18nJson(code)
+        if (!raw.isNullOrBlank()) {
+            runCatching {
+                val obj = JSONObject(raw)
+                val strs = obj.optJSONObject("strings")
+                activeLabel = strs?.optString("settings.language", "Language") ?: "Language"
+            }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(activeLabel, color = theme.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            langs.forEach { (code, name) ->
+                val isSel = selected == code
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (isSel) theme.accent else Color.White.copy(alpha = 0.08f))
+                        .clickable {
+                            selected = code
+                            prefs.edit().putString("language", code).apply()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        name,
+                        color = if (isSel) Color.White else theme.textPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
     }
 }

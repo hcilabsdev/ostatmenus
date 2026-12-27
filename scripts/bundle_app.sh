@@ -31,6 +31,12 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
 <dict>
     <key>CFBundleName</key>
     <string>OpenStatMenus</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string><string>es</string><string>pt-BR</string><string>fr</string>
+        <string>de</string><string>ja</string><string>zh-Hans</string><string>ko</string>
+        <string>it</string><string>nl</string><string>pl</string><string>ru</string>
+    </array>
     <key>CFBundleDisplayName</key>
     <string>OpenStatMenus</string>
     <key>CFBundleIdentifier</key>

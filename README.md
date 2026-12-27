@@ -203,6 +203,7 @@ ostatmenus iperf3 <host> [-R] [-P 4]  # Pure-Rust iPerf3 client (or `--server` p
 ostatmenus net <action> [args...]     # Network Analyzer (info, lan, bonjour, upnp, ping, ports, route, speed, whois)
 ostatmenus spacemap [path] [--json]   # On-demand storage treemap breakdown
 ostatmenus ports | files [--json]     # Open sockets and locked file descriptors per process
+ostatmenus lang [auto|es|ja|zh-CN|…]  # Switch UI language (12 languages built in + Auto OS locale)
 ostatmenus config export [file]       # Export / import / reset JSON settings for dotfile sync
 ostatmenus update-check [--json]      # On-demand GitHub Releases update check (zero background pings)
 ostatmenus history [--limit 20]       # Query 30-day SQLite telemetry rollups

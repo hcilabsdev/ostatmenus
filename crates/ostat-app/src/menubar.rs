@@ -3733,6 +3733,19 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                 need_full_update = true;
             }
         }
+        UiAction::CycleLanguage => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let next = ostat_core::i18n::next_language_code(&st.config.language);
+                    st.config.language = next.to_string();
+                    ostat_core::i18n::set_active_language(&st.config.language);
+                    st.config.save();
+                }
+            });
+            need_settings = true;
+            need_popover = true;
+            need_all_detached = true;
+        }
         UiAction::ExportConfig => {
             let exported = STATE.with(|cell| {
                 cell.borrow().as_ref().map(|st| {

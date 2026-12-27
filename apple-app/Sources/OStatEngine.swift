@@ -48,6 +48,13 @@ final class OStatEngine: ObservableObject {
     @Published var vpnIpv4: String? = nil
     @Published var editionName: String = "Power"
     @Published var isPowerEdition: Bool = true
+    @Published var languageCode: String = UserDefaults.standard.string(forKey: "ostat.language") ?? "auto"
+    @Published var i18nStrings: [String: String] = [:]
+    @Published var i18nLanguages: [(code: String, name: String)] = [
+        ("auto", "Auto (System)"), ("en", "English"), ("es", "Español"), ("pt", "Português"),
+        ("fr", "Français"), ("de", "Deutsch"), ("ja", "日本語"), ("zh-CN", "简体中文"),
+        ("ko", "한국어"), ("it", "Italiano"), ("nl", "Nederlands"), ("pl", "Polski"), ("ru", "Русский"),
+    ]
 
     // Strictly on-demand Open Ports & Locked Files inspector (never runs in background timer!)
     @Published var inspector: InspectorSnapshot? = nil
@@ -170,6 +177,29 @@ final class OStatEngine: ObservableObject {
                 editionName = info.edition
                 isPowerEdition = info.is_power
             }
+        }
+        reloadI18n(languageCode)
+    }
+
+    func setLanguage(_ code: String) {
+        languageCode = code
+        UserDefaults.standard.set(code, forKey: "ostat.language")
+        reloadI18n(code)
+    }
+
+    func tr(_ key: String, _ fallback: String) -> String {
+        i18nStrings[key] ?? fallback
+    }
+
+    private func reloadI18n(_ code: String) {
+        let effective = (code == "auto" || code.isEmpty) ? (Locale.preferredLanguages.first ?? "en") : code
+        effective.withCString { cstr in
+            guard let ptr = ostat_mobile_i18n_json(cstr) else { return }
+            defer { ostat_mobile_free_string(ptr) }
+            guard let data = String(cString: ptr).data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let strings = obj["strings"] as? [String: String] else { return }
+            self.i18nStrings = strings
         }
     }
 

@@ -319,6 +319,20 @@ pub extern "C" fn ostat_mobile_edition_json() -> *mut c_char {
     CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
 }
 
+/// Returns localized UI string catalog & supported language list JSON.
+#[no_mangle]
+pub extern "C" fn ostat_mobile_i18n_json(lang_code_utf8: *const c_char) -> *mut c_char {
+    let code = if lang_code_utf8.is_null() {
+        "auto".to_string()
+    } else {
+        unsafe { CStr::from_ptr(lang_code_utf8) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let s = ostat_core::i18n::catalog_json(&code);
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
 #[no_mangle]
 pub extern "C" fn ostat_mobile_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
@@ -567,6 +581,17 @@ mod android_jni {
             ostat_core::EDITION_NAME,
             ostat_core::IS_POWER_EDITION
         );
+        string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeI18nJson(
+        env: JNIEnv,
+        _cls: jclass,
+        lang_code: jstring,
+    ) -> jstring {
+        let code = jstr_to_string(env, lang_code);
+        let json = ostat_core::i18n::catalog_json(&code);
         string_to_jstr(env, &json)
     }
 }

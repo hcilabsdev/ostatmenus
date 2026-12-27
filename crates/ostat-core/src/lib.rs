@@ -11,6 +11,7 @@ pub mod disk_bench;
 pub mod disks;
 pub mod format;
 pub mod gpu;
+pub mod i18n;
 pub mod insights;
 pub mod inspector;
 pub mod iperf3;

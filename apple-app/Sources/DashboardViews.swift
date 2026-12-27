@@ -5110,7 +5110,26 @@ struct ModuleDetailView: View {
                 }
             }
 
-            GlassCard(theme: engine.theme, title: "Units & Telemetry") {
+            GlassCard(theme: engine.theme, title: engine.tr("settings.language", "Language")) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(engine.i18nLanguages, id: \.code) { opt in
+                            let selected = engine.languageCode == opt.code
+                            Button(opt.name) {
+                                engine.setLanguage(opt.code)
+                            }
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(selected ? engine.theme.accent : Color.white.opacity(0.08)))
+                            .foregroundStyle(selected ? Color.white : engine.theme.primaryText)
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            GlassCard(theme: engine.theme, title: engine.tr("settings.general_title", "Units & Telemetry")) {
                 Toggle("Use Fahrenheit (°F)", isOn: $engine.fahrenheit)
                     .tint(engine.theme.accent)
                 infoRow("Edition", "\(engine.editionName) Edition (\(engine.isPowerEdition ? "Direct / Sideload" : "App Store"))")

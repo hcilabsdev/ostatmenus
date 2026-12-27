@@ -199,6 +199,10 @@ pub fn default_world_clocks() -> Vec<WorldClockCity> {
     ]
 }
 
+fn default_language() -> String {
+    "auto".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -253,6 +257,8 @@ pub struct AppConfig {
     pub launch_at_login: bool,
     #[serde(default)]
     pub monitoring_paused: bool,
+    #[serde(default = "default_language")]
+    pub language: String,
     #[serde(default)]
     pub win_bar_pos: Option<(i32, i32)>,
 }
@@ -312,6 +318,7 @@ impl Default for AppConfig {
             alert_rules: default_alert_rules(),
             launch_at_login: false,
             monitoring_paused: false,
+            language: default_language(),
             win_bar_pos: None,
         }
     }
@@ -344,12 +351,13 @@ impl AppConfig {
 
     pub fn load() -> Self {
         let path = Self::config_path();
-        if let Ok(data) = std::fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<Self>(&data) {
-                return cfg;
-            }
-        }
-        Self::default()
+        let cfg = if let Ok(data) = std::fs::read_to_string(&path) {
+            serde_json::from_str::<Self>(&data).unwrap_or_default()
+        } else {
+            Self::default()
+        };
+        ostat_core::i18n::set_active_language(&cfg.language);
+        cfg
     }
 
     pub fn save(&self) {

@@ -790,12 +790,12 @@ fn draw_general_and_themes_page(
     let cw = w - cx - 28.0;
     let mut y = h - 46.0;
 
-    c.draw_text_semibold("General & Appearance", cx, y, 20.0, pal.text_primary);
-    c.draw_text("Sampling cadence, Liquid Glass themes, network ping target, and launch behavior.", cx, y - 18.0, 11.0, false, pal.text_secondary);
+    c.draw_text_semibold(ostat_core::i18n::t("settings.general_title"), cx, y, 20.0, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.general_subtitle"), cx, y - 18.0, 11.0, false, pal.text_secondary);
     y -= 48.0;
 
     // Themes Row (5 interactive cards across!)
-    c.draw_text_semibold("Liquid Glass Theme", cx, y, 12.5, pal.text_primary);
+    c.draw_text_semibold(ostat_core::i18n::t("settings.theme"), cx, y, 12.5, pal.text_primary);
     y -= 66.0;
     let tw = (cw - 32.0) / 5.0;
     for (i, &tid) in ThemeId::ALL.iter().enumerate() {
@@ -816,44 +816,46 @@ fn draw_general_and_themes_page(
     // General Settings Cards
     let rh = 44.0;
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Update Interval", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
-    c.draw_text("Sampling cadence for live telemetry.", cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    c.draw_text(ostat_core::i18n::t("settings.update_interval"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.update_interval_desc"), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
     for (i, &(secs, lbl)) in [(1u64, "1s Fast"), (2, "2s Normal"), (5, "5s Eco")].iter().enumerate() {
         draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 226.0 + i as f64 * 72.0, y - 33.0, 66.0, 23.0), lbl, cfg.update_interval_secs == secs, UiAction::SetInterval(secs));
     }
     y -= rh + 7.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Network Ping Host", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
-    c.draw_text("ICMP target for Network latency.", cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    c.draw_text(ostat_core::i18n::t("settings.ping_host"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.ping_host_desc"), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
     for (i, &host) in ["1.1.1.1", "8.8.8.8", "9.9.9.9"].iter().enumerate() {
         draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 226.0 + i as f64 * 72.0, y - 33.0, 66.0, 23.0), host, cfg.ping_host == host, UiAction::SetPingHost(host));
     }
     y -= rh + 7.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Temperature Scale", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
-    c.draw_text("Applies to sensors, battery, and live weather.", cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    c.draw_text(&format!("{} & {}", ostat_core::i18n::t("settings.language"), ostat_core::i18n::t("settings.temp_scale")), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.language_desc"), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    let lang_lbl = format!("{}  ▾", ostat_core::i18n::display_label_for_code(&cfg.language));
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 284.0, y - 33.0, 142.0, 23.0), &lang_lbl, true, UiAction::CycleLanguage);
     draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 134.0, y - 33.0, 56.0, 23.0), "°C", !cfg.fahrenheit, UiAction::ToggleTempUnit);
     draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 72.0, y - 33.0, 56.0, 23.0), "°F", cfg.fahrenheit, UiAction::ToggleTempUnit);
     y -= rh + 7.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Record 30-Day SQLite History", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.record_history"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
     c.draw_text("~/.config/ostatmenus/history.sqlite", cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
     draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 32.0, cfg.record_history, UiAction::ToggleRecordHistory);
     y -= rh + 7.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Launch OpenStatMenus at Login", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
-    c.draw_text("Auto-start on macOS, Windows, or Linux login.", cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    c.draw_text(ostat_core::i18n::t("settings.launch_login"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.launch_login_desc"), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
     draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 32.0, cfg.launch_at_login, UiAction::ToggleLaunchAtLogin);
     y -= rh + 7.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Pause Live Monitoring", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.pause_monitoring"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
     c.draw_text(
-        if cfg.monitoring_paused { "Paused — 0.0% background CPU until resumed." } else { "Suspend background polling during gaming or benchmarks." },
+        if cfg.monitoring_paused { ostat_core::i18n::t("settings.pause_monitoring_active") } else { ostat_core::i18n::t("settings.pause_monitoring_desc") },
         cx + 16.0,
         y - 33.0,
         9.6,
@@ -864,11 +866,11 @@ fn draw_general_and_themes_page(
     y -= rh + 7.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Config Backup & Updates", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.backup_updates"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
     c.draw_text(&format!("v{} · On-demand GitHub check & JSON export.", env!("CARGO_PKG_VERSION")), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 278.0, y - 33.0, 86.0, 23.0), "Export JSON", false, UiAction::ExportConfig);
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 186.0, y - 33.0, 82.0, 23.0), "Reset All", false, UiAction::ResetAllConfig);
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 98.0, y - 33.0, 86.0, 23.0), "Updates", true, UiAction::CheckForUpdates);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 278.0, y - 33.0, 86.0, 23.0), ostat_core::i18n::t("action.export"), false, UiAction::ExportConfig);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 186.0, y - 33.0, 82.0, 23.0), ostat_core::i18n::t("action.reset"), false, UiAction::ResetAllConfig);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 98.0, y - 33.0, 86.0, 23.0), ostat_core::i18n::t("action.updates"), true, UiAction::CheckForUpdates);
 }
 
 fn draw_alerts_page(
@@ -886,12 +888,12 @@ fn draw_alerts_page(
     let cw = w - cx - 28.0;
     let top_y = h - 46.0;
 
-    c.draw_text_semibold("Notifications & Alert Rules", cx, top_y, 20.0, pal.text_primary);
-    c.draw_text("Trigger native macOS notifications when hardware thresholds are exceeded.", cx, top_y - 18.0, 11.0, false, pal.text_secondary);
+    c.draw_text_semibold(ostat_core::i18n::t("settings.notifications_title"), cx, top_y, 20.0, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.notifications_subtitle"), cx, top_y - 18.0, 11.0, false, pal.text_secondary);
 
     c.draw_glass_card(cx, top_y - 84.0, cw, 46.0, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Enable macOS Notifications", cx + 16.0, top_y - 65.0, 12.2, true, pal.text_primary);
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 178.0, top_y - 73.0, 106.0, 24.0), "Test Alert", false, UiAction::TestNotification);
+    c.draw_text(ostat_core::i18n::t("settings.enable_notifications"), cx + 16.0, top_y - 65.0, 12.2, true, pal.text_primary);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 178.0, top_y - 73.0, 106.0, 24.0), ostat_core::i18n::t("action.test_alert"), false, UiAction::TestNotification);
     draw_toggle_switch(c, hits, pal, cx + cw - 58.0, top_y - 71.0, cfg.notifications_enabled, UiAction::ToggleNotifications);
 
     let mut y = top_y - 98.0;

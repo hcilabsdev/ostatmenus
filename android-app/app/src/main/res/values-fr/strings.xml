@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenStatMenus</string>
+    <string name="app_description">Moniteur système en Rust, triage et outils réseau</string>
+    <string name="nav_settings">Réglages</string>
+    <string name="nav_overview">Aperçu</string>
+    <string name="nav_network">Réseau</string>
+</resources>

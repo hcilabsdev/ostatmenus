@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenStatMenus</string>
+    <string name="app_description">Rust 기반 시스템 모니터, 진단 및 네트워크 도구</string>
+    <string name="nav_settings">설정</string>
+    <string name="nav_overview">개요</string>
+    <string name="nav_network">네트워크</string>
+</resources>

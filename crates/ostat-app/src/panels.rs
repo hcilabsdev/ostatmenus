@@ -159,6 +159,7 @@ pub enum UiAction {
     ToggleRecordHistory,
     ToggleNotifications,
     TogglePauseMonitoring,
+    CycleLanguage,
     ExportConfig,
     ResetAllConfig,
     CheckForUpdates,

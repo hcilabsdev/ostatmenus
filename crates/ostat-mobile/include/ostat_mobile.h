@@ -71,6 +71,10 @@ void ostat_mobile_sys_bench_cancel(void);
 /// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
 char *ostat_mobile_edition_json(void);
 
+/// Returns localized UI string catalog & supported language list JSON for `lang_code_utf8` ("auto", "en", "es", "pt", "fr", "de", "ja", "zh-CN", "ko", "it", "nl", "pl", "ru").
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_i18n_json(const char *lang_code_utf8);
+
 /// Free a string previously returned by `ostat_mobile_*`.
 void ostat_mobile_free_string(char *ptr);
 

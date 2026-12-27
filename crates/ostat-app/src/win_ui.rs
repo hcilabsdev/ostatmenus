@@ -2718,6 +2718,14 @@ impl WinAppState {
                     self.tick();
                 }
             }
+            UiAction::CycleLanguage => {
+                let next = ostat_core::i18n::next_language_code(&self.config.language);
+                self.config.language = next.to_string();
+                ostat_core::i18n::set_active_language(&self.config.language);
+                self.config.save();
+                self.render_settings(false);
+                self.refresh_all_views();
+            }
             UiAction::ExportConfig => {
                 let p = AppConfig::default_export_path();
                 let _ = self.config.export_to_path(&p);

@@ -29,6 +29,7 @@ object OStatBridge {
     @JvmStatic external fun nativeSysBenchProgressJson(): String
     @JvmStatic external fun nativeSysBenchCancel()
     @JvmStatic external fun nativeEditionJson(): String
+    @JvmStatic external fun nativeI18nJson(langCode: String): String
 
     fun safeInit(dbPath: String) {
         if (loaded) {
@@ -102,5 +103,10 @@ object OStatBridge {
         if (loaded) {
             try { nativeSysBenchCancel() } catch (_: Throwable) {}
         }
+    }
+
+    fun safeI18nJson(langCode: String = "auto"): String? {
+        if (!loaded) return null
+        return try { nativeI18nJson(langCode) } catch (_: Throwable) { null }
     }
 }

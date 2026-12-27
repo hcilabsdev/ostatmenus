@@ -91,6 +91,13 @@ enum DaemonCmd {
         count: usize,
     },
     ToggleCenteredWaveforms,
+    SetLanguage {
+        lang: String,
+    },
+    GetI18n {
+        #[serde(default)]
+        lang: Option<String>,
+    },
     ReloadConfig,
     InspectPortsFiles,
     InspectElevated,
@@ -361,6 +368,29 @@ pub fn run_daemon(override_interval: Option<u64>) {
                     cfg.centered_waveforms = !cfg.centered_waveforms;
                     cfg.save();
                     force_emit = true;
+                }
+                DaemonCmd::SetLanguage { lang } => {
+                    cfg.language = lang;
+                    ostat_core::i18n::set_active_language(&cfg.language);
+                    cfg.save();
+                    let cat = ostat_core::i18n::catalog_for(&cfg.language);
+                    let resp = serde_json::json!({ "type": "i18n", "catalog": cat });
+                    let _g = stdout_mu.lock();
+                    let mut lock = stdout.lock();
+                    if !emit_json(&mut lock, &resp) {
+                        return;
+                    }
+                    force_emit = true;
+                }
+                DaemonCmd::GetI18n { lang } => {
+                    let code = lang.as_deref().unwrap_or(&cfg.language);
+                    let cat = ostat_core::i18n::catalog_for(code);
+                    let resp = serde_json::json!({ "type": "i18n", "catalog": cat });
+                    let _g = stdout_mu.lock();
+                    let mut lock = stdout.lock();
+                    if !emit_json(&mut lock, &resp) {
+                        return;
+                    }
                 }
                 DaemonCmd::ReloadConfig => {
                     cfg = AppConfig::load();

@@ -67,6 +67,8 @@ fn print_help() {
                                                    Install or print the bundled OpenStatMenus Agent Skill (SKILL.md)\n\
            ostatmenus config <export [file]|import <file>|reset|path>\n\
                                                    Export, import, or reset OpenStatMenus JSON configuration\n\
+           ostatmenus lang [auto|en|es|pt|fr|de|ja|zh-CN|ko|it|nl|pl|ru|list]\n\
+                                                   Show or set UI language (12 languages + Auto OS locale)\n\
            ostatmenus update-check [--json]        On-demand GitHub Releases version check (zero background pings)\n\
            ostatmenus triage | sysbench | bench | iperf3 | spacemap | net [--json]\n\
                                                    Headless diagnostics, benchmarks & Network Analyzer\n\
@@ -1207,6 +1209,50 @@ fn main() {
                 other => {
                     eprintln!("Unknown config subcommand '{other}'. Use: export [file], import <file>, reset, or path.");
                     std::process::exit(1);
+                }
+            }
+        }
+        "lang" | "language" | "i18n" => {
+            let arg = args.get(1).map(|s| s.as_str()).unwrap_or("show");
+            let json = args.iter().any(|a| a == "--json");
+            match arg {
+                "show" | "current" => {
+                    let cfg = config::AppConfig::load();
+                    if json {
+                        println!("{}", ostat_core::i18n::catalog_json(&cfg.language));
+                    } else {
+                        println!(
+                            "Language: {} (active: {} · {})",
+                            cfg.language,
+                            ostat_core::i18n::active_language().code(),
+                            ostat_core::i18n::active_language().native_name()
+                        );
+                    }
+                }
+                "list" => {
+                    let cat = ostat_core::i18n::catalog_for("auto");
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&cat.languages).unwrap_or_else(|_| "[]".into()));
+                    } else {
+                        for l in &cat.languages {
+                            println!("  {:<8} {}", l.code, l.name);
+                        }
+                    }
+                }
+                code => {
+                    let mut cfg = config::AppConfig::load();
+                    let resolved = ostat_core::i18n::set_active_language(code);
+                    cfg.language = if code.eq_ignore_ascii_case("auto") {
+                        "auto".into()
+                    } else {
+                        resolved.code().into()
+                    };
+                    cfg.save();
+                    if json {
+                        println!("{}", ostat_core::i18n::catalog_json(&cfg.language));
+                    } else {
+                        println!("Set OpenStatMenus language → {} ({})", cfg.language, resolved.native_name());
+                    }
                 }
             }
         }
