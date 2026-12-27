@@ -3718,6 +3718,66 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             });
             need_settings = true;
         }
+        UiAction::TogglePauseMonitoring => {
+            let resumed = STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.monitoring_paused = !st.config.monitoring_paused;
+                    st.config.save();
+                    !st.config.monitoring_paused
+                } else {
+                    false
+                }
+            });
+            need_settings = true;
+            if resumed {
+                need_full_update = true;
+            }
+        }
+        UiAction::ExportConfig => {
+            let exported = STATE.with(|cell| {
+                cell.borrow().as_ref().map(|st| {
+                    let p = AppConfig::default_export_path();
+                    st.config.export_to_path(&p)
+                })
+            });
+            if let Some(Ok(path)) = exported {
+                let msg = format!(
+                    "display notification \"Saved to {}\" with title \"OpenStatMenus\" subtitle \"Config Exported\"",
+                    path.display().to_string().replace('"', "'")
+                );
+                let _ = std::process::Command::new("/usr/bin/osascript").args(["-e", &msg]).spawn();
+            }
+        }
+        UiAction::ResetAllConfig => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config = AppConfig::default();
+                    st.config.save();
+                }
+            });
+            need_settings = true;
+            need_full_update = true;
+        }
+        UiAction::CheckForUpdates => {
+            std::thread::spawn(|| {
+                let info = crate::check_latest_github_release();
+                let body = if info.update_available {
+                    format!("New version v{} available (you have v{}).", info.latest_version, info.current_version)
+                } else if let Some(err) = info.error {
+                    format!("Update check failed: {err}")
+                } else {
+                    format!("OpenStatMenus v{} is up to date.", info.current_version)
+                };
+                let script = format!(
+                    "display notification \"{}\" with title \"OpenStatMenus\" subtitle \"Update Check\"",
+                    body.replace('"', "'")
+                );
+                let _ = std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).spawn();
+                if info.update_available {
+                    let _ = std::process::Command::new("/usr/bin/open").arg(&info.release_url).spawn();
+                }
+            });
+        }
     }
 
     if need_full_update {
@@ -3825,6 +3885,9 @@ fn update_all() {
         let Some(st) = guard.as_mut() else {
             return (false, false, false, false);
         };
+        if st.config.monitoring_paused && st.tick_count > 0 {
+            return (false, false, false, false);
+        }
 
         let snap = st.collector.sample();
         st.tick_count += 1;

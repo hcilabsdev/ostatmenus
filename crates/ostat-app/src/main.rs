@@ -65,6 +65,9 @@ fn print_help() {
                                                    Print ready-to-paste MCP configs for AI coding & SRE agents\n\
            ostatmenus skills <install|print> [--target agents|antigravity|claude|cursor|codex|all]\n\
                                                    Install or print the bundled OpenStatMenus Agent Skill (SKILL.md)\n\
+           ostatmenus config <export [file]|import <file>|reset|path>\n\
+                                                   Export, import, or reset OpenStatMenus JSON configuration\n\
+           ostatmenus update-check [--json]        On-demand GitHub Releases version check (zero background pings)\n\
            ostatmenus triage | sysbench | bench | iperf3 | spacemap | net [--json]\n\
                                                    Headless diagnostics, benchmarks & Network Analyzer\n\
            ostatmenus watch [--interval N] [--count N]\n\
@@ -794,6 +797,90 @@ fn run_generate_icon(iconset_dir: &str) {
     println!("Generated Liquid Glass iconset in {}", dir.display());
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_url: String,
+    pub error: Option<String>,
+}
+
+pub fn check_latest_github_release() -> UpdateCheckResult {
+    let cur = env!("CARGO_PKG_VERSION").to_string();
+    let default_url = "https://github.com/hcilabsdev/ostatmenus/releases/latest".to_string();
+    #[cfg(target_os = "windows")]
+    let cmd_name = "curl.exe";
+    #[cfg(not(target_os = "windows"))]
+    let cmd_name = "/usr/bin/curl";
+
+    let out = std::process::Command::new(cmd_name)
+        .args([
+            "-fsSL",
+            "--max-time",
+            "6",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: OpenStatMenus",
+            "https://api.github.com/repos/hcilabsdev/ostatmenus/releases/latest",
+        ])
+        .output();
+
+    let Ok(out) = out else {
+        return UpdateCheckResult {
+            current_version: cur.clone(),
+            latest_version: cur,
+            update_available: false,
+            release_url: default_url,
+            error: Some("curl unavailable".into()),
+        };
+    };
+    if !out.status.success() {
+        return UpdateCheckResult {
+            current_version: cur.clone(),
+            latest_version: cur,
+            update_available: false,
+            release_url: default_url,
+            error: Some("GitHub API unreachable".into()),
+        };
+    }
+    let val: serde_json::Value = match serde_json::from_slice(&out.stdout) {
+        Ok(v) => v,
+        Err(e) => {
+            return UpdateCheckResult {
+                current_version: cur.clone(),
+                latest_version: cur,
+                update_available: false,
+                release_url: default_url,
+                error: Some(format!("Invalid JSON: {e}")),
+            };
+        }
+    };
+    let latest_raw = val
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&cur);
+    let latest = latest_raw.trim_start_matches('v').to_string();
+    let release_url = val
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&default_url)
+        .to_string();
+    let parse_ver = |s: &str| -> (u32, u32, u32) {
+        let mut it = s.split('.').filter_map(|p| p.parse::<u32>().ok());
+        (it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0))
+    };
+    let update_available = parse_ver(&latest) > parse_ver(&cur);
+    UpdateCheckResult {
+        current_version: cur,
+        latest_version: latest,
+        update_available,
+        release_url,
+        error: None,
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
@@ -1079,6 +1166,62 @@ fn main() {
                     eprintln!("Unknown skills subcommand '{other}'. Use `ostatmenus skills install [--target agents|antigravity|claude|cursor|codex|all]` or `ostatmenus skills print`.");
                     std::process::exit(1);
                 }
+            }
+        }
+        "config" => {
+            let sub = args.get(1).map(|s| s.as_str()).unwrap_or("path");
+            match sub {
+                "path" => println!("{}", config::AppConfig::config_path().display()),
+                "export" => {
+                    let cfg = config::AppConfig::load();
+                    let dest = args
+                        .get(2)
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_else(config::AppConfig::default_export_path);
+                    match cfg.export_to_path(&dest) {
+                        Ok(p) => println!("Exported OpenStatMenus config → {}", p.display()),
+                        Err(e) => {
+                            eprintln!("{e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                "import" => {
+                    let Some(src) = args.get(2) else {
+                        eprintln!("Usage: ostatmenus config import <file.json>");
+                        std::process::exit(1);
+                    };
+                    match config::AppConfig::import_from_path(std::path::Path::new(src)) {
+                        Ok(_) => println!("Imported OpenStatMenus config from {src}"),
+                        Err(e) => {
+                            eprintln!("{e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                "reset" => {
+                    let cfg = config::AppConfig::default();
+                    cfg.save();
+                    println!("Reset OpenStatMenus config to defaults ({})", config::AppConfig::config_path().display());
+                }
+                other => {
+                    eprintln!("Unknown config subcommand '{other}'. Use: export [file], import <file>, reset, or path.");
+                    std::process::exit(1);
+                }
+            }
+        }
+        "update-check" | "check-update" => {
+            let json = args.iter().any(|a| a == "--json");
+            let res = check_latest_github_release();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res).unwrap_or_else(|_| "{}".into()));
+            } else if let Some(err) = &res.error {
+                eprintln!("Update check failed: {err} (current: v{})", res.current_version);
+                std::process::exit(1);
+            } else if res.update_available {
+                println!("Update available: v{} → v{}\nDownload: {}", res.current_version, res.latest_version, res.release_url);
+            } else {
+                println!("OpenStatMenus v{} is up to date ({})", res.current_version, res.release_url);
             }
         }
         "watch" => {

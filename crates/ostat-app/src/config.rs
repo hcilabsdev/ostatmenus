@@ -252,6 +252,8 @@ pub struct AppConfig {
     pub alert_rules: Vec<AlertRule>,
     pub launch_at_login: bool,
     #[serde(default)]
+    pub monitoring_paused: bool,
+    #[serde(default)]
     pub win_bar_pos: Option<(i32, i32)>,
 }
 
@@ -309,6 +311,7 @@ impl Default for AppConfig {
             notifications_enabled: true,
             alert_rules: default_alert_rules(),
             launch_at_login: false,
+            monitoring_paused: false,
             win_bar_pos: None,
         }
     }
@@ -359,7 +362,52 @@ impl AppConfig {
         }
     }
 
+    pub fn export_to_path(&self, dest: &std::path::Path) -> Result<PathBuf, String> {
+        if let Some(p) = dest.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        let json = serde_json::to_string_pretty(self).map_err(|e| format!("Serialize error: {e}"))?;
+        std::fs::write(dest, json).map_err(|e| format!("Write failed ({}): {e}", dest.display()))?;
+        Ok(dest.to_path_buf())
+    }
+
+    pub fn import_from_path(src: &std::path::Path) -> Result<Self, String> {
+        let data = std::fs::read_to_string(src)
+            .map_err(|e| format!("Read failed ({}): {e}", src.display()))?;
+        let cfg: Self = serde_json::from_str(&data)
+            .map_err(|e| format!("Invalid config JSON ({}): {e}", src.display()))?;
+        cfg.save();
+        Ok(cfg)
+    }
+
+    pub fn default_export_path() -> PathBuf {
+        Self::config_dir().join("openstatmenus-export.json")
+    }
+
     pub fn sync_launch_agent(&self) {
+        #[cfg(target_os = "linux")]
+        {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+            let desktop_path = PathBuf::from(home)
+                .join(".config")
+                .join("autostart")
+                .join("ostatmenus.desktop");
+            if self.launch_at_login {
+                if let Ok(exe) = std::env::current_exe() {
+                    let entry = format!(
+                        "[Desktop Entry]\nType=Application\nName=OpenStatMenus\nComment=Pure-Rust System Monitor & Diagnostics\nExec={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+                        exe.display()
+                    );
+                    if let Some(p) = desktop_path.parent() {
+                        let _ = std::fs::create_dir_all(p);
+                    }
+                    let _ = std::fs::write(&desktop_path, entry);
+                }
+            } else {
+                let _ = std::fs::remove_file(&desktop_path);
+            }
+            return;
+        }
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;

@@ -814,40 +814,61 @@ fn draw_general_and_themes_page(
     y -= 24.0;
 
     // General Settings Cards
-    let rh = 50.0;
+    let rh = 44.0;
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Update Interval", cx + 16.0, y - 21.0, 12.0, true, pal.text_primary);
-    c.draw_text("Sampling cadence for live telemetry.", cx + 16.0, y - 37.0, 10.0, false, pal.text_secondary);
+    c.draw_text("Update Interval", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text("Sampling cadence for live telemetry.", cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
     for (i, &(secs, lbl)) in [(1u64, "1s Fast"), (2, "2s Normal"), (5, "5s Eco")].iter().enumerate() {
-        draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 226.0 + i as f64 * 72.0, y - 36.0, 66.0, 24.0), lbl, cfg.update_interval_secs == secs, UiAction::SetInterval(secs));
+        draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 226.0 + i as f64 * 72.0, y - 33.0, 66.0, 23.0), lbl, cfg.update_interval_secs == secs, UiAction::SetInterval(secs));
     }
-    y -= rh + 10.0;
+    y -= rh + 7.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Network Ping Host", cx + 16.0, y - 21.0, 12.0, true, pal.text_primary);
-    c.draw_text("ICMP target for Network latency.", cx + 16.0, y - 37.0, 10.0, false, pal.text_secondary);
+    c.draw_text("Network Ping Host", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text("ICMP target for Network latency.", cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
     for (i, &host) in ["1.1.1.1", "8.8.8.8", "9.9.9.9"].iter().enumerate() {
-        draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 226.0 + i as f64 * 72.0, y - 36.0, 66.0, 24.0), host, cfg.ping_host == host, UiAction::SetPingHost(host));
+        draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 226.0 + i as f64 * 72.0, y - 33.0, 66.0, 23.0), host, cfg.ping_host == host, UiAction::SetPingHost(host));
     }
-    y -= rh + 10.0;
+    y -= rh + 7.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Temperature Scale", cx + 16.0, y - 21.0, 12.0, true, pal.text_primary);
-    c.draw_text("Applies to sensors, battery, and live weather.", cx + 16.0, y - 37.0, 10.0, false, pal.text_secondary);
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 134.0, y - 36.0, 56.0, 24.0), "°C", !cfg.fahrenheit, UiAction::ToggleTempUnit);
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 72.0, y - 36.0, 56.0, 24.0), "°F", cfg.fahrenheit, UiAction::ToggleTempUnit);
-    y -= rh + 10.0;
+    c.draw_text("Temperature Scale", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text("Applies to sensors, battery, and live weather.", cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 134.0, y - 33.0, 56.0, 23.0), "°C", !cfg.fahrenheit, UiAction::ToggleTempUnit);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 72.0, y - 33.0, 56.0, 23.0), "°F", cfg.fahrenheit, UiAction::ToggleTempUnit);
+    y -= rh + 7.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Record 30-Day SQLite History", cx + 16.0, y - 21.0, 12.0, true, pal.text_primary);
-    c.draw_text("~/.config/ostatmenus/history.sqlite", cx + 16.0, y - 37.0, 10.0, false, pal.text_secondary);
-    draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 35.0, cfg.record_history, UiAction::ToggleRecordHistory);
-    y -= rh + 10.0;
+    c.draw_text("Record 30-Day SQLite History", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text("~/.config/ostatmenus/history.sqlite", cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 32.0, cfg.record_history, UiAction::ToggleRecordHistory);
+    y -= rh + 7.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("Launch OpenStatMenus at Login", cx + 16.0, y - 21.0, 12.0, true, pal.text_primary);
-    c.draw_text("Registers user LaunchAgent org.ostatmenus.app.", cx + 16.0, y - 37.0, 10.0, false, pal.text_secondary);
-    draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 35.0, cfg.launch_at_login, UiAction::ToggleLaunchAtLogin);
+    c.draw_text("Launch OpenStatMenus at Login", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text("Auto-start on macOS, Windows, or Linux login.", cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 32.0, cfg.launch_at_login, UiAction::ToggleLaunchAtLogin);
+    y -= rh + 7.0;
+
+    c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("Pause Live Monitoring", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text(
+        if cfg.monitoring_paused { "Paused — 0.0% background CPU until resumed." } else { "Suspend background polling during gaming or benchmarks." },
+        cx + 16.0,
+        y - 33.0,
+        9.6,
+        false,
+        if cfg.monitoring_paused { pal.warn } else { pal.text_secondary },
+    );
+    draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 32.0, cfg.monitoring_paused, UiAction::TogglePauseMonitoring);
+    y -= rh + 7.0;
+
+    c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("Config Backup & Updates", cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text(&format!("v{} · On-demand GitHub check & JSON export.", env!("CARGO_PKG_VERSION")), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 278.0, y - 33.0, 86.0, 23.0), "Export JSON", false, UiAction::ExportConfig);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 186.0, y - 33.0, 82.0, 23.0), "Reset All", false, UiAction::ResetAllConfig);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 98.0, y - 33.0, 86.0, 23.0), "Updates", true, UiAction::CheckForUpdates);
 }
 
 fn draw_alerts_page(

@@ -2710,6 +2710,34 @@ impl WinAppState {
                 self.config.save();
                 self.render_settings(false);
             }
+            UiAction::TogglePauseMonitoring => {
+                self.config.monitoring_paused = !self.config.monitoring_paused;
+                self.config.save();
+                self.render_settings(false);
+                if !self.config.monitoring_paused {
+                    self.tick();
+                }
+            }
+            UiAction::ExportConfig => {
+                let p = AppConfig::default_export_path();
+                let _ = self.config.export_to_path(&p);
+            }
+            UiAction::ResetAllConfig => {
+                self.config = AppConfig::default();
+                self.config.save();
+                self.render_settings(false);
+                self.refresh_all_views();
+            }
+            UiAction::CheckForUpdates => {
+                std::thread::spawn(|| {
+                    let info = crate::check_latest_github_release();
+                    if info.update_available {
+                        let _ = std::process::Command::new("cmd")
+                            .args(["/C", "start", "", &info.release_url])
+                            .spawn();
+                    }
+                });
+            }
         }
     }
 
@@ -2724,6 +2752,9 @@ impl WinAppState {
     }
 
     fn tick(&mut self) {
+        if self.config.monitoring_paused && self.latest.is_some() {
+            return;
+        }
         let snap = self.collector.sample();
         if self.config.record_history {
             if let Some(db) = self.history_db.as_mut() {

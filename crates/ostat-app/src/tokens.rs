@@ -28,9 +28,11 @@ pub enum MenubarToken {
     CpuVertBar,
     CpuPie,
     CpuRing,
+    CpuTachometer,
     CpuHorizBar,
     CpuLabelPct,
     CpuPct,
+    CpuTempStack,
     // GPU
     GpuLabel,
     GpuIcon,
@@ -38,6 +40,7 @@ pub enum MenubarToken {
     GpuVertBar,
     GpuPie,
     GpuRing,
+    GpuTachometer,
     GpuHorizBar,
     GpuLabelPct,
     GpuPct,
@@ -55,6 +58,7 @@ pub enum MenubarToken {
     MemVertBar,
     MemPie,
     MemRing,
+    MemTachometer,
     MemHorizBar,
     MemLabelPct,
     MemPct,
@@ -66,6 +70,7 @@ pub enum MenubarToken {
     DiskVertBar,
     DiskPie,
     DiskRing,
+    DiskTachometer,
     DiskHorizBar,
     DiskLabelPct,
     DiskPct,
@@ -79,6 +84,7 @@ pub enum MenubarToken {
     NetArrowsIcon,
     NetHistory,
     NetBandwidth,
+    NetSpeedStack,
     NetActivityDots,
     NetStatusDot,
     NetStatusPing,
@@ -97,8 +103,10 @@ pub enum MenubarToken {
     // Power / Battery
     BatLabel,
     BatIcon,
+    BatTachometer,
     BatLabelPct,
     BatPct,
+    BatTimeRemaining,
     BatWatts,
     BatBluetoothPct,
     // Time
@@ -134,7 +142,11 @@ impl MenubarToken {
             Self::CpuVertBar | Self::GpuVertBar | Self::MemVertBar | Self::DiskVertBar => "Bar Graph",
             Self::CpuPie | Self::GpuPie | Self::MemPie | Self::DiskPie => "Pie Graph",
             Self::CpuRing | Self::GpuRing | Self::MemRing | Self::DiskRing => "Ring Graph",
+            Self::CpuTachometer | Self::GpuTachometer | Self::MemTachometer | Self::DiskTachometer | Self::BatTachometer => "Tachometer",
             Self::CpuHorizBar | Self::GpuHorizBar | Self::MemHorizBar | Self::DiskHorizBar => "Mini Bar",
+            Self::CpuTempStack => "CPU % + Temp",
+            Self::NetSpeedStack => "Compact Speed",
+            Self::BatTimeRemaining => "Time Remaining",
             Self::CpuLabelPct => "CPU %",
             Self::GpuLabelPct => "GPU %",
             Self::MemLabelPct => "MEM %",
@@ -189,9 +201,11 @@ pub fn catalog_for_module(mod_id: &str) -> &'static [(&'static str, &'static [Me
                     MenubarToken::CpuVertBar,
                     MenubarToken::CpuPie,
                     MenubarToken::CpuRing,
+                    MenubarToken::CpuTachometer,
                     MenubarToken::CpuHorizBar,
                     MenubarToken::CpuLabelPct,
                     MenubarToken::CpuPct,
+                    MenubarToken::CpuTempStack,
                 ],
             ),
             (
@@ -203,6 +217,7 @@ pub fn catalog_for_module(mod_id: &str) -> &'static [(&'static str, &'static [Me
                     MenubarToken::GpuVertBar,
                     MenubarToken::GpuPie,
                     MenubarToken::GpuRing,
+                    MenubarToken::GpuTachometer,
                     MenubarToken::GpuHorizBar,
                     MenubarToken::GpuLabelPct,
                     MenubarToken::GpuPct,
@@ -235,6 +250,7 @@ pub fn catalog_for_module(mod_id: &str) -> &'static [(&'static str, &'static [Me
                     MenubarToken::MemVertBar,
                     MenubarToken::MemPie,
                     MenubarToken::MemRing,
+                    MenubarToken::MemTachometer,
                     MenubarToken::MemHorizBar,
                     MenubarToken::MemLabelPct,
                     MenubarToken::MemPct,
@@ -253,6 +269,7 @@ pub fn catalog_for_module(mod_id: &str) -> &'static [(&'static str, &'static [Me
                     MenubarToken::DiskVertBar,
                     MenubarToken::DiskPie,
                     MenubarToken::DiskRing,
+                    MenubarToken::DiskTachometer,
                     MenubarToken::DiskHorizBar,
                     MenubarToken::DiskLabelPct,
                     MenubarToken::DiskPct,
@@ -278,6 +295,7 @@ pub fn catalog_for_module(mod_id: &str) -> &'static [(&'static str, &'static [Me
                     MenubarToken::NetArrowsIcon,
                     MenubarToken::NetHistory,
                     MenubarToken::NetBandwidth,
+                    MenubarToken::NetSpeedStack,
                     MenubarToken::NetActivityDots,
                     MenubarToken::NetStatusDot,
                     MenubarToken::NetStatusPing,
@@ -310,8 +328,10 @@ pub fn catalog_for_module(mod_id: &str) -> &'static [(&'static str, &'static [Me
                 &[
                     MenubarToken::BatLabel,
                     MenubarToken::BatIcon,
+                    MenubarToken::BatTachometer,
                     MenubarToken::BatLabelPct,
                     MenubarToken::BatPct,
+                    MenubarToken::BatTimeRemaining,
                     MenubarToken::BatWatts,
                     MenubarToken::BatBluetoothPct,
                 ],
@@ -444,7 +464,15 @@ pub fn token_width(token: MenubarToken, _snap: &TelemetrySnapshot, _cfg: &AppCon
         | MenubarToken::CpuRing
         | MenubarToken::GpuRing
         | MenubarToken::MemRing
-        | MenubarToken::DiskRing => 18.0,
+        | MenubarToken::DiskRing
+        | MenubarToken::CpuTachometer
+        | MenubarToken::GpuTachometer
+        | MenubarToken::MemTachometer
+        | MenubarToken::DiskTachometer
+        | MenubarToken::BatTachometer => 18.0,
+        MenubarToken::CpuTempStack => 32.0,
+        MenubarToken::BatTimeRemaining => 38.0,
+        MenubarToken::NetSpeedStack => 46.0,
         MenubarToken::CpuHorizBar
         | MenubarToken::GpuHorizBar
         | MenubarToken::MemHorizBar
@@ -508,6 +536,33 @@ fn draw_horiz_label_bar(c: &Canvas, x: f64, y: f64, lbl: &str, frac: f64, muted:
     c.stroke_rounded_rect(x + 1.0, y + 3.0, 24.0, 7.0, 3.5, 0.85, outline);
     let fw = (frac.clamp(0.0, 1.0) * 21.0).max(2.0);
     c.fill_rounded_rect(x + 2.5, y + 4.5, fw, 4.0, 2.0, fill);
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn draw_tachometer(c: &Canvas, x: f64, y: f64, frac: f64, track: Rgba, fill: Rgba, needle_col: Rgba) {
+    let cx = x + 9.0;
+    let cy = y + 9.5;
+    let r = 7.2;
+    let f = frac.clamp(0.0, 1.0);
+    // 220° speedometer arc from 200° (bottom-left) clockwise to -20° (bottom-right)
+    let start_deg = 200.0_f64;
+    let sweep_deg = 220.0_f64;
+    let steps = 16;
+    for i in 0..steps {
+        let t = i as f64 / (steps - 1) as f64;
+        let ang = (start_deg - t * sweep_deg).to_radians();
+        let px = cx + r * ang.cos();
+        let py = cy + r * ang.sin();
+        let col = if t <= f { fill } else { track };
+        c.fill_circle(px, py, 1.25, col);
+    }
+    // Needle shaft + hub (works identically on macOS CoreGraphics and Windows Direct2D)
+    let n_ang = (start_deg - f * sweep_deg).to_radians();
+    for s in 1..=5 {
+        let nr = (r - 1.5) * (s as f64 / 5.0);
+        c.fill_circle(cx + nr * n_ang.cos(), cy + nr * n_ang.sin(), 0.9, needle_col);
+    }
+    c.fill_circle(cx, cy, 1.6, needle_col);
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -871,6 +926,42 @@ pub fn draw_token(
             c.fill_rounded_rect(x + 20.6, y + 9.0, 2.0, 4.0, 0.8, text_col);
             let fw = ((16.0) * (pct / 100.0).clamp(0.0, 1.0)).max(1.5);
             c.fill_rounded_rect(x + 2.5, y + 7.5, fw, 7.0, 1.2, if snap.battery.is_charging { pal.good } else { text_col });
+        }
+        MenubarToken::CpuTachometer => draw_tachometer(c, x, y, cpu_frac, outline, pal.cpu_user, text_col),
+        MenubarToken::GpuTachometer => draw_tachometer(c, x, y, gpu_frac, outline, pal.accent, text_col),
+        MenubarToken::MemTachometer => draw_tachometer(c, x, y, mem_frac, outline, pal.mem_app, text_col),
+        MenubarToken::DiskTachometer => draw_tachometer(c, x, y, disk_frac, outline, pal.disk_read, text_col),
+        MenubarToken::BatTachometer => {
+            let bat_frac = if snap.battery.present { (snap.battery.percentage / 100.0).clamp(0.0, 1.0) } else { 1.0 };
+            let bat_col = if bat_frac < 0.2 { pal.crit } else if snap.battery.is_charging { pal.good } else { pal.accent };
+            draw_tachometer(c, x, y, bat_frac, outline, bat_col, text_col);
+        }
+        MenubarToken::CpuTempStack => {
+            c.draw_text_center(&format!("{:.0}%", snap.cpu.total_pct), x + 16.0, y + 11.4, 9.2, true, true, text_col);
+            let t_str = snap.sensors.cpu_temp_c.map(|t| cfg.format_temp_short(t)).unwrap_or_else(|| "--°".into());
+            c.draw_text_center(&t_str, x + 16.0, y + 2.2, 8.2, true, false, muted);
+        }
+        MenubarToken::NetSpeedStack => {
+            let rx = format_rate_compact(snap.network.total_rx_bytes_per_sec);
+            let tx = format_rate_compact(snap.network.total_tx_bytes_per_sec);
+            c.draw_text_right(&format!("↓{rx}"), x + 45.0, y + 11.4, 8.6, true, true, pal.net_down);
+            c.draw_text_right(&format!("↑{tx}"), x + 45.0, y + 2.2, 8.6, true, false, pal.net_up);
+        }
+        MenubarToken::BatTimeRemaining => {
+            let lbl = if !snap.battery.present {
+                "AC".to_string()
+            } else if let Some(mins) = snap.battery.time_remaining_mins {
+                let h = mins / 60;
+                let m = mins % 60;
+                if h > 0 { format!("{h}h{m:02}m") } else { format!("{m}m") }
+            } else if snap.battery.percentage >= 99.0 {
+                "Full".to_string()
+            } else if snap.battery.is_charging {
+                "Chg".to_string()
+            } else {
+                format!("{:.0}%", snap.battery.percentage)
+            };
+            c.draw_text_center(&lbl, x + 19.0, y + 6.8, 10.0, true, true, text_col);
         }
 
         // Time formats

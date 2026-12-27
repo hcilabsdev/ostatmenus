@@ -158,6 +158,10 @@ pub enum UiAction {
     ToggleLaunchAtLogin,
     ToggleRecordHistory,
     ToggleNotifications,
+    TogglePauseMonitoring,
+    ExportConfig,
+    ResetAllConfig,
+    CheckForUpdates,
 }
 
 #[derive(Debug, Clone)]

@@ -135,8 +135,11 @@ Grab prebuilt binaries directly from the **[Latest GitHub Release (v0.3.1)](http
 
 ### macOS (Apple Silicon)
 ```bash
-# Option 1: Download OpenStatMenus-v0.3.1-macos-arm64.dmg from Releases and drag to /Applications
-# Option 2: Build & package from source
+# Option 1: Install via Homebrew Cask (installs OStatMenus.app + `ostatmenus` CLI)
+brew install --cask https://raw.githubusercontent.com/hcilabsdev/ostatmenus/main/packaging/homebrew/Casks/openstatmenus.rb
+
+# Option 2: Download OpenStatMenus-v0.3.1-macos-arm64.dmg from Releases and drag to /Applications
+# Option 3: Build & package from source
 git clone https://github.com/hcilabsdev/ostatmenus.git && cd ostatmenus
 ./scripts/bundle_app.sh && open OStatMenus.app
 ```
@@ -200,6 +203,8 @@ ostatmenus iperf3 <host> [-R] [-P 4]  # Pure-Rust iPerf3 client (or `--server` p
 ostatmenus net <action> [args...]     # Network Analyzer (info, lan, bonjour, upnp, ping, ports, route, speed, whois)
 ostatmenus spacemap [path] [--json]   # On-demand storage treemap breakdown
 ostatmenus ports | files [--json]     # Open sockets and locked file descriptors per process
+ostatmenus config export [file]       # Export / import / reset JSON settings for dotfile sync
+ostatmenus update-check [--json]      # On-demand GitHub Releases update check (zero background pings)
 ostatmenus history [--limit 20]       # Query 30-day SQLite telemetry rollups
 ostatmenus daemon [--interval 2]      # Bidirectional NDJSON stream (powers GNOME Shell extension)
 ```
