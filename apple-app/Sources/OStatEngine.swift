@@ -1361,8 +1361,13 @@ final class OStatEngine: ObservableObject {
                 if let ip4 = matching?.ipv4, ip4.hasPrefix("192.0.0.") { continue }
                 // For ipsec*, require a real non-192.0.0.x IPv4 so Wi-Fi Calling ePDG never false-positives
                 if low.hasPrefix("ipsec") && !isRoutableVpnV4(matching?.ipv4) { continue }
+                // Ignore idle 0-byte system utun tunnels (e.g. Apple TV / iCloud / HomeKit internal utun3)
+                if low.hasPrefix("utun") {
+                    let traffic = (matching?.total_rx_bytes ?? 0) + (matching?.total_tx_bytes ?? 0)
+                    if traffic == 0 { continue }
+                }
                 // Apple's idle Continuity/iCloud utun0..2 are NEVER added to __SCOPED__;
-                // any utun*/wg*/ppp*/tun* in __SCOPED__ is an active routed VPN tunnel!
+                // any active utun*/wg*/ppp*/tun* in __SCOPED__ is an active routed VPN tunnel!
                 self.vpnActive = true
                 self.vpnInterface = key
                 self.vpnProtocol = protoFor(low, ipv4: matching?.ipv4)
@@ -1373,14 +1378,18 @@ final class OStatEngine: ObservableObject {
         #endif
 
         // 2. Fallback to Rust getifaddrs VPN detection (catches split-tunnel / WireGuard providers
-        //    that bring up utunX with a real routable IPv4 even without proxy entries in __SCOPED__)
+        //    that bring up utunX with a real routable IPv4 + live traffic even without proxy entries in __SCOPED__)
         if let rv = rustVpn, rv.active, isRoutableVpnV4(rv.ipv4) {
             let low = (rv.interface ?? "").lowercased()
-            self.vpnActive = true
-            self.vpnInterface = rv.interface
-            self.vpnProtocol = rv.protocolName ?? protoFor(low, ipv4: rv.ipv4)
-            self.vpnIpv4 = rv.ipv4
-            return
+            let matching = interfaces.first(where: { $0.name.lowercased() == low })
+            let traffic = (matching?.total_rx_bytes ?? 0) + (matching?.total_tx_bytes ?? 0)
+            if traffic > 0 || !low.hasPrefix("utun") {
+                self.vpnActive = true
+                self.vpnInterface = rv.interface
+                self.vpnProtocol = rv.protocolName ?? protoFor(low, ipv4: rv.ipv4)
+                self.vpnIpv4 = rv.ipv4
+                return
+            }
         }
 
         self.vpnActive = false
