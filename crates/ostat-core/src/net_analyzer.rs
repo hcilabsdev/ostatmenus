@@ -5417,7 +5417,7 @@ mod tests {
 
     #[test]
     fn mac_lookup_matches_ieee_and_oui() {
-        let ubnt = lookup_mac("00:00:5e:00:53:01");
+        let ubnt = lookup_mac("94:2a:6f:00:00:01");
         assert!(ubnt.valid);
         assert_eq!(ubnt.vendor, "Ubiquiti Inc");
         assert_eq!(ubnt.mac_type, "Unicast");
@@ -5433,27 +5433,27 @@ mod tests {
 
     #[test]
     fn ip_calculator_ipv4_and_ipv6_exact() {
-        let res = calculate_ip("198.51.100.20/24", Some(25), Some("192.168.3.1/24"), Some("192.168.2.99"));
+        let res = calculate_ip("198.51.100.20/24", Some(25), Some("198.51.101.1/24"), Some("198.51.100.99"));
         assert!(res.valid);
-        assert_eq!(res.network_cidr, "192.168.2.0/24");
+        assert_eq!(res.network_cidr, "198.51.100.0/24");
         assert_eq!(res.subnet_mask, "255.255.255.0");
         assert_eq!(res.wildcard_mask, "0.0.0.255");
-        assert_eq!(res.broadcast, "192.168.2.255");
-        assert_eq!(res.first_host, "192.168.2.1");
-        assert_eq!(res.last_host, "192.168.2.254");
+        assert_eq!(res.broadcast, "198.51.100.255");
+        assert_eq!(res.first_host, "198.51.100.1");
+        assert_eq!(res.last_host, "198.51.100.254");
         assert_eq!(res.usable_hosts, "254");
         assert_eq!(res.total_addresses, "256");
-        assert_eq!(res.hexadecimal, "0xC0A80214");
-        assert_eq!(res.decimal, "3,232,236,052");
-        assert_eq!(res.reverse_dns, "20.2.168.192.in-addr.arpa");
+        assert_eq!(res.hexadecimal, "0xC6336414");
+        assert_eq!(res.decimal, "3,325,256,724");
+        assert_eq!(res.reverse_dns, "20.100.51.198.in-addr.arpa");
         assert_eq!(res.ipv4_mapped, "::ffff:198.51.100.20");
-        assert_eq!(res.six_to_four, "2002:c0a8:214::/48");
-        assert_eq!(res.nat64, "64:ff9b::c0a8:214");
+        assert_eq!(res.six_to_four, "2002:c633:6414::/48");
+        assert_eq!(res.nat64, "64:ff9b::c633:6414");
         assert_eq!(res.subnets.len(), 2);
-        assert_eq!(res.supernet.as_deref(), Some("192.168.2.0/23"));
+        assert_eq!(res.supernet.as_deref(), Some("198.51.100.0/23"));
         assert_eq!(res.membership_result, Some(true));
 
-        let v6 = calculate_ip("2001:db8:85a3::8a2e:370:7334/64", None, None, Some("fe80::1"));
+        let v6 = calculate_ip("2001:db8:85a3::8a2e:370:7334/64", None, None, Some("2001:db8:85a3::1"));
         assert!(v6.valid);
         assert!(v6.is_ipv6);
         assert_eq!(v6.membership_result, Some(true));

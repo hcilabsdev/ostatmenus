@@ -245,7 +245,7 @@ struct ModuleDetailView: View {
     @State private var showMacBrowserSheet: Bool = false
     @State private var macInput: String = "00:00:5e:00:53:01"
     @State private var showIpCalcSheet: Bool = false
-    @State private var ipCalcInput: String = "198.51.100.20/24"
+    @State private var ipCalcInput: String = "198.51.100.10/24"
     @State private var ipCalcSplitPrefix: Int = 25
     @State private var ipCalcSupernetOther: String = ""
     @State private var ipCalcMemberTest: String = ""
@@ -4346,7 +4346,7 @@ struct ModuleDetailView: View {
                         GlassCard(theme: engine.theme, title: "IP / CIDR Input") {
                             VStack(spacing: 10) {
                                 HStack(spacing: 8) {
-                                    TextField("198.51.100.20/24 or 2600::/64", text: $ipCalcInput)
+                                    TextField("198.51.100.10/24 or 2001:db8::/64", text: $ipCalcInput)
                                         #if os(iOS)
                                         .textInputAutocapitalization(.never)
                                         .autocorrectionDisabled()

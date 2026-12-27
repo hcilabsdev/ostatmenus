@@ -2694,7 +2694,12 @@ fn build_traffic_sankey_flows(
     let mut traffic_flows: Vec<ostat_core::inspector::SankeyFlow> = Vec::new();
     let sankey_subtitle = match ui.traffic_sankey_mode {
         0 => {
-            traffic_flows = ostat_core::inspector::sample_traffic_host_flows();
+            traffic_flows = ui
+                .inspector
+                .as_ref()
+                .filter(|i| !i.host_flows.is_empty())
+                .map(|i| i.host_flows.clone())
+                .unwrap_or_else(ostat_core::inspector::sample_traffic_host_flows);
             if !traffic_flows.is_empty() {
                 "APPS → REMOTE HOSTS"
             } else {
@@ -6784,13 +6789,13 @@ mod tests {
         let mut ui_lan = PanelUiState::default();
         ui_lan.network_tab = 2;
         ui_lan.lan_scan = Some(ostat_core::net_analyzer::LanScanResult {
-            subnet_cidr: "192.168.2.0/24".into(),
+            subnet_cidr: "198.51.100.0/24".into(),
             scan_ms: 420,
             hosts: vec![ostat_core::net_analyzer::LanHost {
-                ip: "192.168.2.1".into(),
-                hostname: Some("router01".into()),
+                ip: "198.51.100.1".into(),
+                hostname: Some("gateway.local".into()),
                 mac: Some("00:00:5e:00:53:01".into()),
-                vendor: Some("Ubiquiti Inc".into()),
+                vendor: Some("IANA".into()),
                 latency_ms: Some(1.4),
                 open_ports: vec![53, 80, 443],
                 is_gateway: true,

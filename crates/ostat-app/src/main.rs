@@ -74,14 +74,88 @@ fn run_export_showcase(dir: &str) {
     let db = HistoryStore::open(&AppConfig::history_db_path()).ok();
     let mut collector = TelemetryCollector::with_options(
         120,
-        cfg.custom_weather_city.clone(),
-        cfg.ping_host.clone(),
+        Some(("Seattle".into(), 47.6062, -122.3321)),
+        "1.1.1.1".into(),
     );
     for _ in 0..8 {
         let _ = collector.sample();
         thread::sleep(Duration::from_millis(90));
     }
-    let snap = collector.sample();
+    let mut snap = collector.sample();
+
+    // Privacy-first sanitization for public showcase banners:
+    // Zero personal hostnames, IPs, domains, volume names, paths, or local apps.
+    let demo_vols = ["Macintosh HD", "Data NVMe", "Backup SSD"];
+    for (idx, v) in snap.disks.volumes.iter_mut().enumerate() {
+        let label = demo_vols.get(idx).copied().unwrap_or("External Volume");
+        v.name = label.into();
+        v.mount_point = if idx == 0 { "/".into() } else { format!("/Volumes/{label}") };
+    }
+    snap.disks.volumes.truncate(3);
+    snap.network.public_ip = Some("8.8.8.8".into());
+    for (idx, iface) in snap.network.interfaces.iter_mut().enumerate() {
+        if iface.ipv4.is_some() {
+            iface.ipv4 = Some(format!("198.51.100.{}", 42 + idx));
+        }
+        if iface.ipv6.is_some() {
+            iface.ipv6 = Some(format!("2001:db8:42::{}", 10 + idx));
+        }
+    }
+    let demo_apps = [
+        "OpenStatMenus",
+        "WindowServer",
+        "Browser",
+        "CodeEditor",
+        "Terminal",
+        "MediaStudio",
+        "SyncDaemon",
+        "BackupAgent",
+    ];
+    for (idx, p) in snap.processes.top_cpu.iter_mut().enumerate() {
+        p.name = demo_apps[idx % demo_apps.len()].into();
+        p.user = "demo".into();
+    }
+    for (idx, p) in snap.processes.top_memory.iter_mut().enumerate() {
+        p.name = demo_apps[idx % demo_apps.len()].into();
+        p.user = "demo".into();
+    }
+    for (idx, p) in snap.processes.top_disk.iter_mut().enumerate() {
+        p.name = demo_apps[idx % demo_apps.len()].into();
+        p.user = "demo".into();
+    }
+    for (idx, p) in snap.processes.top_energy.iter_mut().enumerate() {
+        p.name = demo_apps[idx % demo_apps.len()].into();
+        p.user = "demo".into();
+    }
+    for (idx, p) in snap.gpu.top_processes.iter_mut().enumerate() {
+        p.name = demo_apps[idx % demo_apps.len()].into();
+    }
+
+    // Build sanitized RFC 5737 / RFC 3849 NetworkInfoSnapshot
+    let mut demo_net_info = ostat_core::net_analyzer::collect_network_info();
+    demo_net_info.connection.default_gateway_v4 = Some("198.51.100.1".into());
+    demo_net_info.connection.dns_servers_v4 = vec!["198.51.100.1".into(), "1.1.1.1".into()];
+    demo_net_info.connection.external_ipv4 = Some("8.8.8.8".into());
+    demo_net_info.connection.default_gateway_v6 = Some("2001:db8:42::1".into());
+    demo_net_info.connection.dns_servers_v6 = vec!["2001:db8:42::1".into()];
+    demo_net_info.connection.external_ipv6 = None;
+    demo_net_info.wifi.connected = true;
+    demo_net_info.wifi.interface = "en0".into();
+    demo_net_info.wifi.ssid = Some("Studio-5G".into());
+    demo_net_info.wifi.bssid = Some("00:00:5e:00:53:01".into());
+    demo_net_info.wifi.vendor = Some("IEEE Example".into());
+    demo_net_info.wifi.ipv4 = Some("198.51.100.42".into());
+    demo_net_info.wifi.subnet_mask = Some("255.255.255.0".into());
+    demo_net_info.wifi.ipv6_addresses = vec!["2001:db8:42::42/64".into()];
+    for (idx, iface) in demo_net_info.interfaces.iter_mut().enumerate() {
+        if iface.ipv4.is_some() {
+            iface.ipv4 = Some(format!("198.51.100.{}", 42 + idx));
+        }
+        iface.ipv6_addresses = vec![format!("2001:db8:42::{}/64", 42 + idx)];
+        if iface.mac.is_some() {
+            iface.mac = Some(format!("00:00:5e:00:53:{:02x}", 10 + idx));
+        }
+    }
 
     // 1. Live Compute Benchmark (real Metal GPU Compute on Apple Silicon + History & Comparison!)
     let mut bench_ui = PanelUiState::default();
@@ -94,7 +168,7 @@ fn run_export_showcase(dir: &str) {
     // 2. Live Disk Speed Test (real 128 MB NVMe test with dual speedometers + video matrix)
     let mut db_ui = PanelUiState::default();
     db_ui.disk_tab = 3;
-    db_ui.disk_bench_result = Some(ostat_core::disk_bench::run_disk_bench(
+    let mut disk_res = ostat_core::disk_bench::run_disk_bench(
         ostat_core::disk_bench::DiskBenchConfig {
             target_path: String::new(),
             mode: "sequential".into(),
@@ -102,29 +176,28 @@ fn run_export_showcase(dir: &str) {
             block_kb: 1024,
             direct_io: true,
         },
-    ));
+    );
+    disk_res.target_path = "/".into();
+    db_ui.disk_bench_result = Some(disk_res);
     if let Some(p) = render_panel(PanelKind::Disks, &snap, &collector.history, db.as_ref(), &cfg, &db_ui) {
         let _ = p.image.save_png(&out_dir.join("panel_disks_bench_live.png"));
     }
 
-    // 3. Live Internet Speed Test (real CacheFly Anycast 4s dual-gauge test)
+    // 3. Live Internet Speed Test (real CacheFly Anycast 4s dual-gauge test, sanitized network info)
     let mut sp_ui = PanelUiState::default();
     sp_ui.network_tab = 1;
     sp_ui.speed_test_mode = 0;
-    sp_ui.net_info = Some(ostat_core::net_analyzer::collect_network_info());
+    sp_ui.net_info = Some(demo_net_info.clone());
     sp_ui.speed_test = Some(ostat_core::net_analyzer::run_speed_test_with_duration(4));
     if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &sp_ui) {
         let _ = p.image.save_png(&out_dir.join("panel_network_speed_live.png"));
     }
 
-    // 4. Live Network Info + Vector World Coastlines GeoIP Map + Expanded GeoMap Flyout (public demo IP for README privacy)
+    // 4. Network Info + Vector World Coastlines GeoIP Map (public 8.8.8.8 + RFC 5737 LAN)
     let mut ni_ui = PanelUiState::default();
     ni_ui.network_tab = 1;
-    let mut info = ostat_core::net_analyzer::collect_network_info();
-    info.connection.external_ipv4 = Some("8.8.8.8".into());
-    info.connection.external_ipv6 = None;
     ni_ui.public_ip_geo = Some(ostat_core::net_analyzer::lookup_ip_geo("8.8.8.8"));
-    ni_ui.net_info = Some(info);
+    ni_ui.net_info = Some(demo_net_info);
     if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &ni_ui) {
         let _ = p.image.save_png(&out_dir.join("panel_network_info_live.png"));
     }
@@ -141,16 +214,105 @@ fn run_export_showcase(dir: &str) {
         let _ = f.image.save_png(&out_dir.join("flyout_geomap_live.png"));
     }
 
-    // 5. Live LAN Discovery (Custom CIDR bar + real hosts & service badges)
+    // 5. Sanitized RFC 5737 LAN Discovery (Custom CIDR bar + demo hosts & service badges)
     let mut lan_ui = PanelUiState::default();
     lan_ui.network_tab = 2;
     lan_ui.lan_mode = 0;
-    lan_ui.lan_scan = Some(ostat_core::net_analyzer::scan_lan_devices(None));
+    lan_ui.lan_scan = Some(ostat_core::net_analyzer::LanScanResult {
+        subnet_cidr: "198.51.100.0/24".into(),
+        scan_ms: 486,
+        hosts: vec![
+            ostat_core::net_analyzer::LanHost {
+                ip: "198.51.100.1".into(),
+                hostname: Some("gateway.example.local".into()),
+                mac: Some("00:00:5e:00:53:01".into()),
+                vendor: Some("Network Router".into()),
+                latency_ms: Some(0.9),
+                open_ports: vec![53, 80, 443],
+                is_gateway: true,
+                is_self: false,
+                has_web: true,
+                has_bonjour: true,
+            },
+            ostat_core::net_analyzer::LanHost {
+                ip: "198.51.100.10".into(),
+                hostname: Some("nas-vault.example.local".into()),
+                mac: Some("00:00:5e:00:53:10".into()),
+                vendor: Some("Storage Server".into()),
+                latency_ms: Some(1.4),
+                open_ports: vec![22, 80, 443, 445],
+                is_gateway: false,
+                is_self: false,
+                has_web: true,
+                has_bonjour: true,
+            },
+            ostat_core::net_analyzer::LanHost {
+                ip: "198.51.100.24".into(),
+                hostname: Some("build-node.example.local".into()),
+                mac: Some("00:00:5e:00:53:24".into()),
+                vendor: Some("Linux Server".into()),
+                latency_ms: Some(1.8),
+                open_ports: vec![22, 8080],
+                is_gateway: false,
+                is_self: false,
+                has_web: true,
+                has_bonjour: false,
+            },
+            ostat_core::net_analyzer::LanHost {
+                ip: "198.51.100.42".into(),
+                hostname: Some("workstation.example.local".into()),
+                mac: Some("00:00:5e:00:53:42".into()),
+                vendor: Some("Apple Silicon".into()),
+                latency_ms: Some(0.2),
+                open_ports: vec![22, 5000],
+                is_gateway: false,
+                is_self: true,
+                has_web: false,
+                has_bonjour: true,
+            },
+            ostat_core::net_analyzer::LanHost {
+                ip: "198.51.100.64".into(),
+                hostname: Some("media-hub.example.local".into()),
+                mac: Some("00:00:5e:00:53:64".into()),
+                vendor: Some("Media Appliance".into()),
+                latency_ms: Some(2.3),
+                open_ports: vec![80, 443, 5353],
+                is_gateway: false,
+                is_self: false,
+                has_web: true,
+                has_bonjour: true,
+            },
+            ostat_core::net_analyzer::LanHost {
+                ip: "198.51.100.80".into(),
+                hostname: Some("laser-printer.example.local".into()),
+                mac: Some("00:00:5e:00:53:80".into()),
+                vendor: Some("Office Printer".into()),
+                latency_ms: Some(4.1),
+                open_ports: vec![80, 631],
+                is_gateway: false,
+                is_self: false,
+                has_web: true,
+                has_bonjour: true,
+            },
+            ostat_core::net_analyzer::LanHost {
+                ip: "198.51.100.92".into(),
+                hostname: Some("ap-studio.example.local".into()),
+                mac: Some("00:00:5e:00:53:92".into()),
+                vendor: Some("Wi-Fi Access Point".into()),
+                latency_ms: Some(1.6),
+                open_ports: vec![22, 443],
+                is_gateway: false,
+                is_self: false,
+                has_web: true,
+                has_bonjour: false,
+            },
+        ],
+    });
     if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &lan_ui) {
         let _ = p.image.save_png(&out_dir.join("panel_network_lan_live.png"));
     }
 
-    // 6. Live First 5 Minutes Triage + Treemap + File Locks Sankey + Traffic Hosts Sankey + Ports Sankey
+    // 6. Live First 5 Minutes Triage + Sanitized Treemap + Sanitized File Locks & Traffic Sankeys
     let mut tr_ui = PanelUiState::default();
     tr_ui.cpu_tab = 2;
     tr_ui.triage_report = Some(ostat_core::triage::run_first_five_minutes(&snap));
@@ -159,17 +321,114 @@ fn run_export_showcase(dir: &str) {
         let _ = p.image.save_png(&out_dir.join("panel_cpu_triage_live.png"));
     }
 
+    let gb = 1024u64 * 1024 * 1024;
+    let demo_space_map = ostat_core::storage_map::SpaceMapSnapshot {
+        captured_at: chrono::Utc::now(),
+        root_path: "/Users/demo".into(),
+        scan_ms: 214,
+        total_bytes: 128 * gb,
+        total_files: 42_810,
+        total_dirs: 3_412,
+        truncated: false,
+        breakdown: ostat_core::storage_map::StorageBreakdown {
+            volume_name: "Macintosh HD".into(),
+            total_bytes: 512 * gb,
+            used_bytes: 218 * gb,
+            free_bytes: 294 * gb,
+            categories: vec![
+                ostat_core::storage_map::StorageCategory { id: "dev".into(), label: "Developer".into(), bytes: 52 * gb, pct: 40.6 },
+                ostat_core::storage_map::StorageCategory { id: "media".into(), label: "Media".into(), bytes: 34 * gb, pct: 26.6 },
+                ostat_core::storage_map::StorageCategory { id: "docs".into(), label: "Documents".into(), bytes: 24 * gb, pct: 18.8 },
+                ostat_core::storage_map::StorageCategory { id: "other".into(), label: "Other".into(), bytes: 18 * gb, pct: 14.0 },
+            ],
+            estimated: false,
+        },
+        categories: vec![
+            ostat_core::storage_map::StorageCategory { id: "dev".into(), label: "Developer".into(), bytes: 52 * gb, pct: 40.6 },
+            ostat_core::storage_map::StorageCategory { id: "media".into(), label: "Media".into(), bytes: 34 * gb, pct: 26.6 },
+            ostat_core::storage_map::StorageCategory { id: "docs".into(), label: "Documents".into(), bytes: 24 * gb, pct: 18.8 },
+            ostat_core::storage_map::StorageCategory { id: "other".into(), label: "Other".into(), bytes: 18 * gb, pct: 14.0 },
+        ],
+        rects: vec![
+            ostat_core::storage_map::TreemapRect { x: 0.0, y: 0.0, w: 0.48, h: 0.62, name: "Projects".into(), path: "/Users/demo/Projects".into(), bytes: 38 * gb, pct: 29.7, category: "dev".into(), is_dir: true },
+            ostat_core::storage_map::TreemapRect { x: 0.0, y: 0.62, w: 0.48, h: 0.38, name: "MediaLibrary".into(), path: "/Users/demo/MediaLibrary".into(), bytes: 24 * gb, pct: 18.8, category: "media".into(), is_dir: true },
+            ostat_core::storage_map::TreemapRect { x: 0.48, y: 0.0, w: 0.52, h: 0.40, name: "Documents".into(), path: "/Users/demo/Documents".into(), bytes: 22 * gb, pct: 17.2, category: "docs".into(), is_dir: true },
+            ostat_core::storage_map::TreemapRect { x: 0.48, y: 0.40, w: 0.30, h: 0.34, name: "BuildCache".into(), path: "/Users/demo/BuildCache".into(), bytes: 14 * gb, pct: 10.9, category: "dev".into(), is_dir: true },
+            ostat_core::storage_map::TreemapRect { x: 0.78, y: 0.40, w: 0.22, h: 0.34, name: "Archives".into(), path: "/Users/demo/Archives".into(), bytes: 10 * gb, pct: 7.8, category: "other".into(), is_dir: true },
+            ostat_core::storage_map::TreemapRect { x: 0.48, y: 0.74, w: 0.26, h: 0.26, name: "Datasets".into(), path: "/Users/demo/Datasets".into(), bytes: 9 * gb, pct: 7.0, category: "other".into(), is_dir: true },
+            ostat_core::storage_map::TreemapRect { x: 0.74, y: 0.74, w: 0.14, h: 0.26, name: "Downloads".into(), path: "/Users/demo/Downloads".into(), bytes: 6 * gb, pct: 4.7, category: "docs".into(), is_dir: true },
+            ostat_core::storage_map::TreemapRect { x: 0.88, y: 0.74, w: 0.12, h: 0.26, name: "Containers".into(), path: "/Users/demo/Containers".into(), bytes: 5 * gb, pct: 3.9, category: "media".into(), is_dir: true },
+        ],
+        largest_items: vec![
+            ostat_core::storage_map::SpaceItem { name: "Projects".into(), path: "/Users/demo/Projects".into(), bytes: 38 * gb, pct: 29.7, category: "dev".into(), is_dir: true },
+            ostat_core::storage_map::SpaceItem { name: "MediaLibrary".into(), path: "/Users/demo/MediaLibrary".into(), bytes: 24 * gb, pct: 18.8, category: "media".into(), is_dir: true },
+            ostat_core::storage_map::SpaceItem { name: "Documents".into(), path: "/Users/demo/Documents".into(), bytes: 22 * gb, pct: 17.2, category: "docs".into(), is_dir: true },
+            ostat_core::storage_map::SpaceItem { name: "BuildCache".into(), path: "/Users/demo/BuildCache".into(), bytes: 14 * gb, pct: 10.9, category: "dev".into(), is_dir: true },
+            ostat_core::storage_map::SpaceItem { name: "Archives".into(), path: "/Users/demo/Archives".into(), bytes: 10 * gb, pct: 7.8, category: "other".into(), is_dir: true },
+            ostat_core::storage_map::SpaceItem { name: "dataset-v2.tar.zst".into(), path: "/Users/demo/Datasets/dataset-v2.tar.zst".into(), bytes: 9 * gb, pct: 7.0, category: "other".into(), is_dir: false },
+            ostat_core::storage_map::SpaceItem { name: "demo-render-4k.mov".into(), path: "/Users/demo/MediaLibrary/demo-render-4k.mov".into(), bytes: 6 * gb, pct: 4.7, category: "media".into(), is_dir: false },
+            ostat_core::storage_map::SpaceItem { name: "toolchain-sdk.dmg".into(), path: "/Users/demo/Downloads/toolchain-sdk.dmg".into(), bytes: 5 * gb, pct: 3.9, category: "docs".into(), is_dir: false },
+        ],
+    };
     let mut sm_ui = PanelUiState::default();
     sm_ui.disk_tab = 1;
-    sm_ui.space_map = Some(ostat_core::storage_map::scan_space_map(None));
+    sm_ui.space_map = Some(demo_space_map);
     if let Some(p) = render_panel(PanelKind::Disks, &snap, &collector.history, db.as_ref(), &cfg, &sm_ui) {
         let _ = p.image.save_png(&out_dir.join("panel_disks_spacemap_live.png"));
     }
 
-    let ins = ostat_core::inspector::sample_ports_and_files();
+    let demo_inspector = ostat_core::inspector::InspectorSnapshot {
+        captured_at: chrono::Utc::now(),
+        scan_ms: 82,
+        is_elevated: true,
+        total_listening_ports: 12,
+        total_active_ports: 38,
+        total_locked_files: 6,
+        total_open_write_files: 19,
+        ports: vec![
+            ostat_core::inspector::OpenPortEntry { pid: 1042, process: "OpenStatMenus".into(), protocol: "TCP".into(), local_addr: "198.51.100.42:8443".into(), port: 8443, remote_addr: None, state: "LISTEN".into() },
+            ostat_core::inspector::OpenPortEntry { pid: 2110, process: "Browser".into(), protocol: "TCP".into(), local_addr: "198.51.100.42:52410".into(), port: 52410, remote_addr: Some("203.0.113.20:443".into()), state: "ESTABLISHED".into() },
+            ostat_core::inspector::OpenPortEntry { pid: 2480, process: "CodeEditor".into(), protocol: "TCP".into(), local_addr: "198.51.100.42:52891".into(), port: 52891, remote_addr: Some("192.0.2.44:443".into()), state: "ESTABLISHED".into() },
+        ],
+        files: vec![
+            ostat_core::inspector::LockedFileEntry { pid: 2480, process: "CodeEditor".into(), path: "/Users/demo/Projects/app/.git/index.lock".into(), short_name: "index.lock".into(), category: "Workspace".into(), access: "RW".into(), is_locked: true },
+            ostat_core::inspector::LockedFileEntry { pid: 2110, process: "Browser".into(), path: "/Users/demo/Library/Caches/Browser/profile.sqlite-wal".into(), short_name: "profile.sqlite-wal".into(), category: "Database".into(), access: "RW".into(), is_locked: true },
+            ostat_core::inspector::LockedFileEntry { pid: 3120, process: "DatabaseSrv".into(), path: "/Users/demo/Datasets/telemetry.db".into(), short_name: "telemetry.db".into(), category: "Database".into(), access: "RW".into(), is_locked: true },
+            ostat_core::inspector::LockedFileEntry { pid: 4015, process: "MediaStudio".into(), path: "/Users/demo/MediaLibrary/timeline.cache".into(), short_name: "timeline.cache".into(), category: "Media".into(), access: "W".into(), is_locked: false },
+            ostat_core::inspector::LockedFileEntry { pid: 1042, process: "OpenStatMenus".into(), path: "/Users/demo/.config/ostatmenus/history.db".into(), short_name: "history.db".into(), category: "Database".into(), access: "RW".into(), is_locked: true },
+            ostat_core::inspector::LockedFileEntry { pid: 5190, process: "BackupAgent".into(), path: "/Users/demo/Archives/snapshot-daily.tar".into(), short_name: "snapshot-daily.tar".into(), category: "Archive".into(), access: "W".into(), is_locked: false },
+        ],
+        port_flows: vec![
+            ostat_core::inspector::SankeyFlow { source: "Browser".into(), target: ":443 TCP".into(), weight: 8, tag: "ESTABLISHED".into() },
+            ostat_core::inspector::SankeyFlow { source: "CodeEditor".into(), target: ":443 TCP".into(), weight: 5, tag: "ESTABLISHED".into() },
+            ostat_core::inspector::SankeyFlow { source: "DatabaseSrv".into(), target: ":5432 TCP".into(), weight: 4, tag: "LISTEN".into() },
+            ostat_core::inspector::SankeyFlow { source: "SyncDaemon".into(), target: ":8443 TCP".into(), weight: 3, tag: "LISTEN".into() },
+        ],
+        file_flows: vec![
+            ostat_core::inspector::SankeyFlow { source: "CodeEditor".into(), target: "index.lock".into(), weight: 6, tag: "LOCK".into() },
+            ostat_core::inspector::SankeyFlow { source: "Browser".into(), target: "profile.sqlite-wal".into(), weight: 5, tag: "LOCK".into() },
+            ostat_core::inspector::SankeyFlow { source: "DatabaseSrv".into(), target: "telemetry.db".into(), weight: 5, tag: "LOCK".into() },
+            ostat_core::inspector::SankeyFlow { source: "MediaStudio".into(), target: "timeline.cache".into(), weight: 4, tag: "WRITE".into() },
+            ostat_core::inspector::SankeyFlow { source: "OpenStatMenus".into(), target: "history.db".into(), weight: 3, tag: "LOCK".into() },
+            ostat_core::inspector::SankeyFlow { source: "BackupAgent".into(), target: "snapshot-daily.tar".into(), weight: 3, tag: "WRITE".into() },
+        ],
+        host_flows: vec![
+            ostat_core::inspector::SankeyFlow { source: "Browser".into(), target: "cdn.example.com".into(), weight: 9, tag: "HTTPS".into() },
+            ostat_core::inspector::SankeyFlow { source: "Browser".into(), target: "api.example.org".into(), weight: 5, tag: "HTTPS".into() },
+            ostat_core::inspector::SankeyFlow { source: "CodeEditor".into(), target: "git.example.net".into(), weight: 6, tag: "HTTPS".into() },
+            ostat_core::inspector::SankeyFlow { source: "CodeEditor".into(), target: "198.51.100.24".into(), weight: 4, tag: "SSH".into() },
+            ostat_core::inspector::SankeyFlow { source: "MediaStudio".into(), target: "198.51.100.10".into(), weight: 5, tag: "LAN".into() },
+            ostat_core::inspector::SankeyFlow { source: "SyncDaemon".into(), target: "203.0.113.44".into(), weight: 4, tag: "HTTPS".into() },
+            ostat_core::inspector::SankeyFlow { source: "BackupAgent".into(), target: "198.51.100.10".into(), weight: 4, tag: "LAN".into() },
+            ostat_core::inspector::SankeyFlow { source: "Terminal".into(), target: "192.0.2.88".into(), weight: 3, tag: "SSH".into() },
+            ostat_core::inspector::SankeyFlow { source: "Resolver".into(), target: "1.1.1.1".into(), weight: 3, tag: "DNS".into() },
+            ostat_core::inspector::SankeyFlow { source: "PackageMgr".into(), target: "registry.example.org".into(), weight: 3, tag: "HTTPS".into() },
+        ],
+    };
+
     let mut lk_ui = PanelUiState::default();
     lk_ui.disk_tab = 2;
-    lk_ui.inspector = Some(ins.clone());
+    lk_ui.inspector = Some(demo_inspector.clone());
     if let Some(p) = render_panel(PanelKind::Disks, &snap, &collector.history, db.as_ref(), &cfg, &lk_ui) {
         let _ = p.image.save_png(&out_dir.join("panel_disks_locks_live.png"));
     }
@@ -177,6 +436,7 @@ fn run_export_showcase(dir: &str) {
     let mut net_ui = PanelUiState::default();
     net_ui.network_tab = 0;
     net_ui.traffic_sankey_mode = 0;
+    net_ui.inspector = Some(demo_inspector.clone());
     if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &net_ui) {
         let _ = p.image.save_png(&out_dir.join("panel_network_traffic_live.png"));
     }
@@ -195,7 +455,7 @@ fn run_export_showcase(dir: &str) {
 
     let mut pt_ui = PanelUiState::default();
     pt_ui.network_tab = 4;
-    pt_ui.inspector = Some(ins);
+    pt_ui.inspector = Some(demo_inspector);
     if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &pt_ui) {
         let _ = p.image.save_png(&out_dir.join("panel_network_ports_live.png"));
     }

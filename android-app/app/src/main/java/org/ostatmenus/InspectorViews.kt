@@ -1457,7 +1457,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                         ) { Text("MAC", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         Box(
                             Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
-                                .clickable { toolKind = 6; toolInput = (wifi?.optString("ipv4")?.takeIf { it.isNotBlank() } ?: "198.51.100.20") + "/24"; subTab = 3; runTool() }
+                                .clickable { toolKind = 6; toolInput = (wifi?.optString("ipv4")?.takeIf { it.isNotBlank() } ?: "198.51.100.10") + "/24"; subTab = 3; runTool() }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) { Text("IP Calc", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         Box(
@@ -2458,7 +2458,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                     .clickable {
                                         toolKind = k
                                         if (k == 5 && !toolInput.contains(":")) toolInput = "00:00:5e:00:53:01"
-                                        if (k == 6 && !toolInput.contains("/")) toolInput = "198.51.100.20/24"
+                                        if (k == 6 && !toolInput.contains("/")) toolInput = "198.51.100.10/24"
                                     }.padding(horizontal = 10.dp, vertical = 6.dp)
                             ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
                         }
