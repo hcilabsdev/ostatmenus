@@ -5,14 +5,14 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=../../assets/OStatMenus.ico");
+    println!("cargo:rerun-if-changed=assets/OStatMenus.ico");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let ico_path = manifest_dir.join("../../assets/OStatMenus.ico");
+    let ico_path = manifest_dir.join("assets/OStatMenus.ico");
     let Ok(ico_canon) = fs::canonicalize(&ico_path) else {
         println!("cargo:warning=OStatMenus.ico not found; skipping Windows PE icon resource");
         return;

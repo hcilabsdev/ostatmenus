@@ -29,7 +29,7 @@ pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Embedded canonical Agent Skill (`SKILL.md`) so any standalone OpenStatMenus binary
 /// can install or print its agent skill without cloning the repository.
-pub const EMBEDDED_SKILL_MD: &str = include_str!("../../../skills/openstatmenus/SKILL.md");
+pub const EMBEDDED_SKILL_MD: &str = include_str!("../assets/SKILL.md");
 
 #[derive(Debug, Clone)]
 pub struct McpOptions {

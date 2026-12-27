@@ -586,7 +586,7 @@ fn paint_dib(hdc: HDC, img: &OwnedCgImage) {
     }
 }
 
-static EMBEDDED_ICO: &[u8] = include_bytes!("../../../assets/OStatMenus.ico");
+static EMBEDDED_ICO: &[u8] = include_bytes!("../assets/OStatMenus.ico");
 
 fn create_embedded_app_icon(desired_px: i32) -> HICON {
     // Parse standard Windows .ico header & directory to select best PNG/DIB frame
