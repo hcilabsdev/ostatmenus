@@ -1,0 +1,23 @@
+OpenStatMenus
+Copyright 2025-2026 OpenStatMenus Contributors
+
+This product includes software developed for the OpenStatMenus project
+(https://github.com/hcilabsdev/ostatmenus).
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not
+use this software except in compliance with the License. You may obtain a copy
+of the License at http://www.apache.org/licenses/LICENSE-2.0.
+
+TRADEMARK NOTICE (Apache License 2.0, Section 6)
+------------------------------------------------
+The Apache License 2.0 grants rights to the source code only; it does not grant
+permission to use the trade names, trademarks, service marks, or product names
+of the project.
+
+"OpenStatMenus", "OStatMenus", and the OpenStatMenus application icon and brand
+assets are reserved trademarks of the OpenStatMenus project maintainer. You are
+welcome to fork, modify, and redistribute the source code under the Apache 2.0
+License, provided that any independent distribution or app store publication
+(including Apple App Store, Mac App Store, or Google Play Store) uses a
+distinct app name, bundle/package identifier, and icon so users are not misled
+about the official maintainer release.
