@@ -6,6 +6,7 @@ mod cg;
 mod cli;
 mod config;
 mod daemon;
+mod mcp;
 #[cfg(target_os = "macos")]
 mod menubar;
 #[cfg(target_os = "macos")]
@@ -58,6 +59,14 @@ fn print_help() {
            ostatmenus snapshot [--json]            Print a live telemetry snapshot\n\
            ostatmenus ports | files | inspector [--json]\n\
                                                    On-demand open ports & locked files scan (0% bg overhead)\n\
+           ostatmenus mcp [--http 127.0.0.1:7878] [--token SECRET] [--read-only] [--redact]\n\
+                                                   Start zero-dependency MCP server (stdio JSON-RPC 2.0 or HTTP)\n\
+           ostatmenus mcp-config [--redact] [--read-only]\n\
+                                                   Print ready-to-paste MCP configs for AI coding & SRE agents\n\
+           ostatmenus skills <install|print> [--target agents|antigravity|claude|cursor|codex|all]\n\
+                                                   Install or print the bundled OpenStatMenus Agent Skill (SKILL.md)\n\
+           ostatmenus triage | sysbench | bench | iperf3 | spacemap | net [--json]\n\
+                                                   Headless diagnostics, benchmarks & Network Analyzer\n\
            ostatmenus watch [--interval N] [--count N]\n\
                                                    Stream live telemetry in terminal\n\
            ostatmenus history [--limit N]          Inspect recorded SQLite history\n\
@@ -996,6 +1005,80 @@ fn main() {
                 println!("{}", ostat_core::net_analyzer::format_network_info_report(&info));
             } else {
                 println!("{}", ostat_core::net_analyzer::dispatch_net_analyzer_json(action, a1, a2, a3));
+            }
+        }
+        "mcp" => {
+            let mut opts = mcp::McpOptions::default();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--read-only" | "--readonly" => {
+                        opts.read_only = true;
+                        i += 1;
+                    }
+                    "--redact" | "--privacy" => {
+                        opts.redact = true;
+                        i += 1;
+                    }
+                    "--http" => {
+                        if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                            opts.http_bind = Some(args[i + 1].clone());
+                            i += 2;
+                        } else {
+                            opts.http_bind = Some("127.0.0.1:7878".to_string());
+                            i += 1;
+                        }
+                    }
+                    "--token" if i + 1 < args.len() => {
+                        opts.auth_token = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    _ => i += 1,
+                }
+            }
+            mcp::run_mcp_server(opts);
+        }
+        "mcp-config" => {
+            let redact = args.iter().any(|a| a == "--redact" || a == "--privacy");
+            let read_only = args.iter().any(|a| a == "--read-only" || a == "--readonly");
+            mcp::print_mcp_config(redact, read_only);
+        }
+        "skills" | "skill" => {
+            let sub = args.get(1).map(|s| s.as_str()).unwrap_or("print");
+            match sub {
+                "print" | "show" | "cat" => {
+                    print!("{}", mcp::EMBEDDED_SKILL_MD);
+                }
+                "install" => {
+                    let mut target = "agents".to_string();
+                    let mut i = 2;
+                    while i < args.len() {
+                        if (args[i] == "--target" || args[i] == "-t") && i + 1 < args.len() {
+                            target = args[i + 1].clone();
+                            i += 2;
+                        } else if !args[i].starts_with('-') {
+                            target = args[i].clone();
+                            i += 1;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    match mcp::install_agent_skill(&target) {
+                        Ok(paths) => {
+                            for p in paths {
+                                println!("Installed OpenStatMenus Agent Skill → {}", p.display());
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Skill installation failed: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                other => {
+                    eprintln!("Unknown skills subcommand '{other}'. Use `ostatmenus skills install [--target agents|antigravity|claude|cursor|codex|all]` or `ostatmenus skills print`.");
+                    std::process::exit(1);
+                }
             }
         }
         "watch" => {

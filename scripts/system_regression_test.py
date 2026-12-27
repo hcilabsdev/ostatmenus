@@ -545,6 +545,43 @@ def check_cli_daemon_tui_and_panels(runner: RegressionRunner) -> Tuple[str, str]
         if req_a not in seen_actions:
             return "FAIL", f"Daemon JSON-RPC missing net_analyzer action '{req_a}' (saw {seen_actions})"
 
+    # 4b. MCP JSON-RPC 2.0 stdio protocol & Agent Skills verification
+    mcp_reqs = "\n".join([
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}),
+        json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        json.dumps({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}),
+        json.dumps({"jsonrpc": "2.0", "id": 4, "method": "prompts/list"}),
+        json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "check_health_gate", "arguments": {}}}),
+    ]) + "\n"
+    mcp_proc = subprocess.Popen(
+        [str(bin_path), "mcp", "--redact"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=str(ROOT),
+        env=runner.env,
+    )
+    mcp_out, mcp_err = mcp_proc.communicate(input=mcp_reqs, timeout=15)
+    if mcp_proc.returncode != 0:
+        return "FAIL", f"MCP server exited with {mcp_proc.returncode}: {mcp_err}"
+    mcp_msgs = {m.get("id"): m for m in (json.loads(ln) for ln in mcp_out.splitlines() if ln.strip())}
+    if mcp_msgs.get(1, {}).get("result", {}).get("serverInfo", {}).get("name") != "openstatmenus":
+        return "FAIL", f"MCP initialize response invalid: {mcp_msgs.get(1)}"
+    if len(mcp_msgs.get(2, {}).get("result", {}).get("tools", [])) < 14:
+        return "FAIL", "MCP tools/list returned fewer than 14 tools"
+    if len(mcp_msgs.get(3, {}).get("result", {}).get("resources", [])) < 5:
+        return "FAIL", "MCP resources/list returned fewer than 5 resources"
+    if len(mcp_msgs.get(4, {}).get("result", {}).get("prompts", [])) < 3:
+        return "FAIL", "MCP prompts/list returned fewer than 3 prompts"
+    if mcp_msgs.get(5, {}).get("result", {}).get("isError") is not False:
+        return "FAIL", f"MCP check_health_gate failed: {mcp_msgs.get(5)}"
+
+    rc, sk_out, sk_err = runner.run_cmd([str(bin_path), "skills", "print"], timeout=10)
+    if rc != 0 or "name: openstatmenus" not in sk_out:
+        return "FAIL", f"ostatmenus skills print failed: {sk_err}"
+
     # 5. Console TUI headless ANSI dump
     with tempfile.TemporaryDirectory(prefix="ostat_reg_") as td:
         ansi_path = pathlib.Path(td) / "tui.ansi"

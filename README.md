@@ -157,11 +157,41 @@ Download `OpenStatMenus-v0.3.0-windows-x64.exe` or `OpenStatMenus-v0.3.0-windows
 
 ---
 
+## AI Agents, MCP Server & Bundled Agent Skills
+
+OpenStatMenus ships with a **zero-dependency pure-Rust Model Context Protocol (MCP) server** and a **bundled Agent Skill (`SKILL.md`)** so AI coding and ops agents (Antigravity, Claude Desktop, Claude Code, Cursor, Codex, Windsurf, Zed) can diagnose slow machines, hunt down port conflicts or locked files, debug VPN/DNS/LAN issues, and run benchmarks directly:
+
+```bash
+# 1. Start the pure-Rust MCP server (stdio JSON-RPC 2.0)
+ostatmenus mcp
+
+# 2. Privacy & Production Flags
+ostatmenus mcp --redact                  # Scrubs IPs, MACs, SSIDs & user paths before leaving host
+ostatmenus mcp --read-only               # Disables active probes/benchmarks (passive telemetry & triage only)
+ostatmenus mcp --http 127.0.0.1:7878     # Opt-in localhost Streamable HTTP transport (+ optional --token)
+
+# 3. Print copy-paste MCP configs & install the bundled Agent Skill (SKILL.md)
+ostatmenus mcp-config --redact
+ostatmenus skills install --target all   # Installs to ~/.agents, ~/.gemini, ~/.claude, ~/.cursor & ~/.codex
+```
+
+**14 MCP Tools · 5 Live Resources · 3 Diagnostic Prompts:**
+- **Telemetry & Triage:** `get_telemetry_snapshot`, `run_first_five_minutes_triage`, `get_system_report`, `check_health_gate`, `query_history`
+- **Deep Inspection:** `inspect_ports_and_files`, `get_storage_spacemap`
+- **Network Analyzer:** `get_network_info`, `run_network_tool` (Ping/DNS/Ports/Route/Whois/MAC/IP Calc/GeoIP), `scan_lan_devices` (LAN/Bonjour/UPnP)
+- **Benchmarks & Speed Tests:** `run_compute_benchmark`, `run_disk_speed_test`, `run_internet_speed_test`, `run_iperf3_test`
+- **Agent Skill:** [skills/openstatmenus/SKILL.md](skills/openstatmenus/SKILL.md) encodes the complete USE triage, port/lock debugging, network diagnosis, and privacy guardrail playbooks for agent-driven workflows.
+
+---
+
 ## CLI & Headless Modes (All Desktop OSes)
 
 ```bash
 ostatmenus                            # Launch native GUI / menu bar host
 ostatmenus tui                        # 24-bit Braille interactive terminal console
+ostatmenus mcp [--redact --read-only] # Pure-Rust MCP server (stdio or --http 127.0.0.1:7878)
+ostatmenus mcp-config [--redact]      # Print ready-to-paste MCP configs for AI agents
+ostatmenus skills install             # Install bundled SKILL.md for Antigravity/Claude/Cursor/Codex
 ostatmenus snapshot [--json]          # Live hardware telemetry snapshot
 ostatmenus sysbench [--json]          # CPU Single/Multi, Memory GB/s & ns, and Native Metal/FP32 GPU benchmark
 ostatmenus bench [--mode random]      # On-demand Disk Speed Test (Sequential / Random 4K / Mixed)
@@ -178,7 +208,7 @@ ostatmenus daemon [--interval 2]      # Bidirectional NDJSON stream (powers GNOM
 
 ## Automated 8-Gate System Regression & Parity Suite
 
-Every push runs our automated regression suite in **GitHub Actions CI across macOS, Linux, and Windows**, enforcing **32 cross-platform parity contracts**, brand/Store compliance guards, Rust Store/Power feature gates, unit tests, daemon JSON-RPC, TUI ANSI, and GNOME Shell syntax:
+Every push runs our automated regression suite in **GitHub Actions CI across macOS, Linux, and Windows**, enforcing **32 cross-platform parity contracts**, brand/Store compliance guards, Rust Store/Power feature gates, unit tests, daemon JSON-RPC, MCP JSON-RPC 2.0, TUI ANSI, and GNOME Shell syntax:
 
 ```bash
 # Fast local verification (~20s)
@@ -192,8 +222,8 @@ python3 scripts/system_regression_test.py --verbose --json
 
 ## Roadmap
 
-- **Headless Agent Environment & Optional MCP Server (`ostatmenus mcp` / `ostatmenus headless`):** Built-in pure-Rust Model Context Protocol (MCP) server (stdio + optional localhost HTTP/SSE) so AI coding and ops agents can directly query live telemetry, run triage playbooks, execute benchmarks, and diagnose bottlenecks.
 - **Peer-to-Peer Performance Mesh Network:** Opt-in LAN & VPN discovery of OpenStatMenus nodes across desktop, mobile, and spatial devices for automated cross-node iPerf3 throughput, latency, jitter, and packet-loss heatmaps.
+- **Store Edition Official Listings:** Publishing the 100% sandbox-compliant Store Edition builds on the Apple App Store (macOS / iOS / iPadOS / visionOS / tvOS / watchOS) and Google Play Store alongside the full GitHub Power Edition releases.
 
 ---
 
