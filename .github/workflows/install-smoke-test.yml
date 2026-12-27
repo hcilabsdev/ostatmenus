@@ -38,7 +38,9 @@ jobs:
   windows-installs:
     name: Windows (Direct EXE + Chocolatey + Scoop + Crates.io)
     runs-on: windows-latest
-    shell: pwsh
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@v4
 
