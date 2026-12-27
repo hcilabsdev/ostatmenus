@@ -162,11 +162,14 @@ git clone https://github.com/hcilabsdev/ostatmenus.git && cd ostatmenus
 
 ### Windows 11 (`x86_64` & `ARM64`)
 ```powershell
-# Option 1: Install via Scoop Bucket
+# Option 1: Install via Chocolatey (official community package)
+choco install openstatmenus
+
+# Option 2: Install via Scoop Bucket
 scoop bucket add ostatmenus https://github.com/hcilabsdev/scoop-ostatmenus
 scoop install ostatmenus/openstatmenus
 
-# Option 2: Download OpenStatMenus-v0.3.2-windows-x64.exe or OpenStatMenus-v0.3.2-windows-arm64.exe from Releases
+# Option 3: Download OpenStatMenus-v0.3.2-windows-x64.exe or OpenStatMenus-v0.3.2-windows-arm64.exe from Releases
 ```
 Launches straight into your desktop with a native Acrylic floating bar & System Tray icon. *(Winget PR `OpenStatMenus.OpenStatMenus` is in review.)*
 

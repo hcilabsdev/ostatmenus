@@ -712,7 +712,7 @@
               <a class="dl-btn" href="https://github.com/microsoft/winget-pkgs/pull/518965">Winget PR</a>
             </div>
             <div class="cmd-box">
-              <code id="cmd-win">scoop bucket add ostatmenus https://github.com/hcilabsdev/scoop-ostatmenus && scoop install ostatmenus/openstatmenus</code>
+              <code id="cmd-win">choco install openstatmenus</code>
               <button class="copy-btn" data-copy-target="cmd-win">Copy</button>
             </div>
           </article>
@@ -931,7 +931,7 @@
         windows: {
           label: "Download for Windows 11 (x64 .exe)",
           href: REL + "/OpenStatMenus-v" + VER + "-windows-x64.exe",
-          cmd: "scoop bucket add ostatmenus https://github.com/hcilabsdev/scoop-ostatmenus && scoop install ostatmenus/openstatmenus"
+          cmd: "choco install openstatmenus"
         },
         linux: {
           label: "Download for Linux & GNOME Shell (.tar.gz)",
