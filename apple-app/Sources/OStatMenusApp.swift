@@ -359,6 +359,7 @@ struct RootShellView: View {
                     Spacer()
                     RangePillBar(engine: engine)
                 }
+                .frame(maxWidth: .infinity)
                 .focusSection()
 
                 ModuleDetailView(

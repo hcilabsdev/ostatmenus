@@ -430,8 +430,8 @@ struct ModuleDetailView: View {
     }
 
     #if os(tvOS)
-    /// Zero-scroll single-screen 3x2 Apple TV Living-Room Command Center.
-    /// Every tile is a Siri-Remote-focusable button that jumps directly to its detail screen.
+    /// Zero-scroll Asymmetric Bento Mission Control for Apple TV 4K.
+    /// Every row is tightly proportioned to its visual content (compact hero strip -> wide panoramic waveforms -> rich memory/storage breakdowns) with zero dead space.
     private var tvOverviewCommandCenter: some View {
         let s = engine.snapshot
         let ins = s?.insights
@@ -443,183 +443,298 @@ struct ModuleDetailView: View {
         let netSeries = engine.selectedRange == .live ? engine.netHistory : engine.rangeNetSeries
         let mem = s?.memory
         let memTotal = Double(max(1, mem?.total_bytes ?? 1))
+        let appFrac = Double(mem?.app_bytes ?? 0) / memTotal
+        let wiredFrac = Double(mem?.wired_bytes ?? 0) / memTotal
+        let compFrac = Double(mem?.compressed_bytes ?? 0) / memTotal
+        let cacheFrac = Double(mem?.cached_files_bytes ?? 0) / memTotal
         let memSegs: [(Double, Color)] = [
-            (Double(mem?.app_bytes ?? 0) / memTotal, engine.theme.accent),
-            (Double(mem?.wired_bytes ?? 0) / memTotal, engine.theme.secondary),
-            (Double(mem?.compressed_bytes ?? 0) / memTotal, Color(red: 0.96, green: 0.80, blue: 0.28)),
-            (Double(mem?.cached_files_bytes ?? 0) / memTotal, Color(red: 0.28, green: 0.84, blue: 0.64)),
+            (appFrac, engine.theme.accent),
+            (wiredFrac, engine.theme.secondary),
+            (compFrac, Color(red: 0.96, green: 0.80, blue: 0.28)),
+            (cacheFrac, Color(red: 0.28, green: 0.84, blue: 0.64)),
         ]
         let vol = s?.disks.volumes.first
+        let volUsedFrac = max(0.03, min(1.0, (vol?.used_pct ?? 0) / 100.0))
+        let primIface = s?.network.interfaces.first(where: { $0.is_primary }) ?? s?.network.interfaces.first
         let thermTint: Color = engine.thermalFraction > 0.75 ? .red : (engine.thermalFraction > 0.45 ? .orange : Color(red: 0.32, green: 0.86, blue: 0.54))
+        let sunCol = Color(red: 0.99, green: 0.82, blue: 0.30)
 
-        return VStack(spacing: 22) {
-            // Row 1: Health · CPU & GPU · Memory
-            HStack(spacing: 22) {
+        return VStack(spacing: 18) {
+            // ROW 1: Compact Hero Telemetry Strip (Health · Thermal & Power · Weather & Clock)
+            HStack(spacing: 18) {
                 tvOverviewTile(title: "System Health", trailing: ins?.grade ?? "Optimal", target: .cpu, subTab: 2) {
-                    HStack(spacing: 18) {
+                    HStack(spacing: 16) {
                         RingGauge(
                             fraction: Double(score) / 100.0,
-                            lineWidth: 12,
+                            lineWidth: 11,
                             tint: healthTint,
                             track: Color.white.opacity(0.10),
                             valueText: "\(score)",
                             label: "HEALTH",
                             textColor: engine.theme.primaryText
                         )
-                        .frame(width: 110, height: 110)
+                        .frame(width: 96, height: 96)
 
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 5) {
                             Text(ins?.bottleneck ?? "Balanced")
-                                .font(.system(size: 21, weight: .bold))
+                                .font(.system(size: 22, weight: .bold))
                                 .foregroundStyle(engine.theme.primaryText)
                                 .lineLimit(1)
-                            Text(ins?.findings.first?.title ?? "All subsystems nominal")
+                            Text(ins?.findings.first?.title ?? "All subsystems balanced")
                                 .font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(engine.theme.secondaryText)
-                                .lineLimit(2)
+                                .lineLimit(1)
                             Text("10-Step Triage →")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(engine.theme.accent)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-
-                tvOverviewTile(title: "CPU & GPU", trailing: s.map { String(format: "%.0f%%", $0.cpu.total_pct) } ?? "--", target: .cpu, subTab: 0) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        StackedHistogramView(
-                            series: cpuSeries,
-                            userColor: engine.theme.accent,
-                            sysColor: engine.theme.secondary,
-                            maxBars: 36
-                        )
-                        .frame(height: 112)
-                        .padding(6)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.28)))
-
-                        HStack(spacing: 14) {
-                            statDot("User", String(format: "%.0f%%", s?.cpu.user_pct ?? 0), engine.theme.accent)
-                            statDot("Sys", String(format: "%.0f%%", s?.cpu.system_pct ?? 0), engine.theme.secondary)
-                        }
-                    }
-                }
-
-                tvOverviewTile(title: "Memory", trailing: mem.map { String(format: "%.0f%%", $0.used_pct) } ?? "--", target: .memory, subTab: 0) {
-                    HStack(spacing: 16) {
-                        MultiSegmentRingView(
-                            segments: memSegs,
-                            lineWidth: 12,
-                            centerText: mem.map { String(format: "%.0f%%", $0.used_pct) } ?? "--",
-                            subtitle: mem?.pressure_level ?? "Normal",
-                            textColor: engine.theme.primaryText
-                        )
-                        .frame(width: 110, height: 110)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            statDot("App", OStatFmt.bytes(mem?.app_bytes ?? 0), engine.theme.accent)
-                            statDot("Wired", OStatFmt.bytes(mem?.wired_bytes ?? 0), engine.theme.secondary)
-                            statDot("Comp", OStatFmt.bytes(mem?.compressed_bytes ?? 0), Color(red: 0.96, green: 0.80, blue: 0.28))
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-            }
-            .frame(maxHeight: .infinity)
-            .focusSection()
-
-            // Row 2: Storage · Network · Thermal & Weather
-            HStack(spacing: 22) {
-                tvOverviewTile(title: "Storage", trailing: vol?.fs_type ?? "APFS", target: .storage, subTab: 0) {
-                    HStack(spacing: 18) {
-                        RingGauge(
-                            fraction: (vol?.used_pct ?? 0) / 100.0,
-                            lineWidth: 12,
-                            tint: Color(red: 0.30, green: 0.84, blue: 0.64),
-                            track: Color.white.opacity(0.10),
-                            valueText: vol.map { String(format: "%.0f%%", $0.used_pct) } ?? "--",
-                            label: "USED",
-                            textColor: engine.theme.primaryText
-                        )
-                        .frame(width: 110, height: 110)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(vol.map { "\(OStatFmt.bytes($0.free_bytes)) Free" } ?? "--")
-                                .font(.system(size: 21, weight: .bold))
-                                .foregroundStyle(engine.theme.primaryText)
-                                .lineLimit(1)
-                            Text(vol.map { "of \(OStatFmt.bytes($0.total_bytes)) total" } ?? "")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(engine.theme.secondaryText)
-                            Text("Space Map & Speed Test →")
                                 .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(Color(red: 0.30, green: 0.84, blue: 0.64))
+                                .foregroundStyle(engine.theme.accent)
+                                .lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
                 }
 
-                tvOverviewTile(title: "Network", trailing: s?.network.primary_interface ?? "en0", target: .network, subTab: 0) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("↓ \(OStatFmt.rate(s?.network.total_rx_bytes_per_sec ?? 0))")
-                                .font(.system(size: 19, weight: .bold, design: .monospaced))
-                                .foregroundStyle(engine.theme.accent)
-                            Spacer()
-                            Text("↑ \(OStatFmt.rate(s?.network.total_tx_bytes_per_sec ?? 0))")
-                                .font(.system(size: 19, weight: .bold, design: .monospaced))
-                                .foregroundStyle(engine.theme.secondary)
-                        }
-                        MirroredWaveformView(
-                            series: netSeries,
-                            topColor: engine.theme.accent,
-                            bottomColor: engine.theme.secondary,
-                            maxBars: 36
-                        )
-                        .frame(height: 100)
-                        .padding(6)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.28)))
-                    }
-                }
-
-                tvOverviewTile(title: "Thermal & Weather", trailing: engine.thermalLabel, target: .thermal, subTab: 0) {
-                    HStack(spacing: 18) {
+                tvOverviewTile(title: "Thermal", trailing: engine.thermalLabel, target: .thermal, subTab: 0) {
+                    HStack(spacing: 16) {
                         RingGauge(
-                            fraction: engine.thermalFraction,
-                            lineWidth: 12,
+                            fraction: max(0.08, engine.thermalFraction),
+                            lineWidth: 11,
                             tint: thermTint,
                             track: Color.white.opacity(0.10),
                             valueText: String(format: "%.0f%%", engine.thermalFraction * 100),
                             label: "THERM",
                             textColor: engine.theme.primaryText
                         )
-                        .frame(width: 110, height: 110)
+                        .frame(width: 96, height: 96)
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            if engine.weather.available {
-                                Text("\(engine.weather.location) · \(OStatFmt.temp(engine.weather.tempC, fahrenheit: engine.fahrenheit))")
-                                    .font(.system(size: 20, weight: .bold))
-                                    .foregroundStyle(engine.theme.primaryText)
-                                    .lineLimit(1)
-                                Text(engine.weather.condition)
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(engine.theme.secondaryText)
-                                    .lineLimit(1)
-                            } else {
-                                Text("Thermal: \(engine.thermalLabel)")
-                                    .font(.system(size: 20, weight: .bold))
-                                    .foregroundStyle(engine.theme.primaryText)
-                            }
-                            Text("Uptime: \(OStatFmt.uptime(s?.cpu.uptime_secs ?? 0))")
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(engine.thermalLabel)
+                                .font(.system(size: 22, weight: .bold))
+                                .foregroundStyle(thermTint)
+                                .lineLimit(1)
+                            Text(engine.metalGpuName)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(engine.theme.secondaryText)
+                                .lineLimit(1)
+                            Text("Up \(OStatFmt.uptime(s?.cpu.uptime_secs ?? 0))")
                                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(engine.theme.accent)
+                                .foregroundStyle(engine.theme.primaryText)
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
                 }
+
+                tvOverviewTile(
+                    title: engine.weather.available ? engine.weather.location : "Environment",
+                    trailing: engine.snapshot?.astronomy.moon_phase_name ?? "Local",
+                    target: .weather,
+                    subTab: 0
+                ) {
+                    TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                        let df: DateFormatter = {
+                            let d = DateFormatter()
+                            d.dateFormat = "HH:mm"
+                            return d
+                        }()
+                        HStack(spacing: 16) {
+                            Image(systemName: engine.weather.isDay ? "sun.max.fill" : "moon.stars.fill")
+                                .font(.system(size: 48))
+                                .foregroundStyle(sunCol)
+                                .shadow(color: sunCol.opacity(0.35), radius: 10)
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                    Text(engine.weather.available ? OStatFmt.temp(engine.weather.tempC, fahrenheit: engine.fahrenheit) : "--")
+                                        .font(.system(size: 38, weight: .bold, design: .rounded))
+                                        .foregroundStyle(engine.theme.primaryText)
+                                    Text(df.string(from: ctx.date))
+                                        .font(.system(size: 22, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(engine.theme.accent)
+                                }
+                                Text(engine.weather.available ? "\(engine.weather.condition) · H \(OStatFmt.temp(engine.weather.highC, fahrenheit: engine.fahrenheit)) / L \(OStatFmt.temp(engine.weather.lowC, fahrenheit: engine.fahrenheit))" : "Weather & Astronomy")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+            }
+            .frame(height: 180)
+            .focusSection()
+
+            // ROW 2: Wide Panoramic Live Waveforms (CPU & GPU · Network)
+            HStack(spacing: 18) {
+                tvOverviewTile(
+                    title: "CPU & GPU",
+                    trailing: s.map { String(format: "%.0f%% · %d Cores", $0.cpu.total_pct, max($0.cpu.logical_cores, ProcessInfo.processInfo.activeProcessorCount)) } ?? "--",
+                    target: .cpu,
+                    subTab: 0
+                ) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 18) {
+                            statDot("User", String(format: "%.0f%%", s?.cpu.user_pct ?? 0), engine.theme.accent)
+                            statDot("Sys", String(format: "%.0f%%", s?.cpu.system_pct ?? 0), engine.theme.secondary)
+                            Spacer()
+                            if let cpu = s?.cpu {
+                                Text(String(format: "Load %.2f · %.2f", cpu.load_1m, cpu.load_5m))
+                                    .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                            }
+                        }
+
+                        StackedHistogramView(
+                            series: cpuSeries,
+                            userColor: engine.theme.accent,
+                            sysColor: engine.theme.secondary,
+                            maxBars: 56
+                        )
+                        .frame(maxHeight: .infinity)
+                        .padding(8)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.28)))
+                    }
+                }
+
+                tvOverviewTile(
+                    title: "Network",
+                    trailing: [primIface?.name, primIface?.ipv4].compactMap { $0 }.joined(separator: " · "),
+                    target: .network,
+                    subTab: 0
+                ) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("↓ \(OStatFmt.rate(s?.network.total_rx_bytes_per_sec ?? 0))")
+                                .font(.system(size: 21, weight: .bold, design: .monospaced))
+                                .foregroundStyle(engine.theme.accent)
+                            Spacer()
+                            if let prim = primIface {
+                                Text("↓ \(OStatFmt.bytes(prim.total_rx_bytes)) · ↑ \(OStatFmt.bytes(prim.total_tx_bytes))")
+                                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.78)
+                            }
+                            Spacer()
+                            Text("↑ \(OStatFmt.rate(s?.network.total_tx_bytes_per_sec ?? 0))")
+                                .font(.system(size: 21, weight: .bold, design: .monospaced))
+                                .foregroundStyle(engine.theme.secondary)
+                        }
+
+                        MirroredWaveformView(
+                            series: netSeries,
+                            topColor: engine.theme.accent,
+                            bottomColor: engine.theme.secondary,
+                            maxBars: 56
+                        )
+                        .frame(maxHeight: .infinity)
+                        .padding(8)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.28)))
+                    }
+                }
             }
             .frame(maxHeight: .infinity)
+            .focusSection()
+
+            // ROW 3: Rich Memory & Storage Breakdowns with Full-Width Capacity Bars
+            HStack(spacing: 18) {
+                tvOverviewTile(
+                    title: "Memory",
+                    trailing: mem.map { "\(OStatFmt.bytes($0.used_bytes)) / \(OStatFmt.bytes($0.total_bytes))" } ?? "--",
+                    target: .memory,
+                    subTab: 0
+                ) {
+                    VStack(spacing: 14) {
+                        HStack(spacing: 22) {
+                            MultiSegmentRingView(
+                                segments: memSegs,
+                                lineWidth: 13,
+                                centerText: mem.map { String(format: "%.0f%%", $0.used_pct) } ?? "--",
+                                subtitle: mem?.pressure_level ?? "Normal",
+                                textColor: engine.theme.primaryText
+                            )
+                            .frame(width: 118, height: 118)
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 18) {
+                                    statDot("App", OStatFmt.bytes(mem?.app_bytes ?? 0), engine.theme.accent)
+                                    Spacer(minLength: 0)
+                                    statDot("Wired", OStatFmt.bytes(mem?.wired_bytes ?? 0), engine.theme.secondary)
+                                }
+                                HStack(spacing: 18) {
+                                    statDot("Comp", OStatFmt.bytes(mem?.compressed_bytes ?? 0), Color(red: 0.96, green: 0.80, blue: 0.28))
+                                    Spacer(minLength: 0)
+                                    statDot("Cache", OStatFmt.bytes(mem?.cached_files_bytes ?? 0), Color(red: 0.28, green: 0.84, blue: 0.64))
+                                }
+                                Text(mem.map { "Free / Available: \(OStatFmt.bytes($0.free_bytes)) · Page-ins \(String(format: "%.0f/s", $0.pageins_per_sec))" } ?? "")
+                                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        GeometryReader { geo in
+                            let w = geo.size.width
+                            HStack(spacing: 3) {
+                                RoundedRectangle(cornerRadius: 5).fill(engine.theme.accent).frame(width: max(6, w * CGFloat(appFrac)))
+                                RoundedRectangle(cornerRadius: 5).fill(engine.theme.secondary).frame(width: max(6, w * CGFloat(wiredFrac)))
+                                RoundedRectangle(cornerRadius: 5).fill(Color(red: 0.96, green: 0.80, blue: 0.28)).frame(width: max(6, w * CGFloat(compFrac)))
+                                RoundedRectangle(cornerRadius: 5).fill(Color(red: 0.28, green: 0.84, blue: 0.64)).frame(width: max(6, w * CGFloat(cacheFrac)))
+                                RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.10)).frame(maxWidth: .infinity)
+                            }
+                        }
+                        .frame(height: 14)
+                    }
+                }
+
+                tvOverviewTile(
+                    title: "Storage",
+                    trailing: vol.map { "\($0.name) · \($0.fs_type)" } ?? "APFS",
+                    target: .storage,
+                    subTab: 0
+                ) {
+                    VStack(spacing: 14) {
+                        HStack(spacing: 22) {
+                            RingGauge(
+                                fraction: volUsedFrac,
+                                lineWidth: 13,
+                                tint: Color(red: 0.30, green: 0.84, blue: 0.64),
+                                track: Color.white.opacity(0.10),
+                                valueText: vol.map { String(format: "%.0f%%", $0.used_pct) } ?? "--",
+                                label: "USED",
+                                textColor: engine.theme.primaryText
+                            )
+                            .frame(width: 118, height: 118)
+
+                            VStack(alignment: .leading, spacing: 7) {
+                                Text(vol.map { "\(OStatFmt.bytes($0.free_bytes)) Free" } ?? "--")
+                                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                                    .foregroundStyle(engine.theme.primaryText)
+                                    .lineLimit(1)
+                                Text(vol.map { "\(OStatFmt.bytes($0.used_bytes)) used of \(OStatFmt.bytes($0.total_bytes))" } ?? "")
+                                    .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                    .lineLimit(1)
+                                Text("Space Map · File Locks · Speed Test →")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(Color(red: 0.30, green: 0.84, blue: 0.64))
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.10))
+                                Capsule()
+                                    .fill(LinearGradient(colors: [engine.theme.accent, Color(red: 0.30, green: 0.84, blue: 0.64)], startPoint: .leading, endPoint: .trailing))
+                                    .frame(width: max(12, geo.size.width * CGFloat(volUsedFrac)))
+                            }
+                        }
+                        .frame(height: 14)
+                    }
+                }
+            }
+            .frame(height: 238)
             .focusSection()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -642,15 +757,12 @@ struct ModuleDetailView: View {
             onSelectModule?(target)
         } label: {
             GlassCard(theme: engine.theme, title: title, trailing: trailing) {
-                VStack(alignment: .leading, spacing: 0) {
-                    content()
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                content()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .ostatButtonStyle(cornerRadius: 24, focusScale: 1.03)
+        .ostatButtonStyle(cornerRadius: 24, focusScale: 1.02)
     }
     #endif
 
@@ -1032,21 +1144,95 @@ struct ModuleDetailView: View {
                 }
             }
             #if os(tvOS)
+            .frame(maxWidth: .infinity)
             .focusSection()
             #endif
 
-            if cpuSubTab == 1 {
-                activityMonitorSection
-            } else if cpuSubTab == 2 {
-                firstFiveMinutesTriageCard
-            } else if cpuSubTab == 3 {
-                systemBenchmarkSection
-            } else {
-                #if os(tvOS)
-                HStack(alignment: .top, spacing: 24) {
-                    VStack(spacing: 20) {
+            Group {
+                if cpuSubTab == 1 {
+                    activityMonitorSection
+                } else if cpuSubTab == 2 {
+                    firstFiveMinutesTriageCard
+                } else if cpuSubTab == 3 {
+                    systemBenchmarkSection
+                } else {
+                    #if os(tvOS)
+                    HStack(alignment: .top, spacing: 24) {
+                        VStack(spacing: 20) {
+                            cpuCard
+                            if let s = engine.snapshot {
+                                GlassCard(theme: engine.theme, title: "GPU & System", trailing: engine.metalGpuName) {
+                                    infoRow("Chip / Model", s.cpu.model_id)
+                                    infoRow("Load Average", String(format: "%.2f  %.2f  %.2f", s.cpu.load_1m, s.cpu.load_5m, s.cpu.load_15m))
+                                    infoRow("Uptime", OStatFmt.uptime(s.cpu.uptime_secs))
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        if let s = engine.snapshot {
+                            VStack(spacing: 20) {
+                                GlassCard(theme: engine.theme, title: "Per-Core Activity", trailing: "\(s.cpu.logical_cores) Cores") {
+                                    let colCount = s.cpu.cores.count <= 4 ? max(1, s.cpu.cores.count) : 3
+                                    let cols = Array(repeating: GridItem(.flexible(), spacing: 18), count: colCount)
+                                    LazyVGrid(columns: cols, spacing: 20) {
+                                        ForEach(s.cpu.cores) { c in
+                                            RingGauge(
+                                                fraction: c.total_pct / 100.0,
+                                                lineWidth: 8,
+                                                tint: c.is_efficiency ? engine.theme.accent : engine.theme.secondary,
+                                                track: Color.white.opacity(0.12),
+                                                valueText: String(format: "%.0f%%", c.total_pct),
+                                                label: c.is_efficiency ? "E\(c.index)" : "P\(c.index)",
+                                                textColor: engine.theme.primaryText
+                                            )
+                                            .frame(width: 96, height: 96)
+                                        }
+                                    }
+                                    HStack {
+                                        Label("Performance (\(s.cpu.performance_cores))", systemImage: "circle.fill")
+                                            .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.secondary)
+                                        Spacer()
+                                        Label("Efficiency (\(s.cpu.efficiency_cores))", systemImage: "circle.fill")
+                                            .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.accent)
+                                    }
+                                    .padding(.top, 8)
+                                }
+                                compactProcessPreviewCard
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    #else
+                    VStack(spacing: 14) {
                         cpuCard
                         if let s = engine.snapshot {
+                            GlassCard(theme: engine.theme, title: "Per-Core Activity", trailing: "\(s.cpu.logical_cores) Cores") {
+                                let colCount = s.cpu.cores.count == 6 ? 3 : (s.cpu.cores.count <= 4 ? s.cpu.cores.count : 4)
+                                let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: max(1, colCount))
+                                LazyVGrid(columns: cols, spacing: 12) {
+                                    ForEach(s.cpu.cores) { c in
+                                        RingGauge(
+                                            fraction: c.total_pct / 100.0,
+                                            lineWidth: 5,
+                                            tint: c.is_efficiency ? engine.theme.accent : engine.theme.secondary,
+                                            track: Color.white.opacity(0.10),
+                                            valueText: String(format: "%.0f", c.total_pct),
+                                            label: c.is_efficiency ? "E\(c.index)" : "P\(c.index)",
+                                            textColor: engine.theme.primaryText
+                                        )
+                                        .frame(width: 56, height: 56)
+                                    }
+                                }
+                                HStack {
+                                    Label("Performance (\(s.cpu.performance_cores))", systemImage: "circle.fill")
+                                        .font(.caption2).foregroundStyle(engine.theme.secondary)
+                                    Spacer()
+                                    Label("Efficiency (\(s.cpu.efficiency_cores))", systemImage: "circle.fill")
+                                        .font(.caption2).foregroundStyle(engine.theme.accent)
+                                }
+                            }
+                            compactProcessPreviewCard
                             GlassCard(theme: engine.theme, title: "GPU & System", trailing: engine.metalGpuName) {
                                 infoRow("Chip / Model", s.cpu.model_id)
                                 infoRow("Load Average", String(format: "%.2f  %.2f  %.2f", s.cpu.load_1m, s.cpu.load_5m, s.cpu.load_15m))
@@ -1054,80 +1240,13 @@ struct ModuleDetailView: View {
                             }
                         }
                     }
-                    .frame(maxWidth: .infinity)
-
-                    if let s = engine.snapshot {
-                        VStack(spacing: 20) {
-                            GlassCard(theme: engine.theme, title: "Per-Core Activity", trailing: "\(s.cpu.logical_cores) Cores") {
-                                let colCount = s.cpu.cores.count <= 4 ? max(1, s.cpu.cores.count) : 3
-                                let cols = Array(repeating: GridItem(.flexible(), spacing: 18), count: colCount)
-                                LazyVGrid(columns: cols, spacing: 20) {
-                                    ForEach(s.cpu.cores) { c in
-                                        RingGauge(
-                                            fraction: c.total_pct / 100.0,
-                                            lineWidth: 8,
-                                            tint: c.is_efficiency ? engine.theme.accent : engine.theme.secondary,
-                                            track: Color.white.opacity(0.12),
-                                            valueText: String(format: "%.0f%%", c.total_pct),
-                                            label: c.is_efficiency ? "E\(c.index)" : "P\(c.index)",
-                                            textColor: engine.theme.primaryText
-                                        )
-                                        .frame(width: 96, height: 96)
-                                    }
-                                }
-                                HStack {
-                                    Label("Performance (\(s.cpu.performance_cores))", systemImage: "circle.fill")
-                                        .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.secondary)
-                                    Spacer()
-                                    Label("Efficiency (\(s.cpu.efficiency_cores))", systemImage: "circle.fill")
-                                        .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.accent)
-                                }
-                                .padding(.top, 8)
-                            }
-                            compactProcessPreviewCard
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
+                    #endif
                 }
-                #else
-                VStack(spacing: 14) {
-                    cpuCard
-                    if let s = engine.snapshot {
-                        GlassCard(theme: engine.theme, title: "Per-Core Activity", trailing: "\(s.cpu.logical_cores) Cores") {
-                            let colCount = s.cpu.cores.count == 6 ? 3 : (s.cpu.cores.count <= 4 ? s.cpu.cores.count : 4)
-                            let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: max(1, colCount))
-                            LazyVGrid(columns: cols, spacing: 12) {
-                                ForEach(s.cpu.cores) { c in
-                                    RingGauge(
-                                        fraction: c.total_pct / 100.0,
-                                        lineWidth: 5,
-                                        tint: c.is_efficiency ? engine.theme.accent : engine.theme.secondary,
-                                        track: Color.white.opacity(0.10),
-                                        valueText: String(format: "%.0f", c.total_pct),
-                                        label: c.is_efficiency ? "E\(c.index)" : "P\(c.index)",
-                                        textColor: engine.theme.primaryText
-                                    )
-                                    .frame(width: 56, height: 56)
-                                }
-                            }
-                            HStack {
-                                Label("Performance (\(s.cpu.performance_cores))", systemImage: "circle.fill")
-                                    .font(.caption2).foregroundStyle(engine.theme.secondary)
-                                Spacer()
-                                Label("Efficiency (\(s.cpu.efficiency_cores))", systemImage: "circle.fill")
-                                    .font(.caption2).foregroundStyle(engine.theme.accent)
-                            }
-                        }
-                        compactProcessPreviewCard
-                        GlassCard(theme: engine.theme, title: "GPU & System", trailing: engine.metalGpuName) {
-                            infoRow("Chip / Model", s.cpu.model_id)
-                            infoRow("Load Average", String(format: "%.2f  %.2f  %.2f", s.cpu.load_1m, s.cpu.load_5m, s.cpu.load_15m))
-                            infoRow("Uptime", OStatFmt.uptime(s.cpu.uptime_secs))
-                        }
-                    }
-                }
-                #endif
             }
+            #if os(tvOS)
+            .frame(maxWidth: .infinity)
+            .focusSection()
+            #endif
         }
     }
 
@@ -1680,27 +1799,33 @@ struct ModuleDetailView: View {
             }
             #endif
 
-            if storageSubTab == 0 {
-                #if os(tvOS)
-                HStack(alignment: .top, spacing: 24) {
-                    VStack(spacing: 16) {
-                        storageCard
-                        ssdSmartHealthCard
-                    }.frame(maxWidth: .infinity)
-                    grossStorageBreakdownCard.frame(maxWidth: .infinity)
+            Group {
+                if storageSubTab == 0 {
+                    #if os(tvOS)
+                    HStack(alignment: .top, spacing: 24) {
+                        VStack(spacing: 16) {
+                            storageCard
+                            ssdSmartHealthCard
+                        }.frame(maxWidth: .infinity)
+                        grossStorageBreakdownCard.frame(maxWidth: .infinity)
+                    }
+                    #else
+                    storageCard
+                    grossStorageBreakdownCard
+                    ssdSmartHealthCard
+                    #endif
+                } else if storageSubTab == 1 {
+                    spaceMapSection
+                } else if storageSubTab == 2 {
+                    networkInspectorSection(isPorts: false)
+                } else {
+                    diskSpeedTestSection
                 }
-                #else
-                storageCard
-                grossStorageBreakdownCard
-                ssdSmartHealthCard
-                #endif
-            } else if storageSubTab == 1 {
-                spaceMapSection
-            } else if storageSubTab == 2 {
-                networkInspectorSection(isPorts: false)
-            } else {
-                diskSpeedTestSection
             }
+            #if os(tvOS)
+            .frame(maxWidth: .infinity)
+            .focusSection()
+            #endif
         }
         #if !os(tvOS)
         .sheet(isPresented: $showFullscreenTreemap) {
@@ -3568,20 +3693,26 @@ struct ModuleDetailView: View {
             }
             #endif
 
-            switch networkSubTab {
-            case 0:
-                networkTrafficView
-            case 1:
-                networkInfoAnalyzerView
-            case 2:
-                networkLanDiscoveryView
-            case 3:
-                networkToolsQueryView
-            case 4:
-                networkSpeedTestView
-            default:
-                networkInspectorSection(isPorts: true)
+            Group {
+                switch networkSubTab {
+                case 0:
+                    networkTrafficView
+                case 1:
+                    networkInfoAnalyzerView
+                case 2:
+                    networkLanDiscoveryView
+                case 3:
+                    networkToolsQueryView
+                case 4:
+                    networkSpeedTestView
+                default:
+                    networkInspectorSection(isPorts: true)
+                }
             }
+            #if os(tvOS)
+            .frame(maxWidth: .infinity)
+            .focusSection()
+            #endif
         }
         #if !os(tvOS)
         .sheet(isPresented: Binding(
@@ -5295,6 +5426,7 @@ struct ModuleDetailView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.08)))
+                    .focusSection()
 
                     // Tool Switcher
                     HStack(spacing: 6) {
@@ -5315,6 +5447,7 @@ struct ModuleDetailView: View {
                             .ostatButtonStyle()
                         }
                     }
+                    .focusSection()
 
                     // Tool-Specific Controls
                     if netToolKind == 0 {
@@ -7080,6 +7213,7 @@ struct ModuleDetailView: View {
                     }
                     .ostatButtonStyle()
                 }
+                .focusSection()
 
                 HStack(alignment: .top, spacing: 24) {
                     GlassCard(theme: engine.theme, title: "MAC Address Lookup", trailing: "IEEE OUI") {
@@ -7266,6 +7400,7 @@ struct ModuleDetailView: View {
                     }
                     .ostatButtonStyle()
                 }
+                .focusSection()
 
                 HStack(alignment: .top, spacing: 22) {
                     // Left Column: CIDR Input + Network Summary + Supernet/Member Test
