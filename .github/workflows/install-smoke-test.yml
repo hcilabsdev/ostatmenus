@@ -1,0 +1,161 @@
+name: Install Smoke Tests (macOS, Windows, Linux)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version to test (without leading v)"
+        required: false
+        default: "0.3.2"
+
+jobs:
+  macos-installs:
+    name: macOS (Homebrew Cask + Formula)
+    runs-on: macos-latest
+    steps:
+      - name: Tap Homebrew repository
+        run: brew tap hcilabsdev/ostatmenus
+
+      - name: Test Homebrew Cask (notarized DMG + Gatekeeper + CLI + MCP)
+        run: |
+          brew install --cask hcilabsdev/ostatmenus/openstatmenus
+          spctl -a -vvv -t exec /Applications/OStatMenus.app
+          /opt/homebrew/bin/ostatmenus snapshot --json | head -c 300
+          echo ""
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"1.0"}}}' \
+            | /opt/homebrew/bin/ostatmenus mcp --redact --read-only | grep -q '"protocolVersion"'
+          /opt/homebrew/bin/ostatmenus skills print | grep -q 'name: openstatmenus'
+          brew uninstall --cask hcilabsdev/ostatmenus/openstatmenus
+
+      - name: Test Homebrew Formula (source build + brew test)
+        run: |
+          brew install hcilabsdev/ostatmenus/ostatmenus
+          brew test hcilabsdev/ostatmenus/ostatmenus
+          ostatmenus snapshot --json | head -c 300
+          echo ""
+          brew uninstall hcilabsdev/ostatmenus/ostatmenus
+
+  windows-installs:
+    name: Windows (Direct EXE + Chocolatey + Scoop + Crates.io)
+    runs-on: windows-latest
+    shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test Direct GitHub Release x64 EXE + SHA256 + CLI + MCP
+        env:
+          VER: ${{ inputs.version || '0.3.2' }}
+        run: |
+          $url = "https://github.com/hcilabsdev/ostatmenus/releases/download/v$env:VER/OpenStatMenus-v$env:VER-windows-x64.exe"
+          $sumsUrl = "https://github.com/hcilabsdev/ostatmenus/releases/download/v$env:VER/SHA256SUMS.txt"
+          Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\ostatmenus-direct.exe"
+          $sums = (Invoke-WebRequest -Uri $sumsUrl).Content
+          $expected = ($sums -split "`n" | Where-Object { $_ -match "OpenStatMenus-v$env:VER-windows-x64\.exe" } | Select-Object -First 1).Trim().Split()[0].ToLower()
+          $actual = (Get-FileHash "$env:TEMP\ostatmenus-direct.exe" -Algorithm SHA256).Hash.ToLower()
+          Write-Host "Expected SHA256: $expected"
+          Write-Host "Actual   SHA256: $actual"
+          if ($actual -ne $expected) { throw "SHA256 mismatch!" }
+          & "$env:TEMP\ostatmenus-direct.exe" snapshot --json | Select-Object -First 15
+          $mcpReq = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"1.0"}}}'
+          $mcpResp = $mcpReq | & "$env:TEMP\ostatmenus-direct.exe" mcp --redact --read-only
+          Write-Host $mcpResp
+          if ($mcpResp -notmatch '"protocolVersion"') { throw "MCP initialize failed!" }
+
+      - name: Test Chocolatey (choco pack + choco install + run + uninstall)
+        run: |
+          choco pack packaging/chocolatey/openstatmenus.nuspec --outputdirectory "$env:TEMP\choco-out"
+          choco install openstatmenus --source "$env:TEMP\choco-out" -y --no-progress
+          $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+          Get-Command ostatmenus
+          ostatmenus snapshot --json | Select-Object -First 15
+          ostatmenus skills print | Select-Object -First 5
+          choco uninstall openstatmenus -y --no-progress
+
+      - name: Test Scoop (live hcilabsdev/scoop-ostatmenus bucket)
+        run: |
+          if (-not (Get-Command scoop -ErrorAction SilentlyContinue)) {
+            Invoke-RestMethod -Uri https://get.scoop.sh -OutFile "$env:TEMP\install-scoop.ps1"
+            & "$env:TEMP\install-scoop.ps1" -RunAsAdmin
+            $env:Path = "$env:USERPROFILE\scoop\shims;$env:Path"
+          }
+          scoop bucket add ostatmenus https://github.com/hcilabsdev/scoop-ostatmenus
+          scoop install ostatmenus/openstatmenus
+          $scoopExe = "$env:USERPROFILE\scoop\shims\ostatmenus.exe"
+          & $scoopExe snapshot --json | Select-Object -First 15
+          scoop uninstall openstatmenus
+
+      - name: Test Crates.io (cargo install ostat-app)
+        env:
+          VER: ${{ inputs.version || '0.3.2' }}
+        run: |
+          cargo install ostat-app --version $env:VER --locked --root "$env:TEMP\crates-win"
+          & "$env:TEMP\crates-win\bin\ostatmenus.exe" snapshot --json | Select-Object -First 15
+
+  linux-installs:
+    name: Linux (Tarball + Crates.io + .deb + Homebrew + GNOME)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test Direct Linux Source Tarball + SHA256 + AUR Layout
+        env:
+          VER: ${{ inputs.version || '0.3.2' }}
+        run: |
+          curl -fSL -o /tmp/src.tar.gz "https://github.com/hcilabsdev/ostatmenus/releases/download/v${VER}/OpenStatMenus-v${VER}-linux-gnome-src.tar.gz"
+          curl -fSL -o /tmp/SHA256SUMS.txt "https://github.com/hcilabsdev/ostatmenus/releases/download/v${VER}/SHA256SUMS.txt"
+          expected=$(grep "OpenStatMenus-v${VER}-linux-gnome-src.tar.gz" /tmp/SHA256SUMS.txt | awk '{print $1}')
+          actual=$(sha256sum /tmp/src.tar.gz | awk '{print $1}')
+          echo "Expected: $expected"
+          echo "Actual:   $actual"
+          test "$expected" = "$actual"
+          mkdir -p /tmp/src-extract
+          tar -xzf /tmp/src.tar.gz -C /tmp/src-extract
+          ls -la /tmp/src-extract
+          test -f "/tmp/src-extract/OpenStatMenus-v${VER}/Cargo.toml"
+          test -f "/tmp/src-extract/OpenStatMenus-v${VER}/gnome-extension/ostatmenus@ostatmenus.org/metadata.json"
+
+      - name: Test Crates.io (cargo install ostat-app) + CLI + MCP
+        env:
+          VER: ${{ inputs.version || '0.3.2' }}
+        run: |
+          cargo install ostat-app --version "$VER" --locked --root /tmp/crates-linux
+          /tmp/crates-linux/bin/ostatmenus snapshot --json | head -c 300
+          echo ""
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"1.0"}}}' \
+            | /tmp/crates-linux/bin/ostatmenus mcp --redact --read-only | grep -q '"protocolVersion"'
+          /tmp/crates-linux/bin/ostatmenus skills print | grep -q 'name: openstatmenus'
+
+      - name: Test .deb Package (build + apt install + run + remove)
+        env:
+          VER: ${{ inputs.version || '0.3.2' }}
+        run: |
+          ./packaging/deb/build_deb.sh "$VER" amd64 /tmp/crates-linux/bin/ostatmenus
+          sudo apt-get update -qq
+          sudo apt-get install -y "./dist/openstatmenus_${VER}_amd64.deb"
+          /usr/bin/ostatmenus snapshot --json | head -c 300
+          echo ""
+          test -f /usr/share/applications/openstatmenus.desktop
+          test -f /usr/share/gnome-shell/extensions/ostatmenus@ostatmenus.org/metadata.json
+          sudo apt-get remove -y openstatmenus
+
+      - name: Test GNOME Shell Extension Bundle
+        run: |
+          ./scripts/pack_gnome_ego.sh
+          python3 -c '
+          import json, zipfile
+          with zipfile.ZipFile("dist/ostatmenus@ostatmenus.org.shell-extension.zip") as z:
+              names = set(z.namelist())
+              assert {"metadata.json", "extension.js", "prefs.js", "drawing.js", "stylesheet.css", "icon.png"} <= names, names
+              meta = json.loads(z.read("metadata.json").decode())
+              assert meta["uuid"] == "ostatmenus@ostatmenus.org"
+              assert "48" in meta["shell-version"]
+              print("GNOME bundle OK:", meta["name"], meta["shell-version"])
+          '
+
+      - name: Test Linux Homebrew Formula (hcilabsdev/ostatmenus/ostatmenus)
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew tap hcilabsdev/ostatmenus
+          brew install hcilabsdev/ostatmenus/ostatmenus
+          brew test hcilabsdev/ostatmenus/ostatmenus
+          brew uninstall ostatmenus
