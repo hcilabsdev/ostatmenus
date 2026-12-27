@@ -61,6 +61,20 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+IDENTITY="${OSTAT_CODESIGN_IDENTITY:-}"
+if [ -z "$IDENTITY" ]; then
+    IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+        | sed -n 's/.*"Developer ID Application: \([^"]*\)".*/Developer ID Application: \1/p' \
+        | head -n 1 || true)"
+fi
+
+if [ -n "$IDENTITY" ]; then
+    echo "Signing $APP_DIR with Hardened Runtime ($IDENTITY)..."
+    codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$APP_DIR"
+    codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+else
+    echo "Ad-hoc signing $APP_DIR (no Developer ID Application identity found)..."
+    codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+fi
 
 echo "Done! Launch with: open \"$APP_DIR\""
