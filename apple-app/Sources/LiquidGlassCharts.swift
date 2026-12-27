@@ -574,37 +574,57 @@ struct SankeyDiagramView: View {
 
                 // Interactive filter chips to isolate any Process node's ribbons
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: {
+                        #if os(tvOS)
+                        return 10
+                        #else
+                        return 6
+                        #endif
+                    }()) {
                         Button {
                             selectedNode = nil
                         } label: {
                             Text("All")
+                                #if os(tvOS)
+                                .font(.system(size: 15, weight: .bold))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                #else
                                 .font(.system(size: 11, weight: .semibold))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(Capsule().fill(selectedNode == nil ? theme.accent : Color.white.opacity(0.08)))
-                                .foregroundStyle(selectedNode == nil ? .white : theme.secondaryText)
+                                #endif
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .background(Capsule().fill(selectedNode == nil ? theme.accent : Color.white.opacity(0.09)))
+                                .foregroundStyle(selectedNode == nil ? .white : theme.primaryText)
                         }
-                        .buttonStyle(.plain)
+                        .ostatButtonStyle()
                         ForEach(layout.leftNodes, id: \.0) { name, _ in
                             let on = selectedNode == name
                             Button {
                                 selectedNode = on ? nil : name
                             } label: {
                                 Text(name)
+                                    #if os(tvOS)
+                                    .font(.system(size: 15, weight: .bold))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    #else
                                     .font(.system(size: 11, weight: .semibold))
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
-                                    .background(Capsule().fill(on ? theme.accent : Color.white.opacity(0.08)))
-                                    .foregroundStyle(on ? .white : theme.secondaryText)
+                                    #endif
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .background(Capsule().fill(on ? theme.accent : Color.white.opacity(0.09)))
+                                    .foregroundStyle(on ? .white : theme.primaryText)
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                         }
                     }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 2)
                 }
 
                 // Clear readable summary when a node is selected
@@ -612,10 +632,18 @@ struct SankeyDiagramView: View {
                     let matched = layout.activeFlows.filter { $0.source == sel || $0.target == sel }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("\(sel) → \(matched.count) connected")
+                            #if os(tvOS)
+                            .font(.system(size: 15, weight: .bold))
+                            #else
                             .font(.system(size: 11, weight: .bold))
+                            #endif
                             .foregroundStyle(theme.accent)
                         Text(matched.map(\.target).joined(separator: "  ·  "))
+                            #if os(tvOS)
+                            .font(.system(size: 14, design: .monospaced))
+                            #else
                             .font(.system(size: 10.5, design: .monospaced))
+                            #endif
                             .foregroundStyle(theme.secondaryText)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -675,38 +703,93 @@ struct StorageBreakdownBarView: View {
                         .fill(Color.white.opacity(theme.isLight ? 0.4 : 0.10))
                 )
             }
-            .frame(height: 18)
+            .frame(height: {
+                #if os(tvOS)
+                return 24
+                #else
+                return 18
+                #endif
+            }())
 
             // Clean 2-column legend grid
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: {
+                #if os(tvOS)
+                return 14
+                #else
+                return 8
+                #endif
+            }()) {
                 ForEach(breakdown.categories) { cat in
-                    HStack(spacing: 6) {
+                    let dispLabel: String = {
+                        #if os(tvOS)
+                        return cat.label.replacingOccurrences(of: "iOS System", with: "tvOS System")
+                        #else
+                        return cat.label
+                        #endif
+                    }()
+                    HStack(spacing: {
+                        #if os(tvOS)
+                        return 10
+                        #else
+                        return 6
+                        #endif
+                    }()) {
                         Circle()
                             .fill(StorageCategoryPalette.color(for: cat.label))
+                            #if os(tvOS)
+                            .frame(width: 12, height: 12)
+                            #else
                             .frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(cat.label)
+                            #endif
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(dispLabel)
+                                #if os(tvOS)
+                                .font(.system(size: 18, weight: .bold))
+                                #else
                                 .font(.system(size: 11, weight: .semibold))
+                                #endif
                                 .lineLimit(1)
                             Text("\(OStatFmt.bytes(cat.bytes)) · \(String(format: "%.1f%%", cat.pct))")
+                                #if os(tvOS)
+                                .font(.system(size: 15, weight: .medium, design: .monospaced))
+                                #else
                                 .font(.system(size: 10, design: .monospaced))
+                                #endif
                                 .foregroundStyle(theme.secondaryText)
                                 .lineLimit(1)
                         }
                     }
                 }
                 // Free space entry
-                HStack(spacing: 6) {
+                HStack(spacing: {
+                    #if os(tvOS)
+                    return 10
+                    #else
+                    return 6
+                    #endif
+                }()) {
                     Circle()
                         .fill(Color.white.opacity(0.28))
+                        #if os(tvOS)
+                        .frame(width: 12, height: 12)
+                        #else
                         .frame(width: 8, height: 8)
-                    VStack(alignment: .leading, spacing: 1) {
+                        #endif
+                    VStack(alignment: .leading, spacing: 2) {
                         Text("Free Space")
+                            #if os(tvOS)
+                            .font(.system(size: 18, weight: .bold))
+                            #else
                             .font(.system(size: 11, weight: .semibold))
+                            #endif
                             .lineLimit(1)
                         let freePct = (Double(breakdown.free_bytes) / total) * 100.0
                         Text("\(OStatFmt.bytes(breakdown.free_bytes)) · \(String(format: "%.1f%%", freePct))")
+                            #if os(tvOS)
+                            .font(.system(size: 15, weight: .medium, design: .monospaced))
+                            #else
                             .font(.system(size: 10, design: .monospaced))
+                            #endif
                             .foregroundStyle(theme.secondaryText)
                             .lineLimit(1)
                     }

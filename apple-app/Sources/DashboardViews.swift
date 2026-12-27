@@ -1173,20 +1173,22 @@ struct ModuleDetailView: View {
                         if let s = engine.snapshot {
                             VStack(spacing: 20) {
                                 GlassCard(theme: engine.theme, title: "Per-Core Activity", trailing: "\(s.cpu.logical_cores) Cores") {
-                                    let colCount = s.cpu.cores.count <= 4 ? max(1, s.cpu.cores.count) : 3
-                                    let cols = Array(repeating: GridItem(.flexible(), spacing: 18), count: colCount)
-                                    LazyVGrid(columns: cols, spacing: 20) {
+                                    let manyCores = s.cpu.cores.count > 8
+                                    let colCount = manyCores ? 6 : (s.cpu.cores.count <= 4 ? max(1, s.cpu.cores.count) : 3)
+                                    let ringSz: CGFloat = manyCores ? 64 : 88
+                                    let cols = Array(repeating: GridItem(.flexible(), spacing: manyCores ? 12 : 16), count: colCount)
+                                    LazyVGrid(columns: cols, spacing: manyCores ? 14 : 18) {
                                         ForEach(s.cpu.cores) { c in
                                             RingGauge(
                                                 fraction: c.total_pct / 100.0,
-                                                lineWidth: 8,
+                                                lineWidth: manyCores ? 6 : 8,
                                                 tint: c.is_efficiency ? engine.theme.accent : engine.theme.secondary,
                                                 track: Color.white.opacity(0.12),
                                                 valueText: String(format: "%.0f%%", c.total_pct),
                                                 label: c.is_efficiency ? "E\(c.index)" : "P\(c.index)",
                                                 textColor: engine.theme.primaryText
                                             )
-                                            .frame(width: 96, height: 96)
+                                            .frame(width: ringSz, height: ringSz)
                                         }
                                     }
                                     HStack {
@@ -1196,7 +1198,7 @@ struct ModuleDetailView: View {
                                         Label("Efficiency (\(s.cpu.efficiency_cores))", systemImage: "circle.fill")
                                             .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.accent)
                                     }
-                                    .padding(.top, 8)
+                                    .padding(.top, 6)
                                 }
                                 compactProcessPreviewCard
                             }
@@ -1272,25 +1274,45 @@ struct ModuleDetailView: View {
             } else {
                 VStack(spacing: 8) {
                     ForEach(top) { p in
-                        HStack(spacing: 8) {
+                        HStack(spacing: 10) {
                             Circle()
                                 .fill((p.state == "Running" || p.cpu_pct >= 0.5) ? Color(red: 0.28, green: 0.86, blue: 0.56) : engine.theme.secondaryText.opacity(0.5))
+                                #if os(tvOS)
+                                .frame(width: 10, height: 10)
+                                #else
                                 .frame(width: 6, height: 6)
-                            VStack(alignment: .leading, spacing: 1) {
+                                #endif
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(p.name)
+                                    #if os(tvOS)
+                                    .font(.system(size: 17, weight: .bold))
+                                    #else
                                     .font(.system(size: 12, weight: .semibold))
+                                    #endif
                                     .lineLimit(1)
-                                Text("PID \(p.pid) · \(p.threads)t · \(formatCpuTime(p.cpu_time_secs ?? 0))")
+                                Text("PID \(String(p.pid)) · \(p.threads)t · \(formatCpuTime(p.cpu_time_secs ?? 0))")
+                                    #if os(tvOS)
+                                    .font(.system(size: 14, design: .monospaced))
+                                    #else
                                     .font(.system(size: 9.5, design: .monospaced))
+                                    #endif
                                     .foregroundStyle(engine.theme.secondaryText)
                             }
                             Spacer()
-                            VStack(alignment: .trailing, spacing: 1) {
+                            VStack(alignment: .trailing, spacing: 2) {
                                 Text(String(format: "%.1f%%", p.cpu_pct))
+                                    #if os(tvOS)
+                                    .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                    #else
                                     .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                    #endif
                                     .foregroundStyle(p.cpu_pct >= 20 ? Color.orange : engine.theme.accent)
                                 Text(OStatFmt.bytes(p.memory_bytes))
+                                    #if os(tvOS)
+                                    .font(.system(size: 14, design: .monospaced))
+                                    #else
                                     .font(.system(size: 9.5, design: .monospaced))
+                                    #endif
                                     .foregroundStyle(engine.theme.secondaryText)
                             }
                         }
@@ -1300,21 +1322,36 @@ struct ModuleDetailView: View {
                     } label: {
                         HStack {
                             Text("Open Full Activity Monitor")
+                                #if os(tvOS)
+                                .font(.system(size: 17, weight: .bold))
+                                #else
                                 .font(.system(size: 12, weight: .semibold))
+                                #endif
                             Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                            Image(systemName: "chevron.right")
+                                #if os(tvOS)
+                                .font(.system(size: 16, weight: .bold))
+                                #else
+                                .font(.system(size: 11, weight: .bold))
+                                #endif
                         }
+                        #if os(tvOS)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        #else
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(engine.theme.accent.opacity(0.15)))
+                        #endif
+                        .background(RoundedRectangle(cornerRadius: 12).fill(engine.theme.accent.opacity(0.18)))
                         .foregroundStyle(engine.theme.accent)
                     }
-                    .ostatButtonStyle()
+                    .ostatButtonStyle(cornerRadius: 12, focusScale: 1.02)
                 }
             }
         }
     }
 
+    @ViewBuilder
     private var activityMonitorSection: some View {
         let procs = engine.snapshot?.processes
         let rawList: [ProcessEntry] = {
@@ -1327,7 +1364,152 @@ struct ModuleDetailView: View {
             }
         }()
         let appProc = procs?.top_cpu.first
-        return VStack(spacing: 14) {
+        #if os(tvOS)
+        let selectedProc = rawList.first(where: { $0.id == expandedProcId }) ?? rawList.first
+        HStack(alignment: .top, spacing: 22) {
+            // Left Column: Summary + Sort Controls + Selected Process/Thread Inspector
+            VStack(spacing: 18) {
+                GlassCard(
+                    theme: engine.theme,
+                    title: "Activity Monitor",
+                    trailing: procs.map { "\($0.total_processes) proc · \($0.total_threads) thr" } ?? "—"
+                ) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let app = appProc {
+                            HStack(spacing: 12) {
+                                benchMetricPill("Footprint", OStatFmt.bytes(app.memory_bytes))
+                                benchMetricPill("App CPU", String(format: "%.1f%%", app.cpu_pct))
+                            }
+                        }
+                        Text("Sort By")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(engine.theme.secondaryText)
+                        HStack(spacing: 8) {
+                            ForEach([(0, "CPU %"), (1, "Size"), (2, "Threads"), (3, "Time")], id: \.0) { idx, lbl in
+                                let on = procSort == idx
+                                Button { procSort = idx } label: {
+                                    Text(lbl)
+                                        .font(.system(size: 16, weight: .bold))
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 10)
+                                        .background(Capsule().fill(on ? engine.theme.accent : Color.white.opacity(0.08)))
+                                        .foregroundStyle(on ? .white : engine.theme.primaryText)
+                                }
+                                .ostatButtonStyle()
+                            }
+                        }
+                        .focusSection()
+                    }
+                }
+
+                if let sel = selectedProc {
+                    GlassCard(theme: engine.theme, title: "Selected Inspector", trailing: "ID \(String(sel.pid))") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(sel.name)
+                                .font(.system(size: 22, weight: .bold))
+                                .foregroundStyle(engine.theme.primaryText)
+                                .lineLimit(1)
+                            Divider().opacity(0.18)
+                            infoRow("State & Arch", "\(sel.state ?? "Active") · \(sel.arch ?? "Apple")")
+                            infoRow("CPU Usage", String(format: "%.1f%%", sel.cpu_pct))
+                            infoRow("Physical Size", OStatFmt.bytes(sel.memory_bytes))
+                            if let virt = sel.virtual_bytes, virt > 0 {
+                                infoRow("Virtual Memory", OStatFmt.bytes(virt))
+                            }
+                            infoRow("Threads · User", "\(sel.threads) · \(sel.user ?? "mobile")")
+                            infoRow("CPU Time", formatCpuTime(sel.cpu_time_secs ?? 0))
+                        }
+                    }
+                }
+            }
+            .frame(width: 520)
+            .focusSection()
+
+            // Right Column: Scrollable & Focusable Process/Thread List (ZERO cutoff!)
+            GlassCard(
+                theme: engine.theme,
+                title: "Processes & Mach Threads",
+                trailing: "Select row to inspect"
+            ) {
+                VStack(spacing: 10) {
+                    HStack {
+                        Text("PROCESS / THREAD")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(engine.theme.secondaryText)
+                        Spacer()
+                        Text("CPU%")
+                            .font(.system(size: 14, weight: .bold, design: .monospaced))
+                            .foregroundStyle(engine.theme.secondaryText)
+                            .frame(width: 78, alignment: .trailing)
+                        Text("SIZE")
+                            .font(.system(size: 14, weight: .bold, design: .monospaced))
+                            .foregroundStyle(engine.theme.secondaryText)
+                            .frame(width: 104, alignment: .trailing)
+                        Text("TIME")
+                            .font(.system(size: 14, weight: .bold, design: .monospaced))
+                            .foregroundStyle(engine.theme.secondaryText)
+                            .frame(width: 76, alignment: .trailing)
+                    }
+                    .padding(.horizontal, 14)
+
+                    ScrollView(.vertical, showsIndicators: true) {
+                        LazyVStack(spacing: 8) {
+                            ForEach(rawList) { p in
+                                let isSel = selectedProc?.id == p.id
+                                let running = p.state == "Running" || p.cpu_pct >= 0.5
+                                Button {
+                                    expandedProcId = p.id
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Circle()
+                                            .fill(running ? Color(red: 0.28, green: 0.86, blue: 0.56) : engine.theme.secondaryText.opacity(0.45))
+                                            .frame(width: 10, height: 10)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(p.name)
+                                                .font(.system(size: 17, weight: .bold))
+                                                .foregroundStyle(engine.theme.primaryText)
+                                                .lineLimit(1)
+                                            Text("ID \(String(p.pid)) · \(p.threads)t · \(p.state ?? "Active")")
+                                                .font(.system(size: 14, design: .monospaced))
+                                                .foregroundStyle(engine.theme.secondaryText)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 8)
+                                        Text(String(format: "%.1f%%", p.cpu_pct))
+                                            .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(p.cpu_pct >= 20 ? Color.orange : engine.theme.primaryText)
+                                            .frame(width: 78, alignment: .trailing)
+                                        Text(OStatFmt.bytes(p.memory_bytes))
+                                            .font(.system(size: 16, design: .monospaced))
+                                            .foregroundStyle(engine.theme.primaryText)
+                                            .frame(width: 104, alignment: .trailing)
+                                        Text(formatCpuTime(p.cpu_time_secs ?? 0))
+                                            .font(.system(size: 15, design: .monospaced))
+                                            .foregroundStyle(engine.theme.secondaryText)
+                                            .frame(width: 76, alignment: .trailing)
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .background(RoundedRectangle(cornerRadius: 12).fill(isSel ? engine.theme.accent.opacity(0.22) : Color.white.opacity(0.06)))
+                                }
+                                .ostatButtonStyle(cornerRadius: 12, focusScale: 1.01)
+                            }
+                        }
+                        .padding(4)
+                    }
+                    .frame(maxHeight: 540)
+
+                    Text("tvOS App Sandbox exposes this app's physical footprint & live Mach threads.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(engine.theme.secondaryText)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .focusSection()
+        }
+        #else
+        VStack(spacing: 14) {
             GlassCard(
                 theme: engine.theme,
                 title: "Activity Monitor",
@@ -1466,6 +1648,7 @@ struct ModuleDetailView: View {
                 }
             }
         }
+        #endif
     }
 
     private var cpuCard: some View {
@@ -2728,20 +2911,34 @@ struct ModuleDetailView: View {
                     ForEach(drives) { d in
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                VStack(alignment: .leading, spacing: 1) {
+                                VStack(alignment: .leading, spacing: 3) {
                                     Text(d.model)
+                                        #if os(tvOS)
+                                        .font(.system(size: 19, weight: .bold))
+                                        #else
                                         .font(.system(size: 13, weight: .bold))
+                                        #endif
                                         .lineLimit(1)
                                     Text(d.protocolName + (d.firmware.map { " · FW \($0)" } ?? ""))
+                                        #if os(tvOS)
+                                        .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                        #else
                                         .font(.caption2.monospaced())
+                                        #endif
                                         .foregroundStyle(engine.theme.secondaryText)
                                 }
                                 Spacer()
                                 let col: Color = (d.health_pct ?? 100) < 75 ? .red : ((d.health_pct ?? 100) < 90 ? .orange : Color(red: 0.28, green: 0.86, blue: 0.56))
                                 Text(d.health_pct.map { String(format: "%.0f%% · %@", $0, d.status) } ?? d.status)
+                                    #if os(tvOS)
+                                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    #else
                                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
+                                    #endif
                                     .background(Capsule().fill(col.opacity(0.18)))
                                     .foregroundStyle(col)
                             }
@@ -2764,10 +2961,17 @@ struct ModuleDetailView: View {
                                 infoRow("Media Errors", "\(err)")
                             }
                             if let note = d.capability_note {
+                                #if os(tvOS)
+                                Text(note.replacingOccurrences(of: "public iOS APIs", with: "public tvOS APIs"))
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                #else
                                 Text(note)
                                     .font(.caption2)
                                     .foregroundStyle(engine.theme.secondaryText)
                                     .fixedSize(horizontal: false, vertical: true)
+                                #endif
                             }
                         }
                     }
@@ -2793,22 +2997,38 @@ struct ModuleDetailView: View {
                         engine.runOnDemandSpaceMap()
                     }
                 } label: {
-                    HStack {
+                    HStack(spacing: 10) {
                         Image(systemName: "square.grid.3x3.topleft.filled")
+                            #if os(tvOS)
+                            .font(.system(size: 19, weight: .bold))
+                            #endif
                         Text("Deep Storage Treemap (On-Demand)")
+                            #if os(tvOS)
+                            .font(.system(size: 18, weight: .bold))
+                            #else
                             .font(.system(size: 12, weight: .semibold))
+                            #endif
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                         Spacer()
                         Image(systemName: "chevron.right")
+                            #if os(tvOS)
+                            .font(.system(size: 17, weight: .bold))
+                            #else
                             .font(.system(size: 11, weight: .bold))
+                            #endif
                     }
+                    #if os(tvOS)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    #else
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(engine.theme.accent.opacity(0.16)))
+                    #endif
+                    .background(RoundedRectangle(cornerRadius: 12).fill(engine.theme.accent.opacity(0.18)))
                     .foregroundStyle(engine.theme.accent)
                 }
-                .ostatButtonStyle()
+                .ostatButtonStyle(cornerRadius: 12, focusScale: 1.02)
             } else {
                 HStack(spacing: 10) {
                     ProgressView()
@@ -5795,7 +6015,7 @@ struct ModuleDetailView: View {
                                     ForEach(ps.open_ports) { sp in
                                         Button {} label: {
                                             HStack(spacing: 12) {
-                                                Text(":\(sp.port)")
+                                                Text(":\(String(sp.port))")
                                                     .font(.system(size: 18, weight: .bold, design: .monospaced))
                                                     .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
                                                     .frame(width: 90, alignment: .leading)
@@ -6587,7 +6807,7 @@ struct ModuleDetailView: View {
                                     .padding(.horizontal, 10).padding(.vertical, 7)
                                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
                                 OStatTextField(placeholder: "5201", text: $iperfPort, theme: engine.theme, fontSize: 17)
-                                    .frame(width: 96)
+                                    .frame(width: 136)
                                     .padding(.horizontal, 8).padding(.vertical, 7)
                                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
                                 Button {
@@ -7803,7 +8023,7 @@ struct ModuleDetailView: View {
             GlassCard(
                 theme: engine.theme,
                 title: isPorts ? "Port & Socket Ownership" : "Locked & Open Files",
-                trailing: ins.map { isPorts ? "\($0.ports.count) sockets" : "\($0.files.count) files" } ?? "Ready"
+                trailing: ins.map { isPorts ? "\($0.ports.count) \($0.ports.count == 1 ? "socket" : "sockets")" : "\($0.files.count) \($0.files.count == 1 ? "file" : "files")" } ?? "Ready"
             ) {
                 if let ins {
                     if isPorts {
@@ -7820,12 +8040,12 @@ struct ModuleDetailView: View {
                                         Button {} label: {
                                             HStack(spacing: 12) {
                                                 Circle().fill(col).frame(width: 10, height: 10)
-                                                Text(p.protocolName == "UNIX" ? "IPC" : ":\(p.port)")
+                                                Text(p.protocolName == "UNIX" ? "IPC" : ":\(String(p.port))")
                                                     .font(.system(size: 18, weight: .bold, design: .monospaced))
                                                     .foregroundStyle(engine.theme.primaryText)
                                                     .frame(width: 78, alignment: .leading)
                                                 VStack(alignment: .leading, spacing: 2) {
-                                                    Text("\(p.process) (\(p.pid))")
+                                                    Text("\(p.process) (\(String(p.pid)))")
                                                         .font(.system(size: 17, weight: .bold))
                                                         .foregroundStyle(engine.theme.primaryText)
                                                         .lineLimit(1)
