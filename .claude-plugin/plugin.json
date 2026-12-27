@@ -1,6 +1,6 @@
 {
   "name": "openstatmenus",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Pure-Rust cross-platform system monitor, 10-step First-5-Minutes USE triage playbook, open ports & locked files inspector, storage treemap, Network Analyzer, hardware benchmarks, and privacy-first MCP server (--redact / --read-only).",
   "author": {
     "name": "OpenStatMenus Contributors",

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/hcilabsdev/ostatmenus/releases/latest"><img src="https://img.shields.io/badge/release-v0.3.1-4C8DFF?style=for-the-badge" alt="Release v0.3.1" /></a>
+  <a href="https://github.com/hcilabsdev/ostatmenus/releases/latest"><img src="https://img.shields.io/badge/release-v0.3.2-4C8DFF?style=for-the-badge" alt="Release v0.3.2" /></a>
   <a href="https://github.com/hcilabsdev/ostatmenus/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/hcilabsdev/ostatmenus/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-2EE59D?style=for-the-badge" alt="Apache-2.0 License" /></a>
   <img src="https://img.shields.io/badge/platforms-12%20Native%20Targets-F55698?style=for-the-badge" alt="12 Native Platforms" />
@@ -131,14 +131,14 @@ OpenStatMenus was engineered from day one for spatial glass on **Apple Vision Pr
 
 ## Quick Install & Downloads
 
-Grab prebuilt binaries directly from the **[Latest GitHub Release (v0.3.1)](https://github.com/hcilabsdev/ostatmenus/releases/latest)** — verified with `SHA256SUMS.txt` — or build from source in seconds:
+Grab prebuilt binaries directly from the **[Latest GitHub Release (v0.3.2)](https://github.com/hcilabsdev/ostatmenus/releases/latest)** — verified with `SHA256SUMS.txt` — or build from source in seconds:
 
 ### macOS (Apple Silicon)
 ```bash
 # Option 1: Install via Homebrew Cask (installs OStatMenus.app + `ostatmenus` CLI)
 brew install --cask https://raw.githubusercontent.com/hcilabsdev/ostatmenus/main/packaging/homebrew/Casks/openstatmenus.rb
 
-# Option 2: Download OpenStatMenus-v0.3.1-macos-arm64.dmg from Releases and drag to /Applications
+# Option 2: Download OpenStatMenus-v0.3.2-macos-arm64.dmg from Releases and drag to /Applications
 # Option 3: Build & package from source
 git clone https://github.com/hcilabsdev/ostatmenus.git && cd ostatmenus
 ./scripts/bundle_app.sh && open OStatMenus.app
@@ -149,13 +149,13 @@ git clone https://github.com/hcilabsdev/ostatmenus.git && cd ostatmenus
 git clone https://github.com/hcilabsdev/ostatmenus.git && cd ostatmenus
 ./scripts/install_gnome.sh
 ```
-*(Or extract `OpenStatMenus-v0.3.1-linux-arm64.tar.gz` from Releases.)*
+*(Or extract `OpenStatMenus-v0.3.2-linux-arm64.tar.gz` from Releases.)*
 
 ### Windows 11 (`x86_64` & `ARM64`)
-Download `OpenStatMenus-v0.3.1-windows-x64.exe` or `OpenStatMenus-v0.3.1-windows-arm64.exe` from Releases — launches straight into your desktop with a native Acrylic floating bar & System Tray icon.
+Download `OpenStatMenus-v0.3.2-windows-x64.exe` or `OpenStatMenus-v0.3.2-windows-arm64.exe` from Releases — launches straight into your desktop with a native Acrylic floating bar & System Tray icon.
 
 ### Apple Mobile / Spatial / TV / Watch & Android
-- **Android:** Install `OpenStatMenus-v0.3.1-android-power.apk` (full Shizuku/Power edition) or `OpenStatMenus-v0.3.1-android-store.apk` (Play Store compliant).
+- **Android:** Install `OpenStatMenus-v0.3.2-android-power.apk` (full Shizuku/Power edition) or `OpenStatMenus-v0.3.2-android-store.apk` (Play Store compliant).
 - **iOS / iPadOS / visionOS / tvOS / watchOS:** Open `apple-app/OStatMenus.xcodeproj` in Xcode, pick your Team, and run on any Apple device — or sign the prebuilt `.ipa`s from Releases.
 
 ---

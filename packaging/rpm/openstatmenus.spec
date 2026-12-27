@@ -1,5 +1,5 @@
 Name:           openstatmenus
-Version:        0.3.1
+Version:        0.3.2
 Release:        1%{?dist}
 Summary:        Pure-Rust system monitor, triage playbook, network analyzer & MCP server
 
@@ -43,5 +43,5 @@ cp -a gnome-extension/ostatmenus@ostatmenus.org %{buildroot}%{_datadir}/gnome-sh
 %{_datadir}/gnome-shell/extensions/ostatmenus@ostatmenus.org
 
 %changelog
-* Sat Dec 26 2026 OpenStatMenus Contributors - 0.3.1-1
-- Release 0.3.1: Pure-Rust MCP server, Agent Skills, 12-language i18n, and full triage/network/benchmark suite.
+* Sat Dec 26 2026 OpenStatMenus Contributors - 0.3.2-1
+- Release 0.3.2: Pure-Rust MCP server, Agent Skills, 12-language i18n, and full triage/network/benchmark suite.

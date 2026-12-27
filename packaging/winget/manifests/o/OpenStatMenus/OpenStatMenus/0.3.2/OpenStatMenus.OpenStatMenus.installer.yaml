@@ -1,14 +1,14 @@
 PackageIdentifier: OpenStatMenus.OpenStatMenus
-PackageVersion: 0.3.1
+PackageVersion: 0.3.2
 InstallerType: portable
 Commands:
   - ostatmenus
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.1/OpenStatMenus-v0.3.1-windows-x64.exe
+    InstallerUrl: https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-windows-x64.exe
     InstallerSha256: 35A34D29F2750918CA90A981BB8B4ACC6F3C4FB54A9EDB05F83285FFD83E3A66
   - Architecture: arm64
-    InstallerUrl: https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.1/OpenStatMenus-v0.3.1-windows-arm64.exe
+    InstallerUrl: https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-windows-arm64.exe
     InstallerSha256: 1AE4C992D21ACCC7C6B89959891C91284E1ADBDE464F168715B71E7173A23D81
 ManifestType: installer
 ManifestVersion: 1.6.0

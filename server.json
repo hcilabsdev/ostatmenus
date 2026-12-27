@@ -3,7 +3,7 @@
   "name": "io.github.hcilabsdev/openstatmenus",
   "title": "OpenStatMenus",
   "description": "Pure-Rust cross-platform system telemetry, 10-step First-5-Minutes USE triage playbook, open ports & file locks inspector, storage treemap, Network Analyzer, and hardware benchmarks over stdio or localhost HTTP MCP with --redact privacy mode.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "repository": {
     "url": "https://github.com/hcilabsdev/ostatmenus",
     "source": "github"
@@ -13,7 +13,7 @@
     {
       "registryType": "cargo",
       "identifier": "ostat-app",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "transport": {
         "type": "stdio"
       },

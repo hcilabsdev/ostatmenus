@@ -1,6 +1,6 @@
 # OpenStatMenus — Multi-Ecosystem Distribution & Marketplace Submission Guide
 
-Every packaging manifest below is pre-populated for **v0.3.1** with verified `SHA256` checksums, zero third-party brand references, and zero personal data.
+Every packaging manifest below is pre-populated for **v0.3.2** with verified `SHA256` checksums, zero third-party brand references, and zero personal data.
 
 ---
 
@@ -25,21 +25,21 @@ Every packaging manifest below is pre-populated for **v0.3.1** with verified `SH
 - **MacPorts:** `packaging/macports/Portfile` — submit PR to `macports/macports-ports` under `sysutils/openstatmenus/Portfile`.
 
 ### Windows
-- **Winget (Microsoft Windows Package Manager):** `packaging/winget/manifests/o/OpenStatMenus/OpenStatMenus/0.3.1/`
-  - Submit PR to `microsoft/winget-pkgs` (or run `wingetcreate submit packaging/winget/manifests/o/OpenStatMenus/OpenStatMenus/0.3.1`).
+- **Winget (Microsoft Windows Package Manager):** `packaging/winget/manifests/o/OpenStatMenus/OpenStatMenus/0.3.2/`
+  - Submit PR to `microsoft/winget-pkgs` (or run `wingetcreate submit packaging/winget/manifests/o/OpenStatMenus/OpenStatMenus/0.3.2`).
 - **Chocolatey:** `packaging/chocolatey/`
-  - Run `choco pack openstatmenus.nuspec` then `choco push openstatmenus.0.3.1.nupkg --source https://push.chocolatey.org/ --api-key <KEY>`.
+  - Run `choco pack openstatmenus.nuspec` then `choco push openstatmenus.0.3.2.nupkg --source https://push.chocolatey.org/ --api-key <KEY>`.
 - **Scoop:** `packaging/scoop/openstatmenus.json`
   - Submit PR to `ScoopInstaller/Extras` (`bucket/openstatmenus.json`) or host in your own Scoop bucket.
 
 ### Linux & Cross-Platform Unix
-- **Debian / Ubuntu APT (`.deb`):** `packaging/deb/build_deb.sh 0.3.1 amd64 target/release/ostatmenus`
+- **Debian / Ubuntu APT (`.deb`):** `packaging/deb/build_deb.sh 0.3.2 amd64 target/release/ostatmenus`
   - Attach `.deb` to GitHub Releases or publish via GitHub Pages APT repo / Launchpad PPA.
 - **Fedora / RHEL / openSUSE RPM (`.rpm`):** `rpmbuild -ba packaging/rpm/openstatmenus.spec` (ready for Fedora COPR / OBS).
 - **Arch Linux AUR:** `packaging/aur/PKGBUILD` — generate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO` and push to `ssh://aur@aur.archlinux.org/openstatmenus.git`.
 - **Nix / NixOS Flake:** `flake.nix` (already live at repo root: `nix run github:hcilabsdev/ostatmenus`).
 - **Flathub (Flatpak):** `packaging/flatpak/org.ostatmenus.OpenStatMenus.yml` + `org.ostatmenus.OpenStatMenus.metainfo.xml` — submit PR to `flathub/flathub`.
-- **Snap Store (Snapcraft):** `packaging/snap/snapcraft.yaml` — run `snapcraft && snapcraft upload --release=stable openstatmenus_0.3.1_*.snap`.
+- **Snap Store (Snapcraft):** `packaging/snap/snapcraft.yaml` — run `snapcraft && snapcraft upload --release=stable openstatmenus_0.3.2_*.snap`.
 - **GNOME Extensions (`extensions.gnome.org`):** Run `./scripts/pack_gnome_ego.sh` and upload `dist/ostatmenus@ostatmenus.org.shell-extension.zip` at `https://extensions.gnome.org/upload/`.
 - **Crates.io (`cargo install`):** `cargo publish -p ostat-core && cargo publish -p ostat-history && cargo publish -p ostat-app`.
 
