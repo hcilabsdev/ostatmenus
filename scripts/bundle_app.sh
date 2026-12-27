@@ -36,9 +36,9 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
     <key>CFBundleIdentifier</key>
     <string>org.ostatmenus.app</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2.0</string>
+    <string>0.3.0</string>
     <key>CFBundleExecutable</key>
     <string>OStatMenus</string>
     <key>CFBundleIconFile</key>
