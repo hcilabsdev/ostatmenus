@@ -76,6 +76,30 @@ struct OStatTVControlFocusStyle: ButtonStyle {
 }
 #endif
 
+#if os(tvOS)
+/// tvOS-aware TextField that switches to crisp black ink whenever Apple TV focuses it on a white pill.
+struct OStatTextField: View {
+    let placeholder: String
+    @Binding var text: String
+    let theme: OStatTheme
+    var fontSize: CGFloat = 18
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField(
+            "",
+            text: $text,
+            prompt: Text(placeholder)
+                .foregroundStyle(isFocused ? Color.black.opacity(0.55) : theme.secondaryText)
+        )
+        .focused($isFocused)
+        .font(.system(size: fontSize, weight: .semibold, design: .monospaced))
+        .foregroundStyle(isFocused ? Color.black : theme.primaryText)
+        .tint(theme.accent)
+    }
+}
+#endif
+
 extension View {
     @ViewBuilder
     func tvGlassFocusClean() -> some View {
@@ -317,6 +341,10 @@ struct ModuleDetailView: View {
     @State private var showFullscreenTreemap: Bool = false
     @State private var showFolderPicker: Bool = false
     @State private var copiedHint: String? = nil
+    #if os(tvOS)
+    @FocusState private var tvLanCidrFocused: Bool
+    @FocusState private var tvNetToolHostFocused: Bool
+    #endif
 
     var body: some View {
         let t = engine.theme
@@ -3625,12 +3653,28 @@ struct ModuleDetailView: View {
                         }
                     }
 
-                    // High-Contrast Subnet Presets (no blown-out white TextField on tvOS!)
+                    // Custom CIDR Input + Quick-Pick Subnets (high-contrast on tvOS focus!)
                     if lanSubMode == 0 {
-                        Text("TARGET SUBNET")
+                        Text("TARGET SUBNET / CUSTOM CIDR")
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(engine.theme.secondaryText)
                             .tracking(0.6)
+
+                        TextField(
+                            "",
+                            text: $lanSubnetInput,
+                            prompt: Text("Auto (/24) or CIDR (e.g. 10.0.0.0/24)")
+                                .foregroundStyle(tvLanCidrFocused ? Color.black.opacity(0.55) : engine.theme.secondaryText)
+                        )
+                        .focused($tvLanCidrFocused)
+                        .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(tvLanCidrFocused ? Color.black : engine.theme.primaryText)
+                        .tint(engine.theme.accent)
+                        .submitLabel(.search)
+                        .onSubmit {
+                            engine.runLanDiscovery(mode: lanSubMode, subnet: lanSubnetInput)
+                        }
+
                         let presetCols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
                         LazyVGrid(columns: presetCols, spacing: 8) {
                             ForEach([
@@ -4437,21 +4481,35 @@ struct ModuleDetailView: View {
                             .font(.system(size: 22, weight: .semibold))
                             #endif
                             .foregroundStyle(engine.theme.secondaryText)
+                        #if os(tvOS)
+                        TextField(
+                            "",
+                            text: $netToolHost,
+                            prompt: Text("Domain Name or IP Address")
+                                .foregroundStyle(tvNetToolHostFocused ? Color.black.opacity(0.55) : engine.theme.secondaryText)
+                        )
+                        .focused($tvNetToolHostFocused)
+                        .font(.system(size: 21, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(tvNetToolHostFocused ? Color.black : engine.theme.primaryText)
+                        .tint(engine.theme.accent)
+                        .submitLabel(.go)
+                        .onSubmit {
+                            let pSpec = "\(pingCount)|\(pingProtocol)|\(pingIntervalMs)|\(pingPayload)|\(pingDf ? 1 : 0)|\(pingPort)"
+                            engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode, pingSpec: pSpec)
+                        }
+                        #else
                         TextField("Domain Name or IP Address", text: $netToolHost)
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             #endif
-                            #if os(tvOS)
-                            .font(.system(size: 21, design: .monospaced))
-                            #else
                             .font(.system(size: 14, design: .monospaced))
-                            #endif
                             .submitLabel(.go)
                             .onSubmit {
                                 let pSpec = "\(pingCount)|\(pingProtocol)|\(pingIntervalMs)|\(pingPayload)|\(pingDf ? 1 : 0)|\(pingPort)"
                                 engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode, pingSpec: pSpec)
                             }
+                        #endif
                         Button {
                             let pSpec = "\(pingCount)|\(pingProtocol)|\(pingIntervalMs)|\(pingPayload)|\(pingDf ? 1 : 0)|\(pingPort)"
                             engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode, pingSpec: pSpec)
@@ -4698,6 +4756,9 @@ struct ModuleDetailView: View {
                             Text("DNS Server")
                                 .font(.caption)
                                 .foregroundStyle(engine.theme.secondaryText)
+                            #if os(tvOS)
+                            OStatTextField(placeholder: "System / 1.1.1.1", text: $dnsServerInput, theme: engine.theme, fontSize: 18)
+                            #else
                             TextField("System / 1.1.1.1", text: $dnsServerInput)
                                 #if os(iOS)
                                 .textInputAutocapitalization(.never)
@@ -4706,6 +4767,7 @@ struct ModuleDetailView: View {
                                 .font(.caption.monospaced())
                                 .padding(.horizontal, 8).padding(.vertical, 5)
                                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.07)))
+                            #endif
                         }
                     }
 
@@ -5095,6 +5157,11 @@ struct ModuleDetailView: View {
 
                         // Host + Port + Peer Server toggle
                         HStack(spacing: 6) {
+                            #if os(tvOS)
+                            OStatTextField(placeholder: "Host / LAN IP", text: $iperfHost, theme: engine.theme, fontSize: 18)
+                            OStatTextField(placeholder: "5201", text: $iperfPort, theme: engine.theme, fontSize: 18)
+                                .frame(width: 110)
+                            #else
                             TextField("Host / LAN IP", text: $iperfHost)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 12.5, design: .monospaced))
@@ -5108,6 +5175,7 @@ struct ModuleDetailView: View {
                                 .padding(.horizontal, 7).padding(.vertical, 7)
                                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
                                 .foregroundStyle(engine.theme.primaryText)
+                            #endif
                             Button {
                                 engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201)
                             } label: {
