@@ -1,0 +1,1032 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenStatMenus — Pure-Rust Liquid Glass System Monitor &amp; MCP Server</title>
+  <meta name="description" content="Free, Apache 2.0, pure-Rust system monitor for macOS, Windows, Linux/GNOME, iOS, iPadOS, visionOS, tvOS, watchOS, Android, Wear OS, Terminal TUI, and AI Agents via MCP. Zero telemetry." />
+  <meta property="og:title" content="OpenStatMenus — Pure-Rust System Monitor Across Every Platform" />
+  <meta property="og:description" content="One Apache 2.0 Rust core. Native UIs on macOS, Windows, Linux/GNOME, iOS/iPadOS, visionOS, tvOS, watchOS, Android, TUI, and a zero-dependency MCP server." />
+  <meta property="og:image" content="assets/screenshots/macos_studio.jpg" />
+  <meta name="theme-color" content="#0a0e1a" />
+  <link rel="icon" type="image/png" href="assets/ostatmenus-256.png" />
+  <style>
+    :root {
+      --bg: #070a13;
+      --bg-elev: rgba(16, 22, 38, 0.72);
+      --glass: rgba(255, 255, 255, 0.045);
+      --glass-strong: rgba(255, 255, 255, 0.075);
+      --border: rgba(255, 255, 255, 0.11);
+      --border-hi: rgba(125, 168, 255, 0.42);
+      --text: #f3f6ff;
+      --muted: #9aa7c4;
+      --dim: #6e7c9c;
+      --blue: #6094ff;
+      --pink: #f4669a;
+      --emerald: #34d399;
+      --amber: #fbbf24;
+      --purple: #a78bfa;
+      --radius: 18px;
+      --radius-sm: 12px;
+      --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+      background-image:
+        radial-gradient(900px 520px at 14% -8%, rgba(96, 148, 255, 0.22), transparent 62%),
+        radial-gradient(760px 480px at 86% 2%, rgba(244, 102, 154, 0.16), transparent 60%),
+        radial-gradient(640px 440px at 50% 45%, rgba(167, 139, 250, 0.07), transparent 65%);
+    }
+
+    a { color: inherit; text-decoration: none; }
+    code { font-family: var(--mono); }
+
+    .wrap {
+      max-width: 1140px;
+      margin: 0 auto;
+      padding: 0 22px;
+    }
+
+    /* Top Nav */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      background: rgba(7, 10, 19, 0.72);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 64px;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 11px;
+      font-weight: 700;
+      font-size: 1.04rem;
+      letter-spacing: -0.015em;
+    }
+    .brand img {
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      box-shadow: 0 4px 14px rgba(96, 148, 255, 0.35);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .nav-links a:hover { color: var(--text); }
+    .nav-cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--glass-strong);
+      border: 1px solid var(--border);
+      color: var(--text) !important;
+      font-weight: 600;
+      font-size: 0.86rem;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .nav-cta:hover {
+      border-color: var(--border-hi);
+      background: rgba(96, 148, 255, 0.16);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 68px 0 44px;
+      text-align: center;
+    }
+    .pill-row {
+      display: inline-flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      background: var(--glass);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .pill .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 10px var(--emerald);
+    }
+    h1 {
+      margin: 0 auto 16px;
+      max-width: 820px;
+      font-size: clamp(2.15rem, 4.8vw, 3.55rem);
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      font-weight: 800;
+    }
+    .grad {
+      background: linear-gradient(110deg, #8bb4ff 0%, #c084fc 48%, #f4669a 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .subtitle {
+      margin: 0 auto 30px;
+      max-width: 680px;
+      font-size: clamp(1.02rem, 1.7vw, 1.16rem);
+      color: var(--muted);
+    }
+
+    /* Primary OS-aware CTA bar */
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 13px 22px;
+      border-radius: 13px;
+      font-weight: 650;
+      font-size: 0.96rem;
+      border: 1px solid var(--border);
+      background: var(--glass-strong);
+      color: var(--text);
+      cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.15s, background 0.15s, box-shadow 0.15s;
+    }
+    .btn:hover {
+      transform: translateY(-1px);
+      border-color: var(--border-hi);
+      background: rgba(255, 255, 255, 0.1);
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #4b83ff 0%, #7c5cff 55%, #d94c86 100%);
+      border-color: rgba(255, 255, 255, 0.22);
+      box-shadow: 0 10px 30px rgba(96, 148, 255, 0.28);
+    }
+    .btn-primary:hover {
+      box-shadow: 0 14px 36px rgba(96, 148, 255, 0.42);
+      background: linear-gradient(135deg, #5a8eff 0%, #8b6cff 55%, #e65892 100%);
+    }
+    .btn svg { width: 19px; height: 19px; flex-shrink: 0; }
+
+    .hero-cmd-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      max-width: 100%;
+      padding: 9px 12px 9px 16px;
+      border-radius: 12px;
+      background: rgba(11, 16, 29, 0.88);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      color: #cfe0ff;
+      margin-bottom: 10px;
+    }
+    .hero-cmd-wrap code {
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .copy-btn {
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--glass);
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: color 0.15s, border-color 0.15s;
+    }
+    .copy-btn:hover { color: var(--text); border-color: var(--border-hi); }
+    .copy-btn.copied { color: var(--emerald); border-color: rgba(52, 211, 153, 0.5); }
+
+    .hero-meta {
+      font-size: 0.83rem;
+      color: var(--dim);
+      margin-top: 6px;
+    }
+    .hero-meta a { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+    .hero-meta a:hover { color: var(--text); }
+
+    /* Showcase Gallery */
+    .section {
+      padding: 46px 0;
+    }
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: clamp(1.45rem, 2.6vw, 2rem);
+      letter-spacing: -0.025em;
+    }
+    .section-head p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .tab {
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--glass);
+      color: var(--muted);
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .tab:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.22); }
+    .tab.active {
+      background: rgba(96, 148, 255, 0.18);
+      border-color: var(--border-hi);
+      color: var(--text);
+    }
+
+    .stage {
+      border-radius: 22px;
+      background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02));
+      border: 1px solid var(--border);
+      padding: 18px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(18px);
+    }
+    .stage-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      align-items: center;
+    }
+    .stage-grid.dual {
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    }
+    .shot {
+      margin: 0;
+      text-align: center;
+    }
+    .shot img {
+      max-width: 100%;
+      max-height: 540px;
+      width: auto;
+      height: auto;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      display: inline-block;
+      object-fit: contain;
+    }
+    .shot figcaption {
+      margin-top: 10px;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    /* Download Cards */
+    .dl-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 22px;
+      border-radius: var(--radius);
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(16px);
+      transition: border-color 0.15s, transform 0.15s;
+    }
+    .card:hover {
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+    .card.os-match {
+      border-color: var(--border-hi);
+      box-shadow: 0 0 0 1px rgba(96, 148, 255, 0.22), 0 18px 46px rgba(96, 148, 255, 0.14);
+    }
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .card-title {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+    .os-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(96, 148, 255, 0.12);
+      border: 1px solid rgba(96, 148, 255, 0.25);
+      color: #a9c6ff;
+      flex-shrink: 0;
+    }
+    .os-icon svg { width: 21px; height: 21px; }
+    .card h3 {
+      margin: 0;
+      font-size: 1.08rem;
+      letter-spacing: -0.015em;
+    }
+    .card-sub {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .badge {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+    .badge-live {
+      background: rgba(52, 211, 153, 0.14);
+      color: var(--emerald);
+      border: 1px solid rgba(52, 211, 153, 0.32);
+    }
+    .badge-review {
+      background: rgba(251, 191, 36, 0.13);
+      color: var(--amber);
+      border: 1px solid rgba(251, 191, 36, 0.32);
+    }
+    .card p {
+      margin: 0;
+      font-size: 0.89rem;
+      color: var(--muted);
+    }
+    .dl-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .dl-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 9px 13px;
+      border-radius: 10px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid var(--border);
+      color: var(--text);
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .dl-btn:hover {
+      background: rgba(96, 148, 255, 0.18);
+      border-color: var(--border-hi);
+    }
+    .dl-btn.primary {
+      background: rgba(96, 148, 255, 0.22);
+      border-color: rgba(96, 148, 255, 0.45);
+    }
+    .dl-btn svg { width: 15px; height: 15px; }
+
+    .cmd-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(5, 8, 16, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      color: #c8daff;
+      margin-top: auto;
+    }
+    .cmd-box code {
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+
+    /* Feature Grid */
+    .feat-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+      gap: 14px;
+    }
+    .feat {
+      padding: 18px 20px;
+      border-radius: var(--radius-sm);
+      background: var(--glass);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .feat h4 {
+      margin: 0 0 6px;
+      font-size: 0.98rem;
+      color: var(--text);
+    }
+    .feat p {
+      margin: 0;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    /* Editions & Privacy Banner */
+    .split {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+    .callout {
+      padding: 22px 24px;
+      border-radius: var(--radius);
+      background: linear-gradient(145deg, rgba(96, 148, 255, 0.08), rgba(244, 102, 154, 0.05));
+      border: 1px solid var(--border);
+    }
+    .callout h3 { margin: 0 0 8px; font-size: 1.08rem; }
+    .callout p { margin: 0 0 12px; color: var(--muted); font-size: 0.9rem; }
+    .callout ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 0.87rem; }
+    .callout li { margin-bottom: 5px; }
+
+    footer {
+      margin-top: 40px;
+      padding: 32px 0 46px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      color: var(--dim);
+      font-size: 0.85rem;
+    }
+    .foot-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+    }
+    .foot-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+    }
+    .foot-links a:hover { color: var(--text); }
+
+    @media (max-width: 680px) {
+      .nav-links .hide-sm { display: none; }
+      .hero { padding: 44px 0 28px; }
+      .stage { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="#top">
+        <img src="assets/ostatmenus-256.png" alt="OpenStatMenus icon" />
+        <span>OpenStatMenus</span>
+      </a>
+      <nav class="nav-links">
+        <a class="hide-sm" href="#downloads">Downloads</a>
+        <a class="hide-sm" href="#showcase">Showcase</a>
+        <a class="hide-sm" href="#features">Features</a>
+        <a class="hide-sm" href="#mcp">MCP &amp; Skills</a>
+        <a class="nav-cta" href="https://github.com/hcilabsdev/ostatmenus">
+          <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11.02 11.02 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          GitHub
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="wrap">
+        <div class="pill-row">
+          <span class="pill"><span class="dot"></span> v0.3.2 · Apple Developer ID Notarized</span>
+          <span class="pill">Apache 2.0 · 100% Free</span>
+          <span class="pill">Pure Rust · Zero Telemetry</span>
+          <span class="pill">Built-in MCP Server &amp; Agent Skills</span>
+        </div>
+
+        <h1>One <span class="grad">pure-Rust</span> system monitor for every screen you own.</h1>
+        <p class="subtitle">
+          Native Liquid Glass interfaces on macOS, Windows 11, Linux/GNOME, iOS, iPadOS, visionOS, tvOS, watchOS, Android, Wear OS, and a 24-bit terminal TUI — plus a zero-dependency MCP server for AI agents.
+        </p>
+
+        <div class="hero-actions" id="hero-actions">
+          <a id="primary-dl" class="btn btn-primary" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-macos-arm64.dmg">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.79-.96 2.84 1.04.08 2.09-.52 2.72-1.3Z"/></svg>
+            <span id="primary-dl-label">Download for macOS (Apple Silicon)</span>
+          </a>
+          <a class="btn" href="#downloads">All Platforms &amp; App Stores</a>
+          <a class="btn" href="https://github.com/hcilabsdev/ostatmenus">View Source</a>
+        </div>
+
+        <div class="hero-cmd-wrap">
+          <code id="hero-cmd">brew install --cask hcilabsdev/ostatmenus/openstatmenus</code>
+          <button class="copy-btn" data-copy-target="hero-cmd">Copy</button>
+        </div>
+
+        <div class="hero-meta">
+          Release <a href="https://github.com/hcilabsdev/ostatmenus/releases/tag/v0.3.2">v0.3.2</a> ·
+          <a href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/SHA256SUMS.txt">SHA256SUMS.txt</a> ·
+          Zero analytics, zero accounts, zero background bloat.
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Showcase -->
+    <section class="section" id="showcase">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>Native everywhere. Zero Electron.</h2>
+            <p>Every platform uses its own native graphics stack backed by the same <code>ostat-core</code> Rust telemetry engine.</p>
+          </div>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Platform screenshots">
+          <button class="tab active" data-tab="macos">macOS</button>
+          <button class="tab" data-tab="visionos">visionOS</button>
+          <button class="tab" data-tab="windows">Windows 11</button>
+          <button class="tab" data-tab="linux">Linux / GNOME</button>
+          <button class="tab" data-tab="apple-mobile">iOS &amp; iPadOS</button>
+          <button class="tab" data-tab="android">Android &amp; Wear OS</button>
+          <button class="tab" data-tab="watch-tv">watchOS &amp; tvOS</button>
+          <button class="tab" data-tab="diagnostics">Benchmarks &amp; Network</button>
+          <button class="tab" data-tab="tui">24-bit Terminal TUI</button>
+        </div>
+
+        <div class="stage">
+          <div class="stage-grid" id="stage-content">
+            <figure class="shot">
+              <img src="assets/screenshots/macos_studio.jpg" alt="OpenStatMenus Liquid Glass Studio on macOS" />
+              <figcaption>macOS Liquid Glass Studio, composable menu bar pills, live sparklines, and Apple Silicon SMC thermals.</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Downloads Matrix -->
+    <section class="section" id="downloads">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>Download OpenStatMenus v0.3.2</h2>
+            <p>Direct signed installers, package managers, and mobile app stores — all pointing to reproducible open-source builds.</p>
+          </div>
+        </div>
+
+        <div class="dl-grid">
+          <!-- macOS -->
+          <article class="card" data-os="macos">
+            <div class="card-top">
+              <div class="card-title">
+                <span class="os-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.79-.96 2.84 1.04.08 2.09-.52 2.72-1.3Z"/></svg>
+                </span>
+                <div>
+                  <h3>macOS</h3>
+                  <div class="card-sub">Apple Silicon · Full Unsandboxed Edition</div>
+                </div>
+              </div>
+              <span class="badge badge-live">Notarized</span>
+            </div>
+            <p>Developer ID signed, Apple-notarized &amp; stapled. Includes native menu bar widgets, SMC fans/sensors, and CLI + MCP symlink.</p>
+            <div class="dl-links">
+              <a class="dl-btn primary" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-macos-arm64.dmg">Download .dmg</a>
+              <a class="dl-btn" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-macos-arm64.zip">.zip</a>
+              <a class="dl-btn" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-macos-arm64.mcpb">1-Click .mcpb</a>
+            </div>
+            <div class="cmd-box">
+              <code id="cmd-mac">brew install --cask hcilabsdev/ostatmenus/openstatmenus</code>
+              <button class="copy-btn" data-copy-target="cmd-mac">Copy</button>
+            </div>
+          </article>
+
+          <!-- Windows -->
+          <article class="card" data-os="windows">
+            <div class="card-top">
+              <div class="card-title">
+                <span class="os-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 4.5 11.2 3.3v8.1H3V4.5Zm9.3-1.4L21 1.8v9.6h-8.7V3.1ZM3 12.6h8.2v8.1L3 19.5v-6.9Zm9.3 0H21v9.6l-8.7-1.3v-8.3Z"/></svg>
+                </span>
+                <div>
+                  <h3>Windows 11 / 10</h3>
+                  <div class="card-sub">x64 &amp; ARM64 · Native Direct2D</div>
+                </div>
+              </div>
+              <span class="badge badge-live">Live</span>
+            </div>
+            <p>Native Direct2D floating status bar, system tray, full Liquid Glass Studio, and built-in headless CLI + MCP server.</p>
+            <div class="dl-links">
+              <a class="dl-btn primary" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-windows-x64.exe">Windows x64 .exe</a>
+              <a class="dl-btn" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-windows-arm64.exe">ARM64 .exe</a>
+              <a class="dl-btn" href="https://community.chocolatey.org/packages/openstatmenus/0.3.2">Chocolatey</a>
+              <a class="dl-btn" href="https://github.com/microsoft/winget-pkgs/pull/518965">Winget PR</a>
+            </div>
+            <div class="cmd-box">
+              <code id="cmd-win">scoop bucket add ostatmenus https://github.com/hcilabsdev/scoop-ostatmenus && scoop install ostatmenus/openstatmenus</code>
+              <button class="copy-btn" data-copy-target="cmd-win">Copy</button>
+            </div>
+          </article>
+
+          <!-- Linux -->
+          <article class="card" data-os="linux">
+            <div class="card-top">
+              <div class="card-title">
+                <span class="os-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                </span>
+                <div>
+                  <h3>Linux &amp; GNOME Shell</h3>
+                  <div class="card-sub">GNOME 45–48 · x86_64 &amp; ARM64</div>
+                </div>
+              </div>
+              <span class="badge badge-live">Live</span>
+            </div>
+            <p>Native GNOME Shell top-bar extension &amp; interactive panels plus standalone Rust daemon, 24-bit TUI, `.deb`/`.rpm`, and AUR `PKGBUILD`.</p>
+            <div class="dl-links">
+              <a class="dl-btn primary" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-linux-gnome-src.tar.gz">Linux + GNOME .tar.gz</a>
+              <a class="dl-btn" href="https://extensions.gnome.org/extension/12529/openstatmenus-liquid-glass-system-monitor/">GNOME Extensions</a>
+              <a class="dl-btn" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-linux-arm64.tar.gz">Linux ARM64</a>
+            </div>
+            <div class="cmd-box">
+              <code id="cmd-linux">brew install hcilabsdev/ostatmenus/ostatmenus</code>
+              <button class="copy-btn" data-copy-target="cmd-linux">Copy</button>
+            </div>
+          </article>
+
+          <!-- Apple Mobile & Spatial -->
+          <article class="card" data-os="ios">
+            <div class="card-top">
+              <div class="card-title">
+                <span class="os-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                </span>
+                <div>
+                  <h3>iPhone, iPad, Watch, Vision Pro &amp; TV</h3>
+                  <div class="card-sub">iOS · iPadOS · watchOS · visionOS · tvOS</div>
+                </div>
+              </div>
+              <span class="badge badge-review">App Store In Review</span>
+            </div>
+            <p>One universal SwiftUI + Rust app: floating status HUD, Apple Vision Pro spatial glass window, Apple Watch complications, and Apple TV dashboard.</p>
+            <div class="dl-links">
+              <a class="dl-btn primary" href="https://apps.apple.com/app/id6852778541">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.79-.96 2.84 1.04.08 2.09-.52 2.72-1.3Z"/></svg>
+                Apple App Store
+              </a>
+              <a class="dl-btn" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-ios-ipados.ipa">iOS/iPadOS .ipa</a>
+              <a class="dl-btn" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-visionos.ipa">visionOS .ipa</a>
+              <a class="dl-btn" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-tvos.ipa">tvOS .ipa</a>
+            </div>
+            <div class="cmd-box">
+              <code>App Store ID: 6852778541 · Data Not Collected · 4+</code>
+            </div>
+          </article>
+
+          <!-- Android & Wear OS -->
+          <article class="card" data-os="android">
+            <div class="card-top">
+              <div class="card-title">
+                <span class="os-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 9.48 19.44 6.3a.45.45 0 0 0-.16-.62.46.46 0 0 0-.62.16l-1.88 3.24a11.3 11.3 0 0 0-9.56 0L5.34 5.84a.46.46 0 0 0-.62-.16.45.45 0 0 0-.16.62L6.4 9.48A10.6 10.6 0 0 0 1 18.5h22a10.6 10.6 0 0 0-5.4-9.02ZM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z"/></svg>
+                </span>
+                <div>
+                  <h3>Android &amp; Wear OS</h3>
+                  <div class="card-sub">Phone · Tablet · Foldable · 16 KB Aligned</div>
+                </div>
+              </div>
+              <span class="badge badge-review">Google Play In Review</span>
+            </div>
+            <p>Jetpack Compose + Rust JNI core (API 36, 16 KB ELF page-aligned). Choose Play Store Edition or the unrestricted Power Edition APK.</p>
+            <div class="dl-links">
+              <a class="dl-btn primary" href="https://play.google.com/store/apps/details?id=org.ostatmenus.store">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.6 2.3A1.5 1.5 0 0 0 3 3.5v17a1.5 1.5 0 0 0 .6 1.2l9.6-9.7-9.6-9.7Zm11 8.3 2.9-1.7-11.2-6.4 8.3 8.1Zm0 2.8-8.3 8.1 11.2-6.4-2.9-1.7Zm4.2-2.4-2.8-1.6-2.5 2.6 2.5 2.6 2.8-1.6a1.1 1.1 0 0 0 0-2Z"/></svg>
+                Google Play
+              </a>
+              <a class="dl-btn" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-android-power.apk">Power Edition .apk</a>
+              <a class="dl-btn" href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-android-store.apk">Store Edition .apk</a>
+            </div>
+            <div class="cmd-box">
+              <code>Package: org.ostatmenus.store · arm64-v8a + x86_64</code>
+            </div>
+          </article>
+
+          <!-- Crates.io / TUI / MCP -->
+          <article class="card" id="mcp" data-os="cli">
+            <div class="card-top">
+              <div class="card-title">
+                <span class="os-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z"/><path d="M12 22V12"/><path d="m21 7-9 5-9-5"/></svg>
+                </span>
+                <div>
+                  <h3>Crates.io, TUI &amp; MCP Server</h3>
+                  <div class="card-sub">Rust CLI · 24-bit Braille TUI · Agent Skills</div>
+                </div>
+              </div>
+              <span class="badge badge-live">Live</span>
+            </div>
+            <p>Install anywhere with Cargo. Ships a 24-bit TrueColor Braille TUI, JSON CLI, Official MCP Registry server (<code>--redact --read-only</code>), and bundled Agent Skills.</p>
+            <div class="dl-links">
+              <a class="dl-btn primary" href="https://crates.io/crates/ostat-app">Crates.io</a>
+              <a class="dl-btn" href="https://registry.modelcontextprotocol.io/v0/servers?search=openstatmenus">MCP Registry</a>
+              <a class="dl-btn" href="https://github.com/hcilabsdev/ostatmenus/blob/main/skills/openstatmenus/SKILL.md">SKILL.md</a>
+            </div>
+            <div class="cmd-box">
+              <code id="cmd-cargo">cargo install ostat-app && ostatmenus skills install</code>
+              <button class="copy-btn" data-copy-target="cmd-cargo">Copy</button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section class="section" id="features">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>Tiny at idle. Heavy tools stay at 0% until clicked.</h2>
+            <p>Everything you reach for during a 2 AM performance incident, compiled into one clean-room Rust binary.</p>
+          </div>
+        </div>
+
+        <div class="feat-grid">
+          <div class="feat">
+            <h4>First-5-Minutes USE Triage</h4>
+            <p>One-click 10-step automated diagnostic playbook across CPU saturation, memory pressure, disk I/O queues, network drops, and thermal throttling.</p>
+          </div>
+          <div class="feat">
+            <h4>Network Analyzer &amp; Native iPerf3</h4>
+            <p>LAN host sweep, Bonjour/mDNS &amp; UPnP discovery, GeoIP traceroute, DNS/TLS latency, VPN leak inspection, internet speedometers, and native iPerf3 client/server.</p>
+          </div>
+          <div class="feat">
+            <h4>Storage Treemap &amp; Lock Sankeys</h4>
+            <p>Interactive space treemap, open listening ports map, and locked file descriptor tracing — zero background scanning overhead.</p>
+          </div>
+          <div class="feat">
+            <h4>Compute &amp; Cache-Bypass SSD Benchmarks</h4>
+            <p>Single-core &amp; multi-core CPU/GPU compute scoring plus direct-I/O sequential and random disk throughput benchmarks.</p>
+          </div>
+          <div class="feat">
+            <h4>Privacy-First Local MCP &amp; Skills</h4>
+            <p>Run <code>ostatmenus mcp --redact --read-only</code> over stdio or HTTP so coding agents diagnose your machine without seeing home LAN IPs or running destructive tests.</p>
+          </div>
+          <div class="feat">
+            <h4>12 Languages &amp; 30-Day SQLite History</h4>
+            <p>Localized into 12 languages with automatic OS locale detection, hover-to-expand sparklines, and local-only SQLite telemetry retention.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Store vs Power & Privacy -->
+    <section class="section">
+      <div class="wrap split">
+        <div class="callout">
+          <h3>Store Edition vs. Power Edition</h3>
+          <p>App store sandboxes restrict low-level hardware inspection — so OpenStatMenus is transparent about both:</p>
+          <ul>
+            <li><strong>macOS:</strong> Distributed exclusively as the full, unsandboxed, Apple Developer ID–notarized release (not nerfed in a sandbox).</li>
+            <li><strong>iOS / iPadOS / visionOS / tvOS / watchOS:</strong> 100% App Store compliant universal app with Liquid Glass HUD, network tools, and benchmarks.</li>
+            <li><strong>Android:</strong> Play Store compliant edition on Google Play, plus the full unrestricted <strong>Power Edition APK</strong> right on GitHub Releases.</li>
+          </ul>
+        </div>
+        <div class="callout">
+          <h3>Zero Telemetry. Zero Accounts.</h3>
+          <p>A system monitor should watch your machine — never watch you.</p>
+          <ul>
+            <li><strong>No analytics SDKs, no crash uploaders, no phone-home beacons.</strong></li>
+            <li>All 30-day history stays strictly in local SQLite on your device.</li>
+            <li>Even update checks (<code>ostatmenus update-check</code>) are strictly on-demand — zero background pings.</li>
+            <li>Fully auditable Apache 2.0 Rust source code with published <a href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/SHA256SUMS.txt" style="text-decoration:underline">SHA256 checksums</a>.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap foot-row">
+      <div>OpenStatMenus · Apache 2.0 · HCI Labs LLC</div>
+      <div class="foot-links">
+        <a href="https://github.com/hcilabsdev/ostatmenus">GitHub Repo</a>
+        <a href="https://github.com/hcilabsdev/ostatmenus/releases/tag/v0.3.2">Releases (v0.3.2)</a>
+        <a href="https://github.com/hcilabsdev/ostatmenus/blob/main/PRIVACY.md">Privacy Policy</a>
+        <a href="https://github.com/hcilabsdev/ostatmenus/blob/main/LICENSE">Apache 2.0 License</a>
+        <a href="https://github.com/hcilabsdev/ostatmenus/issues">Issues &amp; PRs</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const VER = "0.3.2";
+      const REL = "https://github.com/hcilabsdev/ostatmenus/releases/download/v" + VER;
+
+      // OS auto-detection for primary hero CTA (zero external calls, purely local)
+      const ua = navigator.userAgent || "";
+      const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+      let detected = "macos";
+      if (/iPhone|iPad|iPod/i.test(ua)) detected = "ios";
+      else if (/Android/i.test(ua)) detected = "android";
+      else if (/Win/i.test(plat) || /Windows/i.test(ua)) detected = "windows";
+      else if (/Linux/i.test(plat) || /Linux/i.test(ua)) detected = "linux";
+
+      const heroPresets = {
+        macos: {
+          label: "Download for macOS (Apple Silicon · Notarized)",
+          href: REL + "/OpenStatMenus-v" + VER + "-macos-arm64.dmg",
+          cmd: "brew install --cask hcilabsdev/ostatmenus/openstatmenus"
+        },
+        windows: {
+          label: "Download for Windows 11 (x64 .exe)",
+          href: REL + "/OpenStatMenus-v" + VER + "-windows-x64.exe",
+          cmd: "scoop bucket add ostatmenus https://github.com/hcilabsdev/scoop-ostatmenus && scoop install ostatmenus/openstatmenus"
+        },
+        linux: {
+          label: "Download for Linux & GNOME Shell (.tar.gz)",
+          href: REL + "/OpenStatMenus-v" + VER + "-linux-gnome-src.tar.gz",
+          cmd: "brew install hcilabsdev/ostatmenus/ostatmenus"
+        },
+        ios: {
+          label: "Apple App Store (iOS · iPadOS · visionOS · tvOS)",
+          href: "https://apps.apple.com/app/id6852778541",
+          cmd: "App Store ID: 6852778541 (In Review)"
+        },
+        android: {
+          label: "Download Android Power Edition (.apk)",
+          href: REL + "/OpenStatMenus-v" + VER + "-android-power.apk",
+          cmd: "https://play.google.com/store/apps/details?id=org.ostatmenus.store"
+        }
+      };
+
+      const preset = heroPresets[detected] || heroPresets.macos;
+      const primaryLink = document.getElementById("primary-dl");
+      const primaryLabel = document.getElementById("primary-dl-label");
+      const heroCmd = document.getElementById("hero-cmd");
+      if (primaryLink && primaryLabel && heroCmd) {
+        primaryLink.href = preset.href;
+        primaryLabel.textContent = preset.label;
+        heroCmd.textContent = preset.cmd;
+      }
+
+      const matchCard = document.querySelector('.card[data-os="' + detected + '"]');
+      if (matchCard) matchCard.classList.add("os-match");
+
+      // Copy buttons
+      document.querySelectorAll(".copy-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const id = btn.getAttribute("data-copy-target");
+          const el = document.getElementById(id);
+          if (!el) return;
+          const text = el.textContent.trim();
+          navigator.clipboard.writeText(text).then(function () {
+            btn.textContent = "Copied";
+            btn.classList.add("copied");
+            setTimeout(function () {
+              btn.textContent = "Copy";
+              btn.classList.remove("copied");
+            }, 1600);
+          });
+        });
+      });
+
+      // Interactive screenshot gallery
+      const gallery = {
+        macos: {
+          dual: true,
+          shots: [
+            { src: "assets/screenshots/macos_studio.jpg", alt: "macOS Liquid Glass Studio", cap: "macOS Liquid Glass Studio & live menu bar telemetry" },
+            { src: "assets/screenshots/macos_popover_flyout.jpg", alt: "macOS menu bar popover with history flyout", cap: "Menu bar popover with hover-to-expand 30-day history flyout" }
+          ]
+        },
+        visionos: {
+          dual: false,
+          shots: [
+            { src: "assets/screenshots/visionos.jpg", alt: "OpenStatMenus on Apple Vision Pro", cap: "Spatial Liquid Glass telemetry dashboard on visionOS" }
+          ]
+        },
+        windows: {
+          dual: true,
+          shots: [
+            { src: "assets/screenshots/windows11_studio.jpg", alt: "OpenStatMenus on Windows 11", cap: "Native Direct2D Liquid Glass Studio on Windows 11" },
+            { src: "assets/screenshots/windows11_popover.jpg", alt: "Windows 11 floating bar popover", cap: "Floating status bar & instant drill-down popover" }
+          ]
+        },
+        linux: {
+          dual: false,
+          shots: [
+            { src: "assets/screenshots/linux_gnome.jpg", alt: "OpenStatMenus on Linux GNOME Shell", cap: "Native GNOME Shell 45–48 top-bar pills, graphs, and Liquid Glass Studio" }
+          ]
+        },
+        "apple-mobile": {
+          dual: true,
+          shots: [
+            { src: "assets/screenshots/ios.jpg", alt: "OpenStatMenus on iPhone", cap: "iPhone native SwiftUI dashboard with floating HUD & speedometers" },
+            { src: "assets/screenshots/ipados.jpg", alt: "OpenStatMenus on iPad", cap: "iPad multi-column split-view Liquid Glass telemetry" }
+          ]
+        },
+        android: {
+          dual: true,
+          shots: [
+            { src: "assets/screenshots/android_phone.png", alt: "OpenStatMenus on Android phone", cap: "Android Jetpack Compose + Rust JNI (Phone, Tablet & Foldable)" },
+            { src: "assets/screenshots/wearos_watch.png", alt: "OpenStatMenus on Wear OS", cap: "Wear OS wrist monitor companion" }
+          ]
+        },
+        "watch-tv": {
+          dual: true,
+          shots: [
+            { src: "assets/screenshots/tvos.jpg", alt: "OpenStatMenus on Apple TV", cap: "tvOS big-screen Liquid Glass status monitor" },
+            { src: "assets/screenshots/watchos.png", alt: "OpenStatMenus on Apple Watch", cap: "watchOS telemetry & complications" }
+          ]
+        },
+        diagnostics: {
+          dual: true,
+          shots: [
+            { src: "assets/screenshots/showcase_benchmarks.jpg", alt: "CPU, GPU, and Disk Benchmarks", cap: "On-demand compute benchmarks & cache-bypass SSD speed tests" },
+            { src: "assets/screenshots/showcase_network_suite.jpg", alt: "Network Analyzer and iPerf3", cap: "Network Analyzer: LAN/mDNS/UPnP discovery, GeoIP route & native iPerf3" },
+            { src: "assets/screenshots/showcase_deep_inspection.jpg", alt: "Storage Treemap and Port/Lock Sankey", cap: "Storage treemap, open ports & file lock Sankeys, and USE triage playbook" }
+          ]
+        },
+        tui: {
+          dual: false,
+          shots: [
+            { src: "assets/screenshots/terminal_tui.png", alt: "OpenStatMenus 24-bit Braille Terminal TUI", cap: "ostatmenus tui — 24-bit TrueColor Braille terminal console over SSH or local shell" }
+          ]
+        }
+      };
+
+      const stage = document.getElementById("stage-content");
+      document.querySelectorAll(".tab").forEach(function (tab) {
+        tab.addEventListener("click", function () {
+          document.querySelectorAll(".tab").forEach(function (t) { t.classList.remove("active"); });
+          tab.classList.add("active");
+          const key = tab.getAttribute("data-tab");
+          const entry = gallery[key];
+          if (!entry || !stage) return;
+          stage.className = "stage-grid" + (entry.dual ? " dual" : "");
+          stage.innerHTML = entry.shots.map(function (s) {
+            return '<figure class="shot"><img src="' + s.src + '" alt="' + s.alt + '" loading="lazy" /><figcaption>' + s.cap + '</figcaption></figure>';
+          }).join("");
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

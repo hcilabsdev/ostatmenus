@@ -141,7 +141,11 @@ def bump_versions(ver: str, dry_run: bool = False) -> None:
     replace_regex("packaging/snap/snapcraft.yaml", r'(?m)^(version:\s+[\'"]?)[^\'"]+([\'"]?)', rf'\g<1>{ver}\g<2>')
     replace_regex("packaging/macports/Portfile", r'(?m)^(github\.setup\s+\S+\s+\S+\s+)[^\s]+', rf'\g<1>{ver}')
 
-    # 9. Sync bundled crates/ostat-app/assets/SKILL.md from skills/openstatmenus/SKILL.md
+    # 9. GitHub Pages landing page
+    replace_regex("docs/index.html", r'(v)\d+\.\d+\.\d+', rf'\g<1>{ver}')
+    replace_regex("docs/index.html", r'(const VER = ")[^"]+(")', rf'\g<1>{ver}\g<2>')
+
+    # 10. Sync bundled crates/ostat-app/assets/SKILL.md from skills/openstatmenus/SKILL.md
     src_skill = ROOT / "skills/openstatmenus/SKILL.md"
     dst_skill = ROOT / "crates/ostat-app/assets/SKILL.md"
     if src_skill.exists() and dst_skill.exists():
