@@ -1,0 +1,16 @@
+pkgbase = openstatmenus
+	pkgdesc = Pure-Rust system monitor, triage playbook, network analyzer, benchmarks & MCP server
+	pkgver = 0.3.2
+	pkgrel = 1
+	url = https://github.com/hcilabsdev/ostatmenus
+	arch = x86_64
+	arch = aarch64
+	license = Apache-2.0
+	makedepends = cargo
+	depends = glibc
+	depends = sqlite
+	optdepends = gnome-shell: GNOME Shell 45-48 top bar & popover extension
+	source = openstatmenus-0.3.2.tar.gz::https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-linux-gnome-src.tar.gz
+	sha256sums = cba95d0abdbb78605bab4aabeeedec819b3d97f8da8bb97603a28ca6bbfe19d5
+
+pkgname = openstatmenus
