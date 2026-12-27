@@ -109,13 +109,13 @@ fn draw_pill(
 ) {
     let hov = is_hov(ui, rect);
     let bg = if active {
-        pal.pill_active
+        pal.accent.with_alpha(0.78)
     } else if hov {
         pal.card_hover
     } else {
         pal.pill_bg
     };
-    let fg = if active { pal.accent } else { pal.text_primary };
+    let fg = if active { Rgba(1.0, 1.0, 1.0, 1.0) } else { pal.text_primary };
     c.fill_rounded_rect(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, 7.0, bg);
     c.stroke_rounded_rect(
         rect.origin.x,
@@ -123,8 +123,8 @@ fn draw_pill(
         rect.size.width,
         rect.size.height,
         7.0,
-        0.8,
-        if active { pal.accent.with_alpha(0.7) } else { pal.border },
+        0.9,
+        if active { pal.accent } else { pal.border },
     );
     c.draw_text_center(
         label,
@@ -808,7 +808,14 @@ fn draw_general_and_themes_page(
         for (si, col) in [tp.cpu_user, tp.cpu_sys, tp.good, tp.warn].iter().enumerate() {
             c.fill_circle(tx + 16.0 + si as f64 * 14.0, y + 38.0, 4.2, *col);
         }
-        c.draw_text(tid.name().split_whitespace().next().unwrap_or("Theme"), tx + 10.0, y + 12.0, 10.0, true, tp.text_primary);
+        let short_name = match tid {
+            ThemeId::LiquidGlassDark => "Dark Glass",
+            ThemeId::LiquidGlassLight => "Light Glass",
+            ThemeId::MidnightOled => "Midnight",
+            ThemeId::NordFrost => "Nord Frost",
+            ThemeId::SunsetGlass => "Sunset",
+        };
+        c.draw_text(short_name, tx + 10.0, y + 12.0, 10.0, true, tp.text_primary);
         hits.push(HitRegion { rect, action: UiAction::SetTheme(tid) });
     }
     y -= 24.0;

@@ -1494,7 +1494,7 @@ fn render_cpu_panel(
     let max_cpu = snap.processes.top_cpu.first().map(|p| p.cpu_pct.max(50.0)).unwrap_or(50.0);
     c.draw_glass_card(10.0, y - proc_card_h, w - 20.0, proc_card_h, 10.0, pal.card_bg, pal.border, pal.specular);
     c.draw_text("CPU PROCESSES", 22.0, y - 17.0, 9.2, true, pal.text_muted);
-    c.draw_text_right("CPU% · SIZE · THR", w - 22.0, y - 17.0, 8.0, true, false, pal.text_muted);
+    c.draw_text_right("CPU% · SIZE · THR", w - 24.0, y - 17.0, 8.0, true, false, pal.text_muted);
     for (i, p) in snap.processes.top_cpu.iter().take(proc_n).enumerate() {
         let py = y - 37.0 - i as f64 * 22.0;
         let frac = (p.cpu_pct / max_cpu).clamp(0.0, 1.0);
@@ -1502,12 +1502,12 @@ fn render_cpu_panel(
             c.fill_rounded_rect(18.0, py - 3.5, (w - 36.0) * frac * 0.45, 17.0, 4.0, pal.cpu_user.with_alpha(0.14));
         }
         draw_app_badge(&c, 22.0, py, &p.name, pal.cpu_user);
-        c.draw_text(&trunc_label(&p.name, 16), 41.0, py + 0.5, 9.8, false, pal.text_primary);
+        c.draw_text(&trunc_label(&p.name, 15), 41.0, py + 0.5, 9.6, false, pal.text_primary);
         c.draw_text_right(
             &format!("{:4.1}% · {} · {}t", p.cpu_pct, format_bytes(p.memory_bytes), p.threads),
-            w - 22.0,
+            w - 24.0,
             py + 1.0,
-            8.4,
+            8.0,
             true,
             true,
             pal.text_primary,
@@ -5960,7 +5960,7 @@ fn render_combined_panel(
         c.fill_circle(24.0, fy + 3.5, 3.0, fcol);
         let line = format!("{} — {}", f.title, f.detail);
         c.draw_text(
-            &line.chars().take(50).collect::<String>(),
+            &trunc_label(&line, 48),
             33.0,
             fy,
             8.7,

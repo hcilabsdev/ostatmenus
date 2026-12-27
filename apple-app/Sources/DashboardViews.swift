@@ -411,7 +411,7 @@ struct ModuleDetailView: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(engine.theme.primaryText)
                             .lineLimit(1)
-                        Text(rep?.summary ?? "Runs uptime, dmesg, vmstat, mpstat, pidstat, iostat, free, sar & top cleanly on demand.")
+                        Text(rep?.summary ?? "10-step USE bottleneck & kernel triage on demand.")
                             .font(.system(size: 11))
                             .foregroundStyle(engine.theme.secondaryText)
                             .lineLimit(2)
@@ -4918,12 +4918,18 @@ struct ModuleDetailView: View {
                     Text(w.condition)
                         .font(.subheadline)
                         .foregroundStyle(engine.theme.secondaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 if w.available {
                     VStack(alignment: .trailing, spacing: 4) {
                         Text("H: \(OStatFmt.temp(w.highC, fahrenheit: engine.fahrenheit))  L: \(OStatFmt.temp(w.lowC, fahrenheit: engine.fahrenheit))")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                         Text("Humidity \(w.humidity)% · \(String(format: "%.0f", w.windKmh)) km/h")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                     }
                     .font(.caption.monospaced())
                     .foregroundStyle(engine.theme.secondaryText)
