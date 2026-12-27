@@ -9,8 +9,10 @@
 </p>
 
 <p align="center">
+  <a href="https://hcilabsdev.github.io/ostatmenus/"><img src="https://img.shields.io/badge/website-OpenStatMenus-7C5CFF?style=for-the-badge" alt="OpenStatMenus Website" /></a>
   <a href="https://github.com/hcilabsdev/ostatmenus/releases/latest"><img src="https://img.shields.io/badge/release-v0.3.2-4C8DFF?style=for-the-badge" alt="Release v0.3.2" /></a>
   <a href="https://github.com/hcilabsdev/ostatmenus/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/hcilabsdev/ostatmenus/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status" /></a>
+  <a href="https://glama.ai/mcp/servers/@hcilabsdev/ostatmenus"><img src="https://img.shields.io/badge/MCP-Glama%20Listed-00C896?style=for-the-badge" alt="Listed on Glama MCP" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-2EE59D?style=for-the-badge" alt="Apache-2.0 License" /></a>
   <img src="https://img.shields.io/badge/platforms-12%20Native%20Targets-F55698?style=for-the-badge" alt="12 Native Platforms" />
   <img src="https://img.shields.io/badge/core-100%25%20Pure%20Rust-FF8B3D?style=for-the-badge" alt="100% Pure Rust" />
