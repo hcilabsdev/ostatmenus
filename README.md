@@ -1,18 +1,73 @@
 <p align="center">
-  <img src="assets/logo.png" width="136" height="136" alt="OpenStatMenus Liquid Glass Logo" />
+  <img src="assets/logo.png" width="132" height="132" alt="OpenStatMenus Liquid Glass Logo" />
 </p>
 
 <h1 align="center">OpenStatMenus</h1>
 
 <p align="center">
-  <strong>A multi-operating system, 100% pure-Rust, fully free and open-source Liquid Glass system monitor.</strong>
+  <strong>One clean-room, 100% pure-Rust, free & open-source Liquid Glass system monitor, compute benchmark, disk speed tester, storage treemap, and network analyzer — unified across 12 platforms.</strong>
 </p>
 
-OpenStatMenus brings real-time hardware telemetry, composable status bar widgets, interactive translucent Liquid Glass dashboards, click-to-expand history flyouts, detachable floating desktop widgets, a zero-dependency 24-bit Braille terminal console, and 30-day SQLite telemetry recording to **macOS**, **Windows 11**, **Linux (GNOME Shell 45–48)**, **Terminal / SSH (TUI)**, **iOS**, **iPadOS**, **tvOS (Apple TV 4K)**, **visionOS (Apple Vision Pro)**, **watchOS (Apple Watch)**, **Android (Phones & Pixel Tablet)**, and **Wear OS (Pixel Watch)**—with zero Electron, zero webviews, and zero proprietary runtime dependencies.
+<p align="center">
+  <a href="https://github.com/hcilabsdev/ostatmenus/releases/latest"><img src="https://img.shields.io/badge/release-v0.3.0-4C8DFF?style=for-the-badge" alt="Release v0.3.0" /></a>
+  <a href="https://github.com/hcilabsdev/ostatmenus/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/hcilabsdev/ostatmenus/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-2EE59D?style=for-the-badge" alt="Apache-2.0 License" /></a>
+  <img src="https://img.shields.io/badge/platforms-12%20Native%20Targets-F55698?style=for-the-badge" alt="12 Native Platforms" />
+  <img src="https://img.shields.io/badge/core-100%25%20Pure%20Rust-FF8B3D?style=for-the-badge" alt="100% Pure Rust" />
+</p>
 
 ---
 
-## Screenshots Across All 12 Platforms
+## Why OpenStatMenus?
+
+Most people juggle **six separate paid apps** just to understand what their machines are doing — a menu bar monitor, a CPU/GPU benchmark utility, a disk speed tester, a network/LAN scanner, a storage treemap tool, and a terminal console — and almost none of them share data, design language, or platform reach.
+
+**OpenStatMenus replaces all of them with one clean-room, pure-Rust engineering suite:**
+
+- **All-In-One Diagnostics, Zero Idle Overhead:** Live 1 Hz telemetry runs directly against native OS kernels (macOS Mach/SMC/IOReport/Metal, Linux `/proc`/`/sys`/hwmon/DRM, Windows NTAPI/Win32/IP Helper). Heavy tools — **Metal/FP32 Compute Benchmarks**, **NVMe Disk Speed Tests**, **Multi-CDN Internet & iPerf3 Speed Tests**, **Custom CIDR LAN Scans**, **Storage Treemaps**, **Port/File-Lock Sankey Tracing**, and the **10-Step First-5-Minutes Triage Playbook** — consume **0% CPU** until you actively click them.
+- **Unmatched Spatial Computing (`visionOS`):** The flagship monitor for **Apple Vision Pro**, featuring a borderless **Floating Spatial Status Bar** (`Float Bar` / `Bar Only`) with a live 12-bar CPU histogram that floats above your Mac Virtual Display and drops open interactive **Liquid Glass detail flyouts** on pinch.
+- **100% Pure Rust + Native OS UIs — Zero Electron, Zero WebViews:** Tiny binaries (~2–3 MB on desktop), razor-sharp 2× Retina rendering, native Metal GPU shaders, native AppKit / Win32 Acrylic / GNOME Shell ESM / SwiftUI / Jetpack Compose frontends, and a 24-bit Braille SSH terminal console.
+- **30-Day Local SQLite Telemetry & Run History:** Click any graph to pop out expanded Live / 1h / 24h / 7d / 30d history flyouts, or track Compute Benchmark deltas across runs.
+- **Dual Editions (Store & Power):** Transparent separation between 100% App Store / Google Play compliant **Store** builds and unrestricted **Power** builds (Always-On-Top PiP HUD, elevated admin/Shizuku port & lock inspection, full-volume scans).
+
+---
+
+## Feature Showcase (Live 2× Retina Captures)
+
+### 1. Built-In Benchmarks & Speed Test Studio
+Run deterministic **Single-Core CPU**, **Multi-Core CPU** (with true scaling ratio), **STREAM Memory Bandwidth (GB/s) & Random Pointer Latency (ns)**, and **Native Metal GPU Compute (Multi-TFLOP/s)** alongside an **NVMe Disk Speed Test** (Sequential / Random 4K / Mixed + ProRes/RAW 4K & 8K Video Readiness Matrix) and **Multi-CDN Internet + Pure-Rust iPerf3 Speed Test** with reverse (`-R`) & live area curves.
+
+<p align="center">
+  <img src="assets/screenshots/showcase_benchmarks.jpg" alt="OpenStatMenus Benchmarks & Speed Test Studio — Metal GPU Compute, NVMe Disk Speed Test, and Internet/iPerf3 Speed Test" width="100%" />
+</p>
+
+### 2. Integrated Network Analyzer, Vector World GeoIP Map & Traffic Sankey
+Trace every active app-to-remote-host connection in an interactive **Traffic Flow Sankey** (click to pop out full detail), pinpoint public IP & traceroute hops on a **Vector World Coastlines GeoIP Map**, sweep any **Custom LAN CIDR or IP Range** (`10.0.0.0/22`, `192.168.1.10-50`, multi-range) with live progress & service badges, drill into Bonjour / UPnP devices, and run powered-up ICMP/TCP/UDP Ping (p50/p95/jitter grade), 65,535-Port Scan, DNS, and WHOIS.
+
+<p align="center">
+  <img src="assets/screenshots/showcase_network_suite.jpg" alt="OpenStatMenus Network Analyzer — Vector World GeoIP Map, Expanded Traffic Flow Sankey, and Custom CIDR LAN Scanner" width="100%" />
+</p>
+
+### 3. Deep System Triage, Storage Treemap & File Lock Tracing
+Diagnose sluggish hosts in seconds with the **10-Step First-5-Minutes USE Triage Playbook** (foldable play-by-play diagnostics for `uptime`, `dmesg`, `vmstat`, `mpstat`, `pidstat`, `iostat`, `free`, `sar`, `top`), map disk usage with an interactive **Storage Space Map Treemap** (one-click **Copy Path** or **Open in Finder / Explorer / Files**), and uncover which process holds any port or file lock via **Sankey Ribbon Diagrams**.
+
+<p align="center">
+  <img src="assets/screenshots/showcase_deep_inspection.jpg" alt="OpenStatMenus Deep Inspection — First 5 Minutes Triage Playbook, Storage Treemap, and Open Files & Locks Sankey" width="100%" />
+</p>
+
+---
+
+## Flagship Spatial Computing — Apple Vision Pro (`visionOS`)
+
+OpenStatMenus was engineered from day one for spatial glass on **Apple Vision Pro**. Use the full multi-card spatial dashboard, or pinch **Float Bar** / **Bar Only** to hover a razor-thin translucent **Floating Spatial Status Bar** anywhere in your room (e.g., right above your Mac Virtual Display) — pinching any live stat opens its interactive **580 × 600 Liquid Glass Detail Flyout** directly beneath the bar.
+
+<p align="center">
+  <img src="assets/screenshots/visionos.jpg" alt="OpenStatMenus Spatial on Apple Vision Pro" width="92%" />
+</p>
+
+---
+
+## All 12 Native Platforms
 
 ### Desktop & Terminal
 
@@ -21,306 +76,127 @@ OpenStatMenus brings real-time hardware telemetry, composable status bar widgets
   <img src="assets/screenshots/macos_menubar.png" alt="OpenStatMenus macOS Live Menu Bar Strip" />
 </p>
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <strong>macOS — CPU &amp; Cores Hover Flyouts &amp; Detached Widget</strong><br/>
-      <img src="assets/screenshots/macos_popover_flyout.jpg" alt="OpenStatMenus on macOS — CPU Hover Flyouts and Detached Liquid Glass Widget" />
-    </td>
-    <td width="50%" align="center">
-      <strong>macOS — 1:1 Synced Liquid Glass Studio</strong><br/>
-      <img src="assets/screenshots/macos_studio.jpg" alt="OpenStatMenus on macOS — Liquid Glass Settings Studio" />
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <strong>Windows 11 — Upper-Right Bar, Acrylic Popover &amp; Flyout</strong><br/>
-      <img src="assets/screenshots/windows11_popover.jpg" alt="OpenStatMenus on Windows 11 — Floating Bar and Popover" />
-    </td>
-    <td width="50%" align="center">
-      <strong>Windows 11 — Settings Studio &amp; Detached Widget</strong><br/>
-      <img src="assets/screenshots/windows11_studio.jpg" alt="OpenStatMenus on Windows 11 — Settings Studio and Detached Widget" />
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <strong>Linux (Ubuntu 24.04 · GNOME Shell 46) — Top Bar &amp; Studio</strong><br/>
-      <img src="assets/screenshots/linux_gnome.jpg" alt="OpenStatMenus on Ubuntu 24.04 GNOME Shell 46" />
-    </td>
-    <td width="50%" align="center">
-      <strong>Terminal Console (<code>ostatmenus tui</code> · 24-Bit Braille)</strong><br/>
-      <img src="assets/screenshots/terminal_tui.png" alt="OpenStatMenus Terminal Console btop-style TUI" />
-    </td>
-  </tr>
-</table>
+| macOS Liquid Glass Popover & Click-Out Flyout | macOS Settings Studio (`+` Token Builder) |
+| :---: | :---: |
+| <img src="assets/screenshots/macos_popover_flyout.jpg" alt="OpenStatMenus macOS Popover and Detail Flyout" width="460" /> | <img src="assets/screenshots/macos_studio.jpg" alt="OpenStatMenus macOS Settings Studio" width="460" /> |
 
-### On-Demand Deep Inspectors, Activity Monitor & Network Analyzer (0% Background Overhead)
+| Windows 11 Native Acrylic Popover | Windows 11 Settings Studio |
+| :---: | :---: |
+| <img src="assets/screenshots/windows11_popover.jpg" alt="OpenStatMenus Windows 11 Popover" width="460" /> | <img src="assets/screenshots/windows11_studio.jpg" alt="OpenStatMenus Windows 11 Settings Studio" width="460" /> |
 
-<table>
-  <tr>
-    <td width="25%" align="center">
-      <strong>CPU Activity Monitor</strong><br/>
-      <img src="assets/screenshots/macos_cpu_activity.jpg" alt="OpenStatMenus CPU Activity Monitor" />
-    </td>
-    <td width="25%" align="center">
-      <strong>Network Analyzer · Info &amp; Speed</strong><br/>
-      <img src="assets/screenshots/macos_network_info.jpg" alt="OpenStatMenus Network Analyzer Info and Speed Test" />
-    </td>
-    <td width="25%" align="center">
-      <strong>Network Tools · IP Calc / MAC / DNS</strong><br/>
-      <img src="assets/screenshots/macos_network_tools.jpg" alt="OpenStatMenus Network Analyzer Tools and IP Calculator" />
-    </td>
-    <td width="25%" align="center">
-      <strong>Process ⇄ Open Port Sankey</strong><br/>
-      <img src="assets/screenshots/macos_sankey_ports.jpg" alt="OpenStatMenus On-Demand Process to Open Port Sankey Diagram" />
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" colspan="2" align="center">
-      <strong>Storage Treemap (Space Map)</strong><br/>
-      <img src="assets/screenshots/macos_spacemap_treemap.jpg" alt="OpenStatMenus On-Demand Storage Treemap" />
-    </td>
-    <td width="50%" colspan="2" align="center">
-      <strong>Gross Breakdown &amp; NVMe SMART Health</strong><br/>
-      <img src="assets/screenshots/macos_disks_smart.jpg" alt="OpenStatMenus Storage Breakdown and NVMe SMART Drive Health" />
-    </td>
-  </tr>
-</table>
+| Linux (Ubuntu 24.04 · GNOME Shell 45–48) | Terminal / SSH Console (24-Bit Braille TUI) |
+| :---: | :---: |
+| <img src="assets/screenshots/linux_gnome.jpg" alt="OpenStatMenus Linux GNOME Shell 46" width="460" /> | <img src="assets/screenshots/terminal_tui.png" alt="OpenStatMenus Terminal TUI" width="460" /> |
+
+### Mobile, Tablet, TV & Wearables
+
+- **iPadOS:** Adaptive Split View, **Floating Status Bar Window** (`Float Bar`) for Stage Manager & Windowed Mode, Slide Over layout, **Always-On-Top PiP Telemetry HUD** (Power Edition), and Small / Medium / Large / **Extra Large** Home Screen & Lock Screen **Overview Rings Widgets**.
+- **iOS:** Full Liquid Glass mobile suite, native Metal GPU Compute Benchmark, **Always-On-Top PiP HUD** (Power Edition), and Home Screen & Lock Screen **Overview Rings Widgets**.
+- **watchOS (Apple Watch Ultra & Series, `arm64` + `arm64_32`):** Triple Concentric Overview Rings dashboard + **WidgetKit Complication & Smart Stack Widget** (Circular, Modular Ultra Rectangular, Corner, and Inline — Night Mode aware!).
+- **tvOS (Apple TV 4K):** 10-foot Focus Engine living-room dashboard.
+- **Android (Phones, Foldables & Tablets) & Wear OS:** Native Jetpack Compose Liquid Glass UI + Rust JNI engine, with isolated **Store** (Play-compliant) and **Power** (Shizuku/root) builds.
+
+| iPadOS (Floating Bar · PiP HUD · Widgets) | Apple TV 4K (`tvOS` 10-Foot Dashboard) |
+| :---: | :---: |
+| <img src="assets/screenshots/ipados.jpg" alt="OpenStatMenus iPadOS" width="460" /> | <img src="assets/screenshots/tvos.jpg" alt="OpenStatMenus tvOS" width="460" /> |
+
+| iPhone (`iOS`) | Android Phone | Android Tablet |
+| :---: | :---: | :---: |
+| <img src="assets/screenshots/ios.jpg" alt="OpenStatMenus iOS" width="240" /> | <img src="assets/screenshots/android_phone.png" alt="OpenStatMenus Android Phone" width="240" /> | <img src="assets/screenshots/android_tablet.png" alt="OpenStatMenus Android Tablet" width="320" /> |
+
+| Apple Watch (`watchOS` + Complication) | Pixel Watch (`Wear OS`) |
+| :---: | :---: |
+| <img src="assets/screenshots/watchos.png" alt="OpenStatMenus watchOS" width="220" /> | <img src="assets/screenshots/wearos_watch.png" alt="OpenStatMenus Wear OS" width="220" /> |
 
 ---
 
-## 12-Platform Feature Parity Matrix
+## Feature & Platform Parity Matrix
 
-Every platform runs the same 100% pure-Rust `ostat-core` engine and implements maximum feature parity within each operating system's sandbox and hardware capabilities:
-
-| Feature Suite | macOS | Windows 11 | Linux / GNOME 46 | Terminal (`btop` TUI) | iOS / iPadOS / visionOS | tvOS | Android / Pixel Tablet | watchOS / Wear OS |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **CPU, GPU, Per-Core, Load & 30d History** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ *(live)* |
-| **Activity Monitor** *(PID, User, State, Size, Threads, CPU Time, Sort)* | ✅ | ✅ | ✅ | ✅ | ✅ *(Mach threads)* | ✅ *(Mach threads)* | ✅ | ✅ *(top proc)* |
-| **Memory Pressure, Segments & Swap** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Storage Breakdown & On-Demand Treemap** | ✅ | ✅ | ✅ | ✅ | ✅ *(+ Files Picker)* | ✅ | ✅ | ✅ *(SSD ring)* |
-| **SSD / NVMe SMART Health** *(Wear, Temp, POH, TBW)* | ✅ | ✅ *(WMI)* | ✅ *(smartctl)* | ✅ | ℹ️ *(sandbox API)* | ℹ️ *(sandbox API)* | ℹ️ *(sandbox API)* | — |
-| **Open Ports & File Locks Sankey** *(+ Desktop Admin Scan)* | ✅ | ✅ | ✅ | ✅ | ✅ *(sandbox FDs)* | ✅ *(sandbox FDs)* | ✅ | — |
-| **Network Analyzer — Info** *(GW, DNS, Ext IP, Proxy, Boot RX/TX, SIM)* | ✅ | ✅ | ✅ | ✅ | ✅ *(+ Dual-SIM)* | ✅ | ✅ *(+ LinkProps/SIM)* | ✅ *(glance)* |
-| **LAN Scanner + Bonjour (mDNS) + UPnP (SSDP)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| **Query Tools** *(Ping, Route, Ports, Whois, DNS, MAC/OUI, IP Calc)* | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ *(Ping)* |
-| **Internet Speed Test** *(Latency, Jitter, Down/Up Mbps)* | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| **Sensors, Battery Cell Health & Bluetooth Batteries** | ✅ | ✅ *(WMI/PnP)* | ✅ *(sysfs/upower)* | ✅ | ✅ *(IOKit Power / UIDevice)* | ✅ | ✅ *(+ Android 14 cycles)* | ✅ |
-| **System Insights, Weather, Astronomy & 5 Liquid Glass Themes** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Capability | macOS | Windows 11 | Linux / GNOME | Terminal TUI | visionOS | iPadOS / iOS | watchOS | tvOS | Android / Wear OS |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Live CPU, GPU, Memory, Disk, Net, Thermal, Battery** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **Composable Status Bar / Floating Bar + Click Flyouts** | ✓ | ✓ | ✓ | — | ✓ *(Spatial)* | ✓ *(iPad Bar + PiP)* | Complication | — | ✓ |
+| **Compute Benchmark (CPU 1T/MT, Memory, GPU)** | ✓ *(Metal)* | ✓ | ✓ | CLI | ✓ *(Metal)* | ✓ *(Metal)* | — | ✓ *(Metal)* | ✓ |
+| **Benchmark Score History & Hardware Tier Comparison** | ✓ | ✓ | ✓ | CLI | ✓ | ✓ | — | ✓ | ✓ |
+| **Disk Speed Test (Seq/Rand4K/Mixed + Video Matrix)** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ |
+| **Internet Speed Test (Multi-CDN) + Pure-Rust iPerf3 (`-R`)** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ |
+| **LAN & Custom CIDR Scanner + Bonjour + UPnP Drill-Down** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | Ping | ✓ | ✓ |
+| **Vector World GeoIP Map + Traffic/Ports/Locks Sankeys** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ |
+| **Storage Space Map Treemap (Copy Path / Reveal in Files)** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ |
+| **First 5 Minutes 10-Step USE Triage Playbook** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ |
+| **VPN-Aware Live Indicator & Interface Detection** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **Home / Lock Screen Widgets & Watch Complications** | Desktop | Desktop | Top Bar | — | Spatial Bar | ✓ *(S/M/L/XL + Lock)* | ✓ *(4 Families)* | — | ✓ |
 
 ---
 
-## Two Editions: Power Edition vs. Store Edition
+## Quick Install & Downloads
 
-OpenStatMenus ships two official build flavors from the same 100% pure-Rust codebase so power users get deep system diagnostics while App Store & Google Play builds remain 100% compliant with platform sandboxing rules:
+Grab prebuilt binaries directly from the **[Latest GitHub Release (v0.3.0)](https://github.com/hcilabsdev/ostatmenus/releases/latest)** — verified with `SHA256SUMS.txt` — or build from source in seconds:
 
-| Capability | **Power Edition** *(Default · GitHub / Direct / Self-Signed)* | **Store Edition** *(App Store & Google Play Compliant)* |
-|---|---|---|
-| **Cargo Build Flag** | Default (`--features power`) | `--no-default-features --features store` |
-| **Android APK Flavor** | `assemblePowerRelease` (`org.ostatmenus`) | `assembleStoreRelease` (`org.ostatmenus.store`) |
-| **Apple XCFramework** | `./scripts/build_apple_xcframework.sh` | `./scripts/build_apple_xcframework.sh --store` |
-| **Open Ports & File Locks Sankey** | Full host scan + on-demand **Admin Scan** (macOS Touch ID / Linux Polkit `pkexec` / Windows UAC) | Strictly sandbox-scoped sockets & file descriptors |
-| **Storage Breakdown & Space Map Treemap** | Full home/drive scan + drill-in + iOS Files Folder Picker | Public `statvfs` breakdown + user-selected Folder Picker |
-| **SSD / NVMe SMART Health** | Live NVMe Health %, Wear %, Spare %, Temp, TBW/TBR, Power-On Hours & Media Errors | Public volume health & encryption status |
-| **Battery Health & Cell Diagnostics** | Cycles, Max/Design mAh, Voltage, Temp, Watts (IOKit / `/sys/class/power_supply` / WMI) | Public `UIDevice` / Android `BatteryManager` (incl. Android 14+ `EXTRA_CYCLE_COUNT`) |
-
-### Spatial &amp; Living Room (visionOS &amp; tvOS)
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <strong>visionOS — Apple Vision Pro Spatial Glass Window</strong><br/>
-      <img src="assets/screenshots/visionos.jpg" alt="OpenStatMenus Spatial on Apple Vision Pro" />
-    </td>
-    <td width="50%" align="center">
-      <strong>tvOS — Apple TV 4K Living-Room Dashboard</strong><br/>
-      <img src="assets/screenshots/tvos.jpg" alt="OpenStatMenus on Apple TV 4K" />
-    </td>
-  </tr>
-</table>
-
-### Tablets (iPadOS &amp; Pixel Tablet)
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <strong>iPadOS — iPad Pro M5 Stage Manager Layout</strong><br/>
-      <img src="assets/screenshots/ipados.jpg" alt="OpenStatMenus on iPadOS" />
-    </td>
-    <td width="50%" align="center">
-      <strong>Android Tablet — Pixel Tablet 3-Column Split Layout</strong><br/>
-      <img src="assets/screenshots/android_tablet.png" alt="OpenStatMenus on Pixel Tablet" />
-    </td>
-  </tr>
-</table>
-
-### Phones &amp; Smartwatches (iOS, Android, watchOS &amp; Wear OS)
-
-<table>
-  <tr>
-    <td width="28%" align="center">
-      <strong>iOS (iPhone)</strong><br/>
-      <img src="assets/screenshots/ios.jpg" alt="OpenStatMenus on iPhone" />
-    </td>
-    <td width="28%" align="center">
-      <strong>Android (Phone)</strong><br/>
-      <img src="assets/screenshots/android_phone.png" alt="OpenStatMenus on Android Phone" />
-    </td>
-    <td width="22%" align="center">
-      <strong>watchOS (Apple Watch Ultra)</strong><br/>
-      <img src="assets/screenshots/watchos.png" alt="OpenStatMenus on Apple Watch Ultra" />
-    </td>
-    <td width="22%" align="center">
-      <strong>Wear OS (Pixel Watch)</strong><br/>
-      <img src="assets/screenshots/wearos_watch.png" alt="OpenStatMenus on Wear OS Pixel Watch" />
-    </td>
-  </tr>
-</table>
-
----
-
-## Highlights
-
-- **12 Platforms Supported**
-  - **macOS (Apple Silicon & Intel):** Native `NSStatusItem` menu bar with `⌘ + Drag` icon reordering, true macOS Liquid Glass (`NSGlassEffectView` / `NSVisualEffectView`), CoreGraphics + CoreText 2× Retina rendering, IOKit / Mach / SMC / IOHID / IOReport telemetry.
-  - **Windows 11 (ARM64 & x64):** Single self-contained pure-Rust `.exe` (~1.4–1.7 MB, zero external DLLs) using native Win32, GDI+, Windows 11 DWM Acrylic (`DWMWA_SYSTEMBACKDROP_TYPE`) + rounded corners, floating upper-right Liquid Glass strip, System Tray icon, `NtQuerySystemInformation` / `GlobalMemoryStatusEx` / `IOCTL_DISK_PERFORMANCE` / `GetIfTable2` / `winsqlite3.dll` telemetry.
-  - **Linux (GNOME Shell 45 / 46 / 47 / 48):** Pure-Rust NDJSON daemon (`ostatmenus daemon`) paired with a native ESM GNOME Shell extension (`ostatmenus@ostatmenus.org`) + GTK4/Adwaita preferences window, Cairo top-bar tokens, `/proc` + `/sys` + `hwmon` + `drm` + `power_supply` telemetry.
-  - **Terminal Console (`ostatmenus tui` / `btop`):** Zero-dependency pure-Rust 24-bit TrueColor TUI with 2×4 sub-pixel Unicode Braille stacked CPU & mirrored Network graphs, per-core gradient bars, live Health Score (`♥`), live process filter (`/`), Process Inspector (`Enter`), System Insights drawer (`i`), thread counts, NVMe latency, active sockets, sortable process table (`CPU/MEM/DISK/ENERGY`), SQLite multi-range switching (`1`–`5`), and all 5 Liquid Glass themes (`t`).
-  - **iOS & iPadOS:** Native SwiftUI Liquid Glass app (`apple-app/`) linked to our pure-Rust 8-slice `OStatMobile.xcframework` (`ostat-core` + 30-day SQLite history), adaptive iPhone ticker + iPad `NavigationSplitView` Stage Manager layout, live interactive chart scrubbing, Metal GPU & `UIDevice` battery/thermal enrichments.
-  - **tvOS (Apple TV 4K):** Native 10-foot living-room 4K Liquid Glass dashboard with Siri Remote Focus Engine navigation, 3-column telemetry grid, and layered 16:9 parallax `TVAppIcon.brandassets`.
-  - **visionOS (Apple Vision Pro):** Native spatial `.glassBackgroundEffect()` window with a floating bottom `.ornament()` module switcher and 3D `VisionAppIcon.solidimagestack`.
-  - **watchOS (Apple Watch Ultra & Series):** Standalone native SwiftUI Watch app (`OStatMenusWatch`) with triple concentric telemetry rings (`CPU · MEM · BAT`), Digital Crown vertical paging across 6 live views, and pure-Rust telemetry.
-  - **Android (Phones, Pixel Tablet & Wear OS / Pixel Watch):** Universal native Kotlin + Jetpack Compose Material 3 Liquid Glass APK (`android-app/`) linked via zero-crate JNI to `libostat_mobile.so` (`arm64-v8a` & `x86_64`), automatically adapting between Phone, Pixel Tablet split-sidebar + 3-column grid, and circular Wear OS Pixel Watch triple-ring UI!
-- **10 Interactive Modules + Combined Mode + System Health & Bottleneck Insights**
-  - **System Health & Insights Engine:** Real-time 0–100 Health Score, Grade (`Optimal` → `Critical`), dominant bottleneck diagnosis, and prioritized actionable findings naming the actual culprit process, volume, thermal zone, or network link across all 12 platforms.
-  - **CPU & GPU:** Stacked User/System histograms, per-core circular rings (P-core / E-core aware on Apple Silicon), clock frequency (GHz), total processes & threads, GPU utilization/VRAM/temp/FPS gauges, top CPU & GPU processes, load average, uptime.
-  - **Memory:** Multi-segment pressure ring (App, Wired, Compressed, Cached), pressure timeline, Swap, page-ins/page-outs, top memory processes.
-  - **Disks:** Volume capacity rings, centered mirrored Read/Write waveform, IOPS & real hardware avg Read/Write latency (ms), SMART/health status, top disk I/O processes.
-  - **Network:** Primary interface, local IPv4/IPv6 & public IP (click to copy), live ping + jitter (ms) sparkline, Wi-Fi SNR & link rate, active TCP/UDP socket counts, centered mirrored Download/Upload waveform.
-  - **Sensors:** Clean human-readable hardware thermal clusters, fan RPM gauges, system power (Watts), voltages & currents.
-  - **Battery & Power:** Charge gauge, AC/Battery source, time remaining, cycle count, health %, power draw, Bluetooth peripheral batteries.
-  - **Weather:** Live Open-Meteo current conditions, 12-hour forecast, 7-day forecast (no API key required).
-  - **Astronomy:** Astronomical Moon phase disc, Sunrise/Sunset, Golden Hour, Daylight duration.
-  - **Time:** Digital clock, interactive monthly calendar, customizable World Clocks.
-  - **Combined:** Unified multi-section overview.
-- **Liquid Glass Studio Customization**
-  - **Composable Bar Builder:** Drag to reorder tokens, click to remove, and click **`+`** for a scrollable graphical token picker with live miniature previews.
-  - **1:1 Synced Live Preview:** Settings Studio renders the real live module view in real time.
-  - **Hover-Over-Charts Flyouts:** Hover over any chart to open a 96-bar expanded detail flyout with interactive mouse crosshair scrubbing and `Live | 1h | 24h | 7d | 30d` SQLite history ranges.
-  - **Detachable Desktop Widgets:** Drag any open popover or click its pop-out icon to pin it anywhere on your desktop with Always-on-Top and Close controls.
-  - **5 Liquid Glass Themes:** Liquid Glass Dark, Liquid Glass Light, Midnight OLED, Nord Frost, and Sunset Glass.
-  - **Threshold Alerts & Notifications:** Native OS notifications (`osascript` on macOS, `notify-send` on Linux, Windows Toast on Windows 11).
-
----
-
-## Download & Install (No Compiler Required)
-
-Grab the ready-to-run build for your OS from [**GitHub Releases**](https://github.com/hcilabsdev/ostatmenus/releases/latest):
-
-| Platform | Download | How to Install |
-| :--- | :--- | :--- |
-| **macOS (Apple Silicon & Intel)** | `OStatMenus-v0.2.0-macos-arm64.dmg` / `macos-x64.dmg` | Open the `.dmg`, drag **OStatMenus.app** into **Applications**, and launch. *(If Gatekeeper prompts: right-click → Open, or `xattr -cr /Applications/OStatMenus.app`.)* |
-| **Windows 11 (x64 · Intel/AMD)** | `OStatMenus-v0.2.0-windows-x64.exe` | Double-click `OStatMenus.exe`—zero installer or DLLs required. Appears in the upper-right corner and System Tray. |
-| **Windows 11 (ARM64)** | `OStatMenus-v0.2.0-windows-arm64.exe` | Double-click `OStatMenus.exe`—native ARM64 binary, zero dependencies. |
-| **iOS & iPadOS (iPhone & iPad)** | `OStatMenus-v0.2.0-ios-ipados.ipa` | Sideload with AltStore / SideStore / Sideloadly, or open `apple-app/OStatMenus.xcodeproj` in Xcode to run directly. |
-| **tvOS (Apple TV 4K)** | `OStatMenus-v0.2.0-tvos.ipa` | Install via Xcode / Apple Configurator, or open `apple-app/OStatMenus.xcodeproj` in Xcode (Apple TV target). |
-| **visionOS (Apple Vision Pro)** | `OStatMenus-v0.2.0-visionos.ipa` | Install via Xcode / Apple Configurator, or open `apple-app/OStatMenus.xcodeproj` in Xcode (Vision Pro target). |
-| **watchOS (Apple Watch)** | `OStatMenus-v0.2.0-watchos.ipa` | Install via Xcode (`OStatMenusWatch` standalone target) onto Apple Watch Ultra / Series. |
-| **Android (Phones, Pixel Tablet & Wear OS)** | `OStatMenus-v0.2.0-android.apk` | Universal APK—install on Android Phone, Pixel Tablet, or Pixel Watch (Wear OS) with native `arm64-v8a` & `x86_64` Rust JNI. |
-| **Terminal Console (`btop` TUI)** | Included in macOS, Linux & Windows binaries | Run `ostatmenus tui` (or `ostatmenus btop`) in any TrueColor terminal or SSH session (`t` theme, `1-5` range, `s` sort, `q` quit). |
-| **Linux (GNOME Shell 45–48)** | `OStatMenus-v0.2.0-linux-x64-gnome.tar.gz` / `linux-gnome-src.tar.gz` | Extract and run `./scripts/install_gnome.sh`, log out/in once on Wayland, then `gnome-extensions enable ostatmenus@ostatmenus.org`. |
-
----
-
-## Build from Source
-
-### macOS
+### macOS (Apple Silicon)
 ```bash
-# Build release binary and package OStatMenus.app (ad-hoc signed)
-./scripts/bundle_app.sh
-open ./OStatMenus.app
+# Option 1: Download OpenStatMenus-v0.3.0-macos-arm64.dmg from Releases and drag to /Applications
+# Option 2: Build & package from source
+git clone https://github.com/hcilabsdev/ostatmenus.git && cd ostatmenus
+./scripts/bundle_app.sh && open OStatMenus.app
 ```
 
-### Linux (Ubuntu / Fedora / Arch — GNOME Shell 45–48)
+### Linux (Ubuntu / Fedora / Arch + GNOME Shell 45–48)
 ```bash
+git clone https://github.com/hcilabsdev/ostatmenus.git && cd ostatmenus
 ./scripts/install_gnome.sh
 ```
-On Wayland, log out and log back in once so GNOME Shell discovers the new extension, then run:
-```bash
-gnome-extensions enable ostatmenus@ostatmenus.org
-```
-Open preferences anytime with:
-```bash
-gnome-extensions prefs ostatmenus@ostatmenus.org
-```
+*(Or extract `OpenStatMenus-v0.3.0-linux-arm64.tar.gz` from Releases.)*
 
-### Windows 11
-Build natively on Windows with Rust (`cargo build --release`), or cross-compile a native Windows 11 ARM64 binary from macOS/Linux using Zig:
-```bash
-./scripts/build_windows_arm64.sh
-# Output: dist/OStatMenus-arm64.exe
-```
-Run `OStatMenus.exe`—it launches in the upper-right corner of your desktop with a System Tray icon. Drag the 6-dot grip to reposition it anywhere (saved automatically), click any module for its Acrylic Liquid Glass popover, or right-click to open Settings Studio.
+### Windows 11 (`x86_64` & `ARM64`)
+Download `OpenStatMenus-v0.3.0-windows-x64.exe` or `OpenStatMenus-v0.3.0-windows-arm64.exe` from Releases — launches straight into your desktop with a native Acrylic floating bar & System Tray icon.
 
-### CLI Modes (All Operating Systems)
+### Apple Mobile / Spatial / TV / Watch & Android
+- **Android:** Install `OpenStatMenus-v0.3.0-android-power.apk` (full Shizuku/Power edition) or `OpenStatMenus-v0.3.0-android-store.apk` (Play Store compliant).
+- **iOS / iPadOS / visionOS / tvOS / watchOS:** Open `apple-app/OStatMenus.xcodeproj` in Xcode, pick your Team, and run on any Apple device — or sign the prebuilt `.ipa`s from Releases.
+
+---
+
+## CLI & Headless Modes (All Desktop OSes)
+
 ```bash
-ostatmenus snapshot [--json]          # Print a live telemetry snapshot
-ostatmenus watch [--interval 2]       # Live terminal dashboard
-ostatmenus triage [--json]            # Netflix First-5-Minutes 10-step USE triage playbook
-ostatmenus bench [--mode random]      # On-demand disk speed test (Sequential/Random/Mixed)
-ostatmenus sysbench [--json]          # On-demand CPU Single/Multi, Memory & GPU compute benchmark
+ostatmenus                            # Launch native GUI / menu bar host
+ostatmenus tui                        # 24-bit Braille interactive terminal console
+ostatmenus snapshot [--json]          # Live hardware telemetry snapshot
+ostatmenus sysbench [--json]          # CPU Single/Multi, Memory GB/s & ns, and Native Metal/FP32 GPU benchmark
+ostatmenus bench [--mode random]      # On-demand Disk Speed Test (Sequential / Random 4K / Mixed)
+ostatmenus triage [--json]            # 10-step First-5-Minutes USE performance triage playbook
 ostatmenus iperf3 <host> [-R] [-P 4]  # Pure-Rust iPerf3 client (or `--server` peer server on :5201)
-ostatmenus history [--limit 20]       # Inspect recorded SQLite history
-ostatmenus daemon [--interval 2]      # NDJSON telemetry stream (used by GNOME extension)
+ostatmenus net <action> [args...]     # Network Analyzer (info, lan, bonjour, upnp, ping, ports, route, speed, whois)
+ostatmenus spacemap [path] [--json]   # On-demand storage treemap breakdown
+ostatmenus ports | files [--json]     # Open sockets and locked file descriptors per process
+ostatmenus history [--limit 20]       # Query 30-day SQLite telemetry rollups
+ostatmenus daemon [--interval 2]      # Bidirectional NDJSON stream (powers GNOME Shell extension)
 ```
 
 ---
 
-## Workspace Layout
+## Automated 8-Gate System Regression & Parity Suite
 
-```text
-ostatmenus/
-├── Cargo.toml                         # Rust workspace (Apache-2.0)
-├── crates/
-│   ├── ostat-core/                    # Native OS telemetry (macOS, Linux, Windows), Weather, Astronomy, Alerts
-│   ├── ostat-history/                 # 30-day multi-table SQLite rollup store (sqlite3 / winsqlite3.dll)
-│   └── ostat-app/                     # Unified Liquid Glass renderer, macOS AppKit host, Windows Win32/DWM host, GNOME daemon & CLI
-├── gnome-extension/
-│   └── ostatmenus@ostatmenus.org/     # Native GNOME Shell 45–48 ESM extension + GTK4/Adwaita prefs
-└── scripts/
-    ├── system_regression_test.py      # Automated 8-gate cross-platform parity & system regression test suite
-    ├── bundle_app.sh                  # macOS .app packager + icon generator
-    ├── install_gnome.sh               # Linux + GNOME Shell installer
-    └── build_windows_arm64.sh         # Windows 11 ARM64 cross-builder via Zig
-```
-
----
-
-## Automated System Regression & Parity Test Suite
-
-To prevent cross-platform feature drift, Store-compliance regressions, or silent platform breaks, run the permanent 8-gate regression suite (also enforced automatically in GitHub Actions CI on macOS, Linux, and Windows):
+Every push runs our automated regression suite in **GitHub Actions CI across macOS, Linux, and Windows**, enforcing **32 cross-platform parity contracts**, brand/Store compliance guards, Rust Store/Power feature gates, unit tests, daemon JSON-RPC, TUI ANSI, and GNOME Shell syntax:
 
 ```bash
-# Full 8-gate suite (Parity Matrix, Store Compliance, Rust Core/TUI/Desktop, GNOME JS, Android APKs + aapt2 Audit, Apple iOS/tvOS/visionOS/watchOS, Live Device Health)
-python3 scripts/system_regression_test.py --verbose --json
-
-# Fast local check (~10s: Parity Matrix, Compliance, Rust Workspace, Daemon JSON-RPC, TUI, GNOME JS)
+# Fast local verification (~20s)
 python3 scripts/system_regression_test.py --fast --verbose
+
+# Full 8-gate suite (includes Android aapt2 Play audit & Apple Xcode multi-platform builds)
+python3 scripts/system_regression_test.py --verbose --json
 ```
 
 ---
 
 ## Roadmap
 
-- **Headless Agent Environment & Optional MCP Server (`ostatmenus headless` / `ostatmenus mcp`):**
-  - Full headless, scriptable CLI & JSON-RPC / stdio **Model Context Protocol (MCP)** service that can be optionally enabled on desktop, Linux, and Power-edition devices so AI coding and ops agents (Antigravity, Cursor, JetSki, FlatCo, Claude Code, Codex, etc.) can directly query live telemetry, run the Netflix First-5-Minutes triage playbook, inspect open ports & file locks, run Disk Speed Tests, execute iPerf3 / Ping Pro / Traceroute / LAN scans, and diagnose bottlenecks programmatically.
-- **Peer-to-Peer Performance Mesh Network:**
-  - Automatic LAN & VPN/Tailscale discovery of OpenStatMenus nodes across macOS, Linux, Windows, iOS, and Android to establish an opt-in peer-to-peer mesh where continuous or on-demand cross-node iPerf3 throughput, latency, jitter, and packet-loss heatmaps are measured between every pair of devices.
-- **System Compute Benchmarks (Single-Core CPU, Multi-Core CPU, Memory Bandwidth & GPU Compute):**
-  - On-demand, reproducible compute benchmark suite covering Single-Core CPU, Multi-Core CPU, Memory Bandwidth/Latency, and GPU Compute (native Metal on Apple Silicon + multi-threaded FP32 compute kernels) across real sub-workloads (crypto/hashing, floating-point ray/matrix math, compression/sorting, STREAM memory triad & pointer-chase latency), calibrated with a geometric-mean reference baseline.
+- **Headless Agent Environment & Optional MCP Server (`ostatmenus mcp` / `ostatmenus headless`):** Built-in pure-Rust Model Context Protocol (MCP) server (stdio + optional localhost HTTP/SSE) so AI coding and ops agents can directly query live telemetry, run triage playbooks, execute benchmarks, and diagnose bottlenecks.
+- **Peer-to-Peer Performance Mesh Network:** Opt-in LAN & VPN discovery of OpenStatMenus nodes across desktop, mobile, and spatial devices for automated cross-node iPerf3 throughput, latency, jitter, and packet-loss heatmaps.
 
 ---
 
 ## License
 
-Licensed under the **Apache License, Version 2.0** ([LICENSE](LICENSE)). Free to use, modify, and distribute.
+Licensed under the **Apache License, Version 2.0** ([LICENSE](LICENSE)). 100% free, clean-room, and open source.

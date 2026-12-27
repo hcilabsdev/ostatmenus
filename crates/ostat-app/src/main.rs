@@ -67,6 +67,143 @@ fn print_help() {
 }
 
 #[cfg(target_os = "macos")]
+fn run_export_showcase(dir: &str) {
+    let out_dir = PathBuf::from(dir);
+    let _ = std::fs::create_dir_all(&out_dir);
+    let cfg = AppConfig::load();
+    let db = HistoryStore::open(&AppConfig::history_db_path()).ok();
+    let mut collector = TelemetryCollector::with_options(
+        120,
+        cfg.custom_weather_city.clone(),
+        cfg.ping_host.clone(),
+    );
+    for _ in 0..8 {
+        let _ = collector.sample();
+        thread::sleep(Duration::from_millis(90));
+    }
+    let snap = collector.sample();
+
+    // 1. Live Compute Benchmark (real Metal GPU Compute on Apple Silicon + History & Comparison!)
+    let mut bench_ui = PanelUiState::default();
+    bench_ui.cpu_tab = 3;
+    bench_ui.sys_bench_result = Some(ostat_core::sys_bench::run_sys_benchmark());
+    if let Some(p) = render_panel(PanelKind::Cpu, &snap, &collector.history, db.as_ref(), &cfg, &bench_ui) {
+        let _ = p.image.save_png(&out_dir.join("panel_cpu_bench_live.png"));
+    }
+
+    // 2. Live Disk Speed Test (real 128 MB NVMe test with dual speedometers + video matrix)
+    let mut db_ui = PanelUiState::default();
+    db_ui.disk_tab = 3;
+    db_ui.disk_bench_result = Some(ostat_core::disk_bench::run_disk_bench(
+        ostat_core::disk_bench::DiskBenchConfig {
+            target_path: String::new(),
+            mode: "sequential".into(),
+            size_mb: 128,
+            block_kb: 1024,
+            direct_io: true,
+        },
+    ));
+    if let Some(p) = render_panel(PanelKind::Disks, &snap, &collector.history, db.as_ref(), &cfg, &db_ui) {
+        let _ = p.image.save_png(&out_dir.join("panel_disks_bench_live.png"));
+    }
+
+    // 3. Live Internet Speed Test (real CacheFly Anycast 4s dual-gauge test)
+    let mut sp_ui = PanelUiState::default();
+    sp_ui.network_tab = 1;
+    sp_ui.speed_test_mode = 0;
+    sp_ui.net_info = Some(ostat_core::net_analyzer::collect_network_info());
+    sp_ui.speed_test = Some(ostat_core::net_analyzer::run_speed_test_with_duration(4));
+    if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &sp_ui) {
+        let _ = p.image.save_png(&out_dir.join("panel_network_speed_live.png"));
+    }
+
+    // 4. Live Network Info + Vector World Coastlines GeoIP Map + Expanded GeoMap Flyout (public demo IP for README privacy)
+    let mut ni_ui = PanelUiState::default();
+    ni_ui.network_tab = 1;
+    let mut info = ostat_core::net_analyzer::collect_network_info();
+    info.connection.external_ipv4 = Some("8.8.8.8".into());
+    info.connection.external_ipv6 = None;
+    ni_ui.public_ip_geo = Some(ostat_core::net_analyzer::lookup_ip_geo("8.8.8.8"));
+    ni_ui.net_info = Some(info);
+    if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &ni_ui) {
+        let _ = p.image.save_png(&out_dir.join("panel_network_info_live.png"));
+    }
+    if let Some(f) = render_detail_flyout(
+        DetailChartKind::GeoMap,
+        &snap,
+        &collector.history,
+        db.as_ref(),
+        &cfg,
+        &ni_ui,
+        ostat_history::HistoryRange::Live,
+        None,
+    ) {
+        let _ = f.image.save_png(&out_dir.join("flyout_geomap_live.png"));
+    }
+
+    // 5. Live LAN Discovery (Custom CIDR bar + real hosts & service badges)
+    let mut lan_ui = PanelUiState::default();
+    lan_ui.network_tab = 2;
+    lan_ui.lan_mode = 0;
+    lan_ui.lan_scan = Some(ostat_core::net_analyzer::scan_lan_devices(None));
+    if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &lan_ui) {
+        let _ = p.image.save_png(&out_dir.join("panel_network_lan_live.png"));
+    }
+
+    // 6. Live First 5 Minutes Triage + Treemap + File Locks Sankey + Traffic Hosts Sankey + Ports Sankey
+    let mut tr_ui = PanelUiState::default();
+    tr_ui.cpu_tab = 2;
+    tr_ui.triage_report = Some(ostat_core::triage::run_first_five_minutes(&snap));
+    tr_ui.selected_triage_step = Some(1);
+    if let Some(p) = render_panel(PanelKind::Cpu, &snap, &collector.history, db.as_ref(), &cfg, &tr_ui) {
+        let _ = p.image.save_png(&out_dir.join("panel_cpu_triage_live.png"));
+    }
+
+    let mut sm_ui = PanelUiState::default();
+    sm_ui.disk_tab = 1;
+    sm_ui.space_map = Some(ostat_core::storage_map::scan_space_map(None));
+    if let Some(p) = render_panel(PanelKind::Disks, &snap, &collector.history, db.as_ref(), &cfg, &sm_ui) {
+        let _ = p.image.save_png(&out_dir.join("panel_disks_spacemap_live.png"));
+    }
+
+    let ins = ostat_core::inspector::sample_ports_and_files();
+    let mut lk_ui = PanelUiState::default();
+    lk_ui.disk_tab = 2;
+    lk_ui.inspector = Some(ins.clone());
+    if let Some(p) = render_panel(PanelKind::Disks, &snap, &collector.history, db.as_ref(), &cfg, &lk_ui) {
+        let _ = p.image.save_png(&out_dir.join("panel_disks_locks_live.png"));
+    }
+
+    let mut net_ui = PanelUiState::default();
+    net_ui.network_tab = 0;
+    net_ui.traffic_sankey_mode = 0;
+    if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &net_ui) {
+        let _ = p.image.save_png(&out_dir.join("panel_network_traffic_live.png"));
+    }
+    if let Some(f) = render_detail_flyout(
+        DetailChartKind::TrafficSankey,
+        &snap,
+        &collector.history,
+        db.as_ref(),
+        &cfg,
+        &net_ui,
+        ostat_history::HistoryRange::Live,
+        None,
+    ) {
+        let _ = f.image.save_png(&out_dir.join("flyout_sankey_live.png"));
+    }
+
+    let mut pt_ui = PanelUiState::default();
+    pt_ui.network_tab = 4;
+    pt_ui.inspector = Some(ins);
+    if let Some(p) = render_panel(PanelKind::Network, &snap, &collector.history, db.as_ref(), &cfg, &pt_ui) {
+        let _ = p.image.save_png(&out_dir.join("panel_network_ports_live.png"));
+    }
+
+    println!("SHOWCASE_PANELS_READY: {}", out_dir.display());
+}
+
+#[cfg(target_os = "macos")]
 fn run_export_previews(dir: &str) {
     let out_dir = PathBuf::from(dir);
     let _ = std::fs::create_dir_all(&out_dir);
@@ -637,6 +774,11 @@ fn main() {
         "export-previews" => {
             let dir = args.get(1).map(|s| s.as_str()).unwrap_or("/tmp/ostat_previews");
             run_export_previews(dir);
+        }
+        #[cfg(target_os = "macos")]
+        "export-showcase" => {
+            let dir = args.get(1).map(|s| s.as_str()).unwrap_or("/tmp/ostat_showcase");
+            run_export_showcase(dir);
         }
         #[cfg(target_os = "macos")]
         "generate-icon" => {

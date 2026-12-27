@@ -6513,7 +6513,7 @@ pub fn render_detail_flyout(
             } else {
                 (
                     format!("{} sources → {} targets", srcs.len(), tgts.len()),
-                    "Hover node to highlight".into(),
+                    "Hover to trace".into(),
                     format!("{} · {} flows", mode_lbl, flows.len()),
                 )
             }
@@ -6613,8 +6613,8 @@ pub fn render_detail_flyout(
 
     // Bottom live summary strip inside the flyout
     c.draw_mono(&stat1, 22.0, 21.0, 9.6, true, pal.text_primary);
-    c.draw_text_center(&stat2, w * 0.62, 21.0, 9.4, true, false, pal.text_secondary);
-    c.draw_text_right(&stat3, w - 22.0, 21.0, 9.6, true, true, pal.accent);
+    c.draw_text_center(&stat2, w * 0.46, 21.0, 9.0, false, false, pal.text_secondary);
+    c.draw_text_right(&stat3, w - 22.0, 21.0, 9.4, true, true, pal.accent);
 
     Some(RenderedFlyout {
         image: c.finish()?,
