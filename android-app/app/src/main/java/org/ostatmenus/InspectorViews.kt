@@ -4758,17 +4758,48 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
                 val cores = r.optInt("logical_cores", 0)
                 val elapsedMs = r.optLong("elapsed_ms", 0L)
 
+                val gpuRate = if (gflops >= 1000.0) "${"%.2f".format(gflops / 1000.0)} TFLOP/s" else "${"%.1f".format(gflops)} GFLOP/s"
+                val prevComp = if (r.has("previous_composite") && !r.isNull("previous_composite")) r.optInt("previous_composite", 0) else 0
+                val deltaStr = if (r.has("delta_pct") && !r.isNull("delta_pct")) {
+                    val d = r.optDouble("delta_pct", 0.0)
+                    " (${if (d >= 0) "+" else ""}${"%.1f".format(d)}%)"
+                } else ""
+
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SysBenchTile("SINGLE-CORE", "$sc", "1T · ${r.optString("arch", "arm64")}", theme.accent, theme, Modifier.weight(1f))
                     SysBenchTile("MULTI-CORE", "$mc", "${cores}T · ${"%.2f".format(scale)}x", theme.secondary, theme, Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SysBenchTile("MEMORY", "$mem", "${"%.1f".format(bw)} GB/s · ${"%.1f".format(lat)} ns", Color(0xFFF5BC47), theme, Modifier.weight(1f))
-                    SysBenchTile("GPU / COMPUTE", "$gpu", "${"%.1f".format(gflops)} GFLOP/s", Color(0xFF42DB8F), theme, Modifier.weight(1f))
+                    SysBenchTile("GPU / COMPUTE", "$gpu", gpuRate, Color(0xFF42DB8F), theme, Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Composite $comp · ${r.optString("gpu_backend", "FP32 Compute")}", color = theme.textSecondary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                    Text("Composite $comp$deltaStr · ${r.optString("gpu_backend", "FP32 Compute")}", color = theme.textSecondary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
                     Text("${"%.2f".format(elapsedMs / 1000.0)}s", color = theme.textSecondary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                }
+
+                // Hardware Tier & Previous Run Comparison
+                val tiers = buildList {
+                    add(Triple("This Run", comp, theme.accent))
+                    if (prevComp > 0) add(Triple("Previous Run", prevComp, theme.secondary))
+                    add(Triple("Workstation Tier", 12000, Color(0xFF42DB8F)))
+                    add(Triple("Pro Laptop Tier", 6500, Color(0xFFF5BC47)))
+                    add(Triple("Ultrabook Tier", 2800, theme.textSecondary))
+                }
+                val maxTier = tiers.maxOf { it.second }.coerceAtLeast(1)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("SCORE COMPARISON", color = theme.textSecondary, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    tiers.forEach { (lbl, valScore, tint) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(lbl, color = if (lbl == "This Run") theme.textPrimary else theme.textSecondary, fontSize = 10.5.sp)
+                                Text("$valScore", color = tint, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                            }
+                            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.08f))) {
+                                Box(Modifier.fillMaxWidth((valScore.toFloat() / maxTier.toFloat()).coerceIn(0.03f, 1f)).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tint))
+                            }
+                        }
+                    }
                 }
 
                 val subs = r.optJSONArray("subtests")

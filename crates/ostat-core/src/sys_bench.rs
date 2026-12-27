@@ -44,6 +44,19 @@ pub struct SysBenchSubtest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SysBenchHistoryEntry {
+    pub timestamp_utc: String,
+    pub single_core_score: u32,
+    pub multi_core_score: u32,
+    pub memory_score: u32,
+    pub gpu_score: u32,
+    pub gpu_gflops: f64,
+    pub composite_score: u32,
+    pub grade: String,
+    pub gpu_backend: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SysBenchResult {
     pub single_core_score: u32,
     pub multi_core_score: u32,
@@ -62,6 +75,12 @@ pub struct SysBenchResult {
     pub elapsed_ms: u64,
     pub cancelled: bool,
     pub subtests: Vec<SysBenchSubtest>,
+    #[serde(default)]
+    pub previous_composite: Option<u32>,
+    #[serde(default)]
+    pub delta_pct: Option<f64>,
+    #[serde(default)]
+    pub history: Vec<SysBenchHistoryEntry>,
 }
 
 static SYS_BENCH_CANCEL: AtomicBool = AtomicBool::new(false);
@@ -320,6 +339,219 @@ fn run_fp32_compute_kernel(threads: usize, blocks_per_thread: usize) -> (f64, u6
     let total_flops = (n_threads as f64) * (blocks_per_thread as f64) * 2048.0;
     let gflops = total_flops / (dt * 1_000_000_000.0);
     (gflops, (dt * 1000.0) as u64)
+}
+
+/// Native macOS Metal GPU Compute Shader benchmark (zero external crates via Metal.framework FFI).
+/// Dispatches 1,048,576 GPU threads x 1,024 FP32 FMA iterations x 8 passes (137.4 GFLOPs) directly on Apple GPU.
+/// Cleanly returns `None` on headless VMs without a Metal GPU so caller falls back to FP32 SIMD compute.
+#[cfg(target_os = "macos")]
+fn run_macos_metal_gpu_compute() -> Option<(f64, u64, String)> {
+    use std::ffi::{c_char, c_void, CStr, CString};
+
+    type Id = *mut c_void;
+    type Sel = *const c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct MTLSize {
+        width: usize,
+        height: usize,
+        depth: usize,
+    }
+
+    #[link(name = "Metal", kind = "framework")]
+    extern "C" {
+        fn MTLCreateSystemDefaultDevice() -> Id;
+    }
+
+    #[link(name = "Foundation", kind = "framework")]
+    extern "C" {}
+
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> Id;
+        fn sel_registerName(name: *const c_char) -> Sel;
+        fn objc_msgSend();
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+    }
+
+    unsafe fn sel(name: &str) -> Sel {
+        let c = CString::new(name).unwrap();
+        sel_registerName(c.as_ptr())
+    }
+
+    unsafe fn ns_string(s: &str) -> Id {
+        let cls = objc_getClass(b"NSString\0".as_ptr() as *const c_char);
+        let c = CString::new(s).unwrap();
+        let f: extern "C" fn(Id, Sel, *const c_char) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        f(cls, sel("stringWithUTF8String:"), c.as_ptr())
+    }
+
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        struct PoolGuard(*mut c_void);
+        impl Drop for PoolGuard {
+            fn drop(&mut self) {
+                unsafe { objc_autoreleasePoolPop(self.0) };
+            }
+        }
+        let _guard = PoolGuard(pool);
+
+        let device = MTLCreateSystemDefaultDevice();
+        if device.is_null() {
+            return None;
+        }
+
+        let msg_id: extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let msg_void: extern "C" fn(Id, Sel) = std::mem::transmute(objc_msgSend as *const ());
+        let msg_usize: extern "C" fn(Id, Sel) -> usize = std::mem::transmute(objc_msgSend as *const ());
+        let msg_utf8: extern "C" fn(Id, Sel) -> *const c_char = std::mem::transmute(objc_msgSend as *const ());
+
+        let name_ns = msg_id(device, sel("name"));
+        let gpu_name = if !name_ns.is_null() {
+            let p = msg_utf8(name_ns, sel("UTF8String"));
+            if !p.is_null() {
+                CStr::from_ptr(p).to_string_lossy().into_owned()
+            } else {
+                "Apple GPU".into()
+            }
+        } else {
+            "Apple GPU".into()
+        };
+
+        let queue = msg_id(device, sel("newCommandQueue"));
+        if queue.is_null() {
+            return None;
+        }
+
+        let shader_src = ns_string(
+            "#include <metal_stdlib>\n\
+             using namespace metal;\n\
+             kernel void ostat_fma_bench(device float4 *out [[buffer(0)]], uint id [[thread_position_in_grid]]) {\n\
+                 float4 a = float4(1.0001f + float(id & 255) * 0.0001f, 0.9997f, 1.0003f, 0.9993f);\n\
+                 float4 b = float4(0.9999f, 1.0002f, 0.9998f, 1.0001f);\n\
+                 float4 c = float4(1.00001f, -0.00001f, 1.00002f, -0.00002f);\n\
+                 for (int i = 0; i < 1024; i++) {\n\
+                     a = fma(a, b, c);\n\
+                     b = fma(b, c, a);\n\
+                 }\n\
+                 out[id] = a + b;\n\
+             }\n",
+        );
+
+        let mut err: Id = std::ptr::null_mut();
+        let new_lib: extern "C" fn(Id, Sel, Id, Id, *mut Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let library = new_lib(device, sel("newLibraryWithSource:options:error:"), shader_src, std::ptr::null_mut(), &mut err);
+        if library.is_null() {
+            return None;
+        }
+
+        let new_fn: extern "C" fn(Id, Sel, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let fn_name = ns_string("ostat_fma_bench");
+        let func = new_fn(library, sel("newFunctionWithName:"), fn_name);
+        if func.is_null() {
+            return None;
+        }
+
+        let new_pipe: extern "C" fn(Id, Sel, Id, *mut Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let pipeline = new_pipe(device, sel("newComputePipelineStateWithFunction:error:"), func, &mut err);
+        if pipeline.is_null() {
+            return None;
+        }
+
+        let threads: usize = 1_048_576;
+        let buf_len: usize = threads * 16; // float4 = 16 bytes
+        let new_buf: extern "C" fn(Id, Sel, usize, usize) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let out_buf = new_buf(device, sel("newBufferWithLength:options:"), buf_len, 0);
+        if out_buf.is_null() {
+            return None;
+        }
+
+        let max_tg = msg_usize(pipeline, sel("maxTotalThreadsPerThreadgroup")).clamp(32, 256);
+        let grid_size = MTLSize { width: threads, height: 1, depth: 1 };
+        let tg_size = MTLSize { width: max_tg, height: 1, depth: 1 };
+
+        let set_pipe: extern "C" fn(Id, Sel, Id) = std::mem::transmute(objc_msgSend as *const ());
+        let set_buf: extern "C" fn(Id, Sel, Id, usize, usize) = std::mem::transmute(objc_msgSend as *const ());
+        let dispatch: extern "C" fn(Id, Sel, MTLSize, MTLSize) = std::mem::transmute(objc_msgSend as *const ());
+
+        let run_pass = |q: Id| -> bool {
+            let cb = msg_id(q, sel("commandBuffer"));
+            if cb.is_null() { return false; }
+            let enc = msg_id(cb, sel("computeCommandEncoder"));
+            if enc.is_null() { return false; }
+            set_pipe(enc, sel("setComputePipelineState:"), pipeline);
+            set_buf(enc, sel("setBuffer:offset:atIndex:"), out_buf, 0, 0);
+            dispatch(enc, sel("dispatchThreads:threadsPerThreadgroup:"), grid_size, tg_size);
+            msg_void(enc, sel("endEncoding"));
+            msg_void(cb, sel("commit"));
+            msg_void(cb, sel("waitUntilCompleted"));
+            true
+        };
+
+        // Warm-up pass
+        if !run_pass(queue) {
+            return None;
+        }
+
+        // Timed 48-pass GPU compute run (48 * 1,048,576 * 1024 * 16 FLOPs = 824.6 GFLOPs)
+        let passes = 48usize;
+        let t0 = Instant::now();
+        for _ in 0..passes {
+            if !run_pass(queue) {
+                return None;
+            }
+        }
+        let dt = t0.elapsed().as_secs_f64().max(1e-5);
+        let total_flops = (passes as f64) * (threads as f64) * 1024.0 * 16.0;
+        let gflops = total_flops / (dt * 1_000_000_000.0);
+
+        // Release owned objects created via `new*`
+        let release: extern "C" fn(Id, Sel) = std::mem::transmute(objc_msgSend as *const ());
+        let sel_rel = sel("release");
+        release(out_buf, sel_rel);
+        release(pipeline, sel_rel);
+        release(func, sel_rel);
+        release(library, sel_rel);
+        release(queue, sel_rel);
+        release(device, sel_rel);
+
+        Some((gflops, (dt * 1000.0) as u64, format!("Metal Compute ({gpu_name})")))
+    }
+}
+
+fn bench_history_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(std::path::PathBuf::from(home).join(".config").join("ostatmenus").join("bench_history.json"))
+}
+
+pub fn load_sys_bench_history() -> Vec<SysBenchHistoryEntry> {
+    let Some(path) = bench_history_path() else { return Vec::new(); };
+    let Ok(txt) = std::fs::read_to_string(path) else { return Vec::new(); };
+    serde_json::from_str(&txt).unwrap_or_default()
+}
+
+fn record_sys_bench_history(entry: SysBenchHistoryEntry) -> (Option<u32>, Option<f64>, Vec<SysBenchHistoryEntry>) {
+    let mut hist = load_sys_bench_history();
+    let prev_comp = hist.first().map(|e| e.composite_score);
+    let delta_pct = prev_comp.and_then(|p| {
+        if p > 0 {
+            Some((((entry.composite_score as f64 - p as f64) / p as f64) * 1000.0).round() / 10.0)
+        } else {
+            None
+        }
+    });
+    hist.insert(0, entry);
+    hist.truncate(12);
+    if let Some(path) = bench_history_path() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&hist) {
+            let _ = std::fs::write(path, json);
+        }
+    }
+    (prev_comp, delta_pct, hist)
 }
 
 fn geo_mean(scores: &[u32]) -> u32 {
@@ -620,22 +852,42 @@ pub fn run_sys_benchmark() -> SysBenchResult {
     });
 
     // -----------------------------------------------------------------------
-    // Phase 4: FP32 Compute Kernel (upgraded to native Metal on Apple Swift)
+    // Phase 4: GPU Compute (Native Metal GPU on macOS, FP32 SIMD fallback elsewhere)
     // -----------------------------------------------------------------------
     let mut gpu_gflops = 0.0;
     let mut gpu_score = 0u32;
+    let mut gpu_backend = format!("FP32 SIMD Compute ({cores}T)");
     if !SYS_BENCH_CANCEL.load(Ordering::Relaxed) {
-        let (gf, ms) = run_fp32_compute_kernel(cores, gpu_blocks);
-        gpu_gflops = (gf * 10.0).round() / 10.0;
-        gpu_score = ((gf / REF_GPU_GFLOPS) * 1000.0).round().clamp(50.0, 500000.0) as u32;
-        subtests.push(SysBenchSubtest {
-            category: "GPU Compute".into(),
-            name: "FP32 FMA Compute Kernel".into(),
-            score: gpu_score,
-            metric_value: gpu_gflops,
-            metric_unit: "GFLOP/s".into(),
-            elapsed_ms: ms,
-        });
+        #[cfg(target_os = "macos")]
+        let metal_opt = run_macos_metal_gpu_compute();
+        #[cfg(not(target_os = "macos"))]
+        let metal_opt: Option<(f64, u64, String)> = None;
+
+        if let Some((gf, ms, backend)) = metal_opt {
+            gpu_gflops = (gf * 10.0).round() / 10.0;
+            gpu_score = ((gf / REF_GPU_GFLOPS) * 1000.0).round().clamp(50.0, 500000.0) as u32;
+            gpu_backend = backend;
+            subtests.push(SysBenchSubtest {
+                category: "GPU Compute".into(),
+                name: "Metal FP32 FMA Shader".into(),
+                score: gpu_score,
+                metric_value: gpu_gflops,
+                metric_unit: "GFLOP/s".into(),
+                elapsed_ms: ms,
+            });
+        } else {
+            let (gf, ms) = run_fp32_compute_kernel(cores, gpu_blocks);
+            gpu_gflops = (gf * 10.0).round() / 10.0;
+            gpu_score = ((gf / REF_GPU_GFLOPS) * 1000.0).round().clamp(50.0, 500000.0) as u32;
+            subtests.push(SysBenchSubtest {
+                category: "GPU Compute".into(),
+                name: "FP32 FMA Compute Kernel".into(),
+                score: gpu_score,
+                metric_value: gpu_gflops,
+                metric_unit: "GFLOP/s".into(),
+                elapsed_ms: ms,
+            });
+        }
     }
 
     let cancelled = SYS_BENCH_CANCEL.load(Ordering::Relaxed);
@@ -645,6 +897,23 @@ pub fn run_sys_benchmark() -> SysBenchResult {
         memory_score.max(1),
         gpu_score.max(1),
     ]);
+    let grade = compute_grade(composite).to_string();
+
+    let (previous_composite, delta_pct, history) = if !cancelled {
+        record_sys_bench_history(SysBenchHistoryEntry {
+            timestamp_utc: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            single_core_score,
+            multi_core_score,
+            memory_score,
+            gpu_score,
+            gpu_gflops,
+            composite_score: composite,
+            grade: grade.clone(),
+            gpu_backend: gpu_backend.clone(),
+        })
+    } else {
+        (None, None, load_sys_bench_history())
+    };
 
     update_progress(|p| {
         p.running = false;
@@ -666,15 +935,18 @@ pub fn run_sys_benchmark() -> SysBenchResult {
         memory_latency_ns: mem_lat_ns,
         gpu_score,
         gpu_gflops,
-        gpu_backend: format!("FP32 SIMD Compute ({cores}T)"),
+        gpu_backend,
         composite_score: composite,
-        grade: compute_grade(composite).into(),
+        grade,
         logical_cores: cores,
         arch: std::env::consts::ARCH.into(),
         os: std::env::consts::OS.into(),
         elapsed_ms: t_all.elapsed().as_millis() as u64,
         cancelled,
         subtests,
+        previous_composite,
+        delta_pct,
+        history,
     }
 }
 

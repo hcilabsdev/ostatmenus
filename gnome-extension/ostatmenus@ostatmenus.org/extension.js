@@ -1066,11 +1066,17 @@ export default class OStatMenusExtension extends Extension {
                     const prog = this.state.sysBenchProgress || {pct: 5, subtest: 'Warming up kernels…'};
                     addRow(cb, prog.subtest || 'Running…', `${Math.round(prog.pct || 0)}%`);
                 } else if (res) {
-                    addRow(cb, `Composite ${res.composite_score} (${res.grade})`, `${res.logical_cores}T · ${(res.elapsed_ms / 1000).toFixed(2)}s`);
+                    const deltaStr = typeof res.delta_pct === 'number'
+                        ? ` (${res.delta_pct >= 0 ? '+' : ''}${res.delta_pct.toFixed(1)}%)`
+                        : '';
+                    const gpuRate = res.gpu_gflops >= 1000
+                        ? `${(res.gpu_gflops / 1000).toFixed(2)} TFLOP/s`
+                        : `${res.gpu_gflops.toFixed(1)} GFLOP/s`;
+                    addRow(cb, `Composite ${res.composite_score} (${res.grade})${deltaStr}`, `${res.logical_cores}T · ${(res.elapsed_ms / 1000).toFixed(2)}s`);
                     addRow(cb, `Single-Core CPU`, `${res.single_core_score}`);
                     addRow(cb, `Multi-Core CPU (${res.scaling_ratio.toFixed(2)}x)`, `${res.multi_core_score}`);
                     addRow(cb, `Memory (${res.memory_bandwidth_gb_s.toFixed(1)} GB/s · ${res.memory_latency_ns.toFixed(1)} ns)`, `${res.memory_score}`);
-                    addRow(cb, `GPU / Compute (${res.gpu_gflops.toFixed(1)} GFLOP/s)`, `${res.gpu_score}`);
+                    addRow(cb, `GPU / Compute (${gpuRate})`, `${res.gpu_score}`);
                     if (Array.isArray(res.subtests) && res.subtests.length > 0) {
                         const cs = mkCard();
                         addHeader(cs, 'WORKLOAD BREAKDOWN', res.gpu_backend || `${res.subtests.length} kernels`);
@@ -1078,6 +1084,14 @@ export default class OStatMenusExtension extends Extension {
                             addRow(cs, st.name, `${st.metric_value.toFixed(1)} ${st.metric_unit} · ${st.score}`);
                         }
                     }
+                    const ch = mkCard();
+                    const hCount = Array.isArray(res.history) ? res.history.length : 1;
+                    addHeader(ch, 'SCORE COMPARISON & HISTORY', `${hCount} saved run${hCount === 1 ? '' : 's'}`);
+                    addRow(ch, 'This Run', `${res.composite_score}`);
+                    if (typeof res.previous_composite === 'number') {
+                        addRow(ch, 'Previous Run', `${res.previous_composite}`);
+                    }
+                    addRow(ch, 'Workstation / Pro Laptop / Ultrabook', '12000 / 6500 / 2800');
                 } else {
                     cb.add_child(new St.Label({
                         text: 'Measures Single-Core CPU, Multi-Core CPU, STREAM Memory GB/s & ns, and FP32 Compute GFLOP/s on demand.',

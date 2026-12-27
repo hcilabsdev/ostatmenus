@@ -1240,6 +1240,50 @@ struct ModuleDetailView: View {
                         }
                     }
                 }
+
+                // Score Comparison & Run History Card
+                GlassCard(
+                    theme: t,
+                    title: "Score Comparison & History",
+                    trailing: r.delta_pct.map { String(format: "%+.1f%% vs prev", $0) }
+                        ?? "\(max(1, engine.sysBenchHistory.count)) saved run\(engine.sysBenchHistory.count == 1 ? "" : "s")"
+                ) {
+                    let refRows: [(String, Int, Color)] = {
+                        var rows: [(String, Int, Color)] = [("This Run", r.composite_score, t.accent)]
+                        if let prev = r.previous_composite {
+                            rows.append(("Previous Run", prev, t.secondary))
+                        }
+                        rows.append(("Workstation Tier", 12000, Color(red: 0.26, green: 0.86, blue: 0.56)))
+                        rows.append(("Pro Laptop Tier", 6500, Color(red: 0.99, green: 0.74, blue: 0.28)))
+                        rows.append(("Ultrabook Tier", 2800, t.secondaryText))
+                        return rows
+                    }()
+                    let maxRef = Double(refRows.map(\.1).max() ?? 1000)
+                    VStack(spacing: 8) {
+                        ForEach(Array(refRows.enumerated()), id: \.offset) { _, row in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(row.0)
+                                        .font(.system(size: 11.5, weight: row.0 == "This Run" ? .bold : .medium))
+                                        .foregroundStyle(row.0 == "This Run" ? t.primaryText : t.secondaryText)
+                                    Spacer()
+                                    Text("\(row.1)")
+                                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(row.2)
+                                }
+                                GeometryReader { g in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.white.opacity(0.08))
+                                        Capsule()
+                                            .fill(row.2)
+                                            .frame(width: max(8, g.size.width * CGFloat(min(1.0, Double(row.1) / max(1.0, maxRef)))))
+                                    }
+                                }
+                                .frame(height: 5.5)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

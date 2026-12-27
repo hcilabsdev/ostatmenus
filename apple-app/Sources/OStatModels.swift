@@ -927,6 +927,19 @@ struct SysBenchSubtest: Decodable, Identifiable {
     let elapsed_ms: UInt64
 }
 
+struct SysBenchHistoryEntry: Codable, Identifiable {
+    var id: String { "\(timestamp_utc)-\(composite_score)" }
+    let timestamp_utc: String
+    let single_core_score: Int
+    let multi_core_score: Int
+    let memory_score: Int
+    let gpu_score: Int
+    let gpu_gflops: Double
+    let composite_score: Int
+    let grade: String
+    let gpu_backend: String
+}
+
 struct SysBenchResult: Decodable {
     let single_core_score: Int
     let multi_core_score: Int
@@ -945,6 +958,9 @@ struct SysBenchResult: Decodable {
     let elapsed_ms: UInt64
     let cancelled: Bool
     let subtests: [SysBenchSubtest]
+    let previous_composite: Int?
+    let delta_pct: Double?
+    let history: [SysBenchHistoryEntry]?
 }
 
 struct Iperf3Progress: Decodable {

@@ -810,9 +810,11 @@ fn render_cpu_sys_bench_panel(
     let grid_h = if res.is_some() { 142.0 } else { 0.0 };
     let subs_n = res.map(|r| r.subtests.len()).unwrap_or(0);
     let subs_h = if subs_n > 0 { 30.0 + subs_n as f64 * 22.0 + 8.0 } else { 0.0 };
+    let cmp_h = if res.is_some() { 118.0 } else { 0.0 };
     let h = 12.0 + tab_bar_h + 6.0 + hdr_h
         + if grid_h > 0.0 { 8.0 + grid_h } else { 0.0 }
         + if subs_h > 0.0 { 8.0 + subs_h } else { 0.0 }
+        + if cmp_h > 0.0 { 8.0 + cmp_h } else { 0.0 }
         + 12.0 + 36.0;
 
     let c = Canvas::new(w, h, 2.0)?;
@@ -857,18 +859,19 @@ fn render_cpu_sys_bench_panel(
         pal.text_secondary,
     );
     if let Some(r) = res {
+        let delta = r.delta_pct.map(|d| format!(" ({:+.1}%)", d)).unwrap_or_default();
         c.draw_mono(
             &format!(
-                "Composite {} (Grade {}) · {}T {} · {:.2}s",
+                "Composite {} ({}){} · {}T · {:.2}s",
                 r.composite_score,
                 r.grade,
+                delta,
                 r.logical_cores,
-                r.arch,
                 r.elapsed_ms as f64 / 1000.0
             ),
             22.0,
             y - 54.0,
-            9.6,
+            9.5,
             true,
             pal.text_primary,
         );
@@ -910,11 +913,16 @@ fn render_cpu_sys_bench_panel(
         c.draw_glass_card(10.0, y - grid_h, w - 20.0, grid_h, 10.0, pal.card_bg, pal.border, pal.specular);
         let cw = (w - 20.0 - 24.0 - 8.0) / 2.0;
         let ch = 56.0;
+        let gpu_rate = if r.gpu_gflops >= 1000.0 {
+            format!("{:.2} TFLOP/s", r.gpu_gflops / 1000.0)
+        } else {
+            format!("{:.1} GFLOP/s", r.gpu_gflops)
+        };
         let tiles: [(&str, String, String, Rgba); 4] = [
             ("SINGLE-CORE", format!("{}", r.single_core_score), format!("1T · {}", r.arch), pal.accent),
             ("MULTI-CORE", format!("{}", r.multi_core_score), format!("{}T · {:.2}x", r.logical_cores, r.scaling_ratio), pal.cpu_sys),
             ("MEMORY", format!("{}", r.memory_score), format!("{:.1} GB/s · {:.1} ns", r.memory_bandwidth_gb_s, r.memory_latency_ns), pal.warn),
-            ("GPU / COMPUTE", format!("{}", r.gpu_score), format!("{:.1} GFLOP/s", r.gpu_gflops), pal.good),
+            ("GPU / COMPUTE", format!("{}", r.gpu_score), gpu_rate, pal.good),
         ];
         for (idx, (lbl, val, sub, tint)) in tiles.iter().enumerate() {
             let col = (idx % 2) as f64;
@@ -959,6 +967,36 @@ fn render_cpu_sys_bench_panel(
                 c.fill_rounded_rect(22.0, sy - 6.0, fw, 3.0, 1.5, tint);
                 sy -= 22.0;
             }
+            y -= subs_h + 8.0;
+        }
+
+        // 4. Score Comparison & Run History Card
+        c.draw_glass_card(10.0, y - cmp_h, w - 20.0, cmp_h, 10.0, pal.card_bg, pal.border, pal.specular);
+        c.draw_text("SCORE COMPARISON & HISTORY", 22.0, y - 16.0, 9.0, true, pal.text_muted);
+        let run_cnt = r.history.len().max(1);
+        c.draw_text_right(&format!("{} saved run{}", run_cnt, if run_cnt == 1 { "" } else { "s" }), w - 22.0, y - 16.0, 8.6, false, true, pal.text_secondary);
+
+        let mut refs: Vec<(String, u32, Rgba)> = vec![
+            ("This Run".into(), r.composite_score, pal.accent),
+        ];
+        if let Some(prev) = r.previous_composite {
+            refs.push(("Previous Run".into(), prev, pal.cpu_sys));
+        }
+        refs.push(("Workstation Tier".into(), 12000, pal.good));
+        refs.push(("Pro Laptop Tier".into(), 6500, pal.warn));
+        refs.push(("Ultrabook Tier".into(), 2800, pal.text_secondary));
+        refs.truncate(4);
+
+        let max_c = refs.iter().map(|x| x.1).max().unwrap_or(1).max(1) as f64;
+        let mut cy = y - 35.0;
+        for (lbl, val, tint) in &refs {
+            c.draw_text(lbl, 22.0, cy, 9.0, lbl == "This Run", if lbl == "This Run" { pal.text_primary } else { pal.text_secondary });
+            c.draw_text_right(&format!("{}", val), w - 22.0, cy, 9.0, true, true, *tint);
+            let bw = w - 44.0;
+            c.fill_rounded_rect(22.0, cy - 6.0, bw, 3.5, 1.75, Rgba(1.0, 1.0, 1.0, 0.08));
+            let fw = (bw * (*val as f64 / max_c).clamp(0.03, 1.0)).max(5.0);
+            c.fill_rounded_rect(22.0, cy - 6.0, fw, 3.5, 1.75, *tint);
+            cy -= 21.0;
         }
     }
 

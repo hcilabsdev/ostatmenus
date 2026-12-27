@@ -499,13 +499,19 @@ fn main() {
                     "OpenStatMenus — System Performance Benchmark ({} · {} · {} logical cores)",
                     res.os, res.arch, res.logical_cores
                 );
+                let delta_str = res.delta_pct.map(|d| format!(" ({:+.1}% vs prev)", d)).unwrap_or_default();
+                let gpu_rate = if res.gpu_gflops >= 1000.0 {
+                    format!("{:.2} TFLOP/s", res.gpu_gflops / 1000.0)
+                } else {
+                    format!("{:.1} GFLOP/s", res.gpu_gflops)
+                };
                 println!(
-                    "Composite: {} (Grade {})  |  Single-Core: {}  |  Multi-Core: {} ({:.2}x)",
-                    res.composite_score, res.grade, res.single_core_score, res.multi_core_score, res.scaling_ratio
+                    "Composite: {} (Grade {}){}  |  Single-Core: {}  |  Multi-Core: {} ({:.2}x)",
+                    res.composite_score, res.grade, delta_str, res.single_core_score, res.multi_core_score, res.scaling_ratio
                 );
                 println!(
-                    "Memory: {} ({:.1} GB/s · {:.1} ns)  |  GPU/Compute: {} ({:.1} GFLOP/s · {})",
-                    res.memory_score, res.memory_bandwidth_gb_s, res.memory_latency_ns, res.gpu_score, res.gpu_gflops, res.gpu_backend
+                    "Memory: {} ({:.1} GB/s · {:.1} ns)  |  GPU/Compute: {} ({} · {})",
+                    res.memory_score, res.memory_bandwidth_gb_s, res.memory_latency_ns, res.gpu_score, gpu_rate, res.gpu_backend
                 );
                 for st in &res.subtests {
                     println!(

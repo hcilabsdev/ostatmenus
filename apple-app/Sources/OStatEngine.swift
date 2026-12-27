@@ -72,6 +72,7 @@ final class OStatEngine: ObservableObject {
     // Strictly on-demand System Performance Benchmark (CPU Single/Multi, Memory, Metal GPU Compute)
     @Published var sysBenchResult: SysBenchResult? = nil
     @Published var sysBenchProgress: SysBenchProgress? = nil
+    @Published var sysBenchHistory: [SysBenchHistoryEntry] = []
     @Published var isRunningSysBench: Bool = false
 
     // Strictly on-demand iPerf3 Client & Optional Local Peer Server
@@ -450,18 +451,77 @@ final class OStatEngine: ObservableObject {
                         os: base.os,
                         elapsed_ms: base.elapsed_ms + metalRes.elapsedMs,
                         cancelled: false,
-                        subtests: subs
+                        subtests: subs,
+                        previous_composite: base.previous_composite,
+                        delta_pct: base.delta_pct,
+                        history: base.history
                     )
                 }
             }
 
             guard let engine = self else { return }
             await MainActor.run {
-                if let finalRes {
+                if let r = finalRes, !r.cancelled {
+                    var saved = engine.loadSavedSysBenchHistory()
+                    let prevComp = saved.first?.composite_score
+                    let delta: Double? = prevComp.flatMap { p in
+                        p > 0 ? (((Double(r.composite_score - p) / Double(p)) * 1000.0).rounded() / 10.0) : nil
+                    }
+                    let entry = SysBenchHistoryEntry(
+                        timestamp_utc: ISO8601DateFormatter().string(from: Date()),
+                        single_core_score: r.single_core_score,
+                        multi_core_score: r.multi_core_score,
+                        memory_score: r.memory_score,
+                        gpu_score: r.gpu_score,
+                        gpu_gflops: r.gpu_gflops,
+                        composite_score: r.composite_score,
+                        grade: r.grade,
+                        gpu_backend: r.gpu_backend
+                    )
+                    saved.insert(entry, at: 0)
+                    if saved.count > 12 { saved = Array(saved.prefix(12)) }
+                    engine.saveSysBenchHistory(saved)
+                    engine.sysBenchHistory = saved
+                    engine.sysBenchResult = SysBenchResult(
+                        single_core_score: r.single_core_score,
+                        multi_core_score: r.multi_core_score,
+                        scaling_ratio: r.scaling_ratio,
+                        memory_score: r.memory_score,
+                        memory_bandwidth_gb_s: r.memory_bandwidth_gb_s,
+                        memory_latency_ns: r.memory_latency_ns,
+                        gpu_score: r.gpu_score,
+                        gpu_gflops: r.gpu_gflops,
+                        gpu_backend: r.gpu_backend,
+                        composite_score: r.composite_score,
+                        grade: r.grade,
+                        logical_cores: r.logical_cores,
+                        arch: r.arch,
+                        os: r.os,
+                        elapsed_ms: r.elapsed_ms,
+                        cancelled: r.cancelled,
+                        subtests: r.subtests,
+                        previous_composite: prevComp,
+                        delta_pct: delta,
+                        history: saved
+                    )
+                } else if let finalRes {
                     engine.sysBenchResult = finalRes
                 }
                 engine.isRunningSysBench = false
             }
+        }
+    }
+
+    private func loadSavedSysBenchHistory() -> [SysBenchHistoryEntry] {
+        guard let data = UserDefaults.standard.data(forKey: "ostat_sys_bench_history_v1"),
+              let list = try? JSONDecoder().decode([SysBenchHistoryEntry].self, from: data)
+        else { return [] }
+        return list
+    }
+
+    private func saveSysBenchHistory(_ list: [SysBenchHistoryEntry]) {
+        if let data = try? JSONEncoder().encode(list) {
+            UserDefaults.standard.set(data, forKey: "ostat_sys_bench_history_v1")
         }
     }
 
