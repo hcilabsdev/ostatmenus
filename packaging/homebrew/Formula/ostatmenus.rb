@@ -2,7 +2,7 @@ class Ostatmenus < Formula
   desc "Pure-Rust system monitor, 10-step triage playbook, network analyzer & MCP server"
   homepage "https://github.com/hcilabsdev/ostatmenus"
   url "https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-linux-gnome-src.tar.gz"
-  sha256 "2a8e37a7f70aab61c84623babaaefb4e97f57b2d0fede8e213780fb6a41e92d9"
+  sha256 "cba95d0abdbb78605bab4aabeeedec819b3d97f8da8bb97603a28ca6bbfe19d5"
   license "Apache-2.0"
 
   depends_on "rust" => :build

@@ -18,8 +18,9 @@ long_description    OpenStatMenus is a clean-room pure-Rust system monitor, 10-s
                     playbook, network analyzer, storage treemap, hardware benchmark suite, \
                     24-bit Braille TUI, and zero-dependency MCP server.
 
-checksums           rmd160  0000000000000000000000000000000000000000 \
-                    sha256  2a8e37a7f70aab61c84623babaaefb4e97f57b2d0fede8e213780fb6a41e92d9
+checksums           rmd160  74ab54c06acf9d3ffd1f8d79101aea2bb1274a94 \
+                    sha256  cba95d0abdbb78605bab4aabeeedec819b3d97f8da8bb97603a28ca6bbfe19d5 \
+                    size    8476237
 
 destroot {
     xinstall -m 0755 ${worksrcpath}/target/[cargo.rust_platform]/release/ostatmenus ${destroot}${prefix}/bin/ostatmenus
