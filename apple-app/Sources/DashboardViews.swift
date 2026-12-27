@@ -2146,7 +2146,8 @@ struct ModuleDetailView: View {
                             }
 
                             Button {
-                                engine.runOnDemandSpaceMap(rootPath: sm?.root_path, pushNav: false)
+                                let targetRoot = ((sm?.total_files ?? 0) > 0) ? sm?.root_path : nil
+                                engine.runOnDemandSpaceMap(rootPath: targetRoot, pushNav: false)
                             } label: {
                                 HStack(spacing: 10) {
                                     if engine.isScanningSpace {
@@ -3578,6 +3579,307 @@ struct ModuleDetailView: View {
 
     @ViewBuilder
     private var networkLanDiscoveryView: some View {
+        #if os(tvOS)
+        HStack(alignment: .top, spacing: 22) {
+            // Left Column: Controls (ZERO blown-out white TextField!)
+            GlassCard(
+                theme: engine.theme,
+                title: "LAN Discovery",
+                trailing: engine.isScanningLan ? "Scanning…" : "0% idle"
+            ) {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Mode Switcher
+                    HStack(spacing: 8) {
+                        ForEach([(0, "Hosts"), (1, "Bonjour"), (2, "UPnP")], id: \.0) { idx, lbl in
+                            let active = lanSubMode == idx
+                            Button {
+                                lanSubMode = idx
+                            } label: {
+                                Text(lbl)
+                                    .font(.system(size: 18, weight: .bold))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.09)))
+                                    .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                            }
+                            .ostatButtonStyle()
+                        }
+                    }
+
+                    // High-Contrast Subnet Presets (no blown-out white TextField on tvOS!)
+                    if lanSubMode == 0 {
+                        Text("TARGET SUBNET")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(engine.theme.secondaryText)
+                            .tracking(0.6)
+                        let presetCols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                        LazyVGrid(columns: presetCols, spacing: 8) {
+                            ForEach([
+                                ("Auto (/24)", ""),
+                                ("192.168.1.0/24", "192.168.1.0/24"),
+                                ("192.168.0.0/24", "192.168.0.0/24"),
+                                ("192.168.2.0/24", "192.168.2.0/24"),
+                                ("10.0.0.0/24", "10.0.0.0/24"),
+                                ("172.16.0.0/24", "172.16.0.0/24"),
+                            ], id: \.0) { lbl, val in
+                                let active = lanSubnetInput.trimmingCharacters(in: .whitespaces) == val
+                                Button {
+                                    lanSubnetInput = val
+                                } label: {
+                                    Text(lbl)
+                                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 11)
+                                        .padding(.horizontal, 10)
+                                        .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
+                                        .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                                }
+                                .ostatButtonStyle()
+                            }
+                        }
+                    }
+
+                    // Primary Scan CTA
+                    Button {
+                        engine.runLanDiscovery(mode: lanSubMode, subnet: lanSubnetInput)
+                    } label: {
+                        HStack(spacing: 10) {
+                            if engine.isScanningLan {
+                                ProgressView().tint(.white)
+                            } else {
+                                Image(systemName: "dot.radiowaves.left.and.right")
+                                    .font(.system(size: 20, weight: .bold))
+                            }
+                            let modeLabel = lanSubMode == 0 ? "Scan LAN Hosts" : (lanSubMode == 1 ? "Scan Bonjour" : "Scan UPnP")
+                            Text(engine.isScanningLan ? "Stop Scan" : modeLabel)
+                                .font(.system(size: 21, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .background(Capsule().fill(engine.isScanningLan ? Color(red: 0.90, green: 0.33, blue: 0.40) : Color(red: 0.14, green: 0.68, blue: 0.42)))
+                        .foregroundStyle(.white)
+                    }
+                    .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
+
+                    if engine.isScanningLan {
+                        let total = max(1, engine.lanProgressTotal)
+                        let frac = min(1.0, max(0.03, Double(engine.lanProgressDone) / Double(total)))
+                        VStack(alignment: .leading, spacing: 8) {
+                            ProgressView(value: frac, total: 1.0)
+                                .tint(engine.theme.accent)
+                            Text(lanSubMode == 0 && !engine.lanProgressIp.isEmpty ? "Scanning \(engine.lanProgressIp) · \(engine.lanProgressFound) up" : engine.lanProgressStage)
+                                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(engine.theme.secondaryText)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            }
+            .frame(width: 450)
+            .focusSection()
+
+            // Right Column: Siri-Remote Focusable Devices List (press Right from Scan -> glide Up/Down through every device!)
+            Group {
+                if lanSubMode == 0 {
+                    let res = engine.lanScan
+                    GlassCard(
+                        theme: engine.theme,
+                        title: res.map { "\($0.subnet_cidr) (\($0.hosts.count) hosts)" } ?? "LAN Devices",
+                        trailing: res.map { "\($0.scan_ms) ms" } ?? "Ready"
+                    ) {
+                        if let hosts = res?.hosts, !hosts.isEmpty {
+                            ScrollView(.vertical, showsIndicators: true) {
+                                LazyVStack(spacing: 10) {
+                                    ForEach(hosts) { h in
+                                        let expanded = expandedLanHostIp == h.ip
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            Button {
+                                                withAnimation(.easeInOut(duration: 0.16)) {
+                                                    expandedLanHostIp = expanded ? nil : h.ip
+                                                }
+                                            } label: {
+                                                HStack(spacing: 12) {
+                                                    VStack(alignment: .leading, spacing: 3) {
+                                                        Text(h.hostname ?? h.ip)
+                                                            .font(.system(size: 19, weight: .bold))
+                                                            .foregroundStyle(engine.theme.primaryText)
+                                                            .lineLimit(1)
+                                                        Text(h.ip + (h.vendor.map { " · \($0)" } ?? ""))
+                                                            .font(.system(size: 16, design: .monospaced))
+                                                            .foregroundStyle(engine.theme.secondaryText)
+                                                            .lineLimit(1)
+                                                    }
+                                                    Spacer()
+                                                    HStack(spacing: 6) {
+                                                        if h.is_gateway { lanBadge("G", color: .red) }
+                                                        if h.is_self { lanBadge("S", color: .orange) }
+                                                        if h.has_web == true { lanBadge("W", color: .cyan) }
+                                                        if h.has_bonjour == true { lanBadge("B", color: Color(red: 0.72, green: 0.48, blue: 0.24)) }
+                                                        if h.latency_ms != nil { lanBadge("P", color: Color(red: 0.22, green: 0.78, blue: 0.48)) }
+                                                    }
+                                                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                                        .font(.system(size: 15, weight: .bold))
+                                                        .foregroundStyle(engine.theme.secondaryText)
+                                                }
+                                                .padding(.horizontal, 16)
+                                                .padding(.vertical, 12)
+                                                .background(RoundedRectangle(cornerRadius: 14).fill(expanded ? engine.theme.accent.opacity(0.22) : Color.white.opacity(0.06)))
+                                            }
+                                            .ostatButtonStyle(cornerRadius: 14, focusScale: 1.01)
+
+                                            if expanded {
+                                                HStack(spacing: 10) {
+                                                    Button {
+                                                        netToolHost = h.ip; netToolKind = 0; networkSubTab = 3
+                                                        engine.runNetDiagnosticTool(kind: 0, host: h.ip)
+                                                    } label: {
+                                                        Text("Ping")
+                                                            .font(.system(size: 16, weight: .bold))
+                                                            .padding(.horizontal, 16).padding(.vertical, 9)
+                                                            .background(Capsule().fill(engine.theme.accent))
+                                                            .foregroundStyle(.white)
+                                                    }.ostatButtonStyle()
+                                                    Button {
+                                                        netToolHost = h.ip; netToolKind = 2; portScanMode = "common"; networkSubTab = 3
+                                                        engine.runNetDiagnosticTool(kind: 2, host: h.ip, portMode: "common")
+                                                    } label: {
+                                                        Text("Common Ports")
+                                                            .font(.system(size: 16, weight: .bold))
+                                                            .padding(.horizontal, 16).padding(.vertical, 9)
+                                                            .background(Capsule().fill(Color(red: 0.14, green: 0.68, blue: 0.42)))
+                                                            .foregroundStyle(.white)
+                                                    }.ostatButtonStyle()
+                                                    Button {
+                                                        netToolHost = h.ip; netToolKind = 1; networkSubTab = 3
+                                                        engine.runNetDiagnosticTool(kind: 1, host: h.ip)
+                                                    } label: {
+                                                        Text("Route")
+                                                            .font(.system(size: 16, weight: .bold))
+                                                            .padding(.horizontal, 16).padding(.vertical, 9)
+                                                            .background(Capsule().fill(Color.white.opacity(0.14)))
+                                                            .foregroundStyle(engine.theme.primaryText)
+                                                    }.ostatButtonStyle()
+                                                }
+                                                .padding(.leading, 12)
+                                                .padding(.bottom, 6)
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(6)
+                            }
+                            .frame(maxHeight: 620)
+                        } else {
+                            Text("Select Scan LAN Hosts to discover routers, Macs, phones, TVs, and IoT devices on your network.")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(engine.theme.secondaryText)
+                                .padding(.vertical, 16)
+                        }
+                    }
+                } else if lanSubMode == 1 {
+                    let res = engine.bonjourScan
+                    GlassCard(
+                        theme: engine.theme,
+                        title: "Bonjour Services",
+                        trailing: res.map { "\($0.services.count) · \($0.scan_ms) ms" } ?? "Ready"
+                    ) {
+                        if let svcs = res?.services, !svcs.isEmpty {
+                            ScrollView(.vertical, showsIndicators: true) {
+                                LazyVStack(spacing: 10) {
+                                    ForEach(svcs) { s in
+                                        let expanded = expandedBonjourType == s.service_type
+                                        Button {
+                                            withAnimation(.easeInOut(duration: 0.16)) {
+                                                expandedBonjourType = expanded ? nil : s.service_type
+                                            }
+                                        } label: {
+                                            HStack(spacing: 12) {
+                                                VStack(alignment: .leading, spacing: 3) {
+                                                    Text(s.service_type)
+                                                        .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                                        .foregroundStyle(engine.theme.primaryText)
+                                                        .lineLimit(1)
+                                                    Text("\(s.instances.count) instance\(s.instances.count == 1 ? "" : "s")")
+                                                        .font(.system(size: 15))
+                                                        .foregroundStyle(engine.theme.secondaryText)
+                                                }
+                                                Spacer()
+                                                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                                    .foregroundStyle(engine.theme.secondaryText)
+                                            }
+                                            .padding(.horizontal, 16)
+                                            .padding(.vertical, 12)
+                                            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+                                        }
+                                        .ostatButtonStyle(cornerRadius: 14, focusScale: 1.01)
+                                    }
+                                }
+                                .padding(6)
+                            }
+                            .frame(maxHeight: 620)
+                        } else {
+                            Text("Select Scan Bonjour to query local mDNS / DNS-SD services (_airplay._tcp, _companion-link._tcp, etc.).")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(engine.theme.secondaryText)
+                                .padding(.vertical, 16)
+                        }
+                    }
+                } else {
+                    let res = engine.upnpScan
+                    GlassCard(
+                        theme: engine.theme,
+                        title: "UPnP Devices",
+                        trailing: res.map { "\($0.devices.count) · \($0.scan_ms) ms" } ?? "Ready"
+                    ) {
+                        if let devs = res?.devices, !devs.isEmpty {
+                            ScrollView(.vertical, showsIndicators: true) {
+                                LazyVStack(spacing: 10) {
+                                    ForEach(devs) { d in
+                                        Button {
+                                            netToolHost = d.ip; netToolKind = 0; networkSubTab = 3
+                                            engine.runNetDiagnosticTool(kind: 0, host: d.ip)
+                                        } label: {
+                                            HStack(spacing: 12) {
+                                                VStack(alignment: .leading, spacing: 3) {
+                                                    Text(d.friendly_name)
+                                                        .font(.system(size: 19, weight: .bold))
+                                                        .foregroundStyle(engine.theme.primaryText)
+                                                        .lineLimit(1)
+                                                    Text([d.ip, d.manufacturer, d.model_name].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                                        .font(.system(size: 15, design: .monospaced))
+                                                        .foregroundStyle(engine.theme.secondaryText)
+                                                        .lineLimit(1)
+                                                }
+                                                Spacer()
+                                                lanBadge("UPnP", color: .purple)
+                                            }
+                                            .padding(.horizontal, 16)
+                                            .padding(.vertical, 12)
+                                            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+                                        }
+                                        .ostatButtonStyle(cornerRadius: 14, focusScale: 1.01)
+                                    }
+                                }
+                                .padding(6)
+                            }
+                            .frame(maxHeight: 620)
+                        } else {
+                            Text("Select Scan UPnP to discover smart TVs, streamers, routers, and media renderers.")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(engine.theme.secondaryText)
+                                .padding(.vertical, 16)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .focusSection()
+        }
+        #else
         VStack(spacing: 14) {
             GlassCard(
                 theme: engine.theme,
@@ -4082,6 +4384,7 @@ struct ModuleDetailView: View {
                 }
             }
         }
+        #endif
     }
 
     private func lanBadge(_ letter: String, color: Color) -> some View {

@@ -279,15 +279,25 @@ final class OStatEngine: ObservableObject {
         isScanningSpace = true
         let target = rootPath ?? ""
         Task.detached(priority: .userInitiated) {
-            let decoded: SpaceMapSnapshot? = {
-                let rawPtr: UnsafeMutablePointer<CChar>? = target.withCString { cstr in
+            func scanPath(_ path: String) -> SpaceMapSnapshot? {
+                let rawPtr: UnsafeMutablePointer<CChar>? = path.withCString { cstr in
                     ostat_mobile_space_map_json(cstr)
                 }
                 guard let rawPtr else { return nil }
                 defer { ostat_mobile_free_string(rawPtr) }
                 guard let data = String(cString: rawPtr).data(using: .utf8) else { return nil }
                 return try? JSONDecoder().decode(SpaceMapSnapshot.self, from: data)
-            }()
+            }
+            var decoded = scanPath(target)
+            #if os(tvOS)
+            // On physical tvOS, the app's HOME sandbox container can be completely empty (0 files).
+            // Fall back cleanly to the signed app bundle directory so Space Map always renders a real, navigable treemap!
+            if target.isEmpty && (decoded == nil || (decoded?.total_files ?? 0) == 0) {
+                if let bundleSnap = scanPath(Bundle.main.bundlePath), bundleSnap.total_files > 0 {
+                    decoded = bundleSnap
+                }
+            }
+            #endif
             await MainActor.run {
                 if let decoded {
                     self.spaceMap = decoded
