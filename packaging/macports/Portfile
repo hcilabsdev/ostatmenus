@@ -1,0 +1,23 @@
+# -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:ft=tcl:et:sw=4:ts=4:sts=4
+
+PortSystem          1.0
+PortGroup           github 1.0
+PortGroup           cargo 1.0
+
+github.setup        hcilabsdev ostatmenus 0.3.1 v
+revision            0
+categories          sysutils net
+license             Apache-2
+maintainers         nomaintainer
+
+description         Pure-Rust system monitor, triage playbook, network analyzer & MCP server
+long_description    OpenStatMenus is a clean-room pure-Rust system monitor, 10-step USE triage \
+                    playbook, network analyzer, storage treemap, hardware benchmark suite, \
+                    24-bit Braille TUI, and zero-dependency MCP server.
+
+checksums           rmd160  0000000000000000000000000000000000000000 \
+                    sha256  2a8e37a7f70aab61c84623babaaefb4e97f57b2d0fede8e213780fb6a41e92d9
+
+destroot {
+    xinstall -m 0755 ${worksrcpath}/target/[cargo.rust_platform]/release/ostatmenus ${destroot}${prefix}/bin/ostatmenus
+}

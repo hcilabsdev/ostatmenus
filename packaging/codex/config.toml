@@ -1,0 +1,7 @@
+# Add to ~/.codex/config.toml to connect OpenStatMenus MCP to OpenAI Codex CLI
+[mcp_servers.openstatmenus]
+command = "ostatmenus"
+args = ["mcp", "--redact"]
+
+# Also install the bundled Agent Skill for Codex:
+# ostatmenus skills install --target codex

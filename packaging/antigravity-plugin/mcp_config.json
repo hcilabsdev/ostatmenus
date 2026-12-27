@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "openstatmenus": {
+      "command": "ostatmenus",
+      "args": ["mcp", "--redact"]
+    }
+  }
+}

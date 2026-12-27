@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>openstatmenus</id>
+    <version>0.3.1</version>
+    <packageSourceUrl>https://github.com/hcilabsdev/ostatmenus/tree/main/packaging/chocolatey</packageSourceUrl>
+    <owners>OpenStatMenus</owners>
+    <title>OpenStatMenus</title>
+    <authors>OpenStatMenus Contributors</authors>
+    <projectUrl>https://github.com/hcilabsdev/ostatmenus</projectUrl>
+    <iconUrl>https://raw.githubusercontent.com/hcilabsdev/ostatmenus/main/assets/ostatmenus-256.png</iconUrl>
+    <copyright>Copyright (c) 2025-2026 OpenStatMenus Contributors</copyright>
+    <licenseUrl>https://github.com/hcilabsdev/ostatmenus/blob/main/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/hcilabsdev/ostatmenus</projectSourceUrl>
+    <docsUrl>https://github.com/hcilabsdev/ostatmenus/blob/main/README.md</docsUrl>
+    <bugTrackerUrl>https://github.com/hcilabsdev/ostatmenus/issues</bugTrackerUrl>
+    <tags>openstatmenus system-monitor telemetry network-analyzer benchmark iperf3 rust mcp tui cli</tags>
+    <summary>Pure-Rust system monitor, triage playbook, network analyzer, benchmarks &amp; MCP server</summary>
+    <description>OpenStatMenus is a free, Apache 2.0, pure-Rust system monitor with native Direct2D floating bar, system tray, 24-bit Braille TUI, First-5-Minutes triage playbook, storage treemap, open ports &amp; file lock Sankeys, Network Analyzer, iPerf3, hardware benchmarks, 12 languages, and a built-in zero-dependency MCP server + Agent Skills.</description>
+    <releaseNotes>https://github.com/hcilabsdev/ostatmenus/releases/tag/v0.3.1</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

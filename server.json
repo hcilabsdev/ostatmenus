@@ -1,0 +1,39 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.hcilabsdev/openstatmenus",
+  "title": "OpenStatMenus",
+  "description": "Pure-Rust cross-platform system telemetry, 10-step First-5-Minutes USE triage playbook, open ports & file locks inspector, storage treemap, Network Analyzer, and hardware benchmarks over stdio or localhost HTTP MCP with --redact privacy mode.",
+  "version": "0.3.1",
+  "repository": {
+    "url": "https://github.com/hcilabsdev/ostatmenus",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/hcilabsdev/ostatmenus",
+  "packages": [
+    {
+      "registryType": "cargo",
+      "identifier": "ostat-app",
+      "version": "0.3.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp",
+          "description": "Run OpenStatMenus in stdio MCP JSON-RPC 2.0 server mode"
+        },
+        {
+          "type": "named",
+          "name": "--redact",
+          "description": "Scrub local/public IPs, MACs, SSIDs, hostnames, and user home paths before sending to cloud LLMs"
+        },
+        {
+          "type": "named",
+          "name": "--read-only",
+          "description": "Disable active benchmarks and LAN/port scans (passive telemetry & triage only)"
+        }
+      ]
+    }
+  ]
+}

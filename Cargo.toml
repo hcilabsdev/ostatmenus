@@ -12,7 +12,11 @@ version = "0.3.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "Multi-OS (macOS, Linux/GNOME, Windows 11, Apple, Android) free open-source pure-Rust Liquid Glass system monitor"
+homepage = "https://github.com/hcilabsdev/ostatmenus"
 repository = "https://github.com/hcilabsdev/ostatmenus"
+readme = "README.md"
+keywords = ["system-monitor", "telemetry", "network-analyzer", "mcp", "tui"]
+categories = ["command-line-utilities", "os", "network-programming"]
 
 [workspace.dependencies]
 libc = "0.2"

@@ -1,0 +1,38 @@
+name: openstatmenus
+base: core24
+version: '0.3.1'
+summary: Pure-Rust system monitor, triage playbook, network analyzer & MCP server
+description: |
+  OpenStatMenus is a clean-room, Apache 2.0, pure-Rust system monitor featuring a
+  24-bit Braille TUI, 10-step First-5-Minutes USE triage playbook, storage treemap,
+  open ports & file locks Sankey, Network Analyzer, native iPerf3, hardware benchmarks,
+  12-language i18n, and a built-in zero-dependency MCP server + bundled Agent Skills.
+license: Apache-2.0
+source-code: https://github.com/hcilabsdev/ostatmenus
+issues: https://github.com/hcilabsdev/ostatmenus/issues
+grade: stable
+confinement: strict
+
+apps:
+  openstatmenus:
+    command: bin/ostatmenus
+    plugs:
+      - network
+      - network-bind
+      - network-observe
+      - system-observe
+      - hardware-observe
+      - mount-observe
+      - home
+
+parts:
+  openstatmenus:
+    plugin: rust
+    source: .
+    rust-path:
+      - crates/ostat-app
+    build-packages:
+      - libsqlite3-dev
+      - pkg-config
+    stage-packages:
+      - libsqlite3-0

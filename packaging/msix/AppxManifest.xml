@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap5 rescap">
+
+  <Identity
+    Name="OpenStatMenus.OpenStatMenus"
+    Publisher="CN=OpenStatMenus"
+    Version="0.3.1.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>OpenStatMenus</DisplayName>
+    <PublisherDisplayName>OpenStatMenus</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Pure-Rust system monitor, 10-step triage playbook, network analyzer, hardware benchmarks, and zero-dependency MCP server.</Description>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+    <Resource Language="es" />
+    <Resource Language="pt" />
+    <Resource Language="fr" />
+    <Resource Language="de" />
+    <Resource Language="ja" />
+    <Resource Language="zh-cn" />
+    <Resource Language="ko" />
+    <Resource Language="it" />
+    <Resource Language="nl" />
+    <Resource Language="pl" />
+    <Resource Language="ru" />
+  </Resources>
+
+  <Applications>
+    <Application Id="OpenStatMenus" Executable="ostatmenus.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="OpenStatMenus"
+        Description="Pure-Rust System Monitor, Triage &amp; Network Toolkit"
+        BackgroundColor="#0D1226"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="ostatmenus.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="ostatmenus.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <Capability Name="internetClient" />
+    <Capability Name="privateNetworkClientServer" />
+  </Capabilities>
+</Package>

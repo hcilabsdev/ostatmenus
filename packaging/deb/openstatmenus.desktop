@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenStatMenus
+Comment=Pure-Rust System Monitor, Triage & Network Toolkit
+Exec=ostatmenus tui
+Icon=openstatmenus
+Terminal=true
+Categories=System;Monitor;Network;
+Keywords=cpu;memory;disk;network;monitor;triage;benchmark;mcp;

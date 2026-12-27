@@ -1,0 +1,21 @@
+{
+  "name": "openstatmenus-marketplace",
+  "owner": {
+    "name": "OpenStatMenus Contributors",
+    "url": "https://github.com/hcilabsdev/ostatmenus"
+  },
+  "metadata": {
+    "description": "Official OpenStatMenus Claude Code plugin marketplace — pure-Rust system diagnostics MCP server and SRE triage skills.",
+    "version": "0.3.1"
+  },
+  "plugins": [
+    {
+      "name": "openstatmenus",
+      "source": "./",
+      "description": "Pure-Rust system monitor, First-5-Minutes USE triage playbook, port/file lock inspector, storage treemap, Network Analyzer, benchmarks & privacy-first MCP server.",
+      "version": "0.3.1",
+      "category": "monitoring",
+      "tags": ["telemetry", "triage", "networking", "benchmarks", "mcp", "rust"]
+    }
+  ]
+}

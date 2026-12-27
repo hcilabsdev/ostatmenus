@@ -1,0 +1,25 @@
+app-id: org.ostatmenus.OpenStatMenus
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: ostatmenus
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --filesystem=home:ro
+modules:
+  - name: openstatmenus
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+    build-commands:
+      - cargo build --release --offline -p ostat-app
+      - install -Dm755 target/release/ostatmenus /app/bin/ostatmenus
+      - install -Dm644 packaging/flatpak/org.ostatmenus.OpenStatMenus.metainfo.xml /app/share/metainfo/org.ostatmenus.OpenStatMenus.metainfo.xml
+      - install -Dm644 assets/ostatmenus-256.png /app/share/icons/hicolor/256x256/apps/org.ostatmenus.OpenStatMenus.png
+    sources:
+      - type: archive
+        url: https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.1/OpenStatMenus-v0.3.1-linux-gnome-src.tar.gz
+        sha256: 2a8e37a7f70aab61c84623babaaefb4e97f57b2d0fede8e213780fb6a41e92d9

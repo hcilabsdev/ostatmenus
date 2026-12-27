@@ -1,0 +1,31 @@
+# Maintainer: OpenStatMenus Contributors <https://github.com/hcilabsdev/ostatmenus>
+pkgname=openstatmenus
+pkgver=0.3.1
+pkgrel=1
+pkgdesc="Pure-Rust system monitor, triage playbook, network analyzer, benchmarks & MCP server"
+arch=('x86_64' 'aarch64')
+url="https://github.com/hcilabsdev/ostatmenus"
+license=('Apache-2.0')
+depends=('glibc' 'sqlite')
+makedepends=('cargo')
+optdepends=('gnome-shell: GNOME Shell 45-48 top bar & popover extension')
+source=("${pkgname}-${pkgver}.tar.gz::https://github.com/hcilabsdev/ostatmenus/releases/download/v${pkgver}/OpenStatMenus-v${pkgver}-linux-gnome-src.tar.gz")
+sha256sums=('2a8e37a7f70aab61c84623babaaefb4e97f57b2d0fede8e213780fb6a41e92d9')
+
+build() {
+  cd "OpenStatMenus-v${pkgver}"
+  export CARGO_TARGET_DIR=target
+  cargo build --release --locked -p ostat-app
+}
+
+package() {
+  cd "OpenStatMenus-v${pkgver}"
+  install -Dm755 target/release/ostatmenus "${pkgdir}/usr/bin/ostatmenus"
+  install -Dm644 packaging/deb/openstatmenus.desktop "${pkgdir}/usr/share/applications/openstatmenus.desktop"
+  install -Dm644 assets/ostatmenus-256.png "${pkgdir}/usr/share/icons/hicolor/256x256/apps/openstatmenus.png"
+  install -Dm644 skills/openstatmenus/SKILL.md "${pkgdir}/usr/share/openstatmenus/skills/openstatmenus/SKILL.md"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 NOTICE "${pkgdir}/usr/share/licenses/${pkgname}/NOTICE"
+  mkdir -p "${pkgdir}/usr/share/gnome-shell/extensions"
+  cp -a gnome-extension/ostatmenus@ostatmenus.org "${pkgdir}/usr/share/gnome-shell/extensions/"
+}

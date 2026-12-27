@@ -1,0 +1,8 @@
+{
+  "$schema": "https://glama.ai/mcp/schemas/server.json",
+  "maintainers": ["hcilabsdev"],
+  "name": "OpenStatMenus",
+  "description": "Pure-Rust cross-platform system telemetry, First-5-Minutes USE triage playbook, port/file lock inspector, storage treemap, Network Analyzer, and hardware benchmarks over stdio or HTTP MCP.",
+  "repository": "https://github.com/hcilabsdev/ostatmenus",
+  "license": "Apache-2.0"
+}

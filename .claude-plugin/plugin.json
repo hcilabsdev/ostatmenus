@@ -1,0 +1,26 @@
+{
+  "name": "openstatmenus",
+  "version": "0.3.1",
+  "description": "Pure-Rust cross-platform system monitor, 10-step First-5-Minutes USE triage playbook, open ports & locked files inspector, storage treemap, Network Analyzer, hardware benchmarks, and privacy-first MCP server (--redact / --read-only).",
+  "author": {
+    "name": "OpenStatMenus Contributors",
+    "url": "https://github.com/hcilabsdev/ostatmenus"
+  },
+  "homepage": "https://github.com/hcilabsdev/ostatmenus",
+  "repository": "https://github.com/hcilabsdev/ostatmenus",
+  "license": "Apache-2.0",
+  "keywords": [
+    "system-monitor",
+    "telemetry",
+    "triage",
+    "network-analyzer",
+    "benchmark",
+    "iperf3",
+    "rust",
+    "mcp",
+    "sre",
+    "diagnostics"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

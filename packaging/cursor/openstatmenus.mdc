@@ -1,0 +1,13 @@
+---
+description: Diagnose slow hosts, port conflicts, file locks, disk usage, VPN/DNS/LAN issues, and hardware benchmarks via OpenStatMenus MCP or CLI
+globs:
+alwaysApply: false
+---
+
+When troubleshooting machine slowness, thermal throttling, port conflicts (`EADDRINUSE`), locked files (`EBUSY`), full disks, or VPN/DNS/LAN issues, use the **OpenStatMenus** MCP tools (`openstatmenus`) or headless JSON CLI (`ostatmenus ... --json`):
+
+1. Start with `run_first_five_minutes_triage` (or `ostatmenus triage --json`) to pinpoint CPU, memory pressure, disk I/O, thermal, or network saturation.
+2. For port conflicts or locked files, call `inspect_ports_and_files` (or `ostatmenus inspector --json`).
+3. For disk bloat, call `get_storage_spacemap` (or `ostatmenus spacemap --json`).
+4. For VPN/DNS/LAN debugging, call `get_network_info`, `run_network_tool`, or `scan_lan_devices`.
+5. Keep `--redact` enabled when connected to cloud LLMs so local IPs, MACs, and home paths are scrubbed automatically.

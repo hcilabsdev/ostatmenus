@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="console-application">
+  <id>org.ostatmenus.OpenStatMenus</id>
+  <name>OpenStatMenus</name>
+  <summary>Pure-Rust system monitor, triage playbook, network analyzer &amp; MCP server</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <description>
+    <p>OpenStatMenus is a clean-room, Apache 2.0, pure-Rust system monitor with a 24-bit Braille TUI, GNOME Shell extension, 10-step First-5-Minutes USE triage playbook, storage treemap, open ports and file locks Sankey, Network Analyzer, native iPerf3, hardware benchmarks, 12-language i18n, and a built-in zero-dependency MCP server with bundled AI agent skills.</p>
+  </description>
+  <url type="homepage">https://github.com/hcilabsdev/ostatmenus</url>
+  <url type="bugtracker">https://github.com/hcilabsdev/ostatmenus/issues</url>
+  <provides>
+    <binary>ostatmenus</binary>
+  </provides>
+  <releases>
+    <release version="0.3.1" date="2026-12-26" />
+  </releases>
+  <content_rating type="oars-1.1" />
+</component>

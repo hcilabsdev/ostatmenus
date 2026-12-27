@@ -1,0 +1,22 @@
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties:
+      redact:
+        type: boolean
+        default: true
+        description: Scrub local/public IPs, MAC addresses, SSIDs, hostnames, and home directory paths before returning tool results.
+      readOnly:
+        type: boolean
+        default: false
+        description: Disable active disk/network benchmarks and LAN/port scans (passive telemetry and triage only).
+  commandFunction: |-
+    (config) => ({
+      command: "ostatmenus",
+      args: [
+        "mcp",
+        ...(config.redact !== false ? ["--redact"] : []),
+        ...(config.readOnly ? ["--read-only"] : [])
+      ]
+    })

@@ -1,0 +1,21 @@
+{
+  "name": "openstatmenus",
+  "displayName": "OpenStatMenus",
+  "version": "0.3.1",
+  "description": "Pure-Rust system telemetry, 10-step First-5-Minutes USE triage playbook, port & file lock tracing, storage treemap, Network Analyzer, and hardware benchmarks via local MCP.",
+  "author": {
+    "name": "OpenStatMenus Contributors",
+    "url": "https://github.com/hcilabsdev/ostatmenus"
+  },
+  "homepage": "https://github.com/hcilabsdev/ostatmenus",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hcilabsdev/ostatmenus"
+  },
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "Run the First-5-Minutes triage playbook and find why this machine is slow",
+    "Audit open listening ports, locked files, and active VPN/DNS health",
+    "Scan my largest disk folders and run a quick compute and SSD health check"
+  ]
+}
