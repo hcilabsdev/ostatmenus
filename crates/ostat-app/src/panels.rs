@@ -79,6 +79,8 @@ pub enum UiAction {
     SelectLanMode(usize),
     SelectLanSubnet(Option<String>),
     PromptCustomLanSubnet,
+    PromptCustomToolHost,
+    PromptCustomIperf3Host,
     SelectLanHost(Option<String>),
     SelectBonjourService(Option<String>),
     SelectUpnpDevice(Option<String>),
@@ -3152,14 +3154,21 @@ pub fn resolve_net_tool_target(ui: &PanelUiState) -> (String, String) {
         .unwrap_or_else(|| "00:00:5e:00:53:01".into());
     let host = if let Some(ref custom) = ui.custom_tool_host {
         if !custom.is_empty() {
-            return (custom.clone(), mac);
+            let resolved_mac = if custom.contains(':')
+                || (custom.contains('-') && custom.len() >= 8 && custom.chars().filter(|c| c.is_ascii_hexdigit()).count() >= 6)
+            {
+                custom.clone()
+            } else {
+                mac
+            };
+            return (custom.clone(), resolved_mac);
         }
         gw
     } else {
         match ui.net_tool_target {
             0 => gw,
             1 => "1.1.1.1".to_string(),
-            2 => "cloudflare.com".to_string(),
+            2 => "8.8.8.8".to_string(),
             _ => local_ip,
         }
     };
@@ -3410,18 +3419,32 @@ fn render_network_tools_panel(
     let (target_host, target_mac) = resolve_net_tool_target(ui);
     c.draw_glass_card(10.0, y - ctrl_h, w - 20.0, ctrl_h, 10.0, pal.card_bg, pal.border, pal.specular);
     c.draw_text("NETWORK QUERY TOOLS", 22.0, y - 17.0, 9.2, true, pal.text_muted);
-    c.draw_text_right(&trunc_label(&target_host, 24), w - 22.0, y - 17.0, 8.8, true, true, pal.accent);
+    // Clickable target display badge (opens Custom IP / Domain / CIDR / MAC prompt!)
+    let tgt_badge_rect = CGRect::new(w - 176.0, y - 22.5, 156.0, 17.0);
+    draw_pill_button(
+        &c, &mut hits, ui, pal,
+        tgt_badge_rect,
+        &format!("✎ {}", trunc_label(&target_host, 18)),
+        ui.custom_tool_host.is_some(),
+        UiAction::PromptCustomToolHost,
+    );
 
-    // Target selector pills
-    let tgts = [(0, "Gateway"), (1, "1.1.1.1"), (2, "Cloudflare"), (3, "Local IP")];
-    let tgw = (w - 40.0 - 12.0) / 4.0;
+    // Target selector pills: GW | 1.1.1.1 | 8.8.8.8 | Local | Custom…
+    let tgts = [(0, "GW"), (1, "1.1.1.1"), (2, "8.8.8.8"), (3, "Local")];
+    let pt_w = (w - 40.0 - 16.0) / 5.0;
     for (i, (ti, lbl)) in tgts.iter().enumerate() {
         draw_pill_button(
             &c, &mut hits, ui, pal,
-            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 43.0, tgw, 18.5),
+            CGRect::new(20.0 + i as f64 * (pt_w + 4.0), y - 43.0, pt_w, 18.5),
             lbl, ui.custom_tool_host.is_none() && ui.net_tool_target == *ti, UiAction::SelectNetToolTarget(*ti),
         );
     }
+    draw_pill_button(
+        &c, &mut hits, ui, pal,
+        CGRect::new(20.0 + 4.0 * (pt_w + 4.0), y - 43.0, pt_w, 18.5),
+        "Custom…", ui.custom_tool_host.is_some(), UiAction::PromptCustomToolHost,
+    );
+    let tgw = (w - 40.0 - 12.0) / 4.0;
 
     // Tool row 1: Ping | DNS | Ports | Route
     let r1 = [(0, "Ping"), (1, "DNS"), (2, "Ports"), (3, "Route")];
@@ -3977,14 +4000,28 @@ fn render_network_info_panel(
             }
         }
         let chip_n = peer_chips.len().min(3);
-        let cw = (w - 40.0 - ((chip_n.saturating_sub(1)) as f64) * 4.0) / chip_n as f64;
-        for (idx, (lbl, ip)) in peer_chips.iter().take(3).enumerate() {
+        let is_custom_peer = !peer_chips.iter().take(chip_n).any(|(_, ip)| *ip == selected_host);
+        let total_cols = chip_n + 1;
+        let cw = (w - 40.0 - ((total_cols.saturating_sub(1)) as f64) * 4.0) / total_cols as f64;
+        for (idx, (lbl, ip)) in peer_chips.iter().take(chip_n).enumerate() {
             draw_pill_button(
                 &c, &mut hits, ui, pal,
                 CGRect::new(20.0 + idx as f64 * (cw + 4.0), sy, cw, 17.5),
                 lbl, selected_host == *ip, UiAction::SelectIperf3Host(Some(ip.clone())),
             );
         }
+        let custom_peer_lbl = if is_custom_peer {
+            trunc_label(&selected_host, 11)
+        } else {
+            "Custom…".to_string()
+        };
+        draw_pill_button(
+            &c, &mut hits, ui, pal,
+            CGRect::new(20.0 + chip_n as f64 * (cw + 4.0), sy, cw, 17.5),
+            &custom_peer_lbl,
+            is_custom_peer,
+            UiAction::PromptCustomIperf3Host,
+        );
         sy -= 23.0;
 
         // Row 2: Explicit Both | -R Rev | ↑ Send | Streams | Peer Server :5201 | Run/Stop

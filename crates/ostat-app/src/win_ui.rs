@@ -821,6 +821,28 @@ fn win_ui_any_busy(ui: &PanelUiState) -> bool {
         || ui.busy_ext_ip
 }
 
+/// Opens a native Windows dialog box via PowerShell + VisualBasic InputBox (zero extra crates).
+fn win_prompt_input(title: &str, prompt: &str, default: &str) -> Option<String> {
+    let esc = |s: &str| s.replace('\'', "''");
+    let ps = format!(
+        "Add-Type -AssemblyName Microsoft.VisualBasic; \
+         $v = [Microsoft.VisualBasic.Interaction]::InputBox('{}', '{}', '{}'); \
+         if ($null -ne $v) {{ Write-Output $v }}",
+        esc(prompt),
+        esc(title),
+        esc(default)
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let trimmed = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if trimmed.is_empty() { None } else { Some(trimmed) }
+}
+
 fn apply_win_async_payload(ui: &mut PanelUiState, payload: WinAsyncPayload) {
     match payload {
         WinAsyncPayload::LanScan(r) => { ui.lan_scan = Some(r); ui.busy_lan = false; }
@@ -2020,7 +2042,10 @@ impl WinAppState {
                         3 => WinAsyncPayload::RouteTool(ostat_core::net_analyzer::run_traceroute(&host)),
                         4 => WinAsyncPayload::WhoisTool(ostat_core::net_analyzer::run_whois(&host)),
                         5 => WinAsyncPayload::MacTool(ostat_core::net_analyzer::lookup_mac(&mac)),
-                        _ => WinAsyncPayload::IpCalcTool(ostat_core::net_analyzer::calculate_ip(&format!("{host}/24"), Some(25), None, None)),
+                        _ => {
+                            let cidr = if host.contains('/') { host } else { format!("{host}/24") };
+                            WinAsyncPayload::IpCalcTool(ostat_core::net_analyzer::calculate_ip(&cidr, Some(25), None, None))
+                        }
                     });
                 }
                 if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
@@ -2061,22 +2086,89 @@ impl WinAppState {
                 }
             }
             UiAction::PromptCustomLanSubnet => {
-                let extra_presets = ["192.168.0.0/24", "192.168.2.0/24", "10.0.1.0/24", "172.16.1.0/24"];
                 let cur = if let Some(k) = detached_key {
                     self.detached.get(&k).and_then(|d| d.ui.lan_subnet.clone())
                 } else {
                     self.pop_ui.lan_subnet.clone()
+                }.unwrap_or_else(|| "10.0.0.0/24".into());
+                if let Some(entered) = win_prompt_input("OpenStatMenus — Custom LAN Range", "Enter LAN CIDR or IP range (e.g. 10.0.0.0/24, 192.168.1.1-50):", &cur) {
+                    let sub = if entered.is_empty() { None } else { Some(entered) };
+                    if let Some(k) = detached_key {
+                        if let Some(dw) = self.detached.get_mut(&k) { dw.ui.lan_subnet = sub.clone(); dw.ui.busy_lan = true; }
+                        self.render_detached_window(k, false);
+                    } else {
+                        self.pop_ui.lan_subnet = sub.clone();
+                        self.pop_ui.busy_lan = true;
+                        self.render_popover(false);
+                    }
+                    self.spawn_bg(detached_key, move || {
+                        WinAsyncPayload::LanScan(ostat_core::net_analyzer::scan_lan_devices(sub.as_deref()))
+                    });
+                }
+            }
+            UiAction::PromptCustomToolHost => {
+                let (cur, kind, ping_proto, ping_count, port_mode) = {
+                    let ui = if let Some(k) = detached_key { self.detached.get(&k).map(|d| &d.ui) } else { Some(&self.pop_ui) };
+                    if let Some(u) = ui {
+                        let (h, _) = crate::panels::resolve_net_tool_target(u);
+                        (u.custom_tool_host.clone().unwrap_or(h), u.net_tool_kind, u.ping_proto, u.ping_count, u.port_scan_mode)
+                    } else {
+                        ("1.1.1.1".into(), 0, 0, 0, 0)
+                    }
                 };
-                let next = match cur.as_deref().and_then(|c| extra_presets.iter().position(|&p| p == c)) {
-                    Some(i) => extra_presets[(i + 1) % extra_presets.len()].to_string(),
-                    None => extra_presets[0].to_string(),
-                };
-                if let Some(k) = detached_key {
-                    if let Some(dw) = self.detached.get_mut(&k) { dw.ui.lan_subnet = Some(next); }
-                    self.render_detached_window(k, false);
+                if let Some(entered) = win_prompt_input("OpenStatMenus — Custom Target", "Enter target IP, hostname, CIDR, or MAC address:", &cur) {
+                    if !entered.is_empty() {
+                        let (host, mac) = {
+                            let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|d| &mut d.ui) } else { Some(&mut self.pop_ui) };
+                            if let Some(u) = ui {
+                                u.custom_tool_host = Some(entered.clone());
+                                let (h, m) = crate::panels::resolve_net_tool_target(u);
+                                u.busy_tool = true;
+                                u.busy_tool_label = Some(format!("Querying {h}…"));
+                                (h, m)
+                            } else {
+                                (entered.clone(), entered.clone())
+                            }
+                        };
+                        self.spawn_bg(detached_key, move || match kind {
+                            0 => {
+                                let proto = match ping_proto { 1 => "TCP", 2 => "UDP", _ => "ICMP" };
+                                let count = match ping_count { 1 => 10, 2 => 20, _ => 4 };
+                                WinAsyncPayload::PingTool(ostat_core::net_analyzer::run_ping_advanced(&host, count, proto, 280, 56, false, 443))
+                            }
+                            1 => WinAsyncPayload::DnsTool(ostat_core::net_analyzer::run_dns_lookup(&host, "ALL", None)),
+                            2 => {
+                                let mode_str = match port_mode { 1 => "top1000", 2 => "all", _ => "common" };
+                                WinAsyncPayload::PortTool(ostat_core::net_analyzer::run_port_scan_mode(&host, mode_str))
+                            }
+                            3 => WinAsyncPayload::RouteTool(ostat_core::net_analyzer::run_traceroute(&host)),
+                            4 => WinAsyncPayload::WhoisTool(ostat_core::net_analyzer::run_whois(&host)),
+                            5 => WinAsyncPayload::MacTool(ostat_core::net_analyzer::lookup_mac(&mac)),
+                            _ => {
+                                let cidr = if host.contains('/') { host } else { format!("{host}/24") };
+                                WinAsyncPayload::IpCalcTool(ostat_core::net_analyzer::calculate_ip(&cidr, Some(25), None, None))
+                            }
+                        });
+                        if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+                    }
+                }
+            }
+            UiAction::PromptCustomIperf3Host => {
+                let cur = if let Some(k) = detached_key {
+                    self.detached.get(&k).and_then(|d| d.ui.iperf3_host.clone())
                 } else {
-                    self.pop_ui.lan_subnet = Some(next);
-                    self.render_popover(false);
+                    self.pop_ui.iperf3_host.clone()
+                }.unwrap_or_else(|| "192.168.1.1".into());
+                if let Some(entered) = win_prompt_input("OpenStatMenus — Custom iPerf3 Host", "Enter iPerf3 server IP or hostname (port 5201):", &cur) {
+                    if !entered.is_empty() {
+                        if let Some(k) = detached_key {
+                            if let Some(dw) = self.detached.get_mut(&k) { dw.ui.iperf3_host = Some(entered); }
+                            self.render_detached_window(k, false);
+                        } else {
+                            self.pop_ui.iperf3_host = Some(entered);
+                            self.render_popover(false);
+                        }
+                    }
                 }
             }
             UiAction::ScanLan => {

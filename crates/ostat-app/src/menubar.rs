@@ -2758,7 +2758,10 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                 3 => AsyncPayload::RouteTool(ostat_core::net_analyzer::run_traceroute(&host)),
                 4 => AsyncPayload::WhoisTool(ostat_core::net_analyzer::run_whois(&host)),
                 5 => AsyncPayload::MacTool(ostat_core::net_analyzer::lookup_mac(&mac)),
-                _ => AsyncPayload::IpCalcTool(ostat_core::net_analyzer::calculate_ip(&format!("{host}/24"), Some(25), None, None)),
+                _ => {
+                    let cidr = if host.contains('/') { host } else { format!("{host}/24") };
+                    AsyncPayload::IpCalcTool(ostat_core::net_analyzer::calculate_ip(&cidr, Some(25), None, None))
+                }
             });
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
@@ -2816,6 +2819,97 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     spawn_bg(detached_id, move || {
                         AsyncPayload::LanScan(ostat_core::net_analyzer::scan_lan_devices(sub_opt.as_deref()))
                     });
+                }
+            }
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::PromptCustomToolHost => {
+            let (default_val, kind, ping_proto, ping_cnt, port_mode) = STATE.with(|cell| {
+                cell.borrow().as_ref().map(|st| {
+                    let ui = if let Some(id) = detached_id { st.detached.iter().find(|d| d.id == id).map(|d| &d.ui) } else { Some(&st.popover.ui) };
+                    if let Some(u) = ui {
+                        let (h, _) = crate::panels::resolve_net_tool_target(u);
+                        (u.custom_tool_host.clone().unwrap_or(h), u.net_tool_kind, u.ping_proto, u.ping_count, u.port_scan_mode)
+                    } else {
+                        ("1.1.1.1".into(), 0, 0, 0, 0)
+                    }
+                }).unwrap_or(("1.1.1.1".into(), 0, 0, 0, 0))
+            });
+            let escaped = default_val.replace('\\', "\\\\").replace('"', "\\\"");
+            let prompt_msg = match kind {
+                5 => "Enter MAC address or OUI prefix (e.g. 00:00:5e:00:53:01):",
+                6 => "Enter IPv4 address or CIDR (e.g. 10.0.0.1/22 or 192.168.1.10/24):",
+                _ => "Enter target IP address or hostname (e.g. 192.168.1.50, 8.8.8.8, github.com):",
+            };
+            let script = format!(
+                "text returned of (display dialog \"{prompt_msg}\" default answer \"{escaped}\" with title \"OpenStatMenus — Custom Target\")"
+            );
+            if let Ok(out) = std::process::Command::new("osascript").args(["-e", &script]).output() {
+                if out.status.success() {
+                    let entered = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !entered.is_empty() {
+                        let (host, mac) = STATE.with(|cell| {
+                            cell.borrow_mut().as_mut().map(|st| {
+                                let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                                if let Some(ui) = ui {
+                                    ui.custom_tool_host = Some(entered.clone());
+                                    let (h, m) = crate::panels::resolve_net_tool_target(ui);
+                                    ui.busy_tool = true;
+                                    ui.busy_tool_label = Some(format!("Querying {h}…"));
+                                    (h, m)
+                                } else {
+                                    (entered.clone(), entered.clone())
+                                }
+                            }).unwrap_or((entered.clone(), entered.clone()))
+                        });
+                        spawn_bg(detached_id, move || match kind {
+                            0 => {
+                                let proto = match ping_proto { 1 => "TCP", 2 => "UDP", _ => "ICMP" };
+                                let count = match ping_cnt { 1 => 10, 2 => 20, _ => 4 };
+                                AsyncPayload::PingTool(ostat_core::net_analyzer::run_ping_advanced(&host, count, proto, 280, 56, false, 443))
+                            }
+                            1 => AsyncPayload::DnsTool(ostat_core::net_analyzer::run_dns_lookup(&host, "ALL", None)),
+                            2 => {
+                                let mode_str = match port_mode { 1 => "top1000", 2 => "all", _ => "common" };
+                                AsyncPayload::PortTool(ostat_core::net_analyzer::run_port_scan_mode(&host, mode_str))
+                            }
+                            3 => AsyncPayload::RouteTool(ostat_core::net_analyzer::run_traceroute(&host)),
+                            4 => AsyncPayload::WhoisTool(ostat_core::net_analyzer::run_whois(&host)),
+                            5 => AsyncPayload::MacTool(ostat_core::net_analyzer::lookup_mac(&mac)),
+                            _ => {
+                                let cidr = if host.contains('/') { host } else { format!("{host}/24") };
+                                AsyncPayload::IpCalcTool(ostat_core::net_analyzer::calculate_ip(&cidr, Some(25), None, None))
+                            }
+                        });
+                    }
+                }
+            }
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::PromptCustomIperf3Host => {
+            let default_val = STATE.with(|cell| {
+                cell.borrow().as_ref().and_then(|st| {
+                    let ui = if let Some(id) = detached_id { st.detached.iter().find(|d| d.id == id).map(|d| &d.ui) } else { Some(&st.popover.ui) };
+                    ui.and_then(|u| u.iperf3_host.clone())
+                }).unwrap_or_else(|| "192.168.1.1".into())
+            });
+            let escaped = default_val.replace('\\', "\\\\").replace('"', "\\\"");
+            let script = format!(
+                "text returned of (display dialog \"Enter iPerf3 server IP address or hostname (port 5201):\" default answer \"{escaped}\" with title \"OpenStatMenus — Custom iPerf3 Host\")"
+            );
+            if let Ok(out) = std::process::Command::new("osascript").args(["-e", &script]).output() {
+                if out.status.success() {
+                    let entered = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !entered.is_empty() {
+                        STATE.with(|cell| {
+                            if let Some(st) = cell.borrow_mut().as_mut() {
+                                let ui = if let Some(id) = detached_id { st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui) } else { Some(&mut st.popover.ui) };
+                                if let Some(ui) = ui {
+                                    ui.iperf3_host = Some(entered);
+                                }
+                            }
+                        });
+                    }
                 }
             }
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
