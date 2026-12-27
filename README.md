@@ -133,13 +133,16 @@ OpenStatMenus was engineered from day one for spatial glass on **Apple Vision Pr
 
 Grab prebuilt binaries directly from the **[Latest GitHub Release (v0.3.2)](https://github.com/hcilabsdev/ostatmenus/releases/latest)** — verified with `SHA256SUMS.txt` — or build from source in seconds:
 
-### macOS (Apple Silicon)
+### macOS (Apple Silicon — Developer ID Signed & Apple-Notarized)
 ```bash
-# Option 1: Install via Homebrew Cask (installs OStatMenus.app + `ostatmenus` CLI)
-brew install --cask https://raw.githubusercontent.com/hcilabsdev/ostatmenus/main/packaging/homebrew/Casks/openstatmenus.rb
+# Option 1: Install via Homebrew Tap (macOS menu bar app + `ostatmenus` CLI & MCP server)
+brew install --cask hcilabsdev/ostatmenus/openstatmenus
 
-# Option 2: Download OpenStatMenus-v0.3.2-macos-arm64.dmg from Releases and drag to /Applications
-# Option 3: Build & package from source
+# Option 2: CLI + Braille TUI + MCP server only (macOS & Linux, built from source)
+brew install hcilabsdev/ostatmenus/ostatmenus
+
+# Option 3: Download Apple-notarized OpenStatMenus-v0.3.2-macos-arm64.dmg from Releases and drag to /Applications
+# Option 4: Build & package from source
 git clone https://github.com/hcilabsdev/ostatmenus.git && cd ostatmenus
 ./scripts/bundle_app.sh && open OStatMenus.app
 ```
@@ -149,10 +152,17 @@ git clone https://github.com/hcilabsdev/ostatmenus.git && cd ostatmenus
 git clone https://github.com/hcilabsdev/ostatmenus.git && cd ostatmenus
 ./scripts/install_gnome.sh
 ```
-*(Or extract `OpenStatMenus-v0.3.2-linux-arm64.tar.gz` from Releases.)*
+*(Or extract `OpenStatMenus-v0.3.2-linux-arm64.tar.gz` from Releases — packaging manifests for APT/DEB, RPM, AUR, Nix Flake, Flatpak, and Snap are in `packaging/`.)*
 
 ### Windows 11 (`x86_64` & `ARM64`)
-Download `OpenStatMenus-v0.3.2-windows-x64.exe` or `OpenStatMenus-v0.3.2-windows-arm64.exe` from Releases — launches straight into your desktop with a native Acrylic floating bar & System Tray icon.
+```powershell
+# Option 1: Install via Scoop Bucket
+scoop bucket add ostatmenus https://github.com/hcilabsdev/scoop-ostatmenus
+scoop install ostatmenus/openstatmenus
+
+# Option 2: Download OpenStatMenus-v0.3.2-windows-x64.exe or OpenStatMenus-v0.3.2-windows-arm64.exe from Releases
+```
+Launches straight into your desktop with a native Acrylic floating bar & System Tray icon. *(Winget PR `OpenStatMenus.OpenStatMenus` is in review.)*
 
 ### Apple Mobile / Spatial / TV / Watch & Android
 - **Android:** Install `OpenStatMenus-v0.3.2-android-power.apk` (full Shizuku/Power edition) or `OpenStatMenus-v0.3.2-android-store.apk` (Play Store compliant).

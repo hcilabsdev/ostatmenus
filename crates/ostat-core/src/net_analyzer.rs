@@ -3115,6 +3115,7 @@ fn probe_icmp_cli(ip_s: &str, payload_bytes: u16, df: bool) -> Option<(f64, Opti
                         .next()
                         .and_then(|s| s.parse::<f64>().ok())
                 })
+                .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 30_000.0)
                 .unwrap_or(elapsed);
             return Some(((ms * 100.0).round() / 100.0, ttl, bytes));
         }
