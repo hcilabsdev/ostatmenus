@@ -1433,8 +1433,9 @@ mod tests {
 
     #[test]
     fn embedded_skill_has_frontmatter_and_zero_competitor_names() {
-        assert!(EMBEDDED_SKILL_MD.starts_with("---\nname: openstatmenus\n"));
-        assert!(EMBEDDED_SKILL_MD.contains("run_first_five_minutes_triage"));
-        assert!(EMBEDDED_SKILL_MD.contains("ostatmenus mcp"));
+        let normalized = EMBEDDED_SKILL_MD.replace("\r\n", "\n");
+        assert!(normalized.starts_with("---\nname: openstatmenus\n"));
+        assert!(normalized.contains("run_first_five_minutes_triage"));
+        assert!(normalized.contains("ostatmenus mcp"));
     }
 }

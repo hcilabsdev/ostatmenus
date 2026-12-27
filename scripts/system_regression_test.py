@@ -446,7 +446,8 @@ def check_rust_workspace(runner: RegressionRunner) -> Tuple[str, str]:
     for cmd in cmds:
         rc, out, err = runner.run_cmd(cmd, timeout=300)
         if rc != 0:
-            return "FAIL", f"Command failed: {' '.join(cmd)}\n{(err or out)[-1200:]}"
+            combined = "\n".join(p for p in [out.strip(), err.strip()] if p)
+            return "FAIL", f"Command failed: {' '.join(cmd)}\n{combined[-1800:]}"
     return "PASS", "Workspace check, Store/Power feature gates, and all Rust unit tests passed"
 
 
