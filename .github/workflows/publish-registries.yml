@@ -1,0 +1,171 @@
+name: Publish Package Registries
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version to publish (without leading v, e.g. 0.3.3)"
+        required: true
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  sync-manifests:
+    name: Sync Release SHA256 Checksums to Main
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Sync SHA256SUMS.txt into packaging manifests & server.json
+        env:
+          VER: ${{ inputs.version }}
+        run: |
+          python3 scripts/bump_version.py "$VER" --sync-checksums
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add packaging/ server.json
+            git commit -m "chore(release): sync v${VER} checksums across package manifests"
+            git push origin main
+          fi
+
+  homebrew-and-scoop:
+    name: Sync Homebrew Tap & Scoop Bucket
+    needs: sync-manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Update hcilabsdev/homebrew-ostatmenus
+        env:
+          VER: ${{ inputs.version }}
+          TAP_TOKEN: ${{ secrets.REPO_SYNC_TOKEN }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::REPO_SYNC_TOKEN not set — skipping Homebrew Tap sync."
+            exit 0
+          fi
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/hcilabsdev/homebrew-ostatmenus.git" /tmp/tap
+          cp packaging/homebrew/Casks/openstatmenus.rb /tmp/tap/Casks/openstatmenus.rb
+          cp packaging/homebrew/Formula/ostatmenus.rb /tmp/tap/Formula/ostatmenus.rb
+          cd /tmp/tap
+          if ! git diff --quiet; then
+            git config user.name "OpenStatMenus Release Bot"
+            git config user.email "admin@hcilabs.com"
+            git add Casks/openstatmenus.rb Formula/ostatmenus.rb
+            git commit -m "openstatmenus ${VER}"
+            git push origin main
+          fi
+
+      - name: Update hcilabsdev/scoop-ostatmenus
+        env:
+          VER: ${{ inputs.version }}
+          TAP_TOKEN: ${{ secrets.REPO_SYNC_TOKEN }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::REPO_SYNC_TOKEN not set — skipping Scoop Bucket sync."
+            exit 0
+          fi
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/hcilabsdev/scoop-ostatmenus.git" /tmp/scoop
+          cp packaging/scoop/openstatmenus.json /tmp/scoop/bucket/openstatmenus.json
+          cd /tmp/scoop
+          if ! git diff --quiet; then
+            git config user.name "OpenStatMenus Release Bot"
+            git config user.email "admin@hcilabs.com"
+            git add bucket/openstatmenus.json
+            git commit -m "openstatmenus ${VER}"
+            git push origin main
+          fi
+
+  crates-io:
+    name: Publish Crates.io (ostat-core, ostat-history, ostat-app)
+    needs: sync-manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Publish workspace crates in dependency order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::notice::CRATES_IO_TOKEN not set — skipping Crates.io publish."
+            exit 0
+          fi
+          for crate in ostat-core ostat-history ostat-app; do
+            echo "Publishing $crate..."
+            cargo publish -p "$crate" --locked || true
+            sleep 30
+          done
+
+  chocolatey:
+    name: Publish Chocolatey
+    needs: sync-manifests
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Pack & push openstatmenus to Chocolatey
+        env:
+          VER: ${{ inputs.version }}
+          CHOCO_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+        run: |
+          if (-not $env:CHOCO_KEY) {
+            Write-Host "::notice::CHOCOLATEY_API_KEY not set — skipping Chocolatey push."
+            exit 0
+          }
+          choco pack packaging/chocolatey/openstatmenus.nuspec --outputdirectory dist
+          choco push "dist/openstatmenus.$env:VER.nupkg" --source https://push.chocolatey.org/ --api-key $env:CHOCO_KEY
+
+  winget:
+    name: Submit Windows Winget PR
+    needs: sync-manifests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Submit PR to microsoft/winget-pkgs
+        if: ${{ secrets.WINGET_GITHUB_TOKEN != '' }}
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: OpenStatMenus.OpenStatMenus
+          version: ${{ inputs.version }}
+          installers-regex: 'windows-(x64|arm64)\.exe$'
+          token: ${{ secrets.WINGET_GITHUB_TOKEN }}
+      - name: Notice when WINGET_GITHUB_TOKEN is unset
+        if: ${{ secrets.WINGET_GITHUB_TOKEN == '' }}
+        run: echo "::notice::WINGET_GITHUB_TOKEN not set — skipping Winget auto-PR."
+
+  mcp-registry:
+    name: Publish Official MCP Registry
+    needs: sync-manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Publish server.json via GitHub OIDC
+        run: |
+          curl -fSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar -xz -C /tmp
+          /tmp/mcp-publisher login github-oidc
+          /tmp/mcp-publisher publish
+
+  smoke-test:
+    name: Trigger 3-OS Install Smoke Tests
+    needs: [homebrew-and-scoop, crates-io, chocolatey, winget, mcp-registry]
+    if: always() && needs.sync-manifests.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch install-smoke-test.yml
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VER: ${{ inputs.version }}
+        run: gh workflow run install-smoke-test.yml --ref main -f version="$VER"

@@ -51,8 +51,10 @@ jobs:
           $url = "https://github.com/hcilabsdev/ostatmenus/releases/download/v$env:VER/OpenStatMenus-v$env:VER-windows-x64.exe"
           $sumsUrl = "https://github.com/hcilabsdev/ostatmenus/releases/download/v$env:VER/SHA256SUMS.txt"
           Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\ostatmenus-direct.exe"
-          $sums = (Invoke-WebRequest -Uri $sumsUrl).Content
-          $expected = ($sums -split "`n" | Where-Object { $_ -match "OpenStatMenus-v$env:VER-windows-x64\.exe" } | Select-Object -First 1).Trim().Split()[0].ToLower()
+          Invoke-WebRequest -Uri $sumsUrl -OutFile "$env:TEMP\SHA256SUMS.txt"
+          $line = Get-Content "$env:TEMP\SHA256SUMS.txt" | Where-Object { $_ -match "OpenStatMenus-v$env:VER-windows-x64\.exe" } | Select-Object -First 1
+          if (-not $line) { throw "Could not find Windows x64 entry in SHA256SUMS.txt" }
+          $expected = $line.Trim().Split()[0].ToLower()
           $actual = (Get-FileHash "$env:TEMP\ostatmenus-direct.exe" -Algorithm SHA256).Hash.ToLower()
           Write-Host "Expected SHA256: $expected"
           Write-Host "Actual   SHA256: $actual"
