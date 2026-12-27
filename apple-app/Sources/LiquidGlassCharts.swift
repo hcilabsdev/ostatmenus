@@ -22,11 +22,11 @@ struct GlassCard<Content: View>: View {
 
     var body: some View {
         #if os(tvOS)
-        let titleSize: CGFloat = 15
-        let trailingSize: CGFloat = 16
-        let cardPad: CGFloat = 22
-        let cardSpacing: CGFloat = 14
-        let cornerR: CGFloat = 22
+        let titleSize: CGFloat = 20
+        let trailingSize: CGFloat = 20
+        let cardPad: CGFloat = 26
+        let cardSpacing: CGFloat = 18
+        let cornerR: CGFloat = 24
         #else
         let titleSize: CGFloat = 11
         let trailingSize: CGFloat = 12
@@ -98,7 +98,21 @@ struct RingGauge: View {
                 .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.easeOut(duration: 0.35), value: fraction)
-            VStack(spacing: 1) {
+            VStack(spacing: 2) {
+                #if os(tvOS)
+                Text(valueText)
+                    .font(.system(size: 24, weight: .bold, design: .monospaced))
+                    .foregroundStyle(textColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                if !label.isEmpty {
+                    Text(label)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(textColor.opacity(0.72))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                #else
                 Text(valueText)
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundStyle(textColor)
@@ -107,7 +121,9 @@ struct RingGauge: View {
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(textColor.opacity(0.65))
                 }
+                #endif
             }
+            .padding(.horizontal, 6)
         }
     }
 }

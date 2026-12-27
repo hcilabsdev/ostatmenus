@@ -21,28 +21,60 @@ struct LiquidGlassFocusButtonStyle: ButtonStyle {
             .background(
                 shape.fill(
                     active
-                        ? accent
-                        : (isFocused ? accent.opacity(0.32) : Color.white.opacity(0.08))
+                        ? (isFocused ? accent.opacity(0.96) : accent)
+                        : (isFocused ? accent.opacity(0.42) : Color.white.opacity(0.09))
                 )
             )
             .overlay(
                 shape.strokeBorder(
                     isFocused
-                        ? Color.white.opacity(0.95)
-                        : (active ? Color.white.opacity(0.30) : Color.white.opacity(0.12)),
-                    lineWidth: isFocused ? 2.5 : 1.0
+                        ? Color.white
+                        : (active ? Color.white.opacity(0.36) : Color.white.opacity(0.14)),
+                    lineWidth: isFocused ? 3.0 : 1.0
                 )
             )
             .shadow(
-                color: isFocused ? accent.opacity(0.50) : .clear,
-                radius: 12,
-                y: 3
+                color: isFocused ? accent.opacity(0.65) : .clear,
+                radius: 16,
+                y: 4
             )
-            .scaleEffect(configuration.isPressed ? 0.98 : (isFocused ? focusScale : 1.0))
+            .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? focusScale : 1.0))
             .animation(.spring(response: 0.22, dampingFraction: 0.80), value: isFocused)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
+
+#if os(tvOS)
+/// High-contrast tvOS focus wrapper for inline pill/card buttons that already paint their own background.
+/// Prevents tvOS's default bright-white focus halo from blowing out white labels.
+struct OStatTVControlFocusStyle: ButtonStyle {
+    var cornerRadius: CGFloat = 999
+    var focusScale: CGFloat = 1.04
+    @Environment(\.isFocused) private var isFocused
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return configuration.label
+            .overlay(
+                shape.fill(isFocused ? Color.white.opacity(0.14) : Color.clear)
+            )
+            .overlay(
+                shape.strokeBorder(
+                    isFocused ? Color.white : Color.clear,
+                    lineWidth: isFocused ? 3.0 : 0
+                )
+            )
+            .shadow(
+                color: isFocused ? Color(red: 0.35, green: 0.65, blue: 1.0).opacity(0.60) : .clear,
+                radius: 14,
+                y: 4
+            )
+            .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? focusScale : 1.0))
+            .animation(.spring(response: 0.20, dampingFraction: 0.82), value: isFocused)
+            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+    }
+}
+#endif
 
 extension View {
     @ViewBuilder
@@ -51,6 +83,17 @@ extension View {
         self.focusEffectDisabled()
         #else
         self
+        #endif
+    }
+
+    @ViewBuilder
+    func ostatButtonStyle(cornerRadius: CGFloat = 999, focusScale: CGFloat = 1.04) -> some View {
+        #if os(tvOS)
+        self
+            .buttonStyle(OStatTVControlFocusStyle(cornerRadius: cornerRadius, focusScale: focusScale))
+            .focusEffectDisabled()
+        #else
+        self.buttonStyle(.plain)
         #endif
     }
 }
@@ -195,9 +238,9 @@ struct RangePillBar: View {
 
     var body: some View {
         #if os(tvOS)
-        let fontSize: CGFloat = 15
-        let hPad: CGFloat = 15
-        let vPad: CGFloat = 7
+        let fontSize: CGFloat = 19
+        let hPad: CGFloat = 20
+        let vPad: CGFloat = 10
         #else
         let fontSize: CGFloat = 11
         let hPad: CGFloat = 11
@@ -276,8 +319,17 @@ struct ModuleDetailView: View {
 
     var body: some View {
         let t = engine.theme
+        #if os(tvOS)
+        let stackSpacing: CGFloat = 24
+        let padH: CGFloat = 12
+        let padV: CGFloat = 12
+        #else
+        let stackSpacing: CGFloat = 14
+        let padH: CGFloat = 16
+        let padV: CGFloat = 16
+        #endif
         ScrollView {
-            VStack(spacing: 14) {
+            VStack(spacing: stackSpacing) {
                 switch module {
                 case .overview: overviewGrid
                 case .cpu: cpuSection
@@ -292,20 +344,39 @@ struct ModuleDetailView: View {
                 case .settings: settingsSection
                 }
             }
-            .padding(16)
+            .padding(.horizontal, padH)
+            .padding(.vertical, padV)
         }
         .foregroundStyle(t.primaryText)
+        #if targetEnvironment(simulator)
+        .onAppear {
+            if let subStr = ProcessInfo.processInfo.environment["OSTAT_AUDIT_SUBTAB"], let sub = Int(subStr) {
+                cpuSubTab = sub
+                storageSubTab = sub
+                networkSubTab = sub
+                if module == .network && sub == 1 { engine.refreshNetworkAnalyzerInfo() }
+                if module == .network && sub == 5 { engine.runOnDemandInspect() }
+                if module == .storage && sub == 1 { engine.runOnDemandSpaceMap() }
+                if module == .storage && sub == 2 { engine.runOnDemandInspect() }
+            }
+        }
+        #endif
     }
 
     // MARK: Overview (Responsive Multi-Column Grid for iPad/Vision Pro, Single Column for iPhone)
 
     private var overviewGrid: some View {
         #if os(tvOS)
-        let cols = [GridItem(.adaptive(minimum: 480), spacing: 24, alignment: .top)]
+        let cols = [
+            GridItem(.flexible(), spacing: 24, alignment: .top),
+            GridItem(.flexible(), spacing: 24, alignment: .top),
+        ]
+        let rowSpacing: CGFloat = 24
         #else
         let cols = [GridItem(.adaptive(minimum: 310), spacing: 14, alignment: .top)]
+        let rowSpacing: CGFloat = 14
         #endif
-        return LazyVGrid(columns: cols, spacing: 14) {
+        return LazyVGrid(columns: cols, spacing: rowSpacing) {
             insightsCard
             firstFiveMinutesTriageCard
             cpuCard
@@ -313,7 +384,9 @@ struct ModuleDetailView: View {
             storageCard
             networkCard
             thermalCard
+            #if !os(tvOS)
             powerCard
+            #endif
             weatherCard
             astronomyCard
         }
@@ -335,30 +408,48 @@ struct ModuleDetailView: View {
             HStack(spacing: 16) {
                 RingGauge(
                     fraction: Double(score) / 100.0,
-                    lineWidth: 8,
+                    lineWidth: {
+                        #if os(tvOS)
+                        return 12
+                        #else
+                        return 8
+                        #endif
+                    }(),
                     tint: tint,
                     track: Color.white.opacity(0.10),
                     valueText: "\(score)",
                     label: "HEALTH",
                     textColor: engine.theme.primaryText
                 )
+                #if os(tvOS)
+                .frame(width: 112, height: 112)
+                #else
                 .frame(width: 72, height: 72)
+                #endif
 
                 VStack(alignment: .leading, spacing: 6) {
                     infoRow("Constraint", bottleneck)
                     if let first = findings.first {
-                        HStack(alignment: .top, spacing: 6) {
+                        HStack(alignment: .top, spacing: 8) {
                             Circle()
                                 .fill(severityColor(first.severity))
-                                .frame(width: 7, height: 7)
-                                .padding(.top, 5)
-                            VStack(alignment: .leading, spacing: 2) {
+                                .frame(width: 9, height: 9)
+                                .padding(.top, 7)
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(first.title)
+                                    #if os(tvOS)
+                                    .font(.system(size: 20, weight: .semibold))
+                                    #else
                                     .font(.system(size: 13, weight: .semibold))
+                                    #endif
                                     .foregroundStyle(engine.theme.primaryText)
                                     .lineLimit(1)
                                 Text(first.detail)
+                                    #if os(tvOS)
+                                    .font(.system(size: 17))
+                                    #else
                                     .font(.system(size: 11))
+                                    #endif
                                     .foregroundStyle(engine.theme.secondaryText)
                                     .lineLimit(2)
                             }
@@ -405,36 +496,57 @@ struct ModuleDetailView: View {
         let trailing = rep.map { "\($0.overall_status) · \($0.health_score)/100" } ?? (engine.isRunningTriage ? "Running…" : "On-Demand")
         return GlassCard(theme: engine.theme, title: "First 5 Minutes · Analysis Playbook", trailing: trailing) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(rep?.primary_bottleneck ?? "Netflix 10-Step USE Triage")
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(rep?.primary_bottleneck ?? "10-Step USE Triage Playbook")
+                            #if os(tvOS)
+                            .font(.system(size: 20, weight: .bold))
+                            #else
                             .font(.system(size: 13, weight: .bold))
+                            #endif
                             .foregroundStyle(engine.theme.primaryText)
                             .lineLimit(1)
                         Text(rep?.summary ?? "10-step USE bottleneck & kernel triage on demand.")
+                            #if os(tvOS)
+                            .font(.system(size: 17))
+                            #else
                             .font(.system(size: 11))
+                            #endif
                             .foregroundStyle(engine.theme.secondaryText)
                             .lineLimit(2)
                     }
-                    Spacer(minLength: 6)
+                    Spacer(minLength: 8)
                     Button {
                         engine.runFirstFiveMinutesTriage()
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 7) {
                             Image(systemName: engine.isRunningTriage ? "hourglass" : "play.fill")
+                                #if os(tvOS)
+                                .font(.system(size: 18, weight: .bold))
+                                #else
                                 .font(.system(size: 11, weight: .bold))
+                                #endif
                             Text(engine.isRunningTriage ? "Running" : (rep == nil ? "Run 60s" : "Re-run"))
+                                #if os(tvOS)
+                                .font(.system(size: 19, weight: .bold))
+                                #else
                                 .font(.system(size: 12, weight: .bold))
+                                #endif
                                 .lineLimit(1)
                         }
+                        #if os(tvOS)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        #else
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .background(Capsule().fill(engine.theme.accent))
+                        #endif
                         .foregroundStyle(Color.white)
                         .fixedSize(horizontal: true, vertical: false)
                     }
                     #if os(tvOS)
-                    .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: engine.theme.accent, cornerRadius: 16, focusScale: 1.0))
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.04))
                     .tvGlassFocusClean()
                     #else
                     .buttonStyle(.plain)
@@ -524,8 +636,27 @@ struct ModuleDetailView: View {
     // MARK: CPU & GPU (Overview + Activity Monitor + 5-Min Triage!)
 
     private var cpuSection: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 6) {
+        #if os(tvOS)
+        let iconSz: CGFloat = 20
+        let textSz: CGFloat = 21
+        let vPad: CGFloat = 14
+        let hPad: CGFloat = 18
+        let tabSpacing: CGFloat = 14
+        #else
+        let iconSz: CGFloat = 11
+        let textSz: CGFloat = 11.5
+        let vPad: CGFloat = 8
+        let hPad: CGFloat = 5
+        let tabSpacing: CGFloat = 6
+        #endif
+        return VStack(spacing: {
+            #if os(tvOS)
+            return 22
+            #else
+            return 14
+            #endif
+        }()) {
+            HStack(spacing: tabSpacing) {
                 ForEach([
                     (0, "Overview", "cpu"),
                     (1, "Activity", "list.bullet.rectangle.portrait"),
@@ -541,30 +672,35 @@ struct ModuleDetailView: View {
                             engine.runFirstFiveMinutesTriage()
                         }
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 8) {
                             Image(systemName: icon)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: iconSz, weight: .semibold))
                             Text(title)
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: textSz, weight: .bold, design: .rounded))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 5)
+                        .padding(.vertical, vPad)
+                        .padding(.horizontal, hPad)
+                        #if !os(tvOS)
                         .background(
                             Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
                         )
+                        #endif
                         .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                     }
                     #if os(tvOS)
-                    .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.03))
                     .tvGlassFocusClean()
                     #else
                     .buttonStyle(.plain)
                     #endif
                 }
             }
+            #if os(tvOS)
+            .focusSection()
+            #endif
 
             if cpuSubTab == 1 {
                 activityMonitorSection
@@ -721,7 +857,7 @@ struct ModuleDetailView: View {
                         .background(RoundedRectangle(cornerRadius: 10).fill(engine.theme.accent.opacity(0.15)))
                         .foregroundStyle(engine.theme.accent)
                     }
-                    .buttonStyle(.plain)
+                    .ostatButtonStyle()
                 }
             }
         }
@@ -768,7 +904,7 @@ struct ModuleDetailView: View {
                                     .background(Capsule().fill(on ? engine.theme.accent : Color.white.opacity(0.08)))
                                     .foregroundStyle(on ? .white : engine.theme.secondaryText)
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                         }
                     }
                 }
@@ -856,7 +992,7 @@ struct ModuleDetailView: View {
                                             .background(Capsule().fill(engine.theme.accent.opacity(0.18)))
                                             .foregroundStyle(engine.theme.accent)
                                     }
-                                    .buttonStyle(.plain)
+                                    .ostatButtonStyle()
                                     #endif
                                 }
                                 .padding(10)
@@ -967,12 +1103,22 @@ struct ModuleDetailView: View {
             HStack(spacing: 16) {
                 MultiSegmentRingView(
                     segments: segs,
-                    lineWidth: 9,
+                    lineWidth: {
+                        #if os(tvOS)
+                        return 12
+                        #else
+                        return 9
+                        #endif
+                    }(),
                     centerText: m.map { String(format: "%.0f%%", $0.used_pct) } ?? "--",
                     subtitle: m?.pressure_level ?? "Normal",
                     textColor: engine.theme.primaryText
                 )
+                #if os(tvOS)
+                .frame(width: 112, height: 112)
+                #else
                 .frame(width: 86, height: 86)
+                #endif
 
                 VStack(alignment: .leading, spacing: 6) {
                     statDot("App", OStatFmt.bytes(m?.app_bytes ?? 0), engine.theme.accent)
@@ -988,15 +1134,59 @@ struct ModuleDetailView: View {
     // MARK: Storage (Overview + Gross Breakdown | Storage Treemap | File Locks Sankey)
 
     private var storageSection: some View {
-        VStack(spacing: 14) {
+        let storageTabs: [(Int, String, String)] = [
+            (0, "Overview", "internaldrive"),
+            (1, "Space Map", "square.grid.3x3.topleft.filled"),
+            (2, "File Locks", "lock.doc.fill"),
+            (3, "Speed Test", "gauge.with.dots.needle.67percent"),
+        ]
+        return VStack(spacing: {
+            #if os(tvOS)
+            return 22
+            #else
+            return 14
+            #endif
+        }()) {
+            #if os(tvOS)
+            HStack(spacing: 14) {
+                ForEach(storageTabs, id: \.0) { idx, title, icon in
+                    let active = storageSubTab == idx
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            storageSubTab = idx
+                        }
+                        if idx == 0 {
+                            engine.loadStorageBreakdownIfNeeded()
+                        } else if idx == 1 && engine.spaceMap == nil {
+                            engine.runOnDemandSpaceMap()
+                        } else if idx == 2 && engine.inspector == nil {
+                            engine.runOnDemandInspect()
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: icon)
+                                .font(.system(size: 20, weight: .semibold))
+                            Text(title)
+                                .font(.system(size: 21, weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .padding(.horizontal, 18)
+                        .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                    }
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.03))
+                    .tvGlassFocusClean()
+                }
+            }
+            .focusSection()
+            .onAppear {
+                engine.loadStorageBreakdownIfNeeded()
+            }
+            #else
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach([
-                        (0, "Overview", "internaldrive"),
-                        (1, "Space Map", "square.grid.3x3.topleft.filled"),
-                        (2, "File Locks", "lock.doc.fill"),
-                        (3, "Speed Test", "gauge.with.dots.needle.67percent"),
-                    ], id: \.0) { idx, title, icon in
+                    ForEach(storageTabs, id: \.0) { idx, title, icon in
                         let active = storageSubTab == idx
                         Button {
                             withAnimation(.easeInOut(duration: 0.2)) {
@@ -1025,18 +1215,14 @@ struct ModuleDetailView: View {
                             .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                             .fixedSize(horizontal: true, vertical: false)
                         }
-                        #if os(tvOS)
-                        .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
-                        .tvGlassFocusClean()
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
+                        .ostatButtonStyle()
                     }
                 }
             }
             .onAppear {
                 engine.loadStorageBreakdownIfNeeded()
             }
+            #endif
 
             if storageSubTab == 0 {
                 #if os(tvOS)
@@ -1089,7 +1275,11 @@ struct ModuleDetailView: View {
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Deterministic Single-Core CPU, Multi-Core CPU, STREAM Memory Bandwidth & Latency, and Native Metal GPU Compute workloads.")
+                        #if os(tvOS)
+                        .font(.system(size: 18, weight: .medium))
+                        #else
                         .font(.system(size: 11.5, weight: .medium))
+                        #endif
                         .foregroundStyle(t.secondaryText)
 
                     Button {
@@ -1099,33 +1289,44 @@ struct ModuleDetailView: View {
                             engine.runSystemBenchmark()
                         }
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 10) {
                             if running {
                                 ProgressView().controlSize(.small).tint(.white)
                                 Text("Stop Benchmark")
+                                    #if os(tvOS)
+                                    .font(.system(size: 23, weight: .bold))
+                                    #else
                                     .font(.system(size: 13.5, weight: .bold))
+                                    #endif
                                     .lineLimit(1)
                             } else {
                                 Image(systemName: "play.fill")
+                                    #if os(tvOS)
+                                    .font(.system(size: 21, weight: .bold))
+                                    #else
                                     .font(.system(size: 12, weight: .bold))
+                                    #endif
                                 Text(res == nil ? "Run Performance Benchmark" : "Re-Run Performance Benchmark")
+                                    #if os(tvOS)
+                                    .font(.system(size: 23, weight: .bold))
+                                    #else
                                     .font(.system(size: 13.5, weight: .bold))
+                                    #endif
                                     .lineLimit(1)
                             }
                         }
                         .frame(maxWidth: .infinity)
+                        #if os(tvOS)
+                        .padding(.vertical, 18)
+                        #else
                         .padding(.vertical, 11)
+                        #endif
                         .background(
                             Capsule().fill(running ? Color(red: 0.92, green: 0.30, blue: 0.42) : t.accent)
                         )
                         .foregroundStyle(.white)
                     }
-                    #if os(tvOS)
-                    .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: running ? Color(red: 0.92, green: 0.30, blue: 0.42) : t.accent, cornerRadius: 20, focusScale: 1.02))
-                    .tvGlassFocusClean()
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
+                    .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
 
                     if running, let p = prog {
                         VStack(alignment: .leading, spacing: 5) {
@@ -1329,71 +1530,104 @@ struct ModuleDetailView: View {
         let writeCol = Color(red: 0.99, green: 0.72, blue: 0.25)
         let readCol = Color(red: 0.30, green: 0.86, blue: 0.56)
 
-        return VStack(spacing: 14) {
+        #if os(tvOS)
+        let btnFont: CGFloat = 20
+        let smallFont: CGFloat = 19
+        let ctaFont: CGFloat = 24
+        let vPad: CGFloat = 14
+        let ctaVPad: CGFloat = 18
+        let gaugeSize: CGFloat = 192
+        let gaugeLine: CGFloat = 16
+        let rowFont: CGFloat = 19
+        #else
+        let btnFont: CGFloat = 12
+        let smallFont: CGFloat = 11
+        let ctaFont: CGFloat = 13
+        let vPad: CGFloat = 7
+        let ctaVPad: CGFloat = 10
+        let gaugeSize: CGFloat = 116
+        let gaugeLine: CGFloat = 11
+        let rowFont: CGFloat = 12
+        #endif
+
+        return VStack(spacing: {
+            #if os(tvOS)
+            return 22
+            #else
+            return 14
+            #endif
+        }()) {
             GlassCard(
                 theme: engine.theme,
                 title: "Disk Speed Test · Storage Benchmark",
                 trailing: engine.isRunningDiskBench ? "\(Int(prog?.pct ?? 0))% \(prog?.phase ?? "")" : (res.map { "Grade \($0.grade)" } ?? "Ready")
             ) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: {
+                    #if os(tvOS)
+                    return 16
+                    #else
+                    return 10
+                    #endif
+                }()) {
                     if !vols.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 10) {
                                 ForEach(Array(vols.enumerated()), id: \.offset) { idx, v in
                                     let active = benchVolIdx == idx
                                     Button { benchVolIdx = idx } label: {
                                         Text("\(v.name) (\(OStatFmt.bytes(v.free_bytes)) free)")
-                                            .font(.system(size: 11.5, weight: .semibold))
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 6)
+                                            .font(.system(size: btnFont, weight: .semibold))
+                                            .padding(.horizontal, 16)
+                                            .padding(.vertical, vPad)
                                             .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
                                             .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                                             .fixedSize(horizontal: true, vertical: false)
                                     }
-                                    .buttonStyle(.plain)
+                                    .ostatButtonStyle()
                                 }
                             }
+                            .padding(.vertical, 4)
                         }
                     }
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 10) {
                         ForEach([("sequential", "Seq 1MB"), ("random", "Rand 4K"), ("mixed", "Mixed 70/30")], id: \.0) { key, lbl in
                             let active = benchMode == key
                             Button { benchMode = key } label: {
                                 Text(lbl)
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.system(size: btnFont, weight: .semibold))
                                     .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 7)
+                                    .padding(.vertical, vPad)
                                     .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
                                     .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                         }
                     }
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 10) {
                         ForEach([64, 128, 256, 512], id: \.self) { sz in
                             let active = benchSizeMb == sz
                             Button { benchSizeMb = sz } label: {
                                 Text("\(sz) MB")
-                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: smallFont, weight: .semibold, design: .monospaced))
                                     .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                                    .background(Capsule().fill(active ? engine.theme.accent.opacity(0.85) : Color.white.opacity(0.07)))
+                                    .padding(.vertical, vPad)
+                                    .background(Capsule().fill(active ? engine.theme.accent.opacity(0.88) : Color.white.opacity(0.08)))
                                     .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                         }
                         Button { benchDirectIo.toggle() } label: {
                             Text(benchDirectIo ? "NoCache ✓" : "Cached")
-                                .font(.system(size: 11, weight: .bold))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
+                                .font(.system(size: smallFont, weight: .bold))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, vPad)
                                 .background(Capsule().fill(benchDirectIo ? readCol.opacity(0.25) : Color.white.opacity(0.08)))
                                 .foregroundStyle(benchDirectIo ? readCol : engine.theme.secondaryText)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
-                        .buttonStyle(.plain)
+                        .ostatButtonStyle()
                     }
 
                     Button {
@@ -1410,22 +1644,18 @@ struct ModuleDetailView: View {
                             )
                         }
                     } label: {
-                        HStack {
+                        HStack(spacing: 10) {
                             Image(systemName: engine.isRunningDiskBench ? "stop.fill" : "play.fill")
+                                .font(.system(size: ctaFont, weight: .bold))
                             Text(engine.isRunningDiskBench ? "Stop Speed Test (\(Int(prog?.pct ?? 0))%)" : "Start Disk Speed Test")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.system(size: ctaFont, weight: .bold))
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(Capsule().fill(engine.isRunningDiskBench ? Color(red: 0.96, green: 0.36, blue: 0.48) : readCol))
+                        .padding(.vertical, ctaVPad)
+                        .background(Capsule().fill(engine.isRunningDiskBench ? Color(red: 0.96, green: 0.36, blue: 0.48) : Color(red: 0.14, green: 0.68, blue: 0.42)))
                         .foregroundStyle(Color.white)
                     }
-                    #if os(tvOS)
-                    .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
-                    .tvGlassFocusClean()
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
+                    .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
 
                     if engine.isRunningDiskBench, let p = prog {
                         ProgressView(value: p.pct, total: 100.0)
@@ -1435,41 +1665,41 @@ struct ModuleDetailView: View {
             }
 
             GlassCard(theme: engine.theme, title: "Write & Read Speedometers", trailing: res.map { $0.cache_bypass_active ? "F_NOCACHE" : "fsync" } ?? "MB/s") {
-                VStack(spacing: 12) {
-                    HStack(spacing: 20) {
+                VStack(spacing: 16) {
+                    HStack(spacing: 36) {
                         RingGauge(
                             fraction: min(1.0, max(0.03, liveWrite / maxGauge)),
-                            lineWidth: 11,
+                            lineWidth: gaugeLine,
                             tint: writeCol,
                             track: Color.white.opacity(0.10),
                             valueText: String(format: "%.0f", liveWrite),
                             label: "WRITE MB/s",
                             textColor: engine.theme.primaryText
                         )
-                        .frame(width: 116, height: 116)
+                        .frame(width: gaugeSize, height: gaugeSize)
 
                         RingGauge(
                             fraction: min(1.0, max(0.03, liveRead / maxGauge)),
-                            lineWidth: 11,
+                            lineWidth: gaugeLine,
                             tint: readCol,
                             track: Color.white.opacity(0.10),
                             valueText: String(format: "%.0f", liveRead),
                             label: "READ MB/s",
                             textColor: engine.theme.primaryText
                         )
-                        .frame(width: 116, height: 116)
+                        .frame(width: gaugeSize, height: gaugeSize)
                     }
                     .frame(maxWidth: .infinity)
 
                     if let res {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 12) {
                             benchMetricPill("Write IOPS", String(format: "%.0f", res.write_iops))
                             benchMetricPill("Read IOPS", String(format: "%.0f", res.read_iops))
                             benchMetricPill("p95 Lat", String(format: "%.2f ms", res.p95_latency_ms))
                         }
                         if let err = res.error {
                             Text(err)
-                                .font(.system(size: 11))
+                                .font(.system(size: smallFont))
                                 .foregroundStyle(Color(red: 0.96, green: 0.36, blue: 0.48))
                         }
                     }
@@ -1478,22 +1708,22 @@ struct ModuleDetailView: View {
 
             if let res, !res.formats.isEmpty {
                 GlassCard(theme: engine.theme, title: "Will It Work? · Pro Video Matrix", trailing: "Write · Read") {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 10) {
                         ForEach(res.formats) { fmt in
-                            HStack(spacing: 8) {
+                            HStack(spacing: 12) {
                                 Text(fmt.label)
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.system(size: rowFont, weight: .medium))
                                     .foregroundStyle(engine.theme.primaryText)
                                     .lineLimit(1)
                                 Spacer()
                                 Text(fmt.write_ok ? "✓ W" : "✕ W")
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .font(.system(size: rowFont - 1, weight: .bold, design: .monospaced))
                                     .foregroundStyle(fmt.write_ok ? readCol : Color(red: 0.96, green: 0.36, blue: 0.48))
-                                    .frame(width: 38, alignment: .trailing)
+                                    .frame(width: 70, alignment: .trailing)
                                 Text(fmt.read_ok ? "✓ R" : "✕ R")
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .font(.system(size: rowFont - 1, weight: .bold, design: .monospaced))
                                     .foregroundStyle(fmt.read_ok ? readCol : Color(red: 0.96, green: 0.36, blue: 0.48))
-                                    .frame(width: 38, alignment: .trailing)
+                                    .frame(width: 70, alignment: .trailing)
                             }
                         }
                     }
@@ -1503,17 +1733,26 @@ struct ModuleDetailView: View {
     }
 
     private func benchMetricPill(_ title: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
+        #if os(tvOS)
+        let tSz: CGFloat = 15
+        let vSz: CGFloat = 21
+        let vPad: CGFloat = 12
+        #else
+        let tSz: CGFloat = 10
+        let vSz: CGFloat = 12
+        let vPad: CGFloat = 6
+        #endif
+        return VStack(spacing: 4) {
             Text(title)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: tSz, weight: .medium))
                 .foregroundStyle(engine.theme.secondaryText)
             Text(value)
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .font(.system(size: vSz, weight: .bold, design: .monospaced))
                 .foregroundStyle(engine.theme.primaryText)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
+        .padding(.vertical, vPad)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
     }
 
     private var ssdSmartHealthCard: some View {
@@ -1611,7 +1850,7 @@ struct ModuleDetailView: View {
                     .background(RoundedRectangle(cornerRadius: 10).fill(engine.theme.accent.opacity(0.16)))
                     .foregroundStyle(engine.theme.accent)
                 }
-                .buttonStyle(.plain)
+                .ostatButtonStyle()
             } else {
                 HStack(spacing: 10) {
                     ProgressView()
@@ -1690,7 +1929,7 @@ struct ModuleDetailView: View {
                                     .padding(.vertical, 4)
                                     .background(Capsule().fill(Color.white.opacity(0.12)))
                                 }
-                                .buttonStyle(.plain)
+                                .ostatButtonStyle()
                             }
                             Text(sm.root_path)
                                 .font(.system(size: 10.5, design: .monospaced))
@@ -1707,7 +1946,7 @@ struct ModuleDetailView: View {
                                     .padding(6)
                                     .background(Circle().fill(Color.white.opacity(0.10)))
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                             Button {
                                 UIPasteboard.general.string = sm.root_path
                                 copiedHint = "Copied path"
@@ -1717,7 +1956,7 @@ struct ModuleDetailView: View {
                                     .padding(6)
                                     .background(Circle().fill(Color.white.opacity(0.10)))
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                             #endif
                             #if !os(tvOS)
                             Button {
@@ -1734,7 +1973,7 @@ struct ModuleDetailView: View {
                                 .padding(.vertical, 5)
                                 .background(Capsule().fill(Color.white.opacity(0.10)))
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                             Button {
                                 showFullscreenTreemap = true
                             } label: {
@@ -1743,7 +1982,7 @@ struct ModuleDetailView: View {
                                     .padding(6)
                                     .background(Circle().fill(Color.white.opacity(0.10)))
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                             #endif
                         }
                     }
@@ -1799,7 +2038,7 @@ struct ModuleDetailView: View {
                                     .font(.system(size: 16))
                                     .foregroundStyle(engine.theme.secondaryText)
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                         }
 
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -1819,7 +2058,7 @@ struct ModuleDetailView: View {
                                             .background(Capsule().fill(engine.theme.accent))
                                             .foregroundStyle(.white)
                                     }
-                                    .buttonStyle(.plain)
+                                    .ostatButtonStyle()
                                 }
                                 #if canImport(UIKit) && !os(tvOS) && !os(watchOS)
                                 Button {
@@ -1834,7 +2073,7 @@ struct ModuleDetailView: View {
                                         .background(Capsule().fill(Color(red: 0.28, green: 0.86, blue: 0.56).opacity(0.24)))
                                         .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
                                 }
-                                .buttonStyle(.plain)
+                                .ostatButtonStyle()
                                 Button {
                                     UIPasteboard.general.string = sel.path
                                     copiedHint = "Copied path"
@@ -1848,7 +2087,7 @@ struct ModuleDetailView: View {
                                         .background(Capsule().fill(Color.white.opacity(0.12)))
                                         .foregroundStyle(engine.theme.primaryText)
                                 }
-                                .buttonStyle(.plain)
+                                .ostatButtonStyle()
                                 if !sel.is_dir {
                                     ShareLink(item: URL(fileURLWithPath: sel.path)) {
                                         Image(systemName: "square.and.arrow.up")
@@ -1989,7 +2228,7 @@ struct ModuleDetailView: View {
                                         .background(Capsule().fill(engine.theme.accent))
                                         .foregroundStyle(.white)
                                 }
-                                .buttonStyle(.plain)
+                                .ostatButtonStyle()
                                 Button {
                                     UIPasteboard.general.string = sel.path
                                     copiedHint = "Copied path"
@@ -2003,7 +2242,7 @@ struct ModuleDetailView: View {
                                         .background(Capsule().fill(Color.white.opacity(0.12)))
                                         .foregroundStyle(engine.theme.primaryText)
                                 }
-                                .buttonStyle(.plain)
+                                .ostatButtonStyle()
                                 Spacer()
                             }
                             #endif
@@ -2132,23 +2371,45 @@ struct ModuleDetailView: View {
                 HStack(spacing: 14) {
                     RingGauge(
                         fraction: v.used_pct / 100.0,
-                        lineWidth: 7,
+                        lineWidth: {
+                            #if os(tvOS)
+                            return 10
+                            #else
+                            return 7
+                            #endif
+                        }(),
                         tint: engine.theme.accent,
                         track: Color.white.opacity(0.10),
                         valueText: String(format: "%.0f%%", v.used_pct),
                         label: "",
                         textColor: engine.theme.primaryText
                     )
+                    #if os(tvOS)
+                    .frame(width: 96, height: 96)
+                    #else
                     .frame(width: 58, height: 58)
+                    #endif
 
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 5) {
                         Text(v.name)
+                            #if os(tvOS)
+                            .font(.system(size: 21, weight: .bold))
+                            #else
                             .font(.system(size: 14, weight: .semibold))
+                            #endif
                         Text("\(OStatFmt.bytes(v.free_bytes)) available of \(OStatFmt.bytes(v.total_bytes))")
+                            #if os(tvOS)
+                            .font(.system(size: 18, weight: .medium))
+                            #else
                             .font(.caption)
+                            #endif
                             .foregroundStyle(engine.theme.secondaryText)
                         Text("Used: \(OStatFmt.bytes(v.used_bytes)) · \(v.fs_type)")
+                            #if os(tvOS)
+                            .font(.system(size: 17, design: .monospaced))
+                            #else
                             .font(.caption2.monospaced())
+                            #endif
                             .foregroundStyle(engine.theme.secondaryText)
                     }
                     Spacer()
@@ -2208,10 +2469,49 @@ struct ModuleDetailView: View {
             (4, "Speed", "gauge.with.dots.needle.67percent"),
             (5, "Ports", "network"),
         ]
-        return VStack(spacing: 14) {
+        return VStack(spacing: {
+            #if os(tvOS)
+            return 22
+            #else
+            return 14
+            #endif
+        }()) {
             if engine.vpnActive {
                 vpnBannerCard
             }
+            #if os(tvOS)
+            // Full-width 10-foot sub-tab bar with explicit focusSection so Siri Remote always lands here cleanly
+            HStack(spacing: 12) {
+                ForEach(tabs, id: \.0) { idx, title, icon in
+                    let active = networkSubTab == idx
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            networkSubTab = idx
+                        }
+                        if idx == 1 && engine.netInfo == nil {
+                            engine.refreshNetworkAnalyzerInfo()
+                        } else if idx == 5 && engine.inspector == nil {
+                            engine.runOnDemandInspect()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: icon)
+                                .font(.system(size: 19, weight: .semibold))
+                            Text(title)
+                                .font(.system(size: 20, weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .padding(.horizontal, 14)
+                        .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                    }
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.03))
+                    .tvGlassFocusClean()
+                }
+            }
+            .focusSection()
+            #else
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
                     ForEach(tabs, id: \.0) { idx, title, icon in
@@ -2241,15 +2541,11 @@ struct ModuleDetailView: View {
                             )
                             .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                         }
-                        #if os(tvOS)
-                        .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
-                        .tvGlassFocusClean()
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
+                        .ostatButtonStyle()
                     }
                 }
             }
+            #endif
 
             switch networkSubTab {
             case 0:
@@ -2426,7 +2722,7 @@ struct ModuleDetailView: View {
                             .padding(.vertical, 6)
                             .background(Capsule().fill(act ? engine.theme.accent : Color.white.opacity(0.08)))
                             .foregroundStyle(act ? .white : engine.theme.primaryText)
-                    }.buttonStyle(.plain)
+                    }.ostatButtonStyle()
                 }
                 if trafficSankeyMode == 0 {
                     Button {
@@ -2439,7 +2735,7 @@ struct ModuleDetailView: View {
                             .padding(.vertical, 6)
                             .background(Capsule().fill(Color.white.opacity(0.10)))
                             .foregroundStyle(engine.theme.primaryText)
-                    }.buttonStyle(.plain)
+                    }.ostatButtonStyle()
                 }
                 #if !os(tvOS)
                 Button {
@@ -2451,7 +2747,7 @@ struct ModuleDetailView: View {
                         .padding(.vertical, 6)
                         .background(Capsule().fill(Color.white.opacity(0.10)))
                         .foregroundStyle(engine.theme.primaryText)
-                }.buttonStyle(.plain)
+                }.ostatButtonStyle()
                 #endif
             }
             SankeyDiagramView(
@@ -2508,21 +2804,19 @@ struct ModuleDetailView: View {
     @ViewBuilder
     private var networkTrafficView: some View {
         #if os(tvOS)
-        VStack(spacing: 20) {
-            HStack(alignment: .top, spacing: 24) {
-                networkCard.frame(maxWidth: .infinity)
-                trafficSankeyCard.frame(maxWidth: .infinity)
-            }
+        VStack(spacing: 24) {
+            networkCard
+            trafficSankeyCard
             if let ifaces = engine.snapshot?.network.interfaces, !ifaces.isEmpty {
                 GlassCard(theme: engine.theme, title: "Interfaces") {
                     ForEach(ifaces) { iface in
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 Text(iface.name + (iface.is_primary ? " ★" : ""))
-                                    .font(.system(size: 18, weight: .bold))
+                                    .font(.system(size: 22, weight: .bold))
                                 Spacer()
                                 Text(iface.ipv4 ?? iface.ipv6 ?? "No IP")
-                                    .font(.system(size: 16, design: .monospaced))
+                                    .font(.system(size: 20, design: .monospaced))
                                     .foregroundStyle(engine.theme.secondaryText)
                             }
                             HStack {
@@ -2530,10 +2824,10 @@ struct ModuleDetailView: View {
                                 Spacer()
                                 Text("Total ↑ \(OStatFmt.bytes(iface.total_tx_bytes))")
                             }
-                            .font(.system(size: 14, design: .monospaced))
+                            .font(.system(size: 18, design: .monospaced))
                             .foregroundStyle(engine.theme.secondaryText)
                         }
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 8)
                     }
                 }
             }
@@ -2577,27 +2871,39 @@ struct ModuleDetailView: View {
         let info = engine.netInfo
         VStack(spacing: 14) {
             // Full-width 50/50 Primary Utility Buttons (zero truncation!)
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Button {
                     if let b = info?.wifi.bssid { macInput = b }
                     engine.runMacLookup(macInput)
                     showMacBrowserSheet = true
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Image(systemName: "barcode.viewfinder")
+                            #if os(tvOS)
+                            .font(.system(size: 20, weight: .semibold))
+                            #else
                             .font(.system(size: 13, weight: .semibold))
+                            #endif
                         Text("MAC Browser")
+                            #if os(tvOS)
+                            .font(.system(size: 20, weight: .bold))
+                            #else
                             .font(.system(size: 13, weight: .semibold))
+                            #endif
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
                     .frame(maxWidth: .infinity)
+                    #if os(tvOS)
+                    .padding(.vertical, 16)
+                    #else
                     .padding(.vertical, 10)
-                    .padding(.horizontal, 10)
-                    .background(Capsule().fill(engine.theme.accent.opacity(0.18)))
-                    .foregroundStyle(engine.theme.accent)
+                    #endif
+                    .padding(.horizontal, 12)
+                    .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
+                    .foregroundStyle(engine.theme.primaryText)
                 }
-                .buttonStyle(.plain)
+                .ostatButtonStyle()
 
                 Button {
                     if let ip = info?.wifi.ipv4 {
@@ -2607,21 +2913,33 @@ struct ModuleDetailView: View {
                     engine.runIpCalc(ipCalcInput, splitPrefix: ipCalcSplitPrefix, supernet: ipCalcSupernetOther, member: ipCalcMemberTest)
                     showIpCalcSheet = true
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Image(systemName: "number.square")
+                            #if os(tvOS)
+                            .font(.system(size: 20, weight: .semibold))
+                            #else
                             .font(.system(size: 13, weight: .semibold))
+                            #endif
                         Text("IP Calculator")
+                            #if os(tvOS)
+                            .font(.system(size: 20, weight: .bold))
+                            #else
                             .font(.system(size: 13, weight: .semibold))
+                            #endif
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
                     .frame(maxWidth: .infinity)
+                    #if os(tvOS)
+                    .padding(.vertical, 16)
+                    #else
                     .padding(.vertical, 10)
-                    .padding(.horizontal, 10)
-                    .background(Capsule().fill(engine.theme.accent.opacity(0.18)))
-                    .foregroundStyle(engine.theme.accent)
+                    #endif
+                    .padding(.horizontal, 12)
+                    .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
+                    .foregroundStyle(engine.theme.primaryText)
                 }
-                .buttonStyle(.plain)
+                .ostatButtonStyle()
             }
 
             // Connection Card
@@ -2648,7 +2966,7 @@ struct ModuleDetailView: View {
                             .background(Capsule().fill(Color.white.opacity(0.10)))
                             .foregroundStyle(engine.theme.primaryText)
                         }
-                        .buttonStyle(.plain)
+                        .ostatButtonStyle()
 
                         #if !os(tvOS)
                         ShareLink(item: engine.buildNetworkReportText()) {
@@ -2695,7 +3013,7 @@ struct ModuleDetailView: View {
                                 .background(Capsule().fill(engine.theme.accent.opacity(0.18)))
                                 .foregroundStyle(engine.theme.accent)
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                         } else {
                             Text("N/A")
                                 .font(.caption.monospaced())
@@ -2713,7 +3031,7 @@ struct ModuleDetailView: View {
                                 .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
                                 .foregroundStyle(engine.theme.accent)
                         }
-                        .buttonStyle(.plain)
+                        .ostatButtonStyle()
                     }
                     if let gw6 = conn.default_gateway_v6, gw6.count > 20 {
                         VStack(alignment: .leading, spacing: 2) {
@@ -2863,7 +3181,7 @@ struct ModuleDetailView: View {
                                     .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
                                     .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                         }
                     }
 
@@ -2890,7 +3208,7 @@ struct ModuleDetailView: View {
                                         .font(.system(size: 13))
                                         .foregroundStyle(engine.theme.secondaryText)
                                 }
-                                .buttonStyle(.plain)
+                                .ostatButtonStyle()
                             }
                         }
                         .padding(.horizontal, 10)
@@ -2919,7 +3237,7 @@ struct ModuleDetailView: View {
                                             .background(Capsule().fill(active ? engine.theme.accent.opacity(0.32) : Color.white.opacity(0.08)))
                                             .foregroundStyle(active ? engine.theme.accent : engine.theme.primaryText)
                                     }
-                                    .buttonStyle(.plain)
+                                    .ostatButtonStyle()
                                 }
                             }
                         }
@@ -2947,7 +3265,7 @@ struct ModuleDetailView: View {
                         .background(Capsule().fill(engine.isScanningLan ? Color(red: 0.90, green: 0.33, blue: 0.40) : Color(red: 0.22, green: 0.78, blue: 0.48)))
                         .foregroundStyle(.white)
                     }
-                    .buttonStyle(.plain)
+                    .ostatButtonStyle()
 
                     // Row 3: Live Progress Bar & Current IP / Remaining Counter while scanning
                     if engine.isScanningLan {
@@ -3042,7 +3360,7 @@ struct ModuleDetailView: View {
                                                         .padding(.horizontal, 10).padding(.vertical, 5)
                                                         .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
                                                         .foregroundStyle(engine.theme.accent)
-                                                }.buttonStyle(.plain)
+                                                }.ostatButtonStyle()
 
                                                 Button {
                                                     netToolHost = h.ip
@@ -3056,7 +3374,7 @@ struct ModuleDetailView: View {
                                                         .padding(.horizontal, 9).padding(.vertical, 5)
                                                         .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48).opacity(0.24)))
                                                         .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
-                                                }.buttonStyle(.plain)
+                                                }.ostatButtonStyle()
 
                                                 Button {
                                                     netToolHost = h.ip
@@ -3070,7 +3388,7 @@ struct ModuleDetailView: View {
                                                         .padding(.horizontal, 9).padding(.vertical, 5)
                                                         .background(Capsule().fill(Color.orange.opacity(0.24)))
                                                         .foregroundStyle(.orange)
-                                                }.buttonStyle(.plain)
+                                                }.ostatButtonStyle()
 
                                                 if let mac = h.mac {
                                                     Button {
@@ -3083,7 +3401,7 @@ struct ModuleDetailView: View {
                                                             .padding(.horizontal, 10).padding(.vertical, 5)
                                                             .background(Capsule().fill(Color.white.opacity(0.12)))
                                                             .foregroundStyle(engine.theme.primaryText)
-                                                    }.buttonStyle(.plain)
+                                                    }.ostatButtonStyle()
                                                 }
                                             }
                                         }
@@ -3189,7 +3507,7 @@ struct ModuleDetailView: View {
                                                                     .padding(.horizontal, 8).padding(.vertical, 4)
                                                                     .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48).opacity(0.24)))
                                                                     .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
-                                                            }.buttonStyle(.plain)
+                                                            }.ostatButtonStyle()
                                                             Button {
                                                                 netToolHost = hd.ip; netToolKind = 2; portScanMode = "all"; networkSubTab = 3
                                                                 engine.runNetDiagnosticTool(kind: 2, host: hd.ip, portMode: "all")
@@ -3199,7 +3517,7 @@ struct ModuleDetailView: View {
                                                                     .padding(.horizontal, 8).padding(.vertical, 4)
                                                                     .background(Capsule().fill(Color.orange.opacity(0.24)))
                                                                     .foregroundStyle(.orange)
-                                                            }.buttonStyle(.plain)
+                                                            }.ostatButtonStyle()
                                                             Button {
                                                                 netToolHost = hd.ip; netToolKind = 0; networkSubTab = 3
                                                                 engine.runNetDiagnosticTool(kind: 0, host: hd.ip)
@@ -3209,7 +3527,7 @@ struct ModuleDetailView: View {
                                                                     .padding(.horizontal, 8).padding(.vertical, 4)
                                                                     .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
                                                                     .foregroundStyle(engine.theme.accent)
-                                                            }.buttonStyle(.plain)
+                                                            }.ostatButtonStyle()
                                                         }
                                                     }
                                                     .padding(6)
@@ -3289,7 +3607,7 @@ struct ModuleDetailView: View {
                                                         .padding(.horizontal, 9).padding(.vertical, 5)
                                                         .background(Capsule().fill(Color(red: 0.22, green: 0.78, blue: 0.48).opacity(0.24)))
                                                         .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
-                                                }.buttonStyle(.plain)
+                                                }.ostatButtonStyle()
                                                 Button {
                                                     netToolHost = d.ip; netToolKind = 2; portScanMode = "all"; networkSubTab = 3
                                                     engine.runNetDiagnosticTool(kind: 2, host: d.ip, portMode: "all")
@@ -3299,7 +3617,7 @@ struct ModuleDetailView: View {
                                                         .padding(.horizontal, 9).padding(.vertical, 5)
                                                         .background(Capsule().fill(Color.orange.opacity(0.24)))
                                                         .foregroundStyle(.orange)
-                                                }.buttonStyle(.plain)
+                                                }.ostatButtonStyle()
                                                 Button {
                                                     netToolHost = d.ip; netToolKind = 0; networkSubTab = 3
                                                     engine.runNetDiagnosticTool(kind: 0, host: d.ip)
@@ -3309,7 +3627,7 @@ struct ModuleDetailView: View {
                                                         .padding(.horizontal, 10).padding(.vertical, 5)
                                                         .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
                                                         .foregroundStyle(engine.theme.accent)
-                                                }.buttonStyle(.plain)
+                                                }.ostatButtonStyle()
                                                 Button {
                                                     netToolHost = d.ip; netToolKind = 1; networkSubTab = 3
                                                     engine.runNetDiagnosticTool(kind: 1, host: d.ip)
@@ -3319,7 +3637,7 @@ struct ModuleDetailView: View {
                                                         .padding(.horizontal, 10).padding(.vertical, 5)
                                                         .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
                                                         .foregroundStyle(engine.theme.accent)
-                                                }.buttonStyle(.plain)
+                                                }.ostatButtonStyle()
                                             }
                                             .padding(.top, 3)
                                         }
@@ -3373,15 +3691,22 @@ struct ModuleDetailView: View {
         VStack(spacing: 14) {
             GlassCard(theme: engine.theme, title: "Network Query Tools", trailing: engine.isRunningNetTool ? "Running…" : "On-Demand") {
                 VStack(spacing: 10) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 10) {
                         Image(systemName: "magnifyingglass")
+                            #if os(tvOS)
+                            .font(.system(size: 22, weight: .semibold))
+                            #endif
                             .foregroundStyle(engine.theme.secondaryText)
                         TextField("Domain Name or IP Address", text: $netToolHost)
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             #endif
+                            #if os(tvOS)
+                            .font(.system(size: 21, design: .monospaced))
+                            #else
                             .font(.system(size: 14, design: .monospaced))
+                            #endif
                             .submitLabel(.go)
                             .onSubmit {
                                 let pSpec = "\(pingCount)|\(pingProtocol)|\(pingIntervalMs)|\(pingPayload)|\(pingDf ? 1 : 0)|\(pingPort)"
@@ -3392,80 +3717,107 @@ struct ModuleDetailView: View {
                             engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode, pingSpec: pSpec)
                         } label: {
                             Text(engine.isRunningNetTool ? "…" : "Start")
+                                #if os(tvOS)
+                                .font(.system(size: 20, weight: .bold))
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 12)
+                                #else
                                 .font(.system(size: 12.5, weight: .bold))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 7)
+                                #endif
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .background(Capsule().fill(engine.theme.accent))
                                 .foregroundStyle(.white)
                         }
-                        .buttonStyle(.plain)
+                        .ostatButtonStyle()
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.08)))
 
-                    HStack(spacing: 5) {
+                    HStack(spacing: 8) {
                         ForEach(toolKinds, id: \.0) { idx, lbl in
                             let active = netToolKind == idx
                             Button {
                                 netToolKind = idx
                             } label: {
                                 Text(lbl)
+                                    #if os(tvOS)
+                                    .font(.system(size: 19, weight: .bold))
+                                    .padding(.vertical, 13)
+                                    #else
                                     .font(.system(size: 11.5, weight: .semibold))
+                                    .padding(.vertical, 7)
+                                    #endif
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.82)
                                     .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 7)
                                     .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
                                     .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                         }
                     }
 
                     // Pro Ping Controls when Ping tool selected
                     if netToolKind == 0 {
-                        VStack(spacing: 7) {
-                            HStack(spacing: 6) {
+                        VStack(spacing: 10) {
+                            HStack(spacing: 8) {
                                 ForEach(["ICMP", "TCP", "UDP"], id: \.self) { pr in
                                     let act = pingProtocol == pr
                                     Button {
                                         if !engine.isRunningPing { pingProtocol = pr }
                                     } label: {
                                         Text(pr)
+                                            #if os(tvOS)
+                                            .font(.system(size: 19, weight: .bold))
+                                            .padding(.vertical, 12)
+                                            #else
                                             .font(.system(size: 11.5, weight: .bold))
-                                            .frame(maxWidth: .infinity)
                                             .padding(.vertical, 6)
+                                            #endif
+                                            .frame(maxWidth: .infinity)
                                             .background(Capsule().fill(act ? engine.theme.accent : Color.white.opacity(0.08)))
                                             .foregroundStyle(act ? .white : engine.theme.primaryText)
-                                    }.buttonStyle(.plain)
+                                    }.ostatButtonStyle()
                                 }
                             }
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 5) {
+                                HStack(spacing: 8) {
                                     ForEach([(4, "4x"), (10, "10x"), (20, "20x"), (0, "∞ Live")], id: \.0) { c, l in
                                         let act = pingCount == c
                                         Button { if !engine.isRunningPing { pingCount = c } } label: {
                                             Text(l)
+                                                #if os(tvOS)
+                                                .font(.system(size: 17, weight: .bold))
+                                                .padding(.horizontal, 16).padding(.vertical, 9)
+                                                #else
                                                 .font(.system(size: 10.5, weight: .bold))
                                                 .padding(.horizontal, 9).padding(.vertical, 4)
-                                                .background(Capsule().fill(act ? Color(red: 0.22, green: 0.78, blue: 0.48) : Color.white.opacity(0.08)))
-                                                .foregroundStyle(act ? .white : engine.theme.secondaryText)
-                                        }.buttonStyle(.plain)
+                                                #endif
+                                                .background(Capsule().fill(act ? Color(red: 0.14, green: 0.68, blue: 0.42) : Color.white.opacity(0.08)))
+                                                .foregroundStyle(act ? .white : engine.theme.primaryText)
+                                        }.ostatButtonStyle()
                                     }
                                     ForEach([(200, "0.2s"), (500, "0.5s"), (1000, "1s")], id: \.0) { ms, l in
                                         let act = pingIntervalMs == ms
                                         Button { if !engine.isRunningPing { pingIntervalMs = ms } } label: {
                                             Text(l)
+                                                #if os(tvOS)
+                                                .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                                .padding(.horizontal, 15).padding(.vertical, 9)
+                                                #else
                                                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                                                 .padding(.horizontal, 8).padding(.vertical, 4)
-                                                .background(Capsule().fill(act ? engine.theme.accent.opacity(0.26) : Color.white.opacity(0.06)))
-                                                .foregroundStyle(act ? engine.theme.accent : engine.theme.secondaryText)
-                                        }.buttonStyle(.plain)
+                                                #endif
+                                                .background(Capsule().fill(act ? engine.theme.accent.opacity(0.32) : Color.white.opacity(0.08)))
+                                                .foregroundStyle(act ? Color.white : engine.theme.primaryText)
+                                        }.ostatButtonStyle()
                                     }
                                 }
+                                .padding(.vertical, 4)
                             }
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 5) {
@@ -3478,7 +3830,7 @@ struct ModuleDetailView: View {
                                                     .padding(.horizontal, 8).padding(.vertical, 4)
                                                     .background(Capsule().fill(act ? engine.theme.accent.opacity(0.26) : Color.white.opacity(0.06)))
                                                     .foregroundStyle(act ? engine.theme.accent : engine.theme.secondaryText)
-                                            }.buttonStyle(.plain)
+                                            }.ostatButtonStyle()
                                         }
                                         Button { if !engine.isRunningPing { pingDf.toggle() } } label: {
                                             Text(pingDf ? "DF: ON" : "DF: OFF")
@@ -3486,7 +3838,7 @@ struct ModuleDetailView: View {
                                                 .padding(.horizontal, 9).padding(.vertical, 4)
                                                 .background(Capsule().fill(pingDf ? Color.orange.opacity(0.28) : Color.white.opacity(0.06)))
                                                 .foregroundStyle(pingDf ? .orange : engine.theme.secondaryText)
-                                        }.buttonStyle(.plain)
+                                        }.ostatButtonStyle()
                                     } else {
                                         ForEach([443, 80, 53, 22, 8080], id: \.self) { pt in
                                             let act = pingPort == pt
@@ -3496,7 +3848,7 @@ struct ModuleDetailView: View {
                                                     .padding(.horizontal, 9).padding(.vertical, 4)
                                                     .background(Capsule().fill(act ? engine.theme.accent.opacity(0.26) : Color.white.opacity(0.06)))
                                                     .foregroundStyle(act ? engine.theme.accent : engine.theme.secondaryText)
-                                            }.buttonStyle(.plain)
+                                            }.ostatButtonStyle()
                                         }
                                     }
                                     if engine.isRunningPing {
@@ -3506,7 +3858,7 @@ struct ModuleDetailView: View {
                                                 .padding(.horizontal, 10).padding(.vertical, 4)
                                                 .background(Capsule().fill(Color.red.opacity(0.85)))
                                                 .foregroundStyle(.white)
-                                        }.buttonStyle(.plain)
+                                        }.ostatButtonStyle()
                                     }
                                 }
                             }
@@ -3528,7 +3880,7 @@ struct ModuleDetailView: View {
                                         .padding(.vertical, 7)
                                         .background(Capsule().fill(act ? engine.theme.accent : Color.white.opacity(0.08)))
                                         .foregroundStyle(act ? .white : engine.theme.primaryText)
-                                }.buttonStyle(.plain)
+                                }.ostatButtonStyle()
                             }
                         }
                         if engine.isScanningPorts {
@@ -3560,7 +3912,7 @@ struct ModuleDetailView: View {
                                             .padding(.horizontal, 8).padding(.vertical, 3)
                                             .background(Capsule().fill(Color.red.opacity(0.85)))
                                             .foregroundStyle(.white)
-                                    }.buttonStyle(.plain)
+                                    }.ostatButtonStyle()
                                 }
                                 if !engine.portScanLiveOpen.isEmpty {
                                     ScrollView(.horizontal, showsIndicators: false) {
@@ -3598,7 +3950,7 @@ struct ModuleDetailView: View {
                                             .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
                                             .foregroundStyle(active ? .white : engine.theme.primaryText)
                                     }
-                                    .buttonStyle(.plain)
+                                    .ostatButtonStyle()
                                 }
                             }
                         }
@@ -3632,7 +3984,7 @@ struct ModuleDetailView: View {
                                         Image(systemName: engine.starredNetTargets.contains(item) ? "star.fill" : "star")
                                             .font(.system(size: 9.5))
                                             .foregroundStyle(engine.starredNetTargets.contains(item) ? .yellow : engine.theme.secondaryText)
-                                    }.buttonStyle(.plain)
+                                    }.ostatButtonStyle()
                                     Button {
                                         netToolHost = item
                                         engine.runNetDiagnosticTool(kind: netToolKind, host: item, dnsType: dnsRecordType, dnsServer: dnsServerInput)
@@ -3640,7 +3992,7 @@ struct ModuleDetailView: View {
                                         Text(item)
                                             .font(.system(size: 11, design: .monospaced))
                                             .foregroundStyle(engine.theme.primaryText)
-                                    }.buttonStyle(.plain)
+                                    }.ostatButtonStyle()
                                 }
                                 .padding(.horizontal, 9).padding(.vertical, 5)
                                 .background(Capsule().fill(Color.white.opacity(0.08)))
@@ -3794,7 +4146,7 @@ struct ModuleDetailView: View {
                             .padding(.horizontal, 6)
                             .background(RoundedRectangle(cornerRadius: 8).fill(sel ? Color.orange.opacity(0.14) : Color.white.opacity(0.03)))
                         }
-                        .buttonStyle(.plain)
+                        .ostatButtonStyle()
                     }
                     if let note = tr.note {
                         Text(note).font(.caption2).foregroundStyle(engine.theme.secondaryText)
@@ -3935,7 +4287,7 @@ struct ModuleDetailView: View {
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     // Segmented Switcher: Internet vs LAN / iPerf3
-                    HStack(spacing: 6) {
+                    HStack(spacing: 10) {
                         ForEach([(0, "Internet", "globe"), (1, "LAN / iPerf3", "bolt.horizontal.fill")], id: \.0) { idx, title, icon in
                             let active = speedTestMode == idx
                             Button {
@@ -3944,21 +4296,25 @@ struct ModuleDetailView: View {
                                     iperfHost = gw
                                 }
                             } label: {
-                                HStack(spacing: 5) {
+                                HStack(spacing: 8) {
+                                    #if os(tvOS)
+                                    Image(systemName: icon).font(.system(size: 19, weight: .bold))
+                                    Text(title).font(.system(size: 20, weight: .bold)).lineLimit(1)
+                                    #else
                                     Image(systemName: icon).font(.system(size: 11, weight: .bold))
                                     Text(title).font(.system(size: 12.5, weight: .bold)).lineLimit(1)
+                                    #endif
                                 }
                                 .frame(maxWidth: .infinity)
+                                #if os(tvOS)
+                                .padding(.vertical, 14)
+                                #else
                                 .padding(.vertical, 8)
+                                #endif
                                 .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08)))
                                 .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                             }
-                            #if os(tvOS)
-                            .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 16, focusScale: 1.0))
-                            .tvGlassFocusClean()
-                            #else
-                            .buttonStyle(.plain)
-                            #endif
+                            .ostatButtonStyle()
                         }
                     }
 
@@ -3975,7 +4331,7 @@ struct ModuleDetailView: View {
                                         .padding(.horizontal, 9).padding(.vertical, 5)
                                         .background(Capsule().fill(iperfHost == "127.0.0.1" ? engine.theme.accent.opacity(0.30) : Color.white.opacity(0.08)))
                                         .foregroundStyle(engine.theme.primaryText)
-                                }.buttonStyle(.plain)
+                                }.ostatButtonStyle()
                                 if let gw = gwIp, !gw.isEmpty {
                                     Button { iperfHost = gw } label: {
                                         Text("Gateway \(gw)")
@@ -3983,7 +4339,7 @@ struct ModuleDetailView: View {
                                             .padding(.horizontal, 9).padding(.vertical, 5)
                                             .background(Capsule().fill(iperfHost == gw ? engine.theme.accent.opacity(0.30) : Color.white.opacity(0.08)))
                                             .foregroundStyle(engine.theme.primaryText)
-                                    }.buttonStyle(.plain)
+                                    }.ostatButtonStyle()
                                 }
                                 ForEach((engine.lanScan?.hosts ?? []).filter { !$0.is_self && $0.ip != gwIp }.prefix(5)) { h in
                                     Button { iperfHost = h.ip } label: {
@@ -3992,7 +4348,7 @@ struct ModuleDetailView: View {
                                             .padding(.horizontal, 9).padding(.vertical, 5)
                                             .background(Capsule().fill(iperfHost == h.ip ? engine.theme.accent.opacity(0.30) : Color.white.opacity(0.08)))
                                             .foregroundStyle(engine.theme.primaryText)
-                                    }.buttonStyle(.plain)
+                                    }.ostatButtonStyle()
                                 }
                             }
                         }
@@ -4021,7 +4377,7 @@ struct ModuleDetailView: View {
                                     .background(Capsule().fill(srvOn ? dlCol.opacity(0.28) : Color.white.opacity(0.10)))
                                     .foregroundStyle(srvOn ? dlCol : engine.theme.primaryText)
                                     .fixedSize(horizontal: true, vertical: false)
-                            }.buttonStyle(.plain)
+                            }.ostatButtonStyle()
                         }
 
                         if srvOn {
@@ -4044,7 +4400,7 @@ struct ModuleDetailView: View {
                                         .padding(.vertical, 6)
                                         .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
                                         .foregroundStyle(active ? Color.white : engine.theme.primaryText)
-                                }.buttonStyle(.plain)
+                                }.ostatButtonStyle()
                             }
                             ForEach([1, 2, 4], id: \.self) { p in
                                 Button { iperfParallel = p } label: {
@@ -4055,7 +4411,7 @@ struct ModuleDetailView: View {
                                         .padding(.horizontal, 7).padding(.vertical, 6)
                                         .background(Capsule().fill(iperfParallel == p ? engine.theme.accent.opacity(0.8) : Color.white.opacity(0.08)))
                                         .foregroundStyle(iperfParallel == p ? Color.white : engine.theme.primaryText)
-                                }.buttonStyle(.plain)
+                                }.ostatButtonStyle()
                             }
                         }
                     }
@@ -4082,11 +4438,15 @@ struct ModuleDetailView: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 10) {
                             if isRunning {
                                 ProgressView().controlSize(.mini).tint(.white)
                             } else {
+                                #if os(tvOS)
+                                Image(systemName: isLan ? "bolt.horizontal.fill" : "play.fill").font(.system(size: 22, weight: .bold))
+                                #else
                                 Image(systemName: isLan ? "bolt.horizontal.fill" : "play.fill").font(.system(size: 12, weight: .bold))
+                                #endif
                             }
                             Text(
                                 isRunning
@@ -4095,21 +4455,24 @@ struct ModuleDetailView: View {
                                         : "Stop Speed Test (\(Int(spProg?.pct ?? 0))% · \(spProg?.phase.capitalized ?? "Starting"))")
                                     : (isLan ? "Start iPerf3 Speed Test" : "Start Internet Speed Test")
                             )
+                            #if os(tvOS)
+                            .font(.system(size: 23, weight: .bold))
+                            #else
                             .font(.system(size: 13, weight: .bold))
+                            #endif
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                         }
                         .frame(maxWidth: .infinity)
+                        #if os(tvOS)
+                        .padding(.vertical, 18)
+                        #else
                         .padding(.vertical, 10)
-                        .background(Capsule().fill(isRunning ? ulCol : dlCol))
+                        #endif
+                        .background(Capsule().fill(isRunning ? ulCol : Color(red: 0.14, green: 0.68, blue: 0.42)))
                         .foregroundStyle(.white)
                     }
-                    #if os(tvOS)
-                    .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.0))
-                    .tvGlassFocusClean()
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
+                    .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
 
                     if isLan && engine.isRunningIperf3, let p = ipProg {
                         ProgressView(value: p.pct, total: 100.0)
@@ -4134,28 +4497,54 @@ struct ModuleDetailView: View {
                 trailing: "Grade \(activeGrade)"
             ) {
                 VStack(spacing: 12) {
-                    HStack(spacing: 18) {
+                    HStack(spacing: {
+                        #if os(tvOS)
+                        return 36
+                        #else
+                        return 18
+                        #endif
+                    }()) {
                         RingGauge(
                             fraction: min(1.0, max(0.03, (activeDlMbps ?? 0) / gaugeScale)),
-                            lineWidth: 11,
+                            lineWidth: {
+                                #if os(tvOS)
+                                return 16
+                                #else
+                                return 11
+                                #endif
+                            }(),
                             tint: dlCol,
                             track: Color.white.opacity(0.10),
                             valueText: activeDlMbps.map { $0 >= 100 ? String(format: "%.0f", $0) : String(format: "%.1f", $0) } ?? "—",
                             label: "↓ DOWN Mbps",
                             textColor: engine.theme.primaryText
                         )
+                        #if os(tvOS)
+                        .frame(width: 192, height: 192)
+                        #else
                         .frame(width: 118, height: 118)
+                        #endif
 
                         RingGauge(
                             fraction: min(1.0, max(0.03, (activeUlMbps ?? 0) / gaugeScale)),
-                            lineWidth: 11,
+                            lineWidth: {
+                                #if os(tvOS)
+                                return 16
+                                #else
+                                return 11
+                                #endif
+                            }(),
                             tint: ulCol,
                             track: Color.white.opacity(0.10),
                             valueText: activeUlMbps.map { $0 >= 100 ? String(format: "%.0f", $0) : String(format: "%.1f", $0) } ?? "—",
                             label: "↑ UP Mbps",
                             textColor: engine.theme.primaryText
                         )
+                        #if os(tvOS)
+                        .frame(width: 192, height: 192)
+                        #else
                         .frame(width: 118, height: 118)
+                        #endif
                     }
                     .frame(maxWidth: .infinity)
 
@@ -4304,7 +4693,7 @@ struct ModuleDetailView: View {
                                     .padding(.horizontal, 12).padding(.vertical, 6)
                                     .background(Capsule().fill(engine.theme.accent))
                                     .foregroundStyle(.white)
-                                    .buttonStyle(.plain)
+                                    .ostatButtonStyle()
                             }
                         }
                         if let m = engine.macLookup {
@@ -4362,7 +4751,7 @@ struct ModuleDetailView: View {
                                     .padding(.horizontal, 12).padding(.vertical, 6)
                                     .background(Capsule().fill(engine.theme.accent))
                                     .foregroundStyle(.white)
-                                    .buttonStyle(.plain)
+                                    .ostatButtonStyle()
                                 }
                             }
                         }
@@ -4412,7 +4801,7 @@ struct ModuleDetailView: View {
                                                 .background(Capsule().fill(Color.white.opacity(0.12)))
                                                 .foregroundStyle(engine.theme.primaryText)
                                         }
-                                        .buttonStyle(.plain)
+                                        .ostatButtonStyle()
                                         Button {
                                             if ipCalcSplitPrefix < maxP {
                                                 ipCalcSplitPrefix += 1
@@ -4425,7 +4814,7 @@ struct ModuleDetailView: View {
                                                 .background(Capsule().fill(Color.white.opacity(0.12)))
                                                 .foregroundStyle(engine.theme.primaryText)
                                         }
-                                        .buttonStyle(.plain)
+                                        .ostatButtonStyle()
                                     }
                                 }
                                 ForEach(c.subnets.prefix(16)) { sub in
@@ -4440,7 +4829,7 @@ struct ModuleDetailView: View {
                                             Text(sub.range).font(.caption2.monospaced()).foregroundStyle(engine.theme.secondaryText)
                                         }
                                     }
-                                    .buttonStyle(.plain)
+                                    .ostatButtonStyle()
                                 }
                             }
                             GlassCard(theme: engine.theme, title: "Supernet & Membership Test") {
@@ -4577,7 +4966,7 @@ struct ModuleDetailView: View {
                         .padding(.vertical, 4)
                         .background(Capsule().fill(Color.white.opacity(0.10)))
                     }
-                    .buttonStyle(.plain)
+                    .ostatButtonStyle()
                 }
                 #endif
 
@@ -4714,16 +5103,36 @@ struct ModuleDetailView: View {
             trailing: net?.primary_interface ?? "Offline"
         ) {
             HStack {
-                VStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(OStatFmt.rate(net?.total_rx_bytes_per_sec ?? 0))
+                        #if os(tvOS)
+                        .font(.system(size: 24, weight: .bold, design: .monospaced))
+                        #else
                         .font(.system(size: 15, weight: .bold, design: .monospaced))
-                    Text("● Download").font(.caption2).foregroundStyle(engine.theme.accent)
+                        #endif
+                    Text("● Download")
+                        #if os(tvOS)
+                        .font(.system(size: 18, weight: .semibold))
+                        #else
+                        .font(.caption2)
+                        #endif
+                        .foregroundStyle(engine.theme.accent)
                 }
                 Spacer()
-                VStack(alignment: .trailing) {
+                VStack(alignment: .trailing, spacing: 4) {
                     Text(OStatFmt.rate(net?.total_tx_bytes_per_sec ?? 0))
+                        #if os(tvOS)
+                        .font(.system(size: 24, weight: .bold, design: .monospaced))
+                        #else
                         .font(.system(size: 15, weight: .bold, design: .monospaced))
-                    Text("● Upload").font(.caption2).foregroundStyle(engine.theme.secondary)
+                        #endif
+                    Text("● Upload")
+                        #if os(tvOS)
+                        .font(.system(size: 18, weight: .semibold))
+                        #else
+                        .font(.caption2)
+                        #endif
+                        .foregroundStyle(engine.theme.secondary)
                 }
             }
             MirroredWaveformView(
@@ -4732,7 +5141,11 @@ struct ModuleDetailView: View {
                 bottomColor: engine.theme.secondary,
                 maxBars: 48
             )
+            #if os(tvOS)
+            .frame(height: 112)
+            #else
             .frame(height: 76)
+            #endif
             .padding(6)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(engine.theme.isLight ? 0.06 : 0.28)))
 
@@ -5129,7 +5542,7 @@ struct ModuleDetailView: View {
                             .padding(.vertical, 7)
                             .background(Capsule().fill(selected ? engine.theme.accent : Color.white.opacity(0.08)))
                             .foregroundStyle(selected ? Color.white : engine.theme.primaryText)
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                         }
                     }
                 }
@@ -5150,13 +5563,13 @@ struct ModuleDetailView: View {
 
     private func statDot(_ label: String, _ value: String, _ color: Color) -> some View {
         #if os(tvOS)
-        let dotSz: CGFloat = 9
-        let fontSz: CGFloat = 15
+        let dotSz: CGFloat = 11
+        let fontSz: CGFloat = 19
         #else
         let dotSz: CGFloat = 6.5
         let fontSz: CGFloat = 11
         #endif
-        return HStack(spacing: 6) {
+        return HStack(spacing: 8) {
             Circle().fill(color).frame(width: dotSz, height: dotSz)
             Text(label)
                 .font(.system(size: fontSz, weight: .medium))
@@ -5173,7 +5586,7 @@ struct ModuleDetailView: View {
 
     private func infoRow(_ label: String, _ value: String) -> some View {
         #if os(tvOS)
-        let fontSz: CGFloat = 16
+        let fontSz: CGFloat = 20
         #else
         let fontSz: CGFloat = 12
         #endif
@@ -5314,7 +5727,7 @@ struct GeoWorldRouteMapView: View {
                                 .background(Capsule().fill(Color.white.opacity(0.18)))
                                 .foregroundStyle(.white)
                         }
-                        .buttonStyle(.plain)
+                        .ostatButtonStyle()
                     }
                     .padding(.horizontal, 9).padding(.vertical, 6)
                     .background(Color.black.opacity(0.54))
@@ -5335,7 +5748,7 @@ struct GeoWorldRouteMapView: View {
                                     .background(Capsule().fill(act ? Color.orange.opacity(0.26) : Color.white.opacity(0.08)))
                                     .foregroundStyle(act ? Color.orange : theme.secondaryText)
                             }
-                            .buttonStyle(.plain)
+                            .ostatButtonStyle()
                         }
                     }
                 }

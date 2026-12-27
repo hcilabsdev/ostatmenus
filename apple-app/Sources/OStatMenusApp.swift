@@ -84,6 +84,16 @@ struct RootShellView: View {
             #endif
         }
         .preferredColorScheme(engine.theme.isLight ? .light : .dark)
+        #if targetEnvironment(simulator)
+        .onAppear {
+            let env = ProcessInfo.processInfo.environment
+            if let target = env["OSTAT_AUDIT_MODULE"]?.lowercased(), !target.isEmpty {
+                if let matched = OStatModule.allCases.first(where: { $0.rawValue.lowercased().contains(target) }) {
+                    selectedModule = matched
+                }
+            }
+        }
+        #endif
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in
             if phase == .active || phase == .background {
@@ -250,68 +260,142 @@ struct RootShellView: View {
         }
     }
 
-    // MARK: Apple TV 4K Living-Room Layout (tvOS Focus Engine + 10-Foot 4K Dashboard)
+    // MARK: Apple TV 4K Living-Room Layout (10-Foot Left Sidebar Rail + Overscan Safe Area)
 
     #if os(tvOS)
+    private var tvModules: [OStatModule] {
+        // Apple TV is AC-powered (no battery), so keep the sidebar clean and focused
+        OStatModule.allCases.filter { $0 != .power }
+    }
+
     private var tvOSLayout: some View {
-        VStack(spacing: 18) {
-            // Header + Time Range Selector
-            HStack(spacing: 24) {
+        HStack(alignment: .top, spacing: 36) {
+            // Left 10-Foot Navigation Sidebar Rail
+            VStack(alignment: .leading, spacing: 20) {
+                // Brand Header
                 HStack(spacing: 14) {
                     Image(systemName: "appletv.fill")
-                        .font(.system(size: 32, weight: .semibold))
+                        .font(.system(size: 34, weight: .semibold))
                         .foregroundStyle(engine.theme.accent)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("OpenStatMenus")
-                            .font(.system(size: 34, weight: .bold, design: .rounded))
+                            .font(.system(size: 28, weight: .bold, design: .rounded))
                             .foregroundStyle(engine.theme.primaryText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                         Text(engine.deviceName)
-                            .font(.system(size: 16, weight: .medium, design: .monospaced))
+                            .font(.system(size: 15, weight: .medium, design: .monospaced))
                             .foregroundStyle(engine.theme.secondaryText)
+                            .lineLimit(1)
                     }
                 }
-                Spacer()
-                RangePillBar(engine: engine)
-            }
-            .padding(.horizontal, 60)
-            .padding(.top, 28)
+                .padding(.horizontal, 8)
 
-            // Focus-navigable module bar — all 11 modules fit cleanly inside 1920pt safe area
-            HStack(spacing: 10) {
-                ForEach(OStatModule.allCases) { mod in
-                    let active = selectedModule == mod
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                            selectedModule = mod
+                // Compact 2x2 Live Telemetry Glance (read-only, non-focusable)
+                if let s = engine.snapshot {
+                    let glanceCols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+                    LazyVGrid(columns: glanceCols, spacing: 10) {
+                        tvGlanceChip("CPU", String(format: "%.0f%%", s.cpu.total_pct), engine.theme.accent)
+                        tvGlanceChip("MEM", String(format: "%.0f%%", s.memory.used_pct), Color(red: 0.92, green: 0.40, blue: 0.62))
+                        if let vol = s.disks.volumes.first {
+                            tvGlanceChip("SSD", String(format: "%.0f%%", vol.used_pct), Color(red: 0.30, green: 0.84, blue: 0.64))
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: mod.symbol)
-                                .font(.system(size: 15, weight: .semibold))
-                            Text(mod.rawValue)
-                                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .foregroundStyle(active ? Color.white : engine.theme.primaryText.opacity(0.88))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
+                        tvGlanceChip("NET", "↓\(OStatFmt.rate(s.network.total_rx_bytes_per_sec))", engine.theme.accent)
                     }
-                    .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, focusScale: 1.04))
-                    .tvGlassFocusClean()
+                }
+
+                // Large, Effortless Vertical Navigation List
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 10) {
+                        ForEach(tvModules) { mod in
+                            let active = selectedModule == mod
+                            Button {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    selectedModule = mod
+                                }
+                            } label: {
+                                HStack(spacing: 16) {
+                                    Image(systemName: mod.symbol)
+                                        .font(.system(size: 22, weight: .semibold))
+                                        .frame(width: 30, alignment: .center)
+                                    Text(mod.rawValue)
+                                        .font(.system(size: 22, weight: active ? .bold : .semibold, design: .rounded))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if active {
+                                        Circle()
+                                            .fill(Color.white)
+                                            .frame(width: 8, height: 8)
+                                    }
+                                }
+                                .foregroundStyle(active ? Color.white : engine.theme.primaryText.opacity(0.92))
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 15)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.03))
+                            .tvGlassFocusClean()
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 4)
                 }
             }
-            .padding(.horizontal, 60)
-            .padding(.vertical, 4)
+            .frame(width: 340)
+            .focusSection()
 
-            // Read-only live status ticker (non-focusable on tvOS so Down jumps straight to page content)
-            LiveTickerStrip(engine: engine, selectedModule: $selectedModule)
-                .padding(.horizontal, 48)
+            // Right Main Content Stage
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(alignment: .center, spacing: 20) {
+                    HStack(spacing: 14) {
+                        Image(systemName: selectedModule.symbol)
+                            .font(.system(size: 32, weight: .bold))
+                            .foregroundStyle(engine.theme.accent)
+                        Text(selectedModule.rawValue)
+                            .font(.system(size: 38, weight: .bold, design: .rounded))
+                            .foregroundStyle(engine.theme.primaryText)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    RangePillBar(engine: engine)
+                }
+                .focusSection()
 
-            ModuleDetailView(engine: engine, module: selectedModule)
-                .padding(.horizontal, 44)
+                ModuleDetailView(engine: engine, module: selectedModule)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .focusSection()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .padding(.horizontal, 76)
+        .padding(.vertical, 44)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .preferredColorScheme(engine.theme.isLight ? .light : .dark)
+    }
+
+    private func tvGlanceChip(_ title: String, _ value: String, _ tint: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(tint).frame(width: 8, height: 8)
+            Text(title)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(engine.theme.secondaryText)
+            Spacer(minLength: 2)
+            Text(value)
+                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                .foregroundStyle(engine.theme.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.07))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                )
+        )
     }
     #endif
 
