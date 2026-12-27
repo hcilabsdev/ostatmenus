@@ -216,12 +216,12 @@ pub struct AppConfig {
     pub combined_sections: Vec<String>,
     /// Number of top processes displayed in dropdowns (3, 5, or 8).
     pub process_count: usize,
-    /// Graph display style for Disks & Network: true = Centered Mirrored Waveform (iStat 7), false = Smooth Area.
+    /// Graph display style for Disks & Network: true = Centered Mirrored Waveform, false = Smooth Area.
     pub centered_waveforms: bool,
     /// Compact 7-day calendar strip vs full 6-week monthly grid in Time dropdown.
     pub compact_calendar: bool,
 
-    // Composable Menubar Token sequences per module (iStat Menus 7 `+` builder parity!)
+    // Composable Menubar Token sequences per module (`+` token builder)
     pub cpu_tokens: Vec<MenubarToken>,
     pub mem_tokens: Vec<MenubarToken>,
     pub disk_tokens: Vec<MenubarToken>,

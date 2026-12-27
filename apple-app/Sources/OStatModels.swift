@@ -857,7 +857,7 @@ struct FirstFiveMinutesReport: Decodable {
     let next_actions: [String]
 }
 
-// MARK: - Blackmagic-Style Disk Speed Test Models
+// MARK: - Disk Speed Test Models
 
 struct DiskBenchProgress: Decodable {
     let running: Bool
@@ -898,6 +898,53 @@ struct DiskBenchResult: Decodable {
     let formats: [VideoFormatVerdict]
     let cancelled: Bool
     let error: String?
+}
+
+// MARK: - System Performance Benchmark Models (CPU Single/Multi, Memory, GPU Compute)
+
+struct SysBenchProgress: Decodable {
+    let running: Bool
+    let cancelled: Bool
+    let phase: String
+    let subtest: String
+    let pct: Double
+    let elapsed_secs: Double
+    let single_core_score: Int?
+    let multi_core_score: Int?
+    let memory_score: Int?
+    let gpu_score: Int?
+    let memory_bandwidth_gb_s: Double?
+    let gpu_gflops: Double?
+}
+
+struct SysBenchSubtest: Decodable, Identifiable {
+    var id: String { "\(category)-\(name)" }
+    let category: String
+    let name: String
+    let score: Int
+    let metric_value: Double
+    let metric_unit: String
+    let elapsed_ms: UInt64
+}
+
+struct SysBenchResult: Decodable {
+    let single_core_score: Int
+    let multi_core_score: Int
+    let scaling_ratio: Double
+    let memory_score: Int
+    let memory_bandwidth_gb_s: Double
+    let memory_latency_ns: Double
+    let gpu_score: Int
+    let gpu_gflops: Double
+    let gpu_backend: String
+    let composite_score: Int
+    let grade: String
+    let logical_cores: Int
+    let arch: String
+    let os: String
+    let elapsed_ms: UInt64
+    let cancelled: Bool
+    let subtests: [SysBenchSubtest]
 }
 
 struct Iperf3Progress: Decodable {

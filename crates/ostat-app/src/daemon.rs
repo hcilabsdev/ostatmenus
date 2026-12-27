@@ -110,6 +110,9 @@ enum DaemonCmd {
     },
     DiskBenchProgress,
     CancelDiskBench,
+    RunSysBench,
+    SysBenchProgress,
+    CancelSysBench,
     StorageBreakdown,
     ScanSpaceMap {
         #[serde(default)]
@@ -532,6 +535,45 @@ pub fn run_daemon(override_interval: Option<u64>) {
                     let resp = serde_json::json!({
                         "type": "disk_bench_progress",
                         "data": ostat_core::disk_bench::disk_bench_progress(),
+                    });
+                    let _g = stdout_mu.lock();
+                    let mut lock = stdout.lock();
+                    if !emit_json(&mut lock, &resp) {
+                        return;
+                    }
+                }
+                DaemonCmd::RunSysBench => {
+                    let mu = stdout_mu.clone();
+                    thread::spawn(move || {
+                        let res = ostat_core::sys_bench::run_sys_benchmark();
+                        let resp = serde_json::json!({
+                            "type": "sys_bench",
+                            "data": res,
+                        });
+                        if let Ok(_g) = mu.lock() {
+                            let out = io::stdout();
+                            let mut lock = out.lock();
+                            let _ = emit_json(&mut lock, &resp);
+                        }
+                    });
+                }
+                DaemonCmd::SysBenchProgress => {
+                    let prog = ostat_core::sys_bench::get_sys_bench_progress();
+                    let resp = serde_json::json!({
+                        "type": "sys_bench_progress",
+                        "data": prog,
+                    });
+                    let _g = stdout_mu.lock();
+                    let mut lock = stdout.lock();
+                    if !emit_json(&mut lock, &resp) {
+                        return;
+                    }
+                }
+                DaemonCmd::CancelSysBench => {
+                    ostat_core::sys_bench::cancel_sys_benchmark();
+                    let resp = serde_json::json!({
+                        "type": "sys_bench_progress",
+                        "data": ostat_core::sys_bench::get_sys_bench_progress(),
                     });
                     let _g = stdout_mu.lock();
                     let mut lock = stdout.lock();

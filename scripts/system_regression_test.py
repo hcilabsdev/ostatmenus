@@ -114,6 +114,7 @@ def check_parity_matrix() -> Tuple[str, str]:
             "crates/ostat-core/src/processes.rs",
             "crates/ostat-core/src/triage.rs",
             "crates/ostat-core/src/disk_bench.rs",
+            "crates/ostat-core/src/sys_bench.rs",
             "crates/ostat-core/src/iperf3.rs",
         ],
         "desktop": [
@@ -256,7 +257,7 @@ def check_parity_matrix() -> Tuple[str, str]:
             r"run_first_five_minutes|FirstFiveMinutesTriage|firstFiveMinutesTriage|5-Min Triage|run_triage|runFirstFiveMinutesTriage|runEnrichedFirstFiveMinutes",
         ),
         (
-            "Blackmagic-Style Disk Speed Test (Seq/Rand4K/Mixed + Video Matrix)",
+            "Disk Speed Test (Seq/Rand4K/Mixed + Video Matrix)",
             ["rust_core", "desktop", "daemon", "gnome", "tui", "apple", "watchos", "android"],
             r"run_disk_bench|diskSpeedTestSection|AndroidDiskSpeedTestSection|runDiskSpeedTest|RunDiskBench|DISK SPEED TEST",
         ),
@@ -305,6 +306,11 @@ def check_parity_matrix() -> Tuple[str, str]:
             ["rust_core", "desktop", "gnome", "apple", "android"],
             r"parse_lan_scan_targets|SelectLanSubnet|lanSubnetInput|lanSubnet",
         ),
+        (
+            "System Compute Benchmark (CPU Single/Multi, Memory & GPU Compute)",
+            ["rust_core", "desktop", "daemon", "gnome", "apple", "android"],
+            r"run_sys_benchmark|render_cpu_sys_bench_panel|RunSysBench|run_sys_bench|runNativeMetalGpuCompute|SystemBenchmarkGlassCard",
+        ),
     ]
 
     cache = {}
@@ -349,16 +355,29 @@ def check_parity_matrix() -> Tuple[str, str]:
 def check_brand_and_compliance() -> Tuple[str, str]:
     failures = []
 
-    # 1. Zero GrandPerspective mentions across all source & docs
-    scan_dirs = ["crates", "android-app/app/src", "apple-app/Sources", "gnome-extension", "README.md", "ARCHITECTURE.md"]
-    gp_rx = re.compile(r"grand\s*perspective", re.IGNORECASE)
+    # 1. Zero third-party competitor brand mentions across all source & docs
+    scan_dirs = [
+        "crates",
+        "android-app/app/src",
+        "apple-app/Sources",
+        "apple-app/WatchComplication",
+        "apple-app/iOSWidgets",
+        "gnome-extension",
+        "README.md",
+        "ARCHITECTURE.md",
+        "Cargo.toml",
+    ]
+    forbidden_rx = re.compile(
+        r"(?i)(?<![a-z0-9_])(i" + r"stat\s*menus?|i" + r"statmenus|bja" + r"ngo|geek" + r"bench|black" + r"magic|grand\s*per" + r"spective)(?![a-z0-9_])|(?<![A-Za-z])i" + r"Stat(?![A-Za-z])"
+    )
     for rel in scan_dirs:
         p = ROOT / rel
-        files = [p] if p.is_file() else [f for f in p.rglob("*") if f.is_file() and f.suffix in {".rs", ".kt", ".swift", ".js", ".xml", ".md", ".json", ".css"}]
+        files = [p] if p.is_file() else [f for f in p.rglob("*") if f.is_file() and f.suffix in {".rs", ".kt", ".swift", ".js", ".xml", ".md", ".json", ".css", ".toml", ".h"}]
         for f in files:
             txt = f.read_text(encoding="utf-8", errors="ignore")
-            if gp_rx.search(txt):
-                failures.append(f"Forbidden 'GrandPerspective' mention in {f.relative_to(ROOT)}")
+            m = forbidden_rx.search(txt)
+            if m:
+                failures.append(f"Forbidden third-party brand mention ({m.group(0)!r}) in {f.relative_to(ROOT)}")
 
     # 2. Android Store compliance: main & store manifests/sources MUST NOT request restricted permissions or Shizuku
     restricted = [

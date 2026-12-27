@@ -17,7 +17,7 @@ use crate::menubar_widgets::display_refresh_fps;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::theme::{Rgba, ThemePalette};
 
-/// Every customizable menubar token matching iStat Menus 7's `+` token context menus.
+/// Every customizable menubar token for the `+` token context menus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MenubarToken {
     // CPU
@@ -612,7 +612,7 @@ pub fn draw_token(
             c.draw_stacked_histogram(CGRect::new(x + 2.5, y + 4.5, 39.0, 13.0), &s, 18, pal.cpu_user, pal.cpu_sys);
         }
         MenubarToken::CpuCores => {
-            // Pink Performance cores on LEFT, Blue Efficiency cores on RIGHT (exact iStat 7!)
+            // Pink Performance cores on LEFT, Blue Efficiency cores on RIGHT
             let rect = CGRect::new(x + 1.0, y + 3.0, 44.0, 16.0);
             c.stroke_rounded_rect(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, 3.0, 0.85, outline);
             let mut ordered: Vec<_> = snap.cpu.cores.iter().filter(|co| !co.is_efficiency).collect();
@@ -668,7 +668,7 @@ pub fn draw_token(
         MenubarToken::CpuRing => c.draw_ring_gauge(x + 9.0, y + 11.0, 7.2, 2.3, cpu_frac.max(0.06), outline, pal.cpu_user),
         MenubarToken::GpuRing => c.draw_ring_gauge(x + 9.0, y + 11.0, 7.2, 2.3, gpu_frac.max(0.06), outline, pal.gpu),
         MenubarToken::MemRing => {
-            // Exact iStat hollow ring outline + blue arc wedge inside!
+            // Hollow ring outline + blue arc wedge inside
             c.stroke_circle(x + 9.0, y + 11.0, 7.4, 0.9, outline);
             c.draw_ring_gauge(x + 9.0, y + 11.0, 5.6, 2.5, mem_frac.max(0.06), Rgba(0.0, 0.0, 0.0, 0.0), pal.mem_app);
         }

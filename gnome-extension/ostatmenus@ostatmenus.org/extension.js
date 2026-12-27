@@ -315,6 +315,18 @@ export default class OStatMenusExtension extends Extension {
             this._repaintLiveCanvases();
             return;
         }
+        if (msg.type === 'sys_bench') {
+            this.state.sysBenchResult = msg.data || null;
+            this.state.sysBenchRunning = false;
+            this.state.sysBenchProgress = null;
+            this._refreshOpenPanelsIdle();
+            return;
+        }
+        if (msg.type === 'sys_bench_progress') {
+            this.state.sysBenchProgress = msg.data || null;
+            this._repaintLiveCanvases();
+            return;
+        }
         if (msg.type === 'net_analyzer') {
             if (msg.action === 'info') {
                 this.state.netInfo = msg.data || null;
@@ -410,7 +422,7 @@ export default class OStatMenusExtension extends Extension {
     _anyBusy() {
         const s = this.state;
         return !!(
-            s.diskBenchRunning || s.triageRunning || s.spaceMapBusy || s.inspectorBusy
+            s.diskBenchRunning || s.sysBenchRunning || s.triageRunning || s.spaceMapBusy || s.inspectorBusy
             || s.lanBusy || s.toolBusy || s.speedBusy || s.iperf3Busy || s.extIpBusy
         );
     }
@@ -424,6 +436,7 @@ export default class OStatMenusExtension extends Extension {
             }
             this.state.animTick = (this.state.animTick + 1) & 0x7fff;
             if (this.state.diskBenchRunning) this.sendCommand({cmd: 'disk_bench_progress'});
+            if (this.state.sysBenchRunning) this.sendCommand({cmd: 'sys_bench_progress'});
             if (this.state.lanBusy && (this.state.lanMode || 0) === 0) this.sendCommand({cmd: 'net_analyzer', action: 'lan_progress'});
             if (this.state.toolBusy && this.state.netToolAction === 'ports') this.sendCommand({cmd: 'net_analyzer', action: 'port_progress'});
             if (this.state.toolBusy && this.state.netToolAction === 'ping') this.sendCommand({cmd: 'net_analyzer', action: 'ping_progress'});
@@ -1007,7 +1020,7 @@ export default class OStatMenusExtension extends Extension {
             let cpuTab = modId === 'cpu' ? (this.state.cpuTab || 0) : 0;
             if (modId === 'cpu') {
                 const cTabRow = new St.BoxLayout({style_class: 'ostat-row'});
-                for (const [idx, lbl] of [[0, 'Overview'], [1, 'Activity'], [2, '5-Min Triage']]) {
+                for (const [idx, lbl] of [[0, 'Overview'], [1, 'Activity'], [2, 'Triage'], [3, 'Bench']]) {
                     const b = new St.Button({
                         label: lbl,
                         x_expand: true,
@@ -1026,7 +1039,52 @@ export default class OStatMenusExtension extends Extension {
                 container.add_child(cTabRow);
             }
 
-            if (modId === 'cpu' && cpuTab === 2) {
+            if (modId === 'cpu' && cpuTab === 3) {
+                const running = !!this.state.sysBenchRunning;
+                const res = this.state.sysBenchResult;
+                const cb = mkCard();
+                addHeader(cb, 'COMPUTE BENCHMARK · CPU / MEM / GPU', running ? 'RUNNING' : (res ? `Grade ${res.grade}` : 'On-Demand'));
+                const btnRow = new St.BoxLayout({style_class: 'ostat-row'});
+                const runBtn = new St.Button({
+                    label: running ? '■ Stop Benchmark' : (res ? '▶ Re-Run Compute Benchmark' : '▶ Run Compute Benchmark'),
+                    x_expand: true,
+                    style_class: `ostat-pill ${running ? '' : 'ostat-pill-active'}`,
+                });
+                runBtn.connect('clicked', () => {
+                    if (this.state.sysBenchRunning) {
+                        this.sendCommand({cmd: 'cancel_sys_bench'});
+                    } else {
+                        this.state.sysBenchRunning = true;
+                        this.sendCommand({cmd: 'run_sys_bench'});
+                        this._ensureProgressTimer();
+                    }
+                    this._refreshOpenPanelsIdle();
+                });
+                btnRow.add_child(runBtn);
+                cb.add_child(btnRow);
+                if (running) {
+                    const prog = this.state.sysBenchProgress || {pct: 5, subtest: 'Warming up kernels…'};
+                    addRow(cb, prog.subtest || 'Running…', `${Math.round(prog.pct || 0)}%`);
+                } else if (res) {
+                    addRow(cb, `Composite ${res.composite_score} (${res.grade})`, `${res.logical_cores}T · ${(res.elapsed_ms / 1000).toFixed(2)}s`);
+                    addRow(cb, `Single-Core CPU`, `${res.single_core_score}`);
+                    addRow(cb, `Multi-Core CPU (${res.scaling_ratio.toFixed(2)}x)`, `${res.multi_core_score}`);
+                    addRow(cb, `Memory (${res.memory_bandwidth_gb_s.toFixed(1)} GB/s · ${res.memory_latency_ns.toFixed(1)} ns)`, `${res.memory_score}`);
+                    addRow(cb, `GPU / Compute (${res.gpu_gflops.toFixed(1)} GFLOP/s)`, `${res.gpu_score}`);
+                    if (Array.isArray(res.subtests) && res.subtests.length > 0) {
+                        const cs = mkCard();
+                        addHeader(cs, 'WORKLOAD BREAKDOWN', res.gpu_backend || `${res.subtests.length} kernels`);
+                        for (const st of res.subtests) {
+                            addRow(cs, st.name, `${st.metric_value.toFixed(1)} ${st.metric_unit} · ${st.score}`);
+                        }
+                    }
+                } else {
+                    cb.add_child(new St.Label({
+                        text: 'Measures Single-Core CPU, Multi-Core CPU, STREAM Memory GB/s & ns, and FP32 Compute GFLOP/s on demand.',
+                        style_class: 'ostat-muted',
+                    }));
+                }
+            } else if (modId === 'cpu' && cpuTab === 2) {
                 const tr = this.state.triageReport;
                 const ct = mkCard();
                 addHeader(ct, 'FIRST 5 MINUTES · NETFLIX PLAYBOOK', tr ? `${tr.health_score}/100` : (this.state.triageRunning ? 'Running…' : 'Idle'));
@@ -1486,7 +1544,7 @@ export default class OStatMenusExtension extends Extension {
                 const res = this.state.diskBenchResult;
                 const running = !!this.state.diskBenchRunning;
                 const cb = mkCard();
-                addHeader(cb, 'DISK SPEED TEST · BLACKMAGIC STYLE', running ? 'LIVE' : (res ? `Grade ${res.grade}` : 'Idle'));
+                addHeader(cb, 'DISK SPEED TEST · STORAGE BENCHMARK', running ? 'LIVE' : (res ? `Grade ${res.grade}` : 'Idle'));
                 const vols = (snap.disks.volumes || []).slice(0, 3);
                 if (vols.length > 0) {
                     const vRow = new St.BoxLayout({style_class: 'ostat-row'});

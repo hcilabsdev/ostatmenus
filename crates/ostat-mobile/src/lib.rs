@@ -244,7 +244,7 @@ pub extern "C" fn ostat_mobile_net_analyzer_json(
     CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
 }
 
-/// On-demand Blackmagic-style Disk Speed Test (sequential / random / mixed).
+/// On-demand Disk Speed Test (sequential / random / mixed).
 #[no_mangle]
 pub extern "C" fn ostat_mobile_disk_bench_json(
     target_path: *const c_char,
@@ -284,6 +284,28 @@ pub extern "C" fn ostat_mobile_disk_bench_progress_json() -> *mut c_char {
 #[no_mangle]
 pub extern "C" fn ostat_mobile_disk_bench_cancel() {
     ostat_core::disk_bench::cancel_disk_bench();
+}
+
+/// On-demand System Performance Benchmark (CPU Single/Multi, Memory Bandwidth/Latency, FP32 Compute).
+#[no_mangle]
+pub extern "C" fn ostat_mobile_sys_bench_json() -> *mut c_char {
+    let res = ostat_core::sys_bench::run_sys_benchmark();
+    let s = serde_json::to_string(&res).unwrap_or_else(|_| "{}".to_string());
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+/// Live progress snapshot of an in-flight System Performance Benchmark.
+#[no_mangle]
+pub extern "C" fn ostat_mobile_sys_bench_progress_json() -> *mut c_char {
+    let p = ostat_core::sys_bench::get_sys_bench_progress();
+    let s = serde_json::to_string(&p).unwrap_or_else(|_| "{}".to_string());
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+/// Cooperatively cancels an in-flight System Performance Benchmark.
+#[no_mangle]
+pub extern "C" fn ostat_mobile_sys_bench_cancel() {
+    ostat_core::sys_bench::cancel_sys_benchmark();
 }
 
 /// Returns JSON `{"edition":"Power"|"Store","is_power":true|false}`.
@@ -505,6 +527,34 @@ mod android_jni {
         _cls: jclass,
     ) {
         ostat_core::disk_bench::cancel_disk_bench();
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeSysBenchJson(
+        env: JNIEnv,
+        _cls: jclass,
+    ) -> jstring {
+        let res = ostat_core::sys_bench::run_sys_benchmark();
+        let json = serde_json::to_string(&res).unwrap_or_else(|_| "{}".to_string());
+        string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeSysBenchProgressJson(
+        env: JNIEnv,
+        _cls: jclass,
+    ) -> jstring {
+        let p = ostat_core::sys_bench::get_sys_bench_progress();
+        let json = serde_json::to_string(&p).unwrap_or_else(|_| "{}".to_string());
+        string_to_jstr(env, &json)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_org_ostatmenus_OStatBridge_nativeSysBenchCancel(
+        _env: JNIEnv,
+        _cls: jclass,
+    ) {
+        ostat_core::sys_bench::cancel_sys_benchmark();
     }
 
     #[no_mangle]

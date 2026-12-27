@@ -11,7 +11,7 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "Multi-OS (macOS, Linux/GNOME, Windows 11) fully free pure-Rust Liquid Glass system monitor inspired by iStat Menus"
+description = "Multi-OS (macOS, Linux/GNOME, Windows 11, Apple, Android) free open-source pure-Rust Liquid Glass system monitor"
 repository = "https://github.com/hcilabsdev/ostatmenus"
 
 [workspace.dependencies]

@@ -93,7 +93,7 @@ impl MemoryCollector {
         }
 
         let ps = self.page_size;
-        // Matches macOS Activity Monitor & iStat Menus memory accounting:
+        // Standard macOS App + Wired + Compressed memory accounting:
         // App Memory = (internal_page_count - purgeable_count) * page_size
         let app_pages = vm.internal_page_count.saturating_sub(vm.purgeable_count) as u64;
         let app_bytes = app_pages * ps;

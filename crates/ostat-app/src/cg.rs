@@ -671,7 +671,7 @@ impl Canvas {
         }
     }
 
-    /// Draws an iStat-style 60-bar vertical stacked histogram (User blue bottom + System pink top).
+    /// Draws a 60-bar vertical stacked histogram (User blue bottom + System pink top).
     pub fn draw_stacked_histogram(
         &self,
         rect: CGRect,
@@ -698,7 +698,7 @@ impl Canvas {
         }
     }
 
-    /// Draws an iStat-style centered mirrored bidirectional waveform:
+    /// Draws a centered mirrored bidirectional waveform:
     /// `top_series` rises UP from midline in `top_col`, `bot_series` drops DOWN from midline in `bot_col`.
     pub fn draw_centered_mirrored_waveform(
         &self,

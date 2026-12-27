@@ -3615,7 +3615,7 @@ fun AndroidDiskSpeedTestSection(theme: GlassTheme) {
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         GlassCardBox(
-            "DISK SPEED TEST · BLACKMAGIC STYLE",
+            "DISK SPEED TEST · STORAGE BENCHMARK",
             if (running) "${progress?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${progress?.optString("phase", "")}" else (result?.optString("grade")?.let { "Grade $it" } ?: "Ready"),
             theme
         ) {
@@ -4660,5 +4660,169 @@ fun AndroidMemorySection(t: MobileTelemetry, theme: GlassTheme) {
                 }
             }
         }
+    }
+}
+
+@Composable
+fun SystemBenchmarkGlassCard(theme: GlassTheme) {
+    val scope = rememberCoroutineScope()
+    var running by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<JSONObject?>(null) }
+    var result by remember { mutableStateOf<JSONObject?>(null) }
+
+    val trailing = when {
+        running -> "RUNNING"
+        result != null -> "Grade ${result?.optString("grade", "-")}"
+        else -> "CPU · MEM · GPU"
+    }
+
+    GlassCardBox("COMPUTE BENCHMARK", trailing, theme) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "On-demand Single-Core CPU, Multi-Core CPU, STREAM Memory Bandwidth/Latency, and FP32 Compute workloads.",
+                color = theme.textSecondary,
+                fontSize = 11.5.sp,
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (running) Color(0xFFEB4D6B) else theme.accent)
+                    .clickable {
+                        if (running) {
+                            OStatBridge.safeSysBenchCancel()
+                        } else {
+                            running = true
+                            scope.launch {
+                                val pollJob = launch {
+                                    while (running) {
+                                        val pStr = withContext(Dispatchers.IO) { OStatBridge.safeSysBenchProgressJson() }
+                                        if (!pStr.isNullOrBlank()) {
+                                            runCatching { JSONObject(pStr) }.getOrNull()?.let { progress = it }
+                                        }
+                                        delay(140)
+                                    }
+                                }
+                                val raw = withContext(Dispatchers.IO) { OStatBridge.safeSysBenchJson() }
+                                running = false
+                                pollJob.cancel()
+                                if (!raw.isNullOrBlank()) {
+                                    runCatching { JSONObject(raw) }.getOrNull()?.let { result = it }
+                                }
+                            }
+                        }
+                    }
+                    .padding(vertical = 11.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (running) "■ Stop Benchmark" else if (result == null) "▶ Run Compute Benchmark" else "▶ Re-Run Compute Benchmark",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+
+            if (running) {
+                val pct = (progress?.optDouble("pct", 5.0) ?: 5.0).toFloat().coerceIn(2f, 100f)
+                val sub = progress?.optString("subtest", "Warming up kernels…") ?: "Warming up kernels…"
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(sub, color = theme.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("${pct.toInt()}%", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    }
+                    Box(
+                        Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                            .background(Color.White.copy(alpha = 0.10f))
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().clip(RoundedCornerShape(3.dp))
+                                .background(Brush.horizontalGradient(listOf(theme.accent, theme.secondary)))
+                        )
+                    }
+                }
+            }
+
+            result?.let { r ->
+                val sc = r.optInt("single_core_score", 0)
+                val mc = r.optInt("multi_core_score", 0)
+                val scale = r.optDouble("scaling_ratio", 1.0)
+                val mem = r.optInt("memory_score", 0)
+                val bw = r.optDouble("memory_bandwidth_gb_s", 0.0)
+                val lat = r.optDouble("memory_latency_ns", 0.0)
+                val gpu = r.optInt("gpu_score", 0)
+                val gflops = r.optDouble("gpu_gflops", 0.0)
+                val comp = r.optInt("composite_score", 0)
+                val cores = r.optInt("logical_cores", 0)
+                val elapsedMs = r.optLong("elapsed_ms", 0L)
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SysBenchTile("SINGLE-CORE", "$sc", "1T · ${r.optString("arch", "arm64")}", theme.accent, theme, Modifier.weight(1f))
+                    SysBenchTile("MULTI-CORE", "$mc", "${cores}T · ${"%.2f".format(scale)}x", theme.secondary, theme, Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SysBenchTile("MEMORY", "$mem", "${"%.1f".format(bw)} GB/s · ${"%.1f".format(lat)} ns", Color(0xFFF5BC47), theme, Modifier.weight(1f))
+                    SysBenchTile("GPU / COMPUTE", "$gpu", "${"%.1f".format(gflops)} GFLOP/s", Color(0xFF42DB8F), theme, Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Composite $comp · ${r.optString("gpu_backend", "FP32 Compute")}", color = theme.textSecondary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                    Text("${"%.2f".format(elapsedMs / 1000.0)}s", color = theme.textSecondary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                }
+
+                val subs = r.optJSONArray("subtests")
+                if (subs != null && subs.length() > 0) {
+                    var maxS = 1
+                    for (i in 0 until subs.length()) {
+                        maxS = maxOf(maxS, subs.getJSONObject(i).optInt("score", 1))
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (i in 0 until subs.length()) {
+                            val st = subs.getJSONObject(i)
+                            val stScore = st.optInt("score", 0)
+                            val cat = st.optString("category", "")
+                            val tint = when (cat) {
+                                "CPU Single" -> theme.accent
+                                "CPU Multi" -> theme.secondary
+                                "Memory" -> Color(0xFFF5BC47)
+                                else -> Color(0xFF42DB8F)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(st.optString("name", ""), color = theme.textPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text(
+                                        "${"%.1f".format(st.optDouble("metric_value", 0.0))} ${st.optString("metric_unit", "")} · $stScore",
+                                        color = tint,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.08f))) {
+                                    Box(Modifier.fillMaxWidth((stScore.toFloat() / maxS.toFloat()).coerceIn(0.03f, 1f)).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tint))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SysBenchTile(label: String, score: String, detail: String, tint: Color, theme: GlassTheme, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = if (theme.isLight) 0.45f else 0.06f))
+            .border(1.dp, tint.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(label, color = tint, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+        Text(score, color = theme.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1)
+        Text(detail, color = theme.textSecondary, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

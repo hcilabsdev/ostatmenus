@@ -64,10 +64,15 @@ final class OStatEngine: ObservableObject {
     @Published var triageReport: FirstFiveMinutesReport? = nil
     @Published var isRunningTriage: Bool = false
 
-    // Strictly on-demand Blackmagic-Style Disk Speed Test (0% idle overhead)
+    // Strictly on-demand Disk Speed Test (0% idle overhead)
     @Published var diskBenchResult: DiskBenchResult? = nil
     @Published var diskBenchProgress: DiskBenchProgress? = nil
     @Published var isRunningDiskBench: Bool = false
+
+    // Strictly on-demand System Performance Benchmark (CPU Single/Multi, Memory, Metal GPU Compute)
+    @Published var sysBenchResult: SysBenchResult? = nil
+    @Published var sysBenchProgress: SysBenchProgress? = nil
+    @Published var isRunningSysBench: Bool = false
 
     // Strictly on-demand iPerf3 Client & Optional Local Peer Server
     @Published var iperf3Result: Iperf3Result? = nil
@@ -298,7 +303,7 @@ final class OStatEngine: ObservableObject {
         }
     }
 
-    // MARK: - On-Demand Blackmagic-Style Disk Speed Test (0% idle overhead)
+    // MARK: - On-Demand Disk Speed Test (0% idle overhead)
 
     func runDiskSpeedTest(targetPath: String, mode: String, sizeMb: Int, blockKb: Int, directIo: Bool) {
         guard !isRunningDiskBench else { return }
@@ -352,6 +357,181 @@ final class OStatEngine: ObservableObject {
 
     func cancelDiskSpeedTest() {
         ostat_mobile_disk_bench_cancel()
+    }
+
+    // MARK: - On-Demand System Performance Benchmark (CPU Single/Multi, Memory, Native Metal GPU)
+
+    func runSystemBenchmark() {
+        guard !isRunningSysBench else { return }
+        isRunningSysBench = true
+        sysBenchProgress = SysBenchProgress(
+            running: true,
+            cancelled: false,
+            phase: "single_cpu",
+            subtest: "Warming up compute kernels…",
+            pct: 2.0,
+            elapsed_secs: 0.0,
+            single_core_score: nil,
+            multi_core_score: nil,
+            memory_score: nil,
+            gpu_score: nil,
+            memory_bandwidth_gb_s: nil,
+            gpu_gflops: nil
+        )
+        let pollTask = Task.detached(priority: .utility) { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                if let pPtr = ostat_mobile_sys_bench_progress_json() {
+                    let s = String(cString: pPtr)
+                    ostat_mobile_free_string(pPtr)
+                    if let d = s.data(using: .utf8),
+                       let p = try? JSONDecoder().decode(SysBenchProgress.self, from: d) {
+                        guard let engine = self else { break }
+                        await MainActor.run {
+                            engine.sysBenchProgress = p
+                        }
+                    }
+                }
+            }
+        }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let rustDecoded: SysBenchResult? = {
+                guard let rawPtr = ostat_mobile_sys_bench_json() else { return nil }
+                defer { ostat_mobile_free_string(rawPtr) }
+                guard let data = String(cString: rawPtr).data(using: .utf8) else { return nil }
+                return try? JSONDecoder().decode(SysBenchResult.self, from: data)
+            }()
+            pollTask.cancel()
+
+            // Upgrade GPU Compute score with real native Metal GPU Compute Shader when available!
+            var finalRes = rustDecoded
+            if let base = rustDecoded, !base.cancelled {
+                if let metalRes = Self.runNativeMetalGpuCompute() {
+                    let newGpuScore = metalRes.score
+                    let newComposite = Int(
+                        exp(
+                            (log(Double(max(1, base.single_core_score)))
+                                + log(Double(max(1, base.multi_core_score)))
+                                + log(Double(max(1, base.memory_score)))
+                                + log(Double(max(1, newGpuScore)))) / 4.0
+                        ).rounded()
+                    )
+                    let newGrade: String
+                    if newComposite >= 6500 { newGrade = "S+" }
+                    else if newComposite >= 4200 { newGrade = "S" }
+                    else if newComposite >= 2800 { newGrade = "A+" }
+                    else if newComposite >= 1800 { newGrade = "A" }
+                    else if newComposite >= 1100 { newGrade = "B" }
+                    else { newGrade = "C" }
+
+                    var subs = base.subtests.filter { $0.category != "GPU Compute" }
+                    subs.append(SysBenchSubtest(
+                        category: "GPU Compute",
+                        name: "Metal FP32 FMA Shader",
+                        score: newGpuScore,
+                        metric_value: (metalRes.gflops * 10.0).rounded() / 10.0,
+                        metric_unit: "GFLOP/s",
+                        elapsed_ms: metalRes.elapsedMs
+                    ))
+                    finalRes = SysBenchResult(
+                        single_core_score: base.single_core_score,
+                        multi_core_score: base.multi_core_score,
+                        scaling_ratio: base.scaling_ratio,
+                        memory_score: base.memory_score,
+                        memory_bandwidth_gb_s: base.memory_bandwidth_gb_s,
+                        memory_latency_ns: base.memory_latency_ns,
+                        gpu_score: newGpuScore,
+                        gpu_gflops: (metalRes.gflops * 10.0).rounded() / 10.0,
+                        gpu_backend: "Metal Compute (\(metalRes.gpuName))",
+                        composite_score: newComposite,
+                        grade: newGrade,
+                        logical_cores: base.logical_cores,
+                        arch: base.arch,
+                        os: base.os,
+                        elapsed_ms: base.elapsed_ms + metalRes.elapsedMs,
+                        cancelled: false,
+                        subtests: subs
+                    )
+                }
+            }
+
+            guard let engine = self else { return }
+            await MainActor.run {
+                if let finalRes {
+                    engine.sysBenchResult = finalRes
+                }
+                engine.isRunningSysBench = false
+            }
+        }
+    }
+
+    func cancelSystemBenchmark() {
+        ostat_mobile_sys_bench_cancel()
+    }
+
+    private nonisolated static func runNativeMetalGpuCompute() -> (gflops: Double, score: Int, elapsedMs: UInt64, gpuName: String)? {
+        #if canImport(Metal) && !os(watchOS)
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue()
+        else { return nil }
+
+        let shaderSource = """
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void ostat_fma_bench(device float4 *out [[buffer(0)]], uint id [[thread_position_in_grid]]) {
+            float4 a = float4(1.0001f + float(id & 255) * 0.0001f, 0.9997f, 1.0003f, 0.9993f);
+            float4 b = float4(0.9999f, 1.0002f, 0.9998f, 1.0001f);
+            float4 c = float4(1.00001f, -0.00001f, 1.00002f, -0.00002f);
+            for (int i = 0; i < 1024; i++) {
+                a = fma(a, b, c);
+                b = fma(b, c, a);
+            }
+            out[id] = a + b;
+        }
+        """
+        guard let lib = try? device.makeLibrary(source: shaderSource, options: nil),
+              let fn = lib.makeFunction(name: "ostat_fma_bench"),
+              let pipeline = try? device.makeComputePipelineState(function: fn)
+        else { return nil }
+
+        let threads = 524_288
+        let bufLen = threads * MemoryLayout<SIMD4<Float>>.stride
+        guard let outBuf = device.makeBuffer(length: bufLen, options: .storageModeShared) else { return nil }
+        let tgW = min(pipeline.maxTotalThreadsPerThreadgroup, 256)
+        let gridSize = MTLSize(width: threads, height: 1, depth: 1)
+        let tgSize = MTLSize(width: tgW, height: 1, depth: 1)
+
+        // Warm-up dispatch
+        if let warmCb = queue.makeCommandBuffer(), let enc = warmCb.makeComputeCommandEncoder() {
+            enc.setComputePipelineState(pipeline)
+            enc.setBuffer(outBuf, offset: 0, index: 0)
+            enc.dispatchThreads(gridSize, threadsPerThreadgroup: tgSize)
+            enc.endEncoding()
+            warmCb.commit()
+            warmCb.waitUntilCompleted()
+        }
+
+        // Timed 4-pass Metal compute run (4 * 524,288 * 1024 * 16 FLOPs = 34.36 GFLOPs)
+        let passes = 4
+        let t0 = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<passes {
+            guard let cb = queue.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder() else { continue }
+            enc.setComputePipelineState(pipeline)
+            enc.setBuffer(outBuf, offset: 0, index: 0)
+            enc.dispatchThreads(gridSize, threadsPerThreadgroup: tgSize)
+            enc.endEncoding()
+            cb.commit()
+            cb.waitUntilCompleted()
+        }
+        let dt = max(0.001, CFAbsoluteTimeGetCurrent() - t0)
+        let totalFlops = Double(passes) * Double(threads) * 1024.0 * 16.0
+        let gflops = totalFlops / (dt * 1_000_000_000.0)
+        // Reference baseline: 50 GFLOP/s = 1000 pts (matches Rust core GPU baseline)
+        let score = min(500_000, max(50, Int(((gflops / 50.0) * 1000.0).rounded())))
+        return (gflops, score, UInt64(dt * 1000.0), device.name)
+        #else
+        return nil
+        #endif
     }
 
     // MARK: - On-Demand iPerf3 Client & Local Peer Server

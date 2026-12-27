@@ -130,6 +130,7 @@ enum AsyncPayload {
     SpeedTest(ostat_core::net_analyzer::SpeedTestResult),
     Iperf3(ostat_core::iperf3::Iperf3Result),
     DiskBench(ostat_core::disk_bench::DiskBenchResult),
+    SysBench(ostat_core::sys_bench::SysBenchResult),
     Triage(ostat_core::triage::FirstFiveMinutesReport),
     SpaceMap {
         result: ostat_core::storage_map::SpaceMapSnapshot,
@@ -176,6 +177,7 @@ impl PanelUiState {
             || self.busy_speed
             || self.busy_iperf3
             || self.busy_disk_bench
+            || self.busy_sys_bench
             || self.busy_triage
             || self.busy_spacemap
             || self.busy_inspector
@@ -273,6 +275,10 @@ fn apply_async_payload(ui: &mut PanelUiState, payload: AsyncPayload) {
         AsyncPayload::DiskBench(res) => {
             ui.disk_bench_result = Some(res);
             ui.busy_disk_bench = false;
+        }
+        AsyncPayload::SysBench(res) => {
+            ui.sys_bench_result = Some(res);
+            ui.busy_sys_bench = false;
         }
         AsyncPayload::Triage(rep) => {
             ui.triage_report = Some(rep);
@@ -1636,6 +1642,7 @@ fn detach_current_popover(offset: (f64, f64), order_front: bool) -> Option<u64> 
             disk_bench_size_idx: st.popover.ui.disk_bench_size_idx,
             disk_bench_direct_io: st.popover.ui.disk_bench_direct_io,
             disk_bench_result: st.popover.ui.disk_bench_result.clone(),
+            sys_bench_result: st.popover.ui.sys_bench_result.clone(),
             hover_pos: None,
             copied_toast: None,
             fan_status: st.popover.ui.fan_status.clone(),
@@ -3138,6 +3145,28 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     AsyncPayload::DiskBench(ostat_core::disk_bench::run_disk_bench(bcfg))
                 });
             }
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::RunSysBench => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(ui) = ui {
+                        ui.busy_sys_bench = true;
+                    }
+                }
+            });
+            spawn_bg(detached_id, move || {
+                AsyncPayload::SysBench(ostat_core::sys_bench::run_sys_benchmark())
+            });
+            if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
+        }
+        UiAction::CancelSysBench => {
+            ostat_core::sys_bench::cancel_sys_benchmark();
             if let Some(id) = detached_id { need_detached = Some(id); } else { need_popover = true; }
         }
         UiAction::SelectProcSort(idx) => {

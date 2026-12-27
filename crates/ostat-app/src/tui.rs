@@ -2183,7 +2183,7 @@ mod tests {
             assert!(g_tr.to_ansi().contains("uptime"));
             st.show_insights = false;
 
-            // 2b. Disk Speed Test (Blackmagic-style) overlay
+            // 2b. Disk Speed Test overlay
             st.show_disk_bench = true;
             let g_db = render_frame(w, h, &snap, &collector.history, None, &st);
             assert!(g_db.to_ansi().contains("DISK SPEED TEST"));

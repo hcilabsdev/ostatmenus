@@ -16,6 +16,7 @@ pub mod inspector;
 pub mod iperf3;
 pub mod net_analyzer;
 pub mod storage_map;
+pub mod sys_bench;
 pub mod triage;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod linux;

@@ -789,6 +789,7 @@ enum WinAsyncPayload {
     SpeedTest(ostat_core::net_analyzer::SpeedTestResult),
     Iperf3(ostat_core::iperf3::Iperf3Result),
     DiskBench(ostat_core::disk_bench::DiskBenchResult),
+    SysBench(ostat_core::sys_bench::SysBenchResult),
     Triage(ostat_core::triage::FirstFiveMinutesReport),
     SpaceMap {
         result: ostat_core::storage_map::SpaceMapSnapshot,
@@ -813,6 +814,7 @@ fn win_ui_any_busy(ui: &PanelUiState) -> bool {
         || ui.busy_speed
         || ui.busy_iperf3
         || ui.busy_disk_bench
+        || ui.busy_sys_bench
         || ui.busy_triage
         || ui.busy_spacemap
         || ui.busy_inspector
@@ -834,6 +836,7 @@ fn apply_win_async_payload(ui: &mut PanelUiState, payload: WinAsyncPayload) {
         WinAsyncPayload::SpeedTest(r) => { ui.speed_test = Some(r); ui.busy_speed = false; }
         WinAsyncPayload::Iperf3(r) => { ui.iperf3_result = Some(r); ui.busy_iperf3 = false; }
         WinAsyncPayload::DiskBench(r) => { ui.disk_bench_result = Some(r); ui.busy_disk_bench = false; }
+        WinAsyncPayload::SysBench(r) => { ui.sys_bench_result = Some(r); ui.busy_sys_bench = false; }
         WinAsyncPayload::Triage(r) => { ui.triage_report = Some(r); ui.busy_triage = false; }
         WinAsyncPayload::SpaceMap { result, push_target, reset_stack } => {
             if let Some(target) = push_target {
@@ -2308,6 +2311,20 @@ impl WinAppState {
                         WinAsyncPayload::DiskBench(ostat_core::disk_bench::run_disk_bench(cfg))
                     });
                 }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
+            UiAction::RunSysBench => {
+                let ui = if let Some(k) = detached_key { self.detached.get_mut(&k).map(|dw| &mut dw.ui) } else { Some(&mut self.pop_ui) };
+                if let Some(ui) = ui {
+                    ui.busy_sys_bench = true;
+                }
+                self.spawn_bg(detached_key, move || {
+                    WinAsyncPayload::SysBench(ostat_core::sys_bench::run_sys_benchmark())
+                });
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
+            UiAction::CancelSysBench => {
+                ostat_core::sys_bench::cancel_sys_benchmark();
                 if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
             }
             UiAction::SelectProcSort(s) => {

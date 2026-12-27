@@ -168,7 +168,7 @@ pub fn render_settings_window(
     c.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 16.0, 1.0, pal.border);
     c.line(18.0, h - 1.0, w - 18.0, h - 1.0, 1.0, pal.specular);
 
-    // Pane 1: Translucent Glass Left Icon Rail (58pt wide — exact iStat Menus 7 layout!)
+    // Pane 1: Translucent Glass Left Icon Rail (58pt wide)
     let rail_w = 58.0;
     let rail_bg = if pal.is_light {
         Rgba(0.88, 0.91, 0.97, 0.36)
@@ -439,7 +439,7 @@ fn draw_module_studio_page(
         }
     }
 
-    // True iStat-style Graphical `+` Token Context Menu Popover (Screenshots 2–6!)
+    // Graphical `+` Token Context Menu Popover
     if ui.token_picker_open {
         draw_token_picker_popover(c, hits, ui, cfg, snap, hist, pal, mod_id, plus_rect, w);
     }

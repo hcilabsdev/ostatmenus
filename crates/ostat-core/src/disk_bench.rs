@@ -1,4 +1,4 @@
-//! On-Demand Cross-Platform Disk Speed Test Engine (Blackmagic Disk Speed Test inspired).
+//! On-Demand Cross-Platform Disk Speed Test Engine.
 //!
 //! Supports:
 //! - Target volume / mount-point selection (with automatic writable directory resolution)
@@ -6,7 +6,7 @@
 //! - Configurable payload size (`64..=4096` MB) and block size (`4..=4096` KB)
 //! - OS page-cache bypass where supported (`F_NOCACHE` on macOS/iOS, `sync_all()` flush everywhere)
 //! - Live progress polling & cooperative cancellation via global atomics
-//! - Read/Write MB/s, IOPS, avg/p95 latency (ms), and Blackmagic-style video/workload readiness badges
+//! - Read/Write MB/s, IOPS, avg/p95 latency (ms), and video/workload readiness badges
 //! - Guaranteed cleanup of temporary benchmark file on completion, error, or cancellation.
 
 use std::fs::{self, File, OpenOptions};
@@ -218,7 +218,7 @@ fn fill_incompressible(buf: &mut [u8], seed: u64) {
     }
 }
 
-/// Blackmagic Disk Speed Test "Will It Work?" compatibility matrix (in MB/s).
+/// Disk Speed Test "Will It Work?" video/workload compatibility matrix (in MB/s).
 fn build_video_formats(write_mb_s: f64, read_mb_s: f64) -> Vec<VideoFormatVerdict> {
     let specs: [(&str, f64); 6] = [
         ("1080p60 ProRes 422", 37.0),
@@ -265,7 +265,7 @@ impl Drop for TempFileGuard {
     }
 }
 
-/// Runs the on-demand Blackmagic-style Disk Speed Test synchronously (call from background thread).
+/// Runs the on-demand Disk Speed Test synchronously (call from background thread).
 pub fn run_disk_bench(mut cfg: DiskBenchConfig) -> DiskBenchResult {
     let t_start = Instant::now();
     BENCH_CANCEL.store(false, Ordering::SeqCst);

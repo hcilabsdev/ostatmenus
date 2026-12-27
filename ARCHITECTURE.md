@@ -1,6 +1,6 @@
 # OStatMenus — Multi-OS Architecture
 
-OStatMenus is a clean-room, **100% pure-Rust**, multi-operating system Liquid Glass system monitor inspired by iStat Menus, supporting **macOS**, **Linux (GNOME Shell 45–48)**, and **Windows 11**.
+OpenStatMenus is a clean-room, **100% pure-Rust**, multi-operating system Liquid Glass system monitor supporting **macOS**, **Linux (GNOME Shell 45–48)**, **Windows 11**, **Apple mobile/spatial/wearable**, and **Android/Wear OS**.
 
 ---
 

@@ -25,6 +25,9 @@ object OStatBridge {
     @JvmStatic external fun nativeDiskBenchJson(targetPath: String, mode: String, sizeMb: Int, blockKb: Int, directIo: Boolean): String
     @JvmStatic external fun nativeDiskBenchProgressJson(): String
     @JvmStatic external fun nativeDiskBenchCancel()
+    @JvmStatic external fun nativeSysBenchJson(): String
+    @JvmStatic external fun nativeSysBenchProgressJson(): String
+    @JvmStatic external fun nativeSysBenchCancel()
     @JvmStatic external fun nativeEditionJson(): String
 
     fun safeInit(dbPath: String) {
@@ -82,6 +85,22 @@ object OStatBridge {
     fun safeDiskBenchCancel() {
         if (loaded) {
             try { nativeDiskBenchCancel() } catch (_: Throwable) {}
+        }
+    }
+
+    fun safeSysBenchJson(): String? {
+        if (!loaded) return null
+        return try { nativeSysBenchJson() } catch (_: Throwable) { null }
+    }
+
+    fun safeSysBenchProgressJson(): String? {
+        if (!loaded) return null
+        return try { nativeSysBenchProgressJson() } catch (_: Throwable) { null }
+    }
+
+    fun safeSysBenchCancel() {
+        if (loaded) {
+            try { nativeSysBenchCancel() } catch (_: Throwable) {}
         }
     }
 }

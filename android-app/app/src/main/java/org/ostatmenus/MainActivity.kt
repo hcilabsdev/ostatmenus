@@ -754,6 +754,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                         Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             CpuGlassCard(telemetry, theme, timeframe, { timeframe = it })
                             PerCoreGlassCard(telemetry, theme)
+                            SystemBenchmarkGlassCard(theme)
                             FirstFiveMinutesTriageCard(theme)
                         }
                         Box(Modifier.weight(0.9f)) {
@@ -767,6 +768,7 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
                     ) {
                         CpuGlassCard(telemetry, theme, timeframe, { timeframe = it })
                         PerCoreGlassCard(telemetry, theme)
+                        SystemBenchmarkGlassCard(theme)
                         FirstFiveMinutesTriageCard(theme)
                         ActivityMonitorGlassCard(telemetry, theme)
                     }

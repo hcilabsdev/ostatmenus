@@ -529,7 +529,8 @@ struct ModuleDetailView: View {
                 ForEach([
                     (0, "Overview", "cpu"),
                     (1, "Activity", "list.bullet.rectangle.portrait"),
-                    (2, "5-Min Triage", "stethoscope"),
+                    (2, "Triage", "stethoscope"),
+                    (3, "Bench", "gauge.with.dots.needle.67percent"),
                 ], id: \.0) { idx, title, icon in
                     let active = cpuSubTab == idx
                     Button {
@@ -540,17 +541,17 @@ struct ModuleDetailView: View {
                             engine.runFirstFiveMinutesTriage()
                         }
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 4) {
                             Image(systemName: icon)
                                 .font(.system(size: 11, weight: .semibold))
                             Text(title)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11.5, weight: .semibold))
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                                .minimumScaleFactor(0.75)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 5)
                         .background(
                             Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
                         )
@@ -569,6 +570,8 @@ struct ModuleDetailView: View {
                 activityMonitorSection
             } else if cpuSubTab == 2 {
                 firstFiveMinutesTriageCard
+            } else if cpuSubTab == 3 {
+                systemBenchmarkSection
             } else {
                 #if os(tvOS)
                 HStack(alignment: .top, spacing: 24) {
@@ -1070,7 +1073,206 @@ struct ModuleDetailView: View {
         #endif
     }
 
-    // MARK: Blackmagic-Style Disk Speed Test Section
+    // MARK: System Performance Benchmark (CPU Single/Multi, Memory, Native Metal GPU)
+
+    private var systemBenchmarkSection: some View {
+        let t = engine.theme
+        let running = engine.isRunningSysBench
+        let prog = engine.sysBenchProgress
+        let res = engine.sysBenchResult
+
+        return VStack(spacing: 14) {
+            GlassCard(
+                theme: t,
+                title: "Compute Benchmark",
+                trailing: running ? "Running" : (res != nil ? "Grade \(res!.grade)" : "On-Demand")
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Deterministic Single-Core CPU, Multi-Core CPU, STREAM Memory Bandwidth & Latency, and Native Metal GPU Compute workloads.")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(t.secondaryText)
+
+                    Button {
+                        if running {
+                            engine.cancelSystemBenchmark()
+                        } else {
+                            engine.runSystemBenchmark()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if running {
+                                ProgressView().controlSize(.small).tint(.white)
+                                Text("Stop Benchmark")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .lineLimit(1)
+                            } else {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 12, weight: .bold))
+                                Text(res == nil ? "Run Performance Benchmark" : "Re-Run Performance Benchmark")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(
+                            Capsule().fill(running ? Color(red: 0.92, green: 0.30, blue: 0.42) : t.accent)
+                        )
+                        .foregroundStyle(.white)
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: running ? Color(red: 0.92, green: 0.30, blue: 0.42) : t.accent, cornerRadius: 20, focusScale: 1.02))
+                    .tvGlassFocusClean()
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+
+                    if running, let p = prog {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(p.subtest.isEmpty ? p.phase.uppercased() : p.subtest)
+                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(t.accent)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(String(format: "%.0f%%", p.pct))
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(t.primaryText)
+                            }
+                            GeometryReader { g in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.white.opacity(0.10))
+                                    Capsule()
+                                        .fill(LinearGradient(colors: [t.accent, t.secondary], startPoint: .leading, endPoint: .trailing))
+                                        .frame(width: max(8, g.size.width * CGFloat(min(1.0, max(0.02, p.pct / 100.0)))))
+                                }
+                            }
+                            .frame(height: 6)
+                        }
+                    }
+                }
+            }
+
+            if let r = res {
+                GlassCard(
+                    theme: t,
+                    title: "Composite Score · \(r.composite_score)",
+                    trailing: "Grade \(r.grade)"
+                ) {
+                    let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+                    LazyVGrid(columns: cols, spacing: 10) {
+                        benchScoreTile(
+                            label: "SINGLE-CORE",
+                            score: "\(r.single_core_score)",
+                            detail: "\(r.arch) · 1T",
+                            tint: t.accent
+                        )
+                        benchScoreTile(
+                            label: "MULTI-CORE",
+                            score: "\(r.multi_core_score)",
+                            detail: String(format: "%dT · %.2fx scale", r.logical_cores, r.scaling_ratio),
+                            tint: t.secondary
+                        )
+                        benchScoreTile(
+                            label: "MEMORY",
+                            score: "\(r.memory_score)",
+                            detail: String(format: "%.1f GB/s · %.1f ns", r.memory_bandwidth_gb_s, r.memory_latency_ns),
+                            tint: Color(red: 0.99, green: 0.74, blue: 0.28)
+                        )
+                        benchScoreTile(
+                            label: "GPU COMPUTE",
+                            score: "\(r.gpu_score)",
+                            detail: r.gpu_gflops >= 1000
+                                ? String(format: "%.2f TFLOP/s", r.gpu_gflops / 1000.0)
+                                : String(format: "%.1f GFLOP/s", r.gpu_gflops),
+                            tint: Color(red: 0.26, green: 0.86, blue: 0.56)
+                        )
+                    }
+                    HStack {
+                        Text(r.gpu_backend)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(t.secondaryText)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(String(format: "%.2fs total", Double(r.elapsed_ms) / 1000.0))
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(t.secondaryText)
+                    }
+                    .padding(.top, 4)
+                }
+
+                GlassCard(theme: t, title: "Workload Breakdown", trailing: "\(r.subtests.count) kernels") {
+                    let maxScore = Double(r.subtests.map(\.score).max() ?? 1000)
+                    VStack(spacing: 8) {
+                        ForEach(r.subtests) { st in
+                            let tint: Color = st.category == "CPU Single"
+                                ? t.accent
+                                : (st.category == "CPU Multi"
+                                    ? t.secondary
+                                    : (st.category == "Memory"
+                                        ? Color(red: 0.99, green: 0.74, blue: 0.28)
+                                        : Color(red: 0.26, green: 0.86, blue: 0.56)))
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(st.name)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(t.primaryText)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(String(format: "%.1f %@", st.metric_value, st.metric_unit))
+                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(t.secondaryText)
+                                    Text("\(st.score)")
+                                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(tint)
+                                        .frame(minWidth: 48, alignment: .trailing)
+                                }
+                                GeometryReader { g in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.white.opacity(0.08))
+                                        Capsule()
+                                            .fill(tint)
+                                            .frame(width: max(6, g.size.width * CGFloat(min(1.0, Double(st.score) / max(1.0, maxScore)))))
+                                    }
+                                }
+                                .frame(height: 5)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func benchScoreTile(label: String, score: String, detail: String, tint: Color) -> some View {
+        let t = engine.theme
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+                .foregroundStyle(tint)
+            Text(score)
+                .font(.system(size: 24, weight: .bold, design: .monospaced))
+                .foregroundStyle(t.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(detail)
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(t.secondaryText)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(t.isLight ? 0.45 : 0.06))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(tint.opacity(0.28), lineWidth: 1)
+                )
+        )
+    }
+
+    // MARK: Disk Speed Test Section
 
     private var diskSpeedTestSection: some View {
         let vols = engine.snapshot?.disks.volumes ?? []
@@ -1086,7 +1288,7 @@ struct ModuleDetailView: View {
         return VStack(spacing: 14) {
             GlassCard(
                 theme: engine.theme,
-                title: "Disk Speed Test · Blackmagic Style",
+                title: "Disk Speed Test · Storage Benchmark",
                 trailing: engine.isRunningDiskBench ? "\(Int(prog?.pct ?? 0))% \(prog?.phase ?? "")" : (res.map { "Grade \($0.grade)" } ?? "Ready")
             ) {
                 VStack(alignment: .leading, spacing: 10) {

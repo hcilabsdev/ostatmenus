@@ -175,7 +175,7 @@ fn run_export_previews(dir: &str) {
         println!("Saved {} ({:.0}x{:.0}pt @2x)", path.display(), p.width, p.height);
     }
 
-    // Blackmagic Disk Speed Test preview (live busy progress bar + dual speedometer gauges)
+    // Disk Speed Test preview (live busy progress bar + dual speedometer gauges)
     let mut db_ui = PanelUiState::default();
     db_ui.disk_tab = 3;
     db_ui.busy_disk_bench = true;
@@ -486,6 +486,32 @@ fn main() {
                 println!("{}\n", rep.summary);
                 for c in &rep.checks {
                     println!("  [{:>2}] [{:<7}] {:<18} {}", c.step, c.status, c.command, c.headline);
+                }
+            }
+        }
+        "sysbench" | "compute-bench" | "perf" => {
+            let json = args.iter().any(|a| a == "--json");
+            let res = ostat_core::sys_bench::run_sys_benchmark();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res).unwrap_or_else(|_| "{}".into()));
+            } else {
+                println!(
+                    "OpenStatMenus — System Performance Benchmark ({} · {} · {} logical cores)",
+                    res.os, res.arch, res.logical_cores
+                );
+                println!(
+                    "Composite: {} (Grade {})  |  Single-Core: {}  |  Multi-Core: {} ({:.2}x)",
+                    res.composite_score, res.grade, res.single_core_score, res.multi_core_score, res.scaling_ratio
+                );
+                println!(
+                    "Memory: {} ({:.1} GB/s · {:.1} ns)  |  GPU/Compute: {} ({:.1} GFLOP/s · {})",
+                    res.memory_score, res.memory_bandwidth_gb_s, res.memory_latency_ns, res.gpu_score, res.gpu_gflops, res.gpu_backend
+                );
+                for st in &res.subtests {
+                    println!(
+                        "  {:<12} {:<26} score {:>6}  ({:.1} {}, {} ms)",
+                        st.category, st.name, st.score, st.metric_value, st.metric_unit, st.elapsed_ms
+                    );
                 }
             }
         }

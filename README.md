@@ -5,12 +5,10 @@
 <h1 align="center">OpenStatMenus</h1>
 
 <p align="center">
-  <strong>A multi-operating system, 100% pure-Rust, fully free and open-source Liquid Glass system monitor inspired by iStat Menus.</strong>
+  <strong>A multi-operating system, 100% pure-Rust, fully free and open-source Liquid Glass system monitor.</strong>
 </p>
 
-OpenStatMenus brings real-time hardware telemetry, composable status bar widgets, interactive translucent Liquid Glass dashboards, hover-over-charts expanded history flyouts, detachable floating desktop widgets, a zero-dependency `btop`-style 24-bit Braille terminal console, and 30-day SQLite telemetry recording to **macOS**, **Windows 11**, **Linux (GNOME Shell 45–48)**, **Terminal / SSH (`btop` TUI)**, **iOS**, **iPadOS**, **tvOS (Apple TV 4K)**, **visionOS (Apple Vision Pro)**, **watchOS (Apple Watch)**, **Android (Phones & Pixel Tablet)**, and **Wear OS (Pixel Watch)**—with zero Electron, zero webviews, and zero proprietary runtime dependencies.
-
-> **Disclaimer:** OpenStatMenus is an independent, clean-room, open-source project inspired by iStat Menus. It is not affiliated with, endorsed by, or associated with Bjango Pty Ltd.
+OpenStatMenus brings real-time hardware telemetry, composable status bar widgets, interactive translucent Liquid Glass dashboards, click-to-expand history flyouts, detachable floating desktop widgets, a zero-dependency 24-bit Braille terminal console, and 30-day SQLite telemetry recording to **macOS**, **Windows 11**, **Linux (GNOME Shell 45–48)**, **Terminal / SSH (TUI)**, **iOS**, **iPadOS**, **tvOS (Apple TV 4K)**, **visionOS (Apple Vision Pro)**, **watchOS (Apple Watch)**, **Android (Phones & Pixel Tablet)**, and **Wear OS (Pixel Watch)**—with zero Electron, zero webviews, and zero proprietary runtime dependencies.
 
 ---
 
@@ -269,7 +267,8 @@ Run `OStatMenus.exe`—it launches in the upper-right corner of your desktop wit
 ostatmenus snapshot [--json]          # Print a live telemetry snapshot
 ostatmenus watch [--interval 2]       # Live terminal dashboard
 ostatmenus triage [--json]            # Netflix First-5-Minutes 10-step USE triage playbook
-ostatmenus bench [--mode random]      # Blackmagic-style disk speed test (Sequential/Random/Mixed)
+ostatmenus bench [--mode random]      # On-demand disk speed test (Sequential/Random/Mixed)
+ostatmenus sysbench [--json]          # On-demand CPU Single/Multi, Memory & GPU compute benchmark
 ostatmenus iperf3 <host> [-R] [-P 4]  # Pure-Rust iPerf3 client (or `--server` peer server on :5201)
 ostatmenus history [--limit 20]       # Inspect recorded SQLite history
 ostatmenus daemon [--interval 2]      # NDJSON telemetry stream (used by GNOME extension)
@@ -317,8 +316,8 @@ python3 scripts/system_regression_test.py --fast --verbose
   - Full headless, scriptable CLI & JSON-RPC / stdio **Model Context Protocol (MCP)** service that can be optionally enabled on desktop, Linux, and Power-edition devices so AI coding and ops agents (Antigravity, Cursor, JetSki, FlatCo, Claude Code, Codex, etc.) can directly query live telemetry, run the Netflix First-5-Minutes triage playbook, inspect open ports & file locks, run Disk Speed Tests, execute iPerf3 / Ping Pro / Traceroute / LAN scans, and diagnose bottlenecks programmatically.
 - **Peer-to-Peer Performance Mesh Network:**
   - Automatic LAN & VPN/Tailscale discovery of OpenStatMenus nodes across macOS, Linux, Windows, iOS, and Android to establish an opt-in peer-to-peer mesh where continuous or on-demand cross-node iPerf3 throughput, latency, jitter, and packet-loss heatmaps are measured between every pair of devices.
-- **Geekbench-Style Compute Benchmarks (Single-Core CPU, Multi-Core CPU & GPU Compute):**
-  - On-demand, reproducible compute benchmark suite covering Single-Core CPU, Multi-Core CPU, and GPU Compute (Metal / Vulkan / OpenCL) across real sub-workloads (AES/SHA crypto, compression, parsing, ray tracing, matrix/GEMM & ML inference, FFT/image filtering), calibrated with a geometric-mean reference baseline so users get directly comparable Single-Core, Multi-Core, and GPU scores alongside thermal/throttling curves.
+- **System Compute Benchmarks (Single-Core CPU, Multi-Core CPU, Memory Bandwidth & GPU Compute):**
+  - On-demand, reproducible compute benchmark suite covering Single-Core CPU, Multi-Core CPU, Memory Bandwidth/Latency, and GPU Compute (native Metal on Apple Silicon + multi-threaded FP32 compute kernels) across real sub-workloads (crypto/hashing, floating-point ray/matrix math, compression/sorting, STREAM memory triad & pointer-chase latency), calibrated with a geometric-mean reference baseline.
 
 ---
 

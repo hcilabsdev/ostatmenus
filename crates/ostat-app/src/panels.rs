@@ -118,6 +118,8 @@ pub enum UiAction {
     ToggleDiskBenchDirectIo,
     RunDiskBench,
     CancelDiskBench,
+    RunSysBench,
+    CancelSysBench,
     SelectProcSort(usize),
     RefreshInspector,
     RefreshInspectorElevated,
@@ -196,6 +198,7 @@ pub struct PanelUiState {
     pub busy_speed: bool,
     pub busy_iperf3: bool,
     pub busy_disk_bench: bool,
+    pub busy_sys_bench: bool,
     pub busy_triage: bool,
     pub busy_spacemap: bool,
     pub busy_inspector: bool,
@@ -224,6 +227,7 @@ pub struct PanelUiState {
     pub disk_bench_size_idx: usize, // 0=64MB, 1=256MB, 2=1GB
     pub disk_bench_direct_io: bool,
     pub disk_bench_result: Option<ostat_core::disk_bench::DiskBenchResult>,
+    pub sys_bench_result: Option<ostat_core::sys_bench::SysBenchResult>,
     pub hover_pos: Option<(f64, f64)>,
     pub copied_toast: Option<String>,
     pub fan_status: Option<String>,
@@ -269,6 +273,7 @@ impl Default for PanelUiState {
             busy_speed: false,
             busy_iperf3: false,
             busy_disk_bench: false,
+            busy_sys_bench: false,
             busy_triage: false,
             busy_spacemap: false,
             busy_inspector: false,
@@ -297,6 +302,7 @@ impl Default for PanelUiState {
             disk_bench_size_idx: 1,
             disk_bench_direct_io: true,
             disk_bench_result: None,
+            sys_bench_result: None,
             hover_pos: None,
             copied_toast: None,
             fan_status: None,
@@ -782,11 +788,188 @@ fn draw_cpu_tab_strip(
     y_top: f64,
 ) {
     c.draw_glass_card(10.0, y_top - 28.0, w - 20.0, 28.0, 9.0, pal.card_bg, pal.border, pal.specular);
-    let tw = (w - 20.0 - 20.0) / 3.0;
+    let tw = (w - 20.0 - 24.0) / 4.0;
     let py = y_top - 23.5;
     draw_pill_button(c, hits, ui, pal, CGRect::new(16.0, py, tw, 19.0), "Overview", ui.cpu_tab == 0, UiAction::SelectCpuTab(0));
     draw_pill_button(c, hits, ui, pal, CGRect::new(16.0 + tw + 4.0, py, tw, 19.0), "Activity", ui.cpu_tab == 1, UiAction::SelectCpuTab(1));
-    draw_pill_button(c, hits, ui, pal, CGRect::new(16.0 + (tw + 4.0) * 2.0, py, tw, 19.0), "5-Min Triage", ui.cpu_tab == 2, UiAction::SelectCpuTab(2));
+    draw_pill_button(c, hits, ui, pal, CGRect::new(16.0 + (tw + 4.0) * 2.0, py, tw, 19.0), "Triage", ui.cpu_tab == 2, UiAction::SelectCpuTab(2));
+    draw_pill_button(c, hits, ui, pal, CGRect::new(16.0 + (tw + 4.0) * 3.0, py, tw, 19.0), "Bench", ui.cpu_tab == 3, UiAction::SelectCpuTab(3));
+}
+
+fn render_cpu_sys_bench_panel(
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    tab_bar_h: f64,
+) -> Option<RenderedPanel> {
+    let prog = ostat_core::sys_bench::get_sys_bench_progress();
+    let running = ui.busy_sys_bench || prog.running;
+    let res = ui.sys_bench_result.as_ref();
+
+    let hdr_h = if running { 94.0 } else { 70.0 };
+    let grid_h = if res.is_some() { 142.0 } else { 0.0 };
+    let subs_n = res.map(|r| r.subtests.len()).unwrap_or(0);
+    let subs_h = if subs_n > 0 { 30.0 + subs_n as f64 * 22.0 + 8.0 } else { 0.0 };
+    let h = 12.0 + tab_bar_h + 6.0 + hdr_h
+        + if grid_h > 0.0 { 8.0 + grid_h } else { 0.0 }
+        + if subs_h > 0.0 { 8.0 + subs_h } else { 0.0 }
+        + 12.0 + 36.0;
+
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+
+    draw_cpu_tab_strip(&c, &mut hits, ui, pal, w, y);
+    y -= tab_bar_h + 6.0;
+
+    // 1. Header & Run/Stop control card
+    c.draw_glass_card(10.0, y - hdr_h, w - 20.0, hdr_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("COMPUTE BENCHMARK · CPU / MEM / GPU", 22.0, y - 17.0, 9.2, true, pal.accent);
+    if running {
+        draw_danger_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(w - 86.0, y - 24.0, 66.0, 19.0),
+            "■ Stop",
+            UiAction::CancelSysBench,
+        );
+    } else {
+        draw_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(w - 94.0, y - 24.0, 74.0, 19.0),
+            if res.is_some() { "▶ Re-Run" } else { "▶ Run" },
+            true,
+            UiAction::RunSysBench,
+        );
+    }
+    c.draw_text(
+        "Single/Multi CPU, STREAM Memory GB/s & ns, and FP32 Compute",
+        22.0,
+        y - 36.0,
+        9.4,
+        false,
+        pal.text_secondary,
+    );
+    if let Some(r) = res {
+        c.draw_mono(
+            &format!(
+                "Composite {} (Grade {}) · {}T {} · {:.2}s",
+                r.composite_score,
+                r.grade,
+                r.logical_cores,
+                r.arch,
+                r.elapsed_ms as f64 / 1000.0
+            ),
+            22.0,
+            y - 54.0,
+            9.6,
+            true,
+            pal.text_primary,
+        );
+    } else if !running {
+        c.draw_text(
+            "On-demand only (0% idle overhead). Click Run to benchmark.",
+            22.0,
+            y - 54.0,
+            9.4,
+            false,
+            pal.text_muted,
+        );
+    }
+    if running {
+        let lbl = if prog.subtest.is_empty() {
+            prog.phase.to_uppercase()
+        } else {
+            prog.subtest.clone()
+        };
+        c.draw_text(&trunc_label(&lbl, 34), 22.0, y - 58.0, 9.4, true, pal.accent);
+        c.draw_text_right(
+            &format!("{:.0}%", prog.pct),
+            w - 22.0,
+            y - 58.0,
+            9.6,
+            true,
+            true,
+            pal.text_primary,
+        );
+        let bar_w = w - 44.0;
+        c.fill_rounded_rect(22.0, y - 78.0, bar_w, 7.0, 3.5, Rgba(1.0, 1.0, 1.0, 0.10));
+        let fill_w = (bar_w * (prog.pct / 100.0).clamp(0.03, 1.0)).max(6.0);
+        c.fill_rounded_rect(22.0, y - 78.0, fill_w, 7.0, 3.5, pal.accent);
+    }
+    y -= hdr_h + 8.0;
+
+    // 2. 2x2 Hero Score Cards
+    if let Some(r) = res {
+        c.draw_glass_card(10.0, y - grid_h, w - 20.0, grid_h, 10.0, pal.card_bg, pal.border, pal.specular);
+        let cw = (w - 20.0 - 24.0 - 8.0) / 2.0;
+        let ch = 56.0;
+        let tiles: [(&str, String, String, Rgba); 4] = [
+            ("SINGLE-CORE", format!("{}", r.single_core_score), format!("1T · {}", r.arch), pal.accent),
+            ("MULTI-CORE", format!("{}", r.multi_core_score), format!("{}T · {:.2}x", r.logical_cores, r.scaling_ratio), pal.cpu_sys),
+            ("MEMORY", format!("{}", r.memory_score), format!("{:.1} GB/s · {:.1} ns", r.memory_bandwidth_gb_s, r.memory_latency_ns), pal.warn),
+            ("GPU / COMPUTE", format!("{}", r.gpu_score), format!("{:.1} GFLOP/s", r.gpu_gflops), pal.good),
+        ];
+        for (idx, (lbl, val, sub, tint)) in tiles.iter().enumerate() {
+            let col = (idx % 2) as f64;
+            let row = (idx / 2) as f64;
+            let tx = 22.0 + col * (cw + 8.0);
+            let ty = y - 12.0 - ch - row * (ch + 8.0);
+            c.fill_rounded_rect(tx, ty, cw, ch, 8.0, Rgba(1.0, 1.0, 1.0, 0.05));
+            c.stroke_rounded_rect(tx, ty, cw, ch, 8.0, 0.8, tint.with_alpha(0.35));
+            c.draw_text(lbl, tx + 9.0, ty + ch - 13.0, 8.2, true, *tint);
+            c.draw_mono(val, tx + 9.0, ty + ch - 33.0, 16.0, true, pal.text_primary);
+            c.draw_mono(&trunc_label(sub, 20), tx + 9.0, ty + 8.0, 8.5, false, pal.text_secondary);
+        }
+        y -= grid_h + 8.0;
+
+        // 3. Workload Breakdown Bars
+        if !r.subtests.is_empty() {
+            c.draw_glass_card(10.0, y - subs_h, w - 20.0, subs_h, 10.0, pal.card_bg, pal.border, pal.specular);
+            c.draw_text("WORKLOAD BREAKDOWN", 22.0, y - 16.0, 9.0, true, pal.text_muted);
+            c.draw_text_right(&trunc_label(&r.gpu_backend, 24), w - 22.0, y - 16.0, 8.6, false, true, pal.text_secondary);
+            let max_s = r.subtests.iter().map(|s| s.score).max().unwrap_or(1).max(1) as f64;
+            let mut sy = y - 34.0;
+            for st in &r.subtests {
+                let tint = match st.category.as_str() {
+                    "CPU Single" => pal.accent,
+                    "CPU Multi" => pal.cpu_sys,
+                    "Memory" => pal.warn,
+                    _ => pal.good,
+                };
+                c.draw_text(&trunc_label(&st.name, 22), 22.0, sy, 9.2, false, pal.text_primary);
+                c.draw_text_right(
+                    &format!("{:.1} {}  {}", st.metric_value, st.metric_unit, st.score),
+                    w - 22.0,
+                    sy,
+                    9.0,
+                    true,
+                    true,
+                    tint,
+                );
+                let bw = w - 44.0;
+                c.fill_rounded_rect(22.0, sy - 6.0, bw, 3.0, 1.5, Rgba(1.0, 1.0, 1.0, 0.08));
+                let fw = (bw * (st.score as f64 / max_s).clamp(0.03, 1.0)).max(4.0);
+                c.fill_rounded_rect(22.0, sy - 6.0, fw, 3.0, 1.5, tint);
+                sy -= 22.0;
+            }
+        }
+    }
+
+    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    Some(RenderedPanel {
+        image: c.finish()?,
+        hits,
+        flyouts: Vec::new(),
+        width: w,
+        height: h,
+    })
 }
 
 fn render_cpu_triage_panel(
@@ -1129,6 +1312,9 @@ fn render_cpu_panel(
     }
     if ui.cpu_tab == 2 {
         return render_cpu_triage_panel(snap, ui, pal, w, tab_bar_h);
+    }
+    if ui.cpu_tab == 3 {
+        return render_cpu_sys_bench_panel(ui, pal, w, tab_bar_h);
     }
 
     let proc_n = snap.processes.top_cpu.len().min(cfg.process_count.clamp(2, 6));
@@ -1602,9 +1788,9 @@ fn render_disk_bench_panel(
     draw_disk_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
-    // 1. Target Volume + Characteristics Card (Blackmagic Disk Speed Test controls)
+    // 1. Target Volume + Characteristics Card (Disk Speed Test controls)
     c.draw_glass_card(10.0, y - cfg_h, w - 20.0, cfg_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("DISK SPEED TEST · BLACKMAGIC STYLE", 22.0, y - 17.0, 9.2, true, pal.accent);
+    c.draw_text("DISK SPEED TEST · STORAGE BENCHMARK", 22.0, y - 17.0, 9.2, true, pal.accent);
     if running {
         draw_danger_pill_button(
             &c,
@@ -1691,7 +1877,7 @@ fn render_disk_bench_panel(
     );
     y -= cfg_h + 8.0;
 
-    // 2. Dual Blackmagic Speedometer Gauges Card (LIVE during run + completed summary!)
+    // 2. Dual Speedometer Gauges Card (LIVE during run + completed summary!)
     c.draw_glass_card(10.0, y - gauges_h, w - 20.0, gauges_h, 10.0, pal.card_bg, pal.border, pal.specular);
     let (w_mbs, r_mbs, w_iops, r_iops, p95, grade) = if running {
         (
