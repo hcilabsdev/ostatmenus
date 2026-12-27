@@ -147,8 +147,12 @@ git clone https://github.com/hcilabsdev/ostatmenus.git && cd ostatmenus
 ./scripts/bundle_app.sh && open OStatMenus.app
 ```
 
-### Linux (Ubuntu / Fedora / Arch + GNOME Shell 45–48)
+### Linux (Ubuntu / Fedora / Arch + GNOME Shell 45–48) & Any Rust Host
 ```bash
+# Option 1: Install CLI + Braille TUI + MCP server from Crates.io (macOS, Linux, Windows)
+cargo install ostat-app
+
+# Option 2: Install full Linux + GNOME Shell 45–48 top-bar extension from source
 git clone https://github.com/hcilabsdev/ostatmenus.git && cd ostatmenus
 ./scripts/install_gnome.sh
 ```
