@@ -31,12 +31,15 @@ if [[ "${1:-}" == "--store" ]]; then
     CARGO_FLAGS=(--no-default-features --features store)
 fi
 
-echo "==> Building libostat_mobile.so ($EDITION edition) for arm64-v8a (aarch64-linux-android)..."
+# Google Play 16 KB memory page size alignment requirement (Android 15/16+)
+export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
+
+echo "==> Building libostat_mobile.so ($EDITION edition, 16KB aligned) for arm64-v8a (aarch64-linux-android)..."
 CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android26-clang" \
     cargo build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"} --target aarch64-linux-android
 cp "$ROOT/target/aarch64-linux-android/release/libostat_mobile.so" "$JNI_DIR/arm64-v8a/libostat_mobile.so"
 
-echo "==> Building libostat_mobile.so ($EDITION edition) for x86_64 (x86_64-linux-android)..."
+echo "==> Building libostat_mobile.so ($EDITION edition, 16KB aligned) for x86_64 (x86_64-linux-android)..."
 CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$BIN/x86_64-linux-android26-clang" \
     cargo build --release --manifest-path "$ROOT/Cargo.toml" -p ostat-mobile ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"} --target x86_64-linux-android
 cp "$ROOT/target/x86_64-linux-android/release/libostat_mobile.so" "$JNI_DIR/x86_64/libostat_mobile.so"
