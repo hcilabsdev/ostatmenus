@@ -361,14 +361,22 @@ struct RootShellView: View {
                 }
                 .focusSection()
 
-                ModuleDetailView(engine: engine, module: selectedModule)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .focusSection()
+                ModuleDetailView(
+                    engine: engine,
+                    module: selectedModule,
+                    onSelectModule: { mod in
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            selectedModule = mod
+                        }
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .focusSection()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 76)
-        .padding(.vertical, 44)
+        .padding(.horizontal, 68)
+        .padding(.vertical, 36)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .preferredColorScheme(engine.theme.isLight ? .light : .dark)
     }

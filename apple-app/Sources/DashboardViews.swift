@@ -270,6 +270,7 @@ struct RangePillBar: View {
 struct ModuleDetailView: View {
     @ObservedObject var engine: OStatEngine
     let module: OStatModule
+    var onSelectModule: ((OStatModule) -> Void)? = nil
     @State private var networkSubTab: Int = 0 // 0 = Traffic, 1 = Info, 2 = LAN, 3 = Tools, 4 = Speed, 5 = Open Ports
     @State private var trafficSankeyMode: Int = 0 // 0 Hosts (Default), 1 Interfaces (Boot), 2 Live Rate
     @State private var lanSubMode: Int = 0 // 0 = Hosts, 1 = Bonjour, 2 = UPnP
@@ -320,32 +321,35 @@ struct ModuleDetailView: View {
     var body: some View {
         let t = engine.theme
         #if os(tvOS)
-        let stackSpacing: CGFloat = 24
-        let padH: CGFloat = 12
-        let padV: CGFloat = 12
-        #else
-        let stackSpacing: CGFloat = 14
-        let padH: CGFloat = 16
-        let padV: CGFloat = 16
-        #endif
-        ScrollView {
-            VStack(spacing: stackSpacing) {
-                switch module {
-                case .overview: overviewGrid
-                case .cpu: cpuSection
-                case .memory: memorySection
-                case .storage: storageSection
-                case .network: networkSection
-                case .thermal: thermalSection
-                case .power: powerSection
-                case .weather: weatherSection
-                case .astronomy: astronomySection
-                case .time: timeSection
-                case .settings: settingsSection
+        let stackSpacing: CGFloat = 20
+        let padH: CGFloat = 8
+        let padV: CGFloat = 6
+        Group {
+            if module == .overview {
+                tvOverviewCommandCenter
+                    .padding(.horizontal, padH)
+                    .padding(.vertical, padV)
+            } else {
+                ScrollView {
+                    VStack(spacing: stackSpacing) {
+                        switch module {
+                        case .overview: tvOverviewCommandCenter
+                        case .cpu: cpuSection
+                        case .memory: memorySection
+                        case .storage: storageSection
+                        case .network: networkSection
+                        case .thermal: thermalSection
+                        case .power: powerSection
+                        case .weather: weatherSection
+                        case .astronomy: astronomySection
+                        case .time: timeSection
+                        case .settings: settingsSection
+                        }
+                    }
+                    .padding(.horizontal, padH)
+                    .padding(.vertical, padV)
                 }
             }
-            .padding(.horizontal, padH)
-            .padding(.vertical, padV)
         }
         .foregroundStyle(t.primaryText)
         #if targetEnvironment(simulator)
@@ -361,7 +365,253 @@ struct ModuleDetailView: View {
             }
         }
         #endif
+        #else
+        ScrollView {
+            VStack(spacing: 14) {
+                switch module {
+                case .overview: overviewGrid
+                case .cpu: cpuSection
+                case .memory: memorySection
+                case .storage: storageSection
+                case .network: networkSection
+                case .thermal: thermalSection
+                case .power: powerSection
+                case .weather: weatherSection
+                case .astronomy: astronomySection
+                case .time: timeSection
+                case .settings: settingsSection
+                }
+            }
+            .padding(16)
+        }
+        .foregroundStyle(t.primaryText)
+        #endif
     }
+
+    #if os(tvOS)
+    /// Zero-scroll single-screen 3x2 Apple TV Living-Room Command Center.
+    /// Every tile is a Siri-Remote-focusable button that jumps directly to its detail screen.
+    private var tvOverviewCommandCenter: some View {
+        let s = engine.snapshot
+        let ins = s?.insights
+        let score = ins?.health_score ?? 100
+        let healthTint: Color = score >= 80
+            ? Color(red: 0.30, green: 0.86, blue: 0.56)
+            : (score >= 58 ? Color(red: 0.99, green: 0.78, blue: 0.28) : Color(red: 0.96, green: 0.36, blue: 0.48))
+        let cpuSeries = engine.selectedRange == .live ? engine.cpuHistory : engine.rangeCpuSeries
+        let netSeries = engine.selectedRange == .live ? engine.netHistory : engine.rangeNetSeries
+        let mem = s?.memory
+        let memTotal = Double(max(1, mem?.total_bytes ?? 1))
+        let memSegs: [(Double, Color)] = [
+            (Double(mem?.app_bytes ?? 0) / memTotal, engine.theme.accent),
+            (Double(mem?.wired_bytes ?? 0) / memTotal, engine.theme.secondary),
+            (Double(mem?.compressed_bytes ?? 0) / memTotal, Color(red: 0.96, green: 0.80, blue: 0.28)),
+            (Double(mem?.cached_files_bytes ?? 0) / memTotal, Color(red: 0.28, green: 0.84, blue: 0.64)),
+        ]
+        let vol = s?.disks.volumes.first
+        let thermTint: Color = engine.thermalFraction > 0.75 ? .red : (engine.thermalFraction > 0.45 ? .orange : Color(red: 0.32, green: 0.86, blue: 0.54))
+
+        return VStack(spacing: 22) {
+            // Row 1: Health · CPU & GPU · Memory
+            HStack(spacing: 22) {
+                tvOverviewTile(title: "System Health", trailing: ins?.grade ?? "Optimal", target: .cpu, subTab: 2) {
+                    HStack(spacing: 18) {
+                        RingGauge(
+                            fraction: Double(score) / 100.0,
+                            lineWidth: 12,
+                            tint: healthTint,
+                            track: Color.white.opacity(0.10),
+                            valueText: "\(score)",
+                            label: "HEALTH",
+                            textColor: engine.theme.primaryText
+                        )
+                        .frame(width: 110, height: 110)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(ins?.bottleneck ?? "Balanced")
+                                .font(.system(size: 21, weight: .bold))
+                                .foregroundStyle(engine.theme.primaryText)
+                                .lineLimit(1)
+                            Text(ins?.findings.first?.title ?? "All subsystems nominal")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(engine.theme.secondaryText)
+                                .lineLimit(2)
+                            Text("10-Step Triage →")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(engine.theme.accent)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                tvOverviewTile(title: "CPU & GPU", trailing: s.map { String(format: "%.0f%%", $0.cpu.total_pct) } ?? "--", target: .cpu, subTab: 0) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        StackedHistogramView(
+                            series: cpuSeries,
+                            userColor: engine.theme.accent,
+                            sysColor: engine.theme.secondary,
+                            maxBars: 36
+                        )
+                        .frame(height: 112)
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.28)))
+
+                        HStack(spacing: 14) {
+                            statDot("User", String(format: "%.0f%%", s?.cpu.user_pct ?? 0), engine.theme.accent)
+                            statDot("Sys", String(format: "%.0f%%", s?.cpu.system_pct ?? 0), engine.theme.secondary)
+                        }
+                    }
+                }
+
+                tvOverviewTile(title: "Memory", trailing: mem.map { String(format: "%.0f%%", $0.used_pct) } ?? "--", target: .memory, subTab: 0) {
+                    HStack(spacing: 16) {
+                        MultiSegmentRingView(
+                            segments: memSegs,
+                            lineWidth: 12,
+                            centerText: mem.map { String(format: "%.0f%%", $0.used_pct) } ?? "--",
+                            subtitle: mem?.pressure_level ?? "Normal",
+                            textColor: engine.theme.primaryText
+                        )
+                        .frame(width: 110, height: 110)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            statDot("App", OStatFmt.bytes(mem?.app_bytes ?? 0), engine.theme.accent)
+                            statDot("Wired", OStatFmt.bytes(mem?.wired_bytes ?? 0), engine.theme.secondary)
+                            statDot("Comp", OStatFmt.bytes(mem?.compressed_bytes ?? 0), Color(red: 0.96, green: 0.80, blue: 0.28))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .focusSection()
+
+            // Row 2: Storage · Network · Thermal & Weather
+            HStack(spacing: 22) {
+                tvOverviewTile(title: "Storage", trailing: vol?.fs_type ?? "APFS", target: .storage, subTab: 0) {
+                    HStack(spacing: 18) {
+                        RingGauge(
+                            fraction: (vol?.used_pct ?? 0) / 100.0,
+                            lineWidth: 12,
+                            tint: Color(red: 0.30, green: 0.84, blue: 0.64),
+                            track: Color.white.opacity(0.10),
+                            valueText: vol.map { String(format: "%.0f%%", $0.used_pct) } ?? "--",
+                            label: "USED",
+                            textColor: engine.theme.primaryText
+                        )
+                        .frame(width: 110, height: 110)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(vol.map { "\(OStatFmt.bytes($0.free_bytes)) Free" } ?? "--")
+                                .font(.system(size: 21, weight: .bold))
+                                .foregroundStyle(engine.theme.primaryText)
+                                .lineLimit(1)
+                            Text(vol.map { "of \(OStatFmt.bytes($0.total_bytes)) total" } ?? "")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(engine.theme.secondaryText)
+                            Text("Space Map & Speed Test →")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(Color(red: 0.30, green: 0.84, blue: 0.64))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                tvOverviewTile(title: "Network", trailing: s?.network.primary_interface ?? "en0", target: .network, subTab: 0) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("↓ \(OStatFmt.rate(s?.network.total_rx_bytes_per_sec ?? 0))")
+                                .font(.system(size: 19, weight: .bold, design: .monospaced))
+                                .foregroundStyle(engine.theme.accent)
+                            Spacer()
+                            Text("↑ \(OStatFmt.rate(s?.network.total_tx_bytes_per_sec ?? 0))")
+                                .font(.system(size: 19, weight: .bold, design: .monospaced))
+                                .foregroundStyle(engine.theme.secondary)
+                        }
+                        MirroredWaveformView(
+                            series: netSeries,
+                            topColor: engine.theme.accent,
+                            bottomColor: engine.theme.secondary,
+                            maxBars: 36
+                        )
+                        .frame(height: 100)
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.28)))
+                    }
+                }
+
+                tvOverviewTile(title: "Thermal & Weather", trailing: engine.thermalLabel, target: .thermal, subTab: 0) {
+                    HStack(spacing: 18) {
+                        RingGauge(
+                            fraction: engine.thermalFraction,
+                            lineWidth: 12,
+                            tint: thermTint,
+                            track: Color.white.opacity(0.10),
+                            valueText: String(format: "%.0f%%", engine.thermalFraction * 100),
+                            label: "THERM",
+                            textColor: engine.theme.primaryText
+                        )
+                        .frame(width: 110, height: 110)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            if engine.weather.available {
+                                Text("\(engine.weather.location) · \(OStatFmt.temp(engine.weather.tempC, fahrenheit: engine.fahrenheit))")
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundStyle(engine.theme.primaryText)
+                                    .lineLimit(1)
+                                Text(engine.weather.condition)
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                    .lineLimit(1)
+                            } else {
+                                Text("Thermal: \(engine.thermalLabel)")
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundStyle(engine.theme.primaryText)
+                            }
+                            Text("Uptime: \(OStatFmt.uptime(s?.cpu.uptime_secs ?? 0))")
+                                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(engine.theme.accent)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .focusSection()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func tvOverviewTile<Content: View>(
+        title: String,
+        trailing: String,
+        target: OStatModule,
+        subTab: Int,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        Button {
+            if target == .cpu { cpuSubTab = subTab }
+            if target == .storage { storageSubTab = subTab }
+            if target == .network { networkSubTab = subTab }
+            if target == .cpu && subTab == 2 && engine.triageReport == nil {
+                engine.runFirstFiveMinutesTriage()
+            }
+            onSelectModule?(target)
+        } label: {
+            GlassCard(theme: engine.theme, title: title, trailing: trailing) {
+                VStack(alignment: .leading, spacing: 0) {
+                    content()
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .ostatButtonStyle(cornerRadius: 24, focusScale: 1.03)
+    }
+    #endif
 
     // MARK: Overview (Responsive Multi-Column Grid for iPad/Vision Pro, Single Column for iPhone)
 
@@ -1865,6 +2115,174 @@ struct ModuleDetailView: View {
     @ViewBuilder
     private var spaceMapSection: some View {
         let sm = engine.spaceMap
+        #if os(tvOS)
+        HStack(alignment: .top, spacing: 22) {
+            // Left Column: Scan Controls + Squarified Treemap
+            VStack(spacing: 18) {
+                GlassCard(
+                    theme: engine.theme,
+                    title: "Space Map · On-Demand",
+                    trailing: sm.map { "\(OStatFmt.bytes($0.total_bytes)) · \($0.total_files) files" } ?? "Ready"
+                ) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 12) {
+                            if !engine.spaceNavStack.isEmpty {
+                                Button {
+                                    selectedTreemapRect = nil
+                                    engine.spaceMapGoUp()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "arrow.up.left")
+                                            .font(.system(size: 19, weight: .bold))
+                                        Text("Up")
+                                            .font(.system(size: 20, weight: .bold))
+                                    }
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 14)
+                                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                                    .foregroundStyle(engine.theme.primaryText)
+                                }
+                                .ostatButtonStyle()
+                            }
+
+                            Button {
+                                engine.runOnDemandSpaceMap(rootPath: sm?.root_path, pushNav: false)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    if engine.isScanningSpace {
+                                        ProgressView().tint(.white)
+                                    } else {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.system(size: 20, weight: .bold))
+                                    }
+                                    Text(engine.isScanningSpace ? "Scanning Storage…" : (sm == nil ? "Scan Storage" : "Rescan Storage"))
+                                        .font(.system(size: 21, weight: .bold))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(Capsule().fill(engine.theme.accent))
+                                .foregroundStyle(.white)
+                            }
+                            .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
+                        }
+                        .focusSection()
+
+                        if let sm {
+                            Text(sm.root_path)
+                                .font(.system(size: 15, design: .monospaced))
+                                .foregroundStyle(engine.theme.secondaryText)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                }
+
+                GlassCard(
+                    theme: engine.theme,
+                    title: "Storage Treemap",
+                    trailing: "Select folder →"
+                ) {
+                    SpaceTreemapView(
+                        rects: sm?.rects ?? [],
+                        theme: engine.theme,
+                        height: 310,
+                        selectedRect: $selectedTreemapRect,
+                        onOpenTile: { _ in }
+                    )
+
+                    if let cats = sm?.categories, !cats.isEmpty {
+                        HStack(spacing: 14) {
+                            ForEach(cats.prefix(5)) { cat in
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(StorageCategoryPalette.color(for: cat.label))
+                                        .frame(width: 9, height: 9)
+                                    Text("\(cat.label) \(OStatFmt.bytes(cat.bytes))")
+                                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(engine.theme.secondaryText)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            // Right Column: Siri-Remote Focusable Largest Files & Folders
+            GlassCard(
+                theme: engine.theme,
+                title: "Largest Files & Folders",
+                trailing: sm.map { "\($0.largest_items.count) items" } ?? "Run Scan"
+            ) {
+                if let items = sm?.largest_items, !items.isEmpty {
+                    let topMax = Double(max(1, items.first?.bytes ?? 1))
+                    VStack(spacing: 10) {
+                        ForEach(items.prefix(8)) { it in
+                            let col = StorageCategoryPalette.color(for: it.category)
+                            Button {
+                                if it.is_dir {
+                                    selectedTreemapRect = nil
+                                    engine.runOnDemandSpaceMap(rootPath: it.path, pushNav: true)
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: it.is_dir ? "folder.fill" : "doc.fill")
+                                            .font(.system(size: 17))
+                                            .foregroundStyle(col)
+                                        Text(it.name)
+                                            .font(.system(size: 18, weight: .semibold))
+                                            .foregroundStyle(engine.theme.primaryText)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(OStatFmt.bytes(it.bytes))
+                                            .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(engine.theme.primaryText)
+                                        if it.is_dir {
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 14, weight: .bold))
+                                                .foregroundStyle(engine.theme.secondaryText)
+                                        }
+                                    }
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule().fill(Color.white.opacity(0.10))
+                                            Capsule()
+                                                .fill(col)
+                                                .frame(width: max(6, geo.size.width * CGFloat(Double(it.bytes) / topMax)))
+                                        }
+                                    }
+                                    .frame(height: 6)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
+                            }
+                            .ostatButtonStyle(cornerRadius: 12, focusScale: 1.02)
+                        }
+                    }
+                    .focusSection()
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Press Scan Storage to map directory sizes on demand.")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(engine.theme.secondaryText)
+                        Text("0% background CPU overhead when idle.")
+                            .font(.system(size: 15, design: .monospaced))
+                            .foregroundStyle(engine.theme.accent)
+                    }
+                    .padding(.vertical, 20)
+                }
+            }
+            .frame(width: 560)
+        }
+        .onAppear {
+            if engine.spaceMap == nil && !engine.isScanningSpace {
+                engine.runOnDemandSpaceMap()
+            }
+        }
+        #else
         VStack(spacing: 14) {
             // 1. On-Demand Scan Summary + Controls (ZERO mid-word wrapping!)
             GlassCard(
@@ -2187,6 +2605,7 @@ struct ModuleDetailView: View {
                 }
             }
         }
+        #endif
     }
 
     #if !os(tvOS)

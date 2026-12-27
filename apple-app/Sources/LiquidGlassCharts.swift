@@ -731,10 +731,17 @@ struct SpaceTreemapView: View {
                 Image(systemName: "square.grid.3x3.topleft.filled")
                     .font(.system(size: 26))
                     .foregroundStyle(theme.secondaryText.opacity(0.65))
+                #if os(tvOS)
+                Text("Select Scan Storage to build an interactive storage treemap.")
+                    .font(.system(size: 18, weight: .medium))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(theme.secondaryText)
+                #else
                 Text("Tap Scan to build an interactive storage treemap.")
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(theme.secondaryText)
+                #endif
             }
             .frame(maxWidth: .infinity, minHeight: 160)
             .padding()
