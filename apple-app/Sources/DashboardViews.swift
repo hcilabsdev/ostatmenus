@@ -2156,8 +2156,8 @@ struct ModuleDetailView: View {
                                         Image(systemName: "arrow.clockwise")
                                             .font(.system(size: 20, weight: .bold))
                                     }
-                                    Text(engine.isScanningSpace ? "Scanning Storage…" : (sm == nil ? "Scan Storage" : "Rescan Storage"))
-                                        .font(.system(size: 21, weight: .bold))
+                                    Text(engine.isScanningSpace ? "Scanning…" : (sm == nil ? "Scan Storage" : "Rescan"))
+                                        .font(.system(size: 20, weight: .bold))
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 14)
@@ -2165,6 +2165,24 @@ struct ModuleDetailView: View {
                                 .foregroundStyle(.white)
                             }
                             .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
+
+                            let viewingBundle = sm?.root_path == Bundle.main.bundlePath
+                            Button {
+                                selectedTreemapRect = nil
+                                engine.runOnDemandSpaceMap(
+                                    rootPath: viewingBundle ? NSHomeDirectory() : Bundle.main.bundlePath,
+                                    pushNav: false
+                                )
+                            } label: {
+                                Text(viewingBundle ? "Container" : "App Bundle")
+                                    .font(.system(size: 18, weight: .bold))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 14)
+                                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                                    .foregroundStyle(engine.theme.primaryText)
+                            }
+                            .ostatButtonStyle()
                         }
                         .focusSection()
 
@@ -2181,7 +2199,7 @@ struct ModuleDetailView: View {
                 GlassCard(
                     theme: engine.theme,
                     title: "Storage Treemap",
-                    trailing: "Select folder →"
+                    trailing: sm.map { "\($0.rects.count) blocks · tvOS Sandbox" } ?? "tvOS Sandbox"
                 ) {
                     SpaceTreemapView(
                         rects: sm?.rects ?? [],
