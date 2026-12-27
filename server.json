@@ -11,29 +11,12 @@
   "websiteUrl": "https://github.com/hcilabsdev/ostatmenus",
   "packages": [
     {
-      "registryType": "cargo",
-      "identifier": "ostat-app",
-      "version": "0.3.2",
+      "registryType": "mcpb",
+      "identifier": "https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-macos-arm64.mcpb",
+      "fileSha256": "cdfeb2aa0b312383975a767f2eff0f7807b72e20783ef45022d755283f536589",
       "transport": {
         "type": "stdio"
-      },
-      "packageArguments": [
-        {
-          "type": "positional",
-          "value": "mcp",
-          "description": "Run OpenStatMenus in stdio MCP JSON-RPC 2.0 server mode"
-        },
-        {
-          "type": "named",
-          "name": "--redact",
-          "description": "Scrub local/public IPs, MACs, SSIDs, hostnames, and user home paths before sending to cloud LLMs"
-        },
-        {
-          "type": "named",
-          "name": "--read-only",
-          "description": "Disable active benchmarks and LAN/port scans (passive telemetry & triage only)"
-        }
-      ]
+      }
     }
   ]
 }
