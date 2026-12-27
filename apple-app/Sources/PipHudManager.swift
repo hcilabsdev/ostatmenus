@@ -94,8 +94,19 @@ final class PipHudManager: NSObject, ObservableObject {
         if let pip = pipController, pip.isPictureInPictureActive {
             pip.stopPictureInPicture()
         }
+        teardownController()
         isActive = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func teardownController() {
+        pipController?.delegate = nil
+        pipController = nil
+        displayLayer?.sampleBufferRenderer.flush(removingDisplayedImage: true)
+        displayLayer?.removeFromSuperlayer()
+        displayLayer = nil
+        hostView?.removeFromSuperview()
+        hostView = nil
     }
 
     private func ensureHostAndController() {
@@ -124,7 +135,8 @@ final class PipHudManager: NSObject, ObservableObject {
             let controller = AVPictureInPictureController(contentSource: contentSource)
             controller.delegate = self
             controller.requiresLinearPlayback = true
-            controller.canStartPictureInPictureAutomaticallyFromInline = true
+            // Strictly explicit-only: NEVER auto-start PiP when switching away from OpenStatMenus!
+            controller.canStartPictureInPictureAutomaticallyFromInline = false
             self.pipController = controller
         }
     }
@@ -517,6 +529,7 @@ extension PipHudManager: AVPictureInPictureControllerDelegate {
         Task { @MainActor in
             self.isActive = false
             self.stopRenderTimer()
+            self.teardownController()
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
@@ -526,6 +539,7 @@ extension PipHudManager: AVPictureInPictureControllerDelegate {
             self.isActive = false
             self.lastError = error.localizedDescription
             self.stopRenderTimer()
+            self.teardownController()
         }
     }
 
