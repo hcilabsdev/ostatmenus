@@ -15,6 +15,7 @@
   <meta name="twitter:description" content="Free, Apache 2.0, pure-Rust system monitor for macOS, Windows, Linux/GNOME, visionOS, iOS, Android, TUI, and AI Agents via MCP." />
   <meta name="twitter:image" content="https://hcilabsdev.github.io/ostatmenus/assets/screenshots/macos_studio.jpg" />
   <link rel="canonical" href="https://hcilabsdev.github.io/ostatmenus/" />
+  <link rel="alternate" type="text/markdown" href="llms.txt" title="LLM-readable summary" />
   <meta name="theme-color" content="#0a0e1a" />
   <link rel="icon" type="image/png" href="assets/ostatmenus-256.png" />
   <script type="application/ld+json">
@@ -39,8 +40,62 @@
       "name": "HCI Labs LLC",
       "url": "https://hcilabs.com"
     },
+    "sameAs": [
+      "https://github.com/hcilabsdev/ostatmenus",
+      "https://glama.ai/mcp/servers/@hcilabsdev/ostatmenus",
+      "https://community.chocolatey.org/packages/openstatmenus/0.3.2",
+      "https://crates.io/crates/ostat-app"
+    ],
     "description": "Free, Apache 2.0, pure-Rust system monitor with native Liquid Glass UIs across desktop, mobile, and spatial platforms, plus a 24-bit terminal TUI, network analyzer, storage treemap, compute/disk benchmarks, and a privacy-first MCP server.",
     "screenshot": "https://hcilabsdev.github.io/ostatmenus/assets/screenshots/macos_studio.jpg"
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What is OpenStatMenus?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "OpenStatMenus is a free, Apache 2.0, pure-Rust system monitor, compute and NVMe disk benchmark suite, storage treemap, port and file-lock Sankey inspector, LAN/Bonjour/UPnP/iPerf3 network analyzer, 24-bit Braille terminal TUI, and privacy-first local MCP server spanning 12 native platforms."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does OpenStatMenus use Electron or collect telemetry?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. OpenStatMenus uses zero Electron and zero WebViews — every platform renders a native OS UI over a shared Rust core — and collects zero telemetry, with all 30-day history stored locally in SQLite."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do I install OpenStatMenus on macOS, Windows, or Linux?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "On macOS run 'brew install --cask hcilabsdev/ostatmenus/openstatmenus' for the notarized Apple Silicon build. On Windows run 'choco install openstatmenus' or install via Scoop. On Linux run 'brew install hcilabsdev/ostatmenus/ostatmenus' or use the .deb/tarball. For the CLI, Braille TUI, and MCP server on any OS, run 'cargo install ostat-app'."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can AI agents like Claude, ChatGPT, or Gemini safely inspect my machine with OpenStatMenus?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Run 'ostatmenus mcp --redact --read-only' to start the built-in zero-dependency stdio MCP server with automatic redaction of public IPs, MAC addresses, Wi-Fi SSIDs, and user paths."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does OpenStatMenus run heavy scans in the background?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Background monitoring uses lightweight 1 Hz kernel polling. Heavy tools — storage treemap, port/file-lock inspection, LAN/Bonjour/UPnP discovery, compute and SSD benchmarks, iPerf3, and 10-step USE triage — stay at 0% CPU until you run them on demand."
+        }
+      }
+    ]
   }
   </script>
   <style>
@@ -899,8 +954,12 @@
     <div class="wrap foot-row">
       <div>OpenStatMenus · Apache 2.0 · HCI Labs LLC</div>
       <div class="foot-links">
+        <a href="architecture.html">Architecture &amp; FAQ</a>
+        <a href="llms.txt">llms.txt</a>
         <a href="https://github.com/hcilabsdev/ostatmenus">GitHub Repo</a>
         <a href="https://github.com/hcilabsdev/ostatmenus/releases/tag/v0.3.2">Releases (v0.3.2)</a>
+        <a href="https://glama.ai/mcp/servers/@hcilabsdev/ostatmenus">Glama MCP</a>
+        <a href="https://community.chocolatey.org/packages/openstatmenus/0.3.2">Chocolatey</a>
         <a href="https://github.com/hcilabsdev/ostatmenus/blob/main/PRIVACY.md">Privacy Policy</a>
         <a href="https://github.com/hcilabsdev/ostatmenus/blob/main/LICENSE">Apache 2.0 License</a>
         <a href="https://github.com/hcilabsdev/ostatmenus/issues">Issues &amp; PRs</a>

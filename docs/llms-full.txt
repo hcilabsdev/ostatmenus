@@ -1,0 +1,106 @@
+# OpenStatMenus — Complete Technical Reference (llms-full.txt)
+
+OpenStatMenus is a free, Apache 2.0, clean-room pure-Rust system monitor and diagnostics suite published by HCI Labs LLC.
+- Homepage: https://hcilabsdev.github.io/ostatmenus/
+- Repository: https://github.com/hcilabsdev/ostatmenus
+- Releases: https://github.com/hcilabsdev/ostatmenus/releases/latest
+- Current Version: v0.3.2
+- License: Apache-2.0
+- Contact: admin@hcilabs.com
+
+---
+
+## 1. Architecture Overview
+
+OpenStatMenus uses a single shared Rust telemetry & diagnostics workspace (`ostat-core`, `ostat-history`, `ostat-app`) compiled natively for every target OS without Electron, Chromium, WebViews, or Node.js runtimes.
+
+- **Local 30-Day SQLite History (`ostat-history`):** Stores ring-buffered CPU, memory, disk, network, thermal, and benchmark history strictly on-device (`~/.config/ostatmenus/`). Supports Live, 1h, 24h, 7d, and 30d history ranges.
+- **0% Idle On-Demand Heavy Diagnostics:** Background monitoring uses low-cost native kernel syscalls at 1 Hz (~2–3 MB desktop binary). Heavy diagnostics (Storage Treemap, Open Ports & File-Lock Sankey, LAN/mDNS/UPnP discovery, SSD Speed Test, Compute Benchmarks, Pure-Rust iPerf3, 10-Step First-5-Minutes USE Triage) consume 0% CPU until triggered.
+- **Native Kernel Telemetry per OS:**
+  - **macOS:** Mach host/processor APIs, IOKit SMC/IOReport/AppleSmartBattery, Metal GPU shaders & compute, BSD sockets/libproc.
+  - **Linux:** `/proc`, `/sys`, `hwmon`, DRM/GPU sysfs, netlink/interface counters, systemd/procfs process & socket inspection.
+  - **Windows:** Win32 / NTAPI, PDH / Performance Counters, IP Helper API, Direct2D Acrylic native UI.
+  - **iOS / iPadOS / visionOS / tvOS / watchOS:** SwiftUI Liquid Glass frontend bound to compiled Rust `XCFramework` (`ostat_core`), Metal GPU compute benchmark, ProcessInfo thermal envelopes, CFNetwork / BSD sockets.
+  - **Android / Wear OS:** Jetpack Compose Material/Liquid Glass frontend bound to Rust JNI (`libostat_core.so`, 16 KB page-size aligned, API 36 target).
+
+---
+
+## 2. Supported Platforms (12 Native Targets)
+
+1. **macOS (Apple Silicon & Intel):** Native AppKit/SwiftUI menu bar app + hover-to-expand 30-day history flyout + Liquid Glass Studio. Distributed unsandboxed and Apple Developer ID notarized via GitHub Releases DMG and Homebrew Cask (`brew install --cask hcilabsdev/ostatmenus/openstatmenus`).
+2. **Windows 11 / 10 (x64 & ARM64):** Native Win32/Direct2D Acrylic floating status bar + popover + Studio. Available via Chocolatey (`choco install openstatmenus`), Scoop, and direct `.exe` installer (Winget PR pending).
+3. **Linux & GNOME Shell (45–48):** Native GNOME Shell ESM top-bar pills, Cairo graphs, and Liquid Glass Studio plus CLI/TUI. Available via Homebrew Linux formula (`brew install hcilabsdev/ostatmenus/ostatmenus`), `.deb`, tarball, and GNOME Extensions (in review).
+4. **Apple Vision Pro (`visionOS`):** Native spatial computing monitor with a borderless Floating Spatial Status Bar (`Float Bar` / `Bar Only`) that floats above Mac Virtual Display and drops open interactive Liquid Glass detail flyouts.
+5. **iPhone (`iOS`) & iPad (`iPadOS`):** Native SwiftUI Liquid Glass monitor, network analyzer, benchmarks, and widgets.
+6. **Apple TV (`tvOS`):** 10-foot zero-scroll Bento Mission Control, Siri Remote focus engine navigation, LAN/Ping/Whois/DNS/iPerf3 studio, weather, astronomy, and world clock wall.
+7. **Apple Watch (`watchOS`):** Wrist telemetry dashboard and complications.
+8. **Android (Phone, 7"/10" Tablet, Foldable):** Native Jetpack Compose + Rust JNI. Store Edition (Google Play compliant) and Power Edition APK (GitHub Releases, supports Shizuku/elevated inspection).
+9. **Wear OS:** Native wrist monitor companion.
+10. **Terminal TUI (`ostatmenus tui`):** 24-bit TrueColor Braille terminal console for SSH servers, Linux boxes, and local shells.
+11. **Headless JSON CLI (`ostatmenus ... --json`):** Scriptable machine-readable telemetry, benchmarks, and network queries.
+12. **Zero-Dependency MCP Server (`ostatmenus mcp`):** Model Context Protocol server over stdio JSON-RPC for AI coding and desktop agents.
+
+---
+
+## 3. Built-In Engineering & Diagnostic Modules
+
+- **Compute Benchmark:** Deterministic Single-Core CPU (SHA-256, prime sieve, FP64 matrix), Multi-Core CPU scaling, STREAM memory bandwidth (GB/s) & pointer-chase latency (ns), and native Metal GPU FP32 compute (TFLOP/s).
+- **Disk Speed Test:** Sequential 1 MB, Random 4K, and Mixed 70/30 I/O with OS cache bypass (`F_NOCACHE` / `O_DIRECT`), IOPS, p95 latency, and a Pro Video Readiness Matrix (ProRes 422/HQ, 4K/8K RAW).
+- **Storage Treemap (Space Map):** On-demand squarified treemap with interactive folder drill-down and largest-file ranking.
+- **Open Ports & File-Lock Inspector (Sankey):** Process-to-Port and Process-to-File-Lock Sankey ribbon visualization showing listening/established sockets and locked SQLite/database/write file descriptors.
+- **10-Step First-5-Minutes Triage Playbook:** Automated USE (Utilization, Saturation, Errors) bottleneck playbook covering load averages, kernel/thermal faults, paging, per-core balance, top processes, disk latency, memory pressure, interface rates, TCP retransmits, and hotspots.
+- **Network Analyzer Suite:**
+  - Live Download/Upload mirrored waveform + Traffic Flow Sankey
+  - LAN Discovery: custom CIDR subnet host sweeper, Bonjour/mDNS service browser, UPnP/SSDP XML device discovery
+  - Query Tools: ICMP/TCP/UDP Ping with jitter/p95/loss, GeoIP Traceroute world map, TCP Port Scanner (44 common or all 65,535 ports), structured WHOIS viewer, multi-record DNS lookup (`A`, `AAAA`, `MX`, `NS`, `TXT`, `SOA`, `CNAME`, `CAA`, `PTR`, `SRV`)
+  - Utilities: IEEE OUI MAC Browser, IPv4/IPv6 CIDR Subnet & Supernet Calculator
+  - Speed Test Studio: Multi-CDN Internet speed test + pure-Rust iPerf3 client & peer server (`-R` reverse mode, parallel streams)
+- **Thermal, Battery/Power, Weather, Astronomy & World Clocks:** Hardware thermal state/sensors, battery cycle count & cell health (desktop/Power), local weather forecast, solar/lunar observatory, and multi-timezone world clocks.
+
+---
+
+## 4. AI Agent Integration (MCP Server & Agent Skills)
+
+OpenStatMenus ships a built-in, zero-dependency MCP server inside the same Rust binary:
+
+```bash
+# Safe read-only + PII-redacted MCP server over stdio JSON-RPC
+ostatmenus mcp --redact --read-only
+
+# Install the OpenStatMenus agent skill for coding agents
+ostatmenus skills install
+```
+
+- **Privacy Redaction (`--redact`):** Automatically scrubs public WAN IPs, local LAN hostnames, MAC addresses, Wi-Fi SSIDs/BSSIDs, and user home paths so system diagnostics can be shared with cloud LLMs without leaking sensitive network metadata.
+- **Read-Only Guard (`--read-only`):** Disables active network scans or write benchmarks when you only want passive host inspection.
+- **MCP Registries:**
+  - Official MCP Registry: `io.github.hcilabsdev/openstatmenus`
+  - Glama MCP Directory: https://glama.ai/mcp/servers/@hcilabsdev/ostatmenus
+  - One-click `.mcpb` desktop bundle included in GitHub Releases.
+
+---
+
+## 5. Store Edition vs. Power Edition
+
+App store sandboxes restrict low-level hardware and kernel visibility. OpenStatMenus keeps Store and Power editions cleanly separated:
+- **Store Edition:** 100% compliant with Apple App Store and Google Play policies using only public platform APIs.
+- **Power Edition:** Distributed directly via GitHub Releases, Homebrew, Chocolatey, Scoop, and Cargo — unlocks unsandboxed macOS kernel/SMC/IOKit sensors, full-host process/port/file-lock inspection, full-volume storage treemaps, Always-On-Top PiP HUD, and Android Shizuku/elevated inspection.
+
+---
+
+## 6. Frequently Asked Questions
+
+**Q: Is OpenStatMenus free and open source?**
+A: Yes. OpenStatMenus is 100% free and licensed under Apache 2.0 with zero paid tiers, zero subscriptions, and zero telemetry.
+
+**Q: Does OpenStatMenus use Electron or WebViews?**
+A: No. The core engine is 100% pure Rust, and every platform renders a native OS user interface (AppKit/SwiftUI/Metal on Apple, Win32/Direct2D on Windows, GNOME Shell/GTK on Linux, Jetpack Compose on Android, and a 24-bit Braille TUI in the terminal).
+
+**Q: How do I install OpenStatMenus on macOS, Windows, or Linux?**
+A: On macOS run `brew install --cask hcilabsdev/ostatmenus/openstatmenus`. On Windows run `choco install openstatmenus` or install via Scoop (`scoop bucket add ostatmenus https://github.com/hcilabsdev/scoop-ostatmenus && scoop install ostatmenus/openstatmenus`). On Linux run `brew install hcilabsdev/ostatmenus/ostatmenus` or download the `.deb`/tarball from GitHub Releases. For CLI, TUI, and MCP on any OS, run `cargo install ostat-app`.
+
+**Q: Does OpenStatMenus collect analytics or telemetry?**
+A: No. OpenStatMenus has zero analytics SDKs, zero crash uploaders, zero accounts, and zero background phone-home pings. All 30-day history stays in local SQLite on your machine.
+
+**Q: Can AI agents like Claude, ChatGPT, Gemini, or Cursor query my machine safely with OpenStatMenus?**
+A: Yes. Run `ostatmenus mcp --redact --read-only` to expose hardware telemetry and diagnostics via the Model Context Protocol while automatically redacting public IPs, MAC addresses, SSIDs, and user home directories.

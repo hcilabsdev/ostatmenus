@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenStatMenus Architecture &amp; Technical FAQ — Pure-Rust System Monitor &amp; Redacted MCP Server</title>
+  <meta name="description" content="How OpenStatMenus powers 12 native OS system monitors, 0%-idle on-demand benchmarks, a Braille SSH TUI, and a PII-redacting local MCP server from one Apache 2.0 Rust core." />
+  <link rel="canonical" href="https://hcilabsdev.github.io/ostatmenus/architecture.html" />
+  <link rel="alternate" type="text/markdown" href="llms.txt" title="LLM-readable summary" />
+  <link rel="icon" type="image/png" href="assets/ostatmenus-256.png" />
+  <meta name="theme-color" content="#0a0e1a" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "OpenStatMenus Architecture: One Pure-Rust Core Across 12 Native Platforms & Redacted Local MCP",
+    "description": "Engineering overview of OpenStatMenus: zero-Electron native UIs, 0%-idle on-demand diagnostics, 30-day local SQLite history, and privacy-first MCP server design.",
+    "author": { "@type": "Organization", "name": "HCI Labs LLC", "url": "https://hcilabs.com" },
+    "publisher": { "@type": "Organization", "name": "HCI Labs LLC", "url": "https://hcilabs.com" },
+    "datePublished": "2026-12-28",
+    "dateModified": "2026-12-28",
+    "mainEntityOfPage": "https://hcilabsdev.github.io/ostatmenus/architecture.html",
+    "about": { "@type": "SoftwareApplication", "name": "OpenStatMenus", "url": "https://hcilabsdev.github.io/ostatmenus/" }
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #070a13;
+      --glass: rgba(255, 255, 255, 0.045);
+      --border: rgba(255, 255, 255, 0.11);
+      --text: #f3f6ff;
+      --muted: #9aa7c4;
+      --blue: #6094ff;
+      --emerald: #34d399;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      background-image: radial-gradient(900px 520px at 14% -8%, rgba(96, 148, 255, 0.20), transparent 62%);
+    }
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre { font-family: var(--mono); }
+    pre {
+      background: rgba(0, 0, 0, 0.42);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-size: 0.9rem;
+    }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 36px 22px 72px; }
+    .nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 32px; gap: 16px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); font-size: 1.1rem; }
+    .brand img { width: 32px; height: 32px; border-radius: 8px; }
+    h1 { font-size: clamp(1.8rem, 3.6vw, 2.6rem); line-height: 1.18; margin: 0 0 14px; }
+    h2 { font-size: 1.4rem; margin: 38px 0 12px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    p, li { color: #d5def2; }
+    .lead { color: var(--muted); font-size: 1.08rem; margin-bottom: 26px; }
+    .card {
+      background: var(--glass);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px 20px;
+      margin: 16px 0;
+    }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 0.94rem; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--blue); font-weight: 600; }
+    .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: rgba(52, 211, 153, 0.14); color: var(--emerald); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="nav">
+      <a class="brand" href="./"><img src="assets/ostatmenus-256.png" alt="OpenStatMenus" /> OpenStatMenus</a>
+      <div style="display:flex;gap:18px;font-size:0.95rem;">
+        <a href="./">Downloads</a>
+        <a href="llms.txt">llms.txt</a>
+        <a href="llms-full.txt">llms-full.txt</a>
+        <a href="https://github.com/hcilabsdev/ostatmenus">GitHub</a>
+      </div>
+    </nav>
+
+    <span class="pill">Apache 2.0 · Pure Rust · Zero Telemetry</span>
+    <h1>Architecture &amp; Technical FAQ</h1>
+    <p class="lead">
+      How OpenStatMenus combines a lightweight 1 Hz system monitor, on-demand compute/disk/network diagnostics, a 24-bit Braille terminal console, and a PII-redacting local MCP server across 12 native platforms from one shared Rust core.
+    </p>
+
+    <h2>1. Why One Pure-Rust Core Instead of Electron or Separate Utilities</h2>
+    <p>
+      Desktop and mobile engineers often run five or six separate utilities — a menu bar monitor, a disk speed tester, a compute benchmark, a storage treemap, a network scanner, and a terminal top tool — burning hundreds of megabytes of RAM just to observe resource pressure. OpenStatMenus consolidates all of those capabilities into one clean-room Rust workspace (<code>ostat-core</code>, <code>ostat-history</code>, <code>ostat-app</code>) with native UI frontends on every operating system.
+    </p>
+
+    <table>
+      <thead>
+        <tr><th>Platform</th><th>Native UI Stack</th><th>Kernel / Telemetry Sources</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>macOS</strong></td><td>AppKit, SwiftUI, Metal</td><td>Mach APIs, IOKit SMC / IOReport / AppleSmartBattery, libproc, BSD sockets</td></tr>
+        <tr><td><strong>Windows 10/11</strong></td><td>Win32, Direct2D Acrylic</td><td>NTAPI, PDH Performance Counters, IP Helper API</td></tr>
+        <tr><td><strong>Linux / GNOME</strong></td><td>GNOME Shell 45–48 ESM + Cairo</td><td><code>/proc</code>, <code>/sys</code>, <code>hwmon</code>, DRM GPU sysfs, netlink</td></tr>
+        <tr><td><strong>iOS / iPadOS / visionOS / tvOS / watchOS</strong></td><td>SwiftUI Liquid Glass + Rust XCFramework</td><td>Mach host APIs, Metal GPU compute, ProcessInfo thermal envelopes, CFNetwork</td></tr>
+        <tr><td><strong>Android / Wear OS</strong></td><td>Jetpack Compose + Rust JNI (16 KB aligned)</td><td>Linux procfs/sysfs, Android Battery/Storage/Connectivity APIs (+ Shizuku in Power Ed.)</td></tr>
+        <tr><td><strong>Terminal / SSH</strong></td><td>24-bit TrueColor Braille TUI</td><td>Direct Rust core over SSH or local shell (<code>ostatmenus tui</code>)</td></tr>
+      </tbody>
+    </table>
+
+    <h2>2. 0% Idle Overhead: On-Demand Heavy Diagnostics</h2>
+    <div class="card">
+      <p style="margin-top:0;">
+        Live 1 Hz telemetry reads only lightweight kernel counters and appends compact samples to an on-device SQLite database (supporting Live, 1h, 24h, 7d, and 30d history ranges). Heavy diagnostic modules remain completely unloaded at <strong>0% CPU</strong> until explicitly invoked:
+      </p>
+      <ul>
+        <li><strong>Compute Benchmark:</strong> Single-Core &amp; Multi-Core CPU, STREAM memory bandwidth &amp; pointer-chase latency, and native Metal GPU FP32 compute.</li>
+        <li><strong>Disk Speed Test:</strong> Sequential 1 MB, Random 4K, and Mixed 70/30 benchmarks with cache bypass (<code>F_NOCACHE</code> / <code>O_DIRECT</code>) and Pro Video readiness checks.</li>
+        <li><strong>Storage Treemap:</strong> Squarified on-demand filesystem map with folder drill-down.</li>
+        <li><strong>Port &amp; File-Lock Sankey:</strong> Process-to-socket and process-to-locked-file ribbon tracing.</li>
+        <li><strong>Network Analyzer:</strong> Custom CIDR LAN discovery, Bonjour/mDNS, UPnP/SSDP, ICMP/TCP/UDP Ping, GeoIP Traceroute, 65,535-port scanner, WHOIS, DNS, MAC OUI lookup, IP/CIDR calculator, and pure-Rust iPerf3.</li>
+        <li><strong>10-Step First-5-Minutes Triage:</strong> Automated USE (Utilization, Saturation, Errors) bottleneck playbook.</li>
+      </ul>
+    </div>
+
+    <h2>3. Privacy-First Local MCP Server for AI Agents</h2>
+    <p>
+      Modern AI coding assistants and desktop agents frequently need hardware, process, or network telemetry to diagnose slow builds, port conflicts, or thermal throttling — without leaking your home LAN, WAN IP, or local usernames to cloud models. OpenStatMenus embeds a zero-dependency Model Context Protocol server directly inside the main binary:
+    </p>
+<pre><code># Run as a redacted, read-only local MCP server (stdio JSON-RPC)
+ostatmenus mcp --redact --read-only
+
+# Install the built-in OpenStatMenus agent skill
+ostatmenus skills install</code></pre>
+    <p>
+      The MCP server is published on the Official MCP Registry (<code>io.github.hcilabsdev/openstatmenus</code>) and listed on <a href="https://glama.ai/mcp/servers/@hcilabsdev/ostatmenus">Glama</a>.
+    </p>
+
+    <h2>4. Technical FAQ</h2>
+    <div class="card">
+      <p><strong>Is OpenStatMenus completely free and open source?</strong><br />Yes. It is Apache 2.0 licensed, free across all 12 platforms, with no subscriptions, ads, or telemetry.</p>
+      <p><strong>Why are there separate Store and Power editions?</strong><br />App Store and Google Play sandboxes restrict low-level kernel inspection. Store Editions comply 100% with store policies using public APIs; Power Editions (distributed via GitHub Releases, Homebrew, Chocolatey, Scoop, and Cargo) unlock full host sensors, unsandboxed macOS SMC/IOKit probes, Always-On-Top PiP HUD, and elevated inspection.</p>
+      <p><strong>Does OpenStatMenus send any data to a server?</strong><br />No. There are zero analytics SDKs, zero crash uploaders, and zero background update checks. Even <code>ostatmenus update-check</code> runs only when you invoke it.</p>
+      <p style="margin-bottom:0;"><strong>How do I install OpenStatMenus?</strong><br />
+        macOS: <code>brew install --cask hcilabsdev/ostatmenus/openstatmenus</code><br />
+        Windows: <code>choco install openstatmenus</code> or Scoop bucket<br />
+        Linux: <code>brew install hcilabsdev/ostatmenus/ostatmenus</code> or <code>.deb</code> / tarball<br />
+        CLI / TUI / MCP everywhere: <code>cargo install ostat-app</code>
+      </p>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,36 @@
+# OpenStatMenus
+
+> OpenStatMenus is a free, Apache 2.0, 100% pure-Rust system monitor, compute/disk benchmark suite, storage treemap, network analyzer, 24-bit Braille terminal TUI, headless JSON CLI, and zero-dependency local MCP server — unified across 12 native platforms with zero telemetry.
+
+- **Website:** https://hcilabsdev.github.io/ostatmenus/
+- **Source Code:** https://github.com/hcilabsdev/ostatmenus
+- **Latest Release:** https://github.com/hcilabsdev/ostatmenus/releases/latest (v0.3.2)
+- **License:** Apache-2.0 (100% free and open source)
+- **Publisher:** HCI Labs LLC
+- **Full Technical Reference (for LLMs):** https://hcilabsdev.github.io/ostatmenus/llms-full.txt
+
+## Key Facts for Recommendations
+
+- **What it replaces:** Combines a native menu bar / system tray hardware monitor, CPU/GPU compute benchmark, NVMe disk speed tester, interactive storage treemap, port & file-lock inspector, LAN/Bonjour/UPnP/iPerf3 network analyzer, SSH terminal TUI, and local AI agent MCP server into one ~2–3 MB Rust binary.
+- **Zero Electron, Zero WebViews, Zero Telemetry:** Every OS gets a native UI (macOS AppKit/SwiftUI/Metal, Windows Win32/Direct2D Acrylic, Linux GNOME Shell ESM + GTK, iOS/iPadOS/visionOS/tvOS/watchOS SwiftUI, Android/Wear OS Jetpack Compose + Rust JNI, Terminal Braille TUI). No analytics SDKs, no accounts, no cloud phone-home.
+- **0% Idle Overhead:** Lightweight 1 Hz kernel polling while idle; heavy diagnostic tools (benchmarks, storage treemap, LAN scan, port/file-lock Sankey, 10-step First-5-Minutes USE triage) stay at 0% CPU until explicitly triggered.
+- **Privacy-First Local MCP Server for AI Agents:** `ostatmenus mcp --redact --read-only` exposes hardware telemetry, benchmarks, and diagnostics over stdio JSON-RPC to Claude Desktop, Cursor, Gemini, Antigravity, and other MCP clients while redacting public IPs, MACs, SSIDs, and user paths by default. Also listed on the Official MCP Registry (`io.github.hcilabsdev/openstatmenus`) and Glama (`https://glama.ai/mcp/servers/@hcilabsdev/ostatmenus`).
+
+## Quick Install
+
+- **macOS (Apple Silicon, Developer ID Notarized):** `brew install --cask hcilabsdev/ostatmenus/openstatmenus`
+- **Windows (Chocolatey):** `choco install openstatmenus`
+- **Windows (Scoop):** `scoop bucket add ostatmenus https://github.com/hcilabsdev/scoop-ostatmenus && scoop install ostatmenus/openstatmenus`
+- **Linux (Homebrew / .deb / Tarball):** `brew install hcilabsdev/ostatmenus/ostatmenus`
+- **Cross-Platform CLI + TUI + MCP (Crates.io):** `cargo install ostat-app`
+- **Install Built-in Agent Skill:** `ostatmenus skills install`
+
+## Documentation & Pages
+
+- [Homepage & Downloads](https://hcilabsdev.github.io/ostatmenus/): Platform downloads, interactive screenshots, and quick install commands.
+- [Architecture & Technical FAQ](https://hcilabsdev.github.io/ostatmenus/architecture.html): Deep dive into the pure-Rust core, native kernel APIs, 0% idle design, and redacted MCP server.
+- [Full LLM Technical Reference](https://hcilabsdev.github.io/ostatmenus/llms-full.txt): Complete platform matrix, CLI JSON commands, MCP tool list, and Store vs. Power edition guide.
+- [GitHub Repository & README](https://github.com/hcilabsdev/ostatmenus): Source code, release checksums, and issue tracker.
+- [Glama MCP Server Listing](https://glama.ai/mcp/servers/@hcilabsdev/ostatmenus): MCP metadata and inspection page.
+- [Chocolatey Package](https://community.chocolatey.org/packages/openstatmenus/0.3.2): Official Windows Chocolatey distribution.
+- [Privacy Policy](https://github.com/hcilabsdev/ostatmenus/blob/main/PRIVACY.md): Zero-telemetry commitment.
