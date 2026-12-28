@@ -5,9 +5,9 @@
   "version": "0.3.2",
   "description": "Free, Apache 2.0 pure-Rust system monitor and zero-dependency local MCP server exposing live hardware telemetry, 10-step First-5-Minutes USE triage, open ports and file locks, storage space maps, and network/VPN diagnostics with built-in --redact and --read-only privacy guards.",
   "license": "Apache-2.0",
-  "homepage": "https://openstatmenus.hcilabs.com/",
+  "homepage": "https://openstatmenus.org/",
   "repository": "https://github.com/hcilabsdev/ostatmenus",
-  "documentation": "https://openstatmenus.hcilabs.com/llms-full.txt",
+  "documentation": "https://openstatmenus.org/llms-full.txt",
   "publisher": {
     "name": "HCI Labs LLC",
     "email": "admin@hcilabs.com"

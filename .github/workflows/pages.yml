@@ -59,14 +59,14 @@ jobs:
           curl -sS -X POST "https://api.indexnow.org/indexnow" \
             -H "Content-Type: application/json; charset=utf-8" \
             -d '{
-              "host": "openstatmenus.hcilabs.com",
+              "host": "openstatmenus.org",
               "key": "4f8c2a91e6b34d70a1c5e8b2f9d4037a",
-              "keyLocation": "https://openstatmenus.hcilabs.com/4f8c2a91e6b34d70a1c5e8b2f9d4037a.txt",
+              "keyLocation": "https://openstatmenus.org/4f8c2a91e6b34d70a1c5e8b2f9d4037a.txt",
               "urlList": [
-                "https://openstatmenus.hcilabs.com/",
-                "https://openstatmenus.hcilabs.com/architecture.html",
-                "https://openstatmenus.hcilabs.com/llms.txt",
-                "https://openstatmenus.hcilabs.com/llms-full.txt",
-                "https://openstatmenus.hcilabs.com/.well-known/ai-catalog.json"
+                "https://openstatmenus.org/",
+                "https://openstatmenus.org/architecture.html",
+                "https://openstatmenus.org/llms.txt",
+                "https://openstatmenus.org/llms-full.txt",
+                "https://openstatmenus.org/.well-known/ai-catalog.json"
               ]
             }' || true

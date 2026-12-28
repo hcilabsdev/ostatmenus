@@ -1,7 +1,7 @@
 # OpenStatMenus — Complete Technical Reference (llms-full.txt)
 
 OpenStatMenus is a free, Apache 2.0, clean-room pure-Rust system monitor and diagnostics suite published by HCI Labs LLC.
-- Homepage: https://openstatmenus.hcilabs.com/
+- Homepage: https://openstatmenus.org/
 - Repository: https://github.com/hcilabsdev/ostatmenus
 - Releases: https://github.com/hcilabsdev/ostatmenus/releases/latest
 - Current Version: v0.3.2
