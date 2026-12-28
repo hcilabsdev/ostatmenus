@@ -221,14 +221,15 @@ impl McpServer {
         let mut tools = vec![
             json!({
                 "name": "get_telemetry_snapshot",
-                "description": "Collect a live system telemetry snapshot including CPU (P/E per-core), GPU, Memory pressure & swap, Disks & SMART health, Network & VPN status, Thermal sensors & fans, Battery cycles/health, top Processes, and System Health Insights.",
+                "description": "Return raw structured JSON of current 1-second hardware and OS counters: CPU (P/E per-core), GPU, memory pressure & swap, disk capacity & SMART health, network throughput counters, thermal sensors & fans, battery cycles/health, top processes, and health insights. Use when you need exact live numeric fields or a single subsystem via `section`. Do NOT use for step-by-step slowness diagnosis (use `run_first_five_minutes_triage`), a human-readable Markdown summary (use `get_system_report`), or local interface/DNS config (use `get_network_info`).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "section": {
                             "type": "string",
                             "enum": ["all", "cpu", "gpu", "memory", "disks", "network", "sensors", "battery", "processes", "insights"],
-                            "description": "Subset of telemetry to return (default: all)."
+                            "default": "all",
+                            "description": "Subsystem slice to return (default: `all`). Pass a single section to keep payloads small."
                         }
                     },
                     "additionalProperties": false
@@ -237,7 +238,7 @@ impl McpServer {
             }),
             json!({
                 "name": "run_first_five_minutes_triage",
-                "description": "Run the 10-step First-5-Minutes USE performance triage playbook (uptime, kernel/thermal log faults, run-queue/swap, per-core skew, top CPU, disk IOPS/latency, memory headroom, NIC errors/drops, TCP socket states, overall verdict).",
+                "description": "Execute the structured 10-step First-5-Minutes USE performance triage checklist (uptime, kernel/thermal faults, run-queue/swap, per-core skew, top CPU, disk IOPS/latency, memory headroom, NIC drops, TCP states, and PASS/WARN/CRIT verdict). Use when diagnosing why a machine is slow, hot, or unstable. Do NOT use for raw single-subsystem counters (use `get_telemetry_snapshot`) or a prose Markdown briefing (use `get_system_report`).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {},
@@ -247,20 +248,22 @@ impl McpServer {
             }),
             json!({
                 "name": "inspect_ports_and_files",
-                "description": "On-demand scan of open listening/established TCP/UDP ports, locked or write-held files, and Process-to-Port / Process-to-File / Process-to-Remote-Host Sankey flows (0% background overhead).",
+                "description": "Inspect which LOCAL OS processes currently bind open listening/established TCP/UDP ports, hold locked/write-open files, or maintain remote-host socket flows (on-demand, 0% background overhead). Use when finding which local PID owns a port or locks a file. Do NOT use to scan ports on a remote target host (use `run_network_tool` with `action=\"ports\"`) or inspect interface IP/DNS config (use `get_network_info`).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "filter": {
                             "type": "string",
                             "enum": ["all", "ports", "files", "host_flows"],
-                            "description": "Filter output to reduce payload size (default: all)."
+                            "default": "all",
+                            "description": "Subset of local attribution rows to return (default: `all`)."
                         },
                         "limit": {
                             "type": "integer",
                             "minimum": 1,
                             "maximum": 200,
-                            "description": "Maximum rows per section (default: 40)."
+                            "default": 40,
+                            "description": "Maximum rows returned per section (default: 40, range 1..200)."
                         }
                     },
                     "additionalProperties": false
@@ -269,13 +272,13 @@ impl McpServer {
             }),
             json!({
                 "name": "get_storage_spacemap",
-                "description": "On-demand disk usage breakdown and squarified treemap of largest folders and files for a volume or directory.",
+                "description": "Compute an on-demand directory disk-usage treemap listing the largest subdirectories and files under a given filesystem path (0% background overhead). Use when answering what folders or files are filling up disk space. Do NOT use for partition totals, free space, or SMART health (use `get_telemetry_snapshot` with `section=\"disks\"`).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "Optional directory path to scan (defaults to user home directory)."
+                            "description": "Absolute directory path to scan (defaults to the current user home directory when omitted)."
                         }
                     },
                     "additionalProperties": false
@@ -284,13 +287,14 @@ impl McpServer {
             }),
             json!({
                 "name": "get_network_info",
-                "description": "Inspect active network configuration: default gateways, DNS servers, Wi-Fi/Ethernet/cellular interfaces, active VPN tunnel detection, and optional external IP lookup.",
+                "description": "Inspect local OS network interface configuration: active Wi-Fi/Ethernet/cellular links, IPv4/IPv6 addresses, default gateways, configured DNS resolvers, active VPN tunnels, and optional public egress IP. Use for local routing and interface topology. Do NOT use for live byte/sec throughput counters (use `get_telemetry_snapshot` with `section=\"network\"`), local socket-to-PID mapping (use `inspect_ports_and_files`), or active remote host probes (use `run_network_tool`).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "include_external_ip": {
                             "type": "boolean",
-                            "description": "If true, query external public IPv4/IPv6 egress address (default: false)."
+                            "default": false,
+                            "description": "Set true to perform an external egress lookup for public IPv4/IPv6 addresses (default: false; keeps tool strictly local)."
                         }
                     },
                     "additionalProperties": false
@@ -299,22 +303,22 @@ impl McpServer {
             }),
             json!({
                 "name": "run_network_tool",
-                "description": "Run an integrated Network Analyzer diagnostic query: ping (ICMP/TCP/UDP with jitter/MOS), dns, traceroute, whois, mac (IEEE OUI vendor), ipcalc (IPv4/IPv6 CIDR math), geoip, or ports.",
+                "description": "Execute an active diagnostic probe against a REMOTE target host, IP, CIDR block, or MAC address: `ping` (ICMP/TCP/UDP with jitter/MOS), `dns` (record lookup), `traceroute`, `whois`, `mac` (IEEE OUI vendor), `ipcalc` (CIDR math), `geoip`, or `ports` (remote TCP port reachability scan). Do NOT use to inspect local listening ports or owning PIDs (use `inspect_ports_and_files`) or local interface config (use `get_network_info`).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "action": {
                             "type": "string",
                             "enum": ["ping", "dns", "traceroute", "whois", "mac", "ipcalc", "geoip", "ports"],
-                            "description": "Network diagnostic tool to execute."
+                            "description": "Remote network diagnostic utility to run."
                         },
                         "target": {
                             "type": "string",
-                            "description": "Target IP, hostname, CIDR (e.g. 198.51.100.10/24), or MAC address (e.g. 00:00:5e:00:53:01)."
+                            "description": "Remote hostname, IP address, CIDR block (e.g. `198.51.100.10/24`), or MAC address (e.g. `00:00:5e:00:53:01`)."
                         },
                         "option": {
                             "type": "string",
-                            "description": "Optional tool parameter: DNS record type (ALL/A/AAAA/MX/TXT), ping count or proto spec, port scan mode (common/top1000), or ipcalc split prefix."
+                            "description": "Action-specific modifier: DNS record type (`ALL`/`A`/`AAAA`/`MX`/`TXT`), ping count/protocol, remote port set (`common`/`top1000`), or `ipcalc` split prefix."
                         }
                     },
                     "required": ["action", "target"],
@@ -324,7 +328,7 @@ impl McpServer {
             }),
             json!({
                 "name": "query_history",
-                "description": "Query historical telemetry samples persisted in the local OpenStatMenus SQLite database.",
+                "description": "Read recent historical CPU time-series samples from OpenStatMenus' local SQLite database (rolling 30-day retention managed automatically in the background; read-only). Use for trend analysis over past samples. Do NOT use for current 1-second live telemetry (use `get_telemetry_snapshot`).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -332,7 +336,8 @@ impl McpServer {
                             "type": "integer",
                             "minimum": 1,
                             "maximum": 200,
-                            "description": "Number of recent CPU history samples to return (default: 30)."
+                            "default": 30,
+                            "description": "Number of most-recent historical CPU samples to return (default: 30, range 1..200)."
                         }
                     },
                     "additionalProperties": false
@@ -341,7 +346,7 @@ impl McpServer {
             }),
             json!({
                 "name": "get_system_report",
-                "description": "Generate a concise, LLM-optimized Markdown diagnostic report combining Health Insights, First-5-Minutes Triage, CPU/Memory/Disk/Battery summary, Top Processes, and Network/VPN state.",
+                "description": "Format a concise, human-readable Markdown diagnostic briefing combining Health Insights, First-5-Minutes Triage, hardware summary, top processes, and network/VPN state. Use when the user asks for a formatted overview report to read or paste into an issue. Do NOT use for raw programmatic JSON fields (use `get_telemetry_snapshot`) or automated pass/fail threshold gating (use `check_health_gate`).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {},
@@ -351,14 +356,14 @@ impl McpServer {
             }),
             json!({
                 "name": "check_health_gate",
-                "description": "Evaluate machine readiness against configurable CPU, memory, disk, and overall health thresholds. Ideal for CI pipelines and automated pre-deploy checks.",
+                "description": "Stateless pass/fail machine readiness check evaluated against per-call CPU, memory, disk, and health-score threshold arguments (no persistent configuration required). Use in CI pipelines and automated pre-deploy gates to block runs on overloaded hosts. Do NOT use for detailed troubleshooting (use `run_first_five_minutes_triage`) or raw metrics (use `get_telemetry_snapshot`).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "max_cpu_pct": { "type": "number", "description": "Maximum allowed CPU usage % (default: 90)." },
-                        "max_mem_pct": { "type": "number", "description": "Maximum allowed Memory usage % (default: 90)." },
-                        "max_disk_pct": { "type": "number", "description": "Maximum allowed primary volume usage % (default: 92)." },
-                        "min_health_score": { "type": "integer", "description": "Minimum allowed health score 0..100 (default: 60)." }
+                        "max_cpu_pct": { "type": "number", "minimum": 0, "maximum": 100, "default": 90, "description": "Per-call ceiling for total CPU usage % before failing the gate (default: 90)." },
+                        "max_mem_pct": { "type": "number", "minimum": 0, "maximum": 100, "default": 90, "description": "Per-call ceiling for memory usage % before failing the gate (default: 90)." },
+                        "max_disk_pct": { "type": "number", "minimum": 0, "maximum": 100, "default": 92, "description": "Per-call ceiling for primary volume usage % before failing the gate (default: 92)." },
+                        "min_health_score": { "type": "integer", "minimum": 0, "maximum": 100, "default": 60, "description": "Per-call minimum overall health score (0..100) required to pass (default: 60)." }
                     },
                     "additionalProperties": false
                 },
