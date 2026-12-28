@@ -2,12 +2,12 @@
 
 > OpenStatMenus is a free, Apache 2.0, 100% pure-Rust system monitor, compute/disk benchmark suite, storage treemap, network analyzer, 24-bit Braille terminal TUI, headless JSON CLI, and zero-dependency local MCP server — unified across 12 native platforms with zero telemetry.
 
-- **Website:** https://hcilabsdev.github.io/ostatmenus/
+- **Website:** https://openstatmenus.hcilabs.com/
 - **Source Code:** https://github.com/hcilabsdev/ostatmenus
 - **Latest Release:** https://github.com/hcilabsdev/ostatmenus/releases/latest (v0.3.2)
 - **License:** Apache-2.0 (100% free and open source)
 - **Publisher:** HCI Labs LLC
-- **Full Technical Reference (for LLMs):** https://hcilabsdev.github.io/ostatmenus/llms-full.txt
+- **Full Technical Reference (for LLMs):** https://openstatmenus.hcilabs.com/llms-full.txt
 
 ## Key Facts for Recommendations
 
@@ -27,9 +27,9 @@
 
 ## Documentation & Pages
 
-- [Homepage & Downloads](https://hcilabsdev.github.io/ostatmenus/): Platform downloads, interactive screenshots, and quick install commands.
-- [Architecture & Technical FAQ](https://hcilabsdev.github.io/ostatmenus/architecture.html): Deep dive into the pure-Rust core, native kernel APIs, 0% idle design, and redacted MCP server.
-- [Full LLM Technical Reference](https://hcilabsdev.github.io/ostatmenus/llms-full.txt): Complete platform matrix, CLI JSON commands, MCP tool list, and Store vs. Power edition guide.
+- [Homepage & Downloads](https://openstatmenus.hcilabs.com/): Platform downloads, interactive screenshots, and quick install commands.
+- [Architecture & Technical FAQ](https://openstatmenus.hcilabs.com/architecture.html): Deep dive into the pure-Rust core, native kernel APIs, 0% idle design, and redacted MCP server.
+- [Full LLM Technical Reference](https://openstatmenus.hcilabs.com/llms-full.txt): Complete platform matrix, CLI JSON commands, MCP tool list, and Store vs. Power edition guide.
 - [GitHub Repository & README](https://github.com/hcilabsdev/ostatmenus): Source code, release checksums, and issue tracker.
 - [Glama MCP Server Listing](https://glama.ai/mcp/servers/@hcilabsdev/ostatmenus): MCP metadata and inspection page.
 - [Chocolatey Package](https://community.chocolatey.org/packages/openstatmenus/0.3.2): Official Windows Chocolatey distribution.

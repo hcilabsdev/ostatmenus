@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://hcilabsdev.github.io/ostatmenus/"><img src="https://img.shields.io/badge/website-OpenStatMenus-7C5CFF?style=for-the-badge" alt="OpenStatMenus Website" /></a>
+  <a href="https://openstatmenus.hcilabs.com/"><img src="https://img.shields.io/badge/website-OpenStatMenus-7C5CFF?style=for-the-badge" alt="OpenStatMenus Website" /></a>
   <a href="https://github.com/hcilabsdev/ostatmenus/releases/latest"><img src="https://img.shields.io/badge/release-v0.3.2-4C8DFF?style=for-the-badge" alt="Release v0.3.2" /></a>
   <a href="https://github.com/hcilabsdev/ostatmenus/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/hcilabsdev/ostatmenus/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status" /></a>
   <a href="https://glama.ai/mcp/servers/@hcilabsdev/ostatmenus"><img src="https://img.shields.io/badge/MCP-Glama%20Listed-00C896?style=for-the-badge" alt="Listed on Glama MCP" /></a>

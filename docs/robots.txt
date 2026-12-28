@@ -38,7 +38,7 @@ Allow: /
 User-agent: DuckAssistBot
 Allow: /
 
-Sitemap: https://hcilabsdev.github.io/ostatmenus/sitemap.xml
+Sitemap: https://openstatmenus.hcilabs.com/sitemap.xml
 # Machine-readable LLM documentation:
-# https://hcilabsdev.github.io/ostatmenus/llms.txt
-# https://hcilabsdev.github.io/ostatmenus/llms-full.txt
+# https://openstatmenus.hcilabs.com/llms.txt
+# https://openstatmenus.hcilabs.com/llms-full.txt
