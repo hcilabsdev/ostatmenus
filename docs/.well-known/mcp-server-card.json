@@ -1,0 +1,52 @@
+{
+  "$schema": "https://modelcontextprotocol.io/schemas/server-card.json",
+  "name": "io.github.hcilabsdev/openstatmenus",
+  "title": "OpenStatMenus",
+  "version": "0.3.2",
+  "description": "Free, Apache 2.0 pure-Rust system monitor and zero-dependency local MCP server exposing live hardware telemetry, 10-step First-5-Minutes USE triage, open ports and file locks, storage space maps, and network/VPN diagnostics with built-in --redact and --read-only privacy guards.",
+  "license": "Apache-2.0",
+  "homepage": "https://hcilabsdev.github.io/ostatmenus/",
+  "repository": "https://github.com/hcilabsdev/ostatmenus",
+  "documentation": "https://hcilabsdev.github.io/ostatmenus/llms-full.txt",
+  "publisher": {
+    "name": "HCI Labs LLC",
+    "email": "admin@hcilabs.com"
+  },
+  "transport": {
+    "type": "stdio",
+    "command": "ostatmenus",
+    "args": ["mcp", "--redact", "--read-only"]
+  },
+  "capabilities": {
+    "tools": [
+      "get_telemetry_snapshot",
+      "run_first_five_minutes_triage",
+      "inspect_ports_and_files",
+      "get_storage_spacemap",
+      "get_network_info",
+      "run_network_tool",
+      "query_history",
+      "get_system_report",
+      "check_health_gate"
+    ],
+    "resources": [
+      "ostat://telemetry/live",
+      "ostat://triage/first5",
+      "ostat://network/info",
+      "ostat://inspector/ports-files",
+      "ostat://storage/breakdown"
+    ],
+    "prompts": [
+      "diagnose-slow-machine",
+      "audit-network-and-ports",
+      "benchmark-system-performance"
+    ]
+  },
+  "installation": {
+    "cargo": "cargo install ostat-app",
+    "homebrew_macos": "brew install --cask hcilabsdev/ostatmenus/openstatmenus",
+    "homebrew_linux": "brew install hcilabsdev/ostatmenus/ostatmenus",
+    "chocolatey": "choco install openstatmenus",
+    "scoop": "scoop bucket add ostatmenus https://github.com/hcilabsdev/scoop-ostatmenus && scoop install ostatmenus/openstatmenus"
+  }
+}

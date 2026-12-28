@@ -28,7 +28,7 @@ jobs:
       - name: Stage static site (docs + assets, zero duplicated media)
         run: |
           mkdir -p _site/assets/screenshots
-          cp -R docs/* _site/
+          cp -R docs/. _site/
           cp assets/ostatmenus-256.png _site/assets/ostatmenus-256.png
           cp -R assets/screenshots/* _site/assets/screenshots/
           touch _site/.nojekyll
@@ -65,6 +65,7 @@ jobs:
                 "https://hcilabsdev.github.io/ostatmenus/",
                 "https://hcilabsdev.github.io/ostatmenus/architecture.html",
                 "https://hcilabsdev.github.io/ostatmenus/llms.txt",
-                "https://hcilabsdev.github.io/ostatmenus/llms-full.txt"
+                "https://hcilabsdev.github.io/ostatmenus/llms-full.txt",
+                "https://hcilabsdev.github.io/ostatmenus/.well-known/ai-catalog.json"
               ]
             }' || true

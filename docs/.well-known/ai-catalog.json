@@ -1,0 +1,16 @@
+{
+  "specVersion": "1.0",
+  "host": {
+    "displayName": "OpenStatMenus (HCI Labs LLC)",
+    "identifier": "did:web:hcilabsdev.github.io:ostatmenus"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:hcilabsdev.github.io:openstatmenus:mcp",
+      "type": "application/mcp-server-card+json",
+      "displayName": "OpenStatMenus MCP Server",
+      "description": "Zero-dependency pure-Rust local MCP server for live CPU, GPU, memory, thermal, battery, storage treemap, open ports, file locks, LAN/VPN diagnostics, and 10-step USE triage with --redact and --read-only privacy guards.",
+      "url": "https://hcilabsdev.github.io/ostatmenus/.well-known/mcp-server-card.json"
+    }
+  ]
+}
