@@ -27,6 +27,12 @@ struct GlassCard<Content: View>: View {
         let cardPad: CGFloat = 26
         let cardSpacing: CGFloat = 18
         let cornerR: CGFloat = 24
+        #elseif os(visionOS)
+        let titleSize: CGFloat = 14
+        let trailingSize: CGFloat = 14
+        let cardPad: CGFloat = 18
+        let cardSpacing: CGFloat = 12
+        let cornerR: CGFloat = 20
         #else
         let titleSize: CGFloat = 11
         let trailingSize: CGFloat = 12
@@ -108,6 +114,19 @@ struct RingGauge: View {
                 if !label.isEmpty {
                     Text(label)
                         .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(textColor.opacity(0.72))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                #elseif os(visionOS)
+                Text(valueText)
+                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                    .foregroundStyle(textColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                if !label.isEmpty {
+                    Text(label)
+                        .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(textColor.opacity(0.72))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -706,6 +725,8 @@ struct StorageBreakdownBarView: View {
             .frame(height: {
                 #if os(tvOS)
                 return 24
+                #elseif os(visionOS)
+                return 20
                 #else
                 return 18
                 #endif
@@ -715,6 +736,8 @@ struct StorageBreakdownBarView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: {
                 #if os(tvOS)
                 return 14
+                #elseif os(visionOS)
+                return 11
                 #else
                 return 8
                 #endif
@@ -723,6 +746,8 @@ struct StorageBreakdownBarView: View {
                     let dispLabel: String = {
                         #if os(tvOS)
                         return cat.label.replacingOccurrences(of: "iOS System", with: "tvOS System")
+                        #elseif os(visionOS)
+                        return cat.label.replacingOccurrences(of: "iOS System", with: "visionOS System")
                         #else
                         return cat.label
                         #endif
@@ -745,6 +770,8 @@ struct StorageBreakdownBarView: View {
                             Text(dispLabel)
                                 #if os(tvOS)
                                 .font(.system(size: 18, weight: .bold))
+                                #elseif os(visionOS)
+                                .font(.system(size: 13.5, weight: .bold))
                                 #else
                                 .font(.system(size: 11, weight: .semibold))
                                 #endif
@@ -752,6 +779,8 @@ struct StorageBreakdownBarView: View {
                             Text("\(OStatFmt.bytes(cat.bytes)) · \(String(format: "%.1f%%", cat.pct))")
                                 #if os(tvOS)
                                 .font(.system(size: 15, weight: .medium, design: .monospaced))
+                                #elseif os(visionOS)
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                                 #else
                                 .font(.system(size: 10, design: .monospaced))
                                 #endif
@@ -779,6 +808,8 @@ struct StorageBreakdownBarView: View {
                         Text("Free Space")
                             #if os(tvOS)
                             .font(.system(size: 18, weight: .bold))
+                            #elseif os(visionOS)
+                            .font(.system(size: 13.5, weight: .bold))
                             #else
                             .font(.system(size: 11, weight: .semibold))
                             #endif
@@ -787,6 +818,8 @@ struct StorageBreakdownBarView: View {
                         Text("\(OStatFmt.bytes(breakdown.free_bytes)) · \(String(format: "%.1f%%", freePct))")
                             #if os(tvOS)
                             .font(.system(size: 15, weight: .medium, design: .monospaced))
+                            #elseif os(visionOS)
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                             #else
                             .font(.system(size: 10, design: .monospaced))
                             #endif
@@ -910,3 +943,11 @@ struct SpaceTreemapView: View {
         }
     }
 }
+
+#if os(watchOS)
+extension View {
+    func ostatButtonStyle(cornerRadius: CGFloat = 999, focusScale: CGFloat = 1.04) -> some View {
+        self.buttonStyle(.plain)
+    }
+}
+#endif

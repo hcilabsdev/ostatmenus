@@ -13,14 +13,26 @@ struct OStatMenusAppleApp: App {
         WindowGroup(id: "main-dashboard") {
             RootShellView(engine: engine)
         }
-        .defaultSize(width: 1040, height: 680)
+        .defaultSize(width: 1220, height: 780)
+        .defaultWindowPlacement { _, context in
+            if let bar = context.windows.first(where: { $0.id == "spatial-status-bar" }) {
+                return WindowPlacement(.leading(bar))
+            }
+            return WindowPlacement()
+        }
 
         WindowGroup(id: "spatial-status-bar") {
             VisionFloatingStatusBarView(engine: engine)
         }
         .windowStyle(.plain)
         .windowResizability(.contentSize)
-        .defaultSize(width: 880, height: 64)
+        .defaultSize(width: 1020, height: 56)
+        .defaultWindowPlacement { _, context in
+            if let main = context.windows.first(where: { $0.id == "main-dashboard" }) {
+                return WindowPlacement(.trailing(main))
+            }
+            return WindowPlacement()
+        }
         #elseif os(iOS)
         WindowGroup(id: "main-dashboard") {
             RootShellView(engine: engine)
@@ -119,7 +131,7 @@ struct RootShellView: View {
                     Button {
                         pipHud.toggle(engine: engine)
                     } label: {
-                        HStack(spacing: 4) {
+        HStack(spacing: 4) {
                             Image(systemName: pipHud.isActive ? "pip.exit" : "pip.enter")
                                 .font(.system(size: 13, weight: .semibold))
                             Text(pipHud.isActive ? "Stop PiP" : "PiP HUD")
@@ -411,25 +423,58 @@ struct RootShellView: View {
     // MARK: Apple Vision Pro Spatial Layout (visionOS Glass + Bottom Ornament)
 
     #if os(visionOS)
+    private func visionShortLabel(_ mod: OStatModule) -> String {
+        switch mod {
+        case .overview: return "Overview"
+        case .cpu: return "CPU"
+        case .memory: return "Memory"
+        case .storage: return "Storage"
+        case .network: return "Network"
+        case .thermal: return "Thermal"
+        case .power: return "Power"
+        case .weather: return "Weather"
+        case .astronomy: return "Astro"
+        case .time: return "Time"
+        case .settings: return "Settings"
+        }
+    }
+
     private var visionOSLayout: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             HStack(spacing: 12) {
-                Label("OpenStatMenus Spatial", systemImage: "visionpro")
-                    .font(.title2.bold())
+                HStack(spacing: 10) {
+                    Image(systemName: "visionpro")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(engine.theme.accent)
+                    Text("OpenStatMenus")
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                    Text("Spatial")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
+                        .foregroundStyle(engine.theme.accent)
+                }
                 Spacer()
                 Button {
-                    openWindow(id: "spatial-status-bar")
+                    if engine.isSpatialBarOpen {
+                        dismissWindow(id: "spatial-status-bar")
+                    } else {
+                        openWindow(id: "spatial-status-bar")
+                    }
                 } label: {
-                    Label("Float Bar", systemImage: "menubar.rectangle")
+                    Label(engine.isSpatialBarOpen ? "Hide Bar" : "Float Bar", systemImage: "menubar.rectangle")
                         .font(.system(size: 13, weight: .semibold))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                 }
                 .buttonStyle(.bordered)
-                .help("Open a floating macOS-style spatial status bar")
+                .help("Toggle the floating macOS-style spatial status bar")
 
                 Button {
-                    openWindow(id: "spatial-status-bar")
+                    if !engine.isSpatialBarOpen {
+                        openWindow(id: "spatial-status-bar")
+                    }
                     dismissWindow(id: "main-dashboard")
                 } label: {
                     Label("Bar Only", systemImage: "arrow.down.right.and.arrow.up.left")
@@ -443,16 +488,21 @@ struct RootShellView: View {
 
                 RangePillBar(engine: engine)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 18)
+            .padding(.horizontal, 22)
+            .padding(.top, 16)
 
             LiveTickerStrip(engine: engine, selectedModule: $selectedModule)
 
-            ModuleDetailView(engine: engine, module: selectedModule)
+            ModuleDetailView(engine: engine, module: selectedModule) { target in
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    selectedModule = target
+                }
+            }
+            .padding(.bottom, 18)
         }
         .glassBackgroundEffect()
         .ornament(attachmentAnchor: .scene(.bottom)) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 ForEach(OStatModule.allCases) { mod in
                     let active = selectedModule == mod
                     Button {
@@ -460,17 +510,26 @@ struct RootShellView: View {
                             selectedModule = mod
                         }
                     } label: {
-                        Label(mod.rawValue, systemImage: mod.symbol)
-                            .labelStyle(.iconOnly)
-                            .font(.system(size: 16, weight: .semibold))
-                            .padding(10)
-                            .background(Circle().fill(active ? engine.theme.accent : Color.clear))
+                        HStack(spacing: 6) {
+                            Image(systemName: mod.symbol)
+                                .font(.system(size: 14, weight: .semibold))
+                            Text(visionShortLabel(mod))
+                                .font(.system(size: 13, weight: active ? .bold : .semibold, design: .rounded))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(active ? Color.white : Color.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(
+                            Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.06))
+                        )
                     }
                     .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
                     .help(mod.rawValue)
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .glassBackgroundEffect()
         }
@@ -509,165 +568,204 @@ struct VisionFloatingStatusBarView: View {
         let rxRate = snap?.network.total_rx_bytes_per_sec ?? 0
         let txRate = snap?.network.total_tx_bytes_per_sec ?? 0
 
-        HStack(spacing: 4) {
-            // Overview / Health button
-            barSegment(module: .overview) {
-                HStack(spacing: 5) {
-                    Image(systemName: "square.grid.2x2.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(t.accent)
-                    if let score = snap?.insights?.health_score {
-                        Text("\(score)")
+        VStack(spacing: 14) {
+            HStack(spacing: 2) {
+                // Overview / Health button (fixed width -> zero jitter)
+                barSegment(module: .overview) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.grid.2x2.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(t.accent)
+                        Text(snap?.insights.map { "\($0.health_score)" } ?? "--")
                             .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .frame(width: 26, alignment: .trailing)
                     }
                 }
-            }
 
-            barDivider
+                barDivider
 
-            // CPU + Live Stacked Mini Histogram (just like macOS menu bar)
-            barSegment(module: .cpu) {
-                HStack(spacing: 6) {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(t.accent)
-                    Text(String(format: "%.0f%%", cpuPct))
-                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-                        .frame(minWidth: 32, alignment: .trailing)
-                    miniCpuBars(accent: t.accent, secondary: t.secondary)
-                }
-            }
-
-            // Memory
-            barSegment(module: .memory) {
-                HStack(spacing: 5) {
-                    Image(systemName: "memorychip")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.94, green: 0.42, blue: 0.64))
-                    Text(String(format: "%.0f%%", memPct))
-                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-                }
-            }
-
-            // Storage
-            barSegment(module: .storage) {
-                HStack(spacing: 5) {
-                    Image(systemName: "internaldrive")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.30, green: 0.84, blue: 0.64))
-                    Text(String(format: "%.0f%%", ssdPct))
-                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-                }
-            }
-
-            // Network + VPN badge
-            barSegment(module: .network) {
-                HStack(spacing: 5) {
-                    Image(systemName: engine.vpnActive ? "lock.shield.fill" : "arrow.up.arrow.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(
-                            engine.vpnActive
-                                ? Color(red: 0.22, green: 0.88, blue: 0.64)
-                                : t.accent
-                        )
-                    VStack(alignment: .trailing, spacing: 0) {
-                        Text("↓\(OStatFmt.rate(rxRate))")
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        Text("↑\(OStatFmt.rate(txRate))")
-                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                // CPU + Live Stacked Mini Histogram (fixed widths -> zero overlap)
+                barSegment(module: .cpu) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "cpu")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(t.accent)
+                        Text(String(format: "%.0f%%", cpuPct))
+                            .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .frame(width: 34, alignment: .trailing)
+                        miniCpuBars(accent: t.accent, secondary: t.secondary)
+                            .frame(width: 48, height: 18, alignment: .bottom)
                     }
                 }
-            }
 
-            // Thermal
-            barSegment(module: .thermal) {
-                HStack(spacing: 4) {
-                    Image(systemName: "thermometer.medium")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(thermalTint)
-                    Text(engine.thermalLabel)
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                // Memory
+                barSegment(module: .memory) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "memorychip")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.94, green: 0.42, blue: 0.64))
+                        Text(String(format: "%.0f%%", memPct))
+                            .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .frame(width: 34, alignment: .trailing)
+                    }
                 }
-            }
 
-            // Battery
-            barSegment(module: .power) {
-                HStack(spacing: 4) {
-                    Image(systemName: engine.nativeBatteryCharging ? "bolt.fill" : "battery.100")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.32, green: 0.86, blue: 0.54))
-                    Text(String(format: "%.0f%%", engine.nativeBatteryPct))
-                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                // Storage
+                barSegment(module: .storage) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "internaldrive")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.30, green: 0.84, blue: 0.64))
+                        Text(String(format: "%.0f%%", ssdPct))
+                            .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .frame(width: 34, alignment: .trailing)
+                    }
                 }
-            }
 
-            // Weather (when available)
-            if engine.weather.available {
+                // Network + VPN badge (fixed width so KB/s <-> MB/s never shifts the bar!)
+                barSegment(module: .network) {
+                    HStack(spacing: 5) {
+                        Image(systemName: engine.vpnActive ? "lock.shield.fill" : "arrow.up.arrow.down")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(
+                                engine.vpnActive
+                                    ? Color(red: 0.22, green: 0.88, blue: 0.64)
+                                    : t.accent
+                            )
+                        VStack(alignment: .trailing, spacing: 0) {
+                            Text("↓\(OStatFmt.rate(rxRate))")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            Text("↑\(OStatFmt.rate(txRate))")
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(width: 68, alignment: .trailing)
+                    }
+                }
+
+                // Thermal (fixed width so Nominal/Serious/Critical never shifts the bar)
+                barSegment(module: .thermal) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "thermometer.medium")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(thermalTint)
+                        Text(engine.thermalLabel)
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .lineLimit(1)
+                            .frame(width: 54, alignment: .leading)
+                    }
+                }
+
+                // Battery
+                barSegment(module: .power) {
+                    HStack(spacing: 4) {
+                        Image(systemName: engine.nativeBatteryCharging ? "bolt.fill" : "battery.100")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.32, green: 0.86, blue: 0.54))
+                        Text(String(format: "%.0f%%", engine.nativeBatteryPct))
+                            .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .frame(width: 38, alignment: .trailing)
+                    }
+                }
+
+                // Weather (always reserved with fixed width so startup never shifts or overlaps icons!)
                 barSegment(module: .weather) {
                     HStack(spacing: 4) {
                         Image(systemName: engine.weather.isDay ? "sun.max.fill" : "moon.fill")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color(red: 0.99, green: 0.82, blue: 0.30))
-                        Text(OStatFmt.temp(engine.weather.tempC, fahrenheit: engine.fahrenheit))
+                        Text(engine.weather.available ? OStatFmt.temp(engine.weather.tempC, fahrenheit: engine.fahrenheit) : "--°")
                             .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .frame(width: 36, alignment: .trailing)
                     }
                 }
-            }
 
-            // Clock
-            barSegment(module: .time) {
-                Text(now, style: .time)
-                    .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-            }
+                // Clock (fixed width)
+                barSegment(module: .time) {
+                    Text(now, style: .time)
+                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .frame(width: 68, alignment: .center)
+                }
 
-            barDivider
+                barDivider
 
-            // Settings
-            barSegment(module: .settings) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 13, weight: .semibold))
-            }
+                // Settings
+                barSegment(module: .settings) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 13, weight: .semibold))
+                }
 
-            // Expand to Full Dashboard Window
-            Button {
-                openWindow(id: "main-dashboard")
-            } label: {
-                Image(systemName: "macwindow")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                // Expand to Full Dashboard Window (opens cleanly to the side!)
+                Button {
+                    openWindow(id: "main-dashboard")
+                } label: {
+                    Image(systemName: "macwindow")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .help("Open Full OpenStatMenus Dashboard")
             }
-            .buttonStyle(.plain)
-            .hoverEffect(.highlight)
-            .help("Open Full OpenStatMenus Dashboard")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .glassBackgroundEffect(in: Capsule())
-        .preferredColorScheme(t.isLight ? .light : .dark)
-        .onReceive(clockTimer) { tick in
-            now = tick
-        }
-        .ornament(
-            visibility: activeFlyout != nil ? .visible : .hidden,
-            attachmentAnchor: .scene(.bottom),
-            contentAlignment: .top
-        ) {
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(width: 1020, height: 54)
+            .glassBackgroundEffect(in: Capsule())
+
             if let mod = activeFlyout {
                 VisionFlyoutDetailCard(
                     engine: engine,
                     module: mod,
-                    onOpenDashboard: { openWindow(id: "main-dashboard") },
+                    onSelectModule: { target in
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                            activeFlyout = target
+                        }
+                    },
+                    onOpenDashboard: {
+                        activeFlyout = nil
+                        openWindow(id: "main-dashboard")
+                    },
                     onClose: {
                         withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                             activeFlyout = nil
                         }
                     }
                 )
+                .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
             }
+        }
+        .preferredColorScheme(t.isLight ? .light : .dark)
+        .onAppear {
+            engine.isSpatialBarOpen = true
+        }
+        .onDisappear {
+            engine.isSpatialBarOpen = false
+        }
+        .onReceive(clockTimer) { tick in
+            now = tick
         }
     }
 
@@ -737,6 +835,7 @@ struct VisionFloatingStatusBarView: View {
 private struct VisionFlyoutDetailCard: View {
     @ObservedObject var engine: OStatEngine
     let module: OStatModule
+    let onSelectModule: (OStatModule) -> Void
     let onOpenDashboard: () -> Void
     let onClose: () -> Void
 
@@ -775,18 +874,18 @@ private struct VisionFlyoutDetailCard: View {
                 .hoverEffect(.highlight)
                 .help("Close Flyout")
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 20)
             .padding(.top, 14)
             .padding(.bottom, 10)
 
             Divider().opacity(0.25)
 
-            ModuleDetailView(engine: engine, module: module)
+            ModuleDetailView(engine: engine, module: module, onSelectModule: onSelectModule)
                 .padding(.top, 6)
+                .padding(.bottom, 10)
         }
-        .frame(width: 580, height: 600)
+        .frame(width: 1120, height: 660)
         .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .padding(.top, 14)
     }
 }
 #endif
@@ -828,7 +927,7 @@ struct IPadFloatingStatusBarView: View {
 
             VStack(spacing: 8) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
+        HStack(spacing: 4) {
                         ipadSegment(module: .overview, compactHeight: isCompactStrip) {
                             HStack(spacing: 5) {
                                 Image(systemName: "square.grid.2x2.fill")
@@ -900,7 +999,7 @@ struct IPadFloatingStatusBarView: View {
 
                         // Thermal
                         ipadSegment(module: .thermal, compactHeight: isCompactStrip) {
-                            HStack(spacing: 4) {
+        HStack(spacing: 4) {
                                 Image(systemName: "thermometer.medium")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(thermalTint)
@@ -911,7 +1010,7 @@ struct IPadFloatingStatusBarView: View {
 
                         // Battery
                         ipadSegment(module: .power, compactHeight: isCompactStrip) {
-                            HStack(spacing: 4) {
+        HStack(spacing: 4) {
                                 Image(systemName: engine.nativeBatteryCharging ? "bolt.fill" : "battery.100")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(Color(red: 0.32, green: 0.86, blue: 0.54))
@@ -923,7 +1022,7 @@ struct IPadFloatingStatusBarView: View {
                         // Weather
                         if engine.weather.available {
                             ipadSegment(module: .weather, compactHeight: isCompactStrip) {
-                                HStack(spacing: 4) {
+        HStack(spacing: 4) {
                                     Image(systemName: engine.weather.isDay ? "sun.max.fill" : "moon.fill")
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundStyle(Color(red: 0.99, green: 0.82, blue: 0.30))
@@ -946,7 +1045,7 @@ struct IPadFloatingStatusBarView: View {
                             Button {
                                 pipHud.toggle(engine: engine)
                             } label: {
-                                HStack(spacing: 4) {
+        HStack(spacing: 4) {
                                     Image(systemName: pipHud.isActive ? "pip.exit" : "pip.enter")
                                         .font(.system(size: 12.5, weight: .semibold))
                                     Text(pipHud.isActive ? "PiP On" : "PiP")

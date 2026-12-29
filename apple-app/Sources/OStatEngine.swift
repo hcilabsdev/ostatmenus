@@ -70,6 +70,7 @@ final class OStatEngine: ObservableObject {
     // Strictly on-demand Netflix "First 5 Minutes" Triage Playbook (0% idle overhead)
     @Published var triageReport: FirstFiveMinutesReport? = nil
     @Published var isRunningTriage: Bool = false
+    @Published var isSpatialBarOpen: Bool = false
 
     // Strictly on-demand Disk Speed Test (0% idle overhead)
     @Published var diskBenchResult: DiskBenchResult? = nil
@@ -289,8 +290,8 @@ final class OStatEngine: ObservableObject {
                 return try? JSONDecoder().decode(SpaceMapSnapshot.self, from: data)
             }
             var decoded = scanPath(target)
-            #if os(tvOS)
-            // On physical tvOS, the app's HOME sandbox container can be completely empty (0 files).
+            #if os(tvOS) || os(visionOS)
+            // On physical tvOS/visionOS, the app's HOME sandbox container can be completely empty (0 files).
             // Fall back cleanly to the signed app bundle directory so Space Map always renders a real, navigable treemap!
             if target.isEmpty && (decoded == nil || (decoded?.total_files ?? 0) == 0) {
                 if let bundleSnap = scanPath(Bundle.main.bundlePath), bundleSnap.total_files > 0 {

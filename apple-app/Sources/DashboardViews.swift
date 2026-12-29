@@ -77,7 +77,23 @@ struct OStatTVControlFocusStyle: ButtonStyle {
 #endif
 
 #if os(tvOS)
-/// tvOS-aware TextField that switches to crisp black ink whenever Apple TV focuses it on a white pill.
+private let kWideScale: CGFloat = 1.0
+private let kPlatformOSName: String = "tvOS"
+private let kPlatformDeviceLabel: String = "This Apple TV"
+#elseif os(visionOS)
+private let kWideScale: CGFloat = 0.74
+private let kPlatformOSName: String = "visionOS"
+private let kPlatformDeviceLabel: String = "This Vision Pro"
+#endif
+
+#if os(tvOS) || os(visionOS)
+private func wsp(_ tvPt: CGFloat) -> CGFloat {
+    (tvPt * kWideScale).rounded()
+}
+#endif
+
+#if os(tvOS) || os(visionOS)
+/// High-contrast spatial/TV TextField: switches to black ink on tvOS white focus pill; clean glass input on visionOS.
 struct OStatTextField: View {
     let placeholder: String
     @Binding var text: String
@@ -87,6 +103,7 @@ struct OStatTextField: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
+        #if os(tvOS)
         TextField(
             "",
             text: $text,
@@ -100,6 +117,31 @@ struct OStatTextField: View {
         .onSubmit {
             onSubmitAction?()
         }
+        #else
+        TextField(
+            "",
+            text: $text,
+            prompt: Text(placeholder)
+                .foregroundStyle(theme.secondaryText)
+        )
+        .focused($isFocused)
+        .font(.system(size: wsp(fontSize), weight: .semibold, design: .monospaced))
+        .foregroundStyle(theme.primaryText)
+        .tint(theme.accent)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.black.opacity(0.24))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(isFocused ? theme.accent : Color.white.opacity(0.16), lineWidth: isFocused ? 1.5 : 1)
+                )
+        )
+        .onSubmit {
+            onSubmitAction?()
+        }
+        #endif
     }
 }
 #endif
@@ -115,11 +157,24 @@ extension View {
     }
 
     @ViewBuilder
+    func ostatFocusSection() -> some View {
+        #if os(tvOS)
+        self.focusSection()
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
     func ostatButtonStyle(cornerRadius: CGFloat = 999, focusScale: CGFloat = 1.04) -> some View {
         #if os(tvOS)
         self
             .buttonStyle(OStatTVControlFocusStyle(cornerRadius: cornerRadius, focusScale: focusScale))
             .focusEffectDisabled()
+        #elseif os(visionOS)
+        self
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
         #else
         self.buttonStyle(.plain)
         #endif
@@ -134,6 +189,84 @@ struct LiveTickerStrip: View {
 
     var body: some View {
         let t = engine.theme
+        #if os(visionOS)
+        HStack(spacing: 10) {
+            if let s = engine.snapshot {
+                tickerPill(
+                    module: .cpu,
+                    icon: "cpu",
+                    title: "CPU",
+                    value: String(format: "%.0f%%", s.cpu.total_pct),
+                    tint: t.accent
+                )
+                .frame(maxWidth: .infinity)
+                tickerPill(
+                    module: .memory,
+                    icon: "memorychip",
+                    title: "MEM",
+                    value: String(format: "%.0f%%", s.memory.used_pct),
+                    tint: Color(red: 0.92, green: 0.40, blue: 0.62)
+                )
+                .frame(maxWidth: .infinity)
+                if let vol = s.disks.volumes.first {
+                    tickerPill(
+                        module: .storage,
+                        icon: "internaldrive",
+                        title: "SSD",
+                        value: String(format: "%.0f%%", vol.used_pct),
+                        tint: Color(red: 0.30, green: 0.84, blue: 0.64)
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                tickerPill(
+                    module: .network,
+                    icon: "arrow.up.arrow.down",
+                    title: "NET",
+                    value: "↓\(OStatFmt.rate(s.network.total_rx_bytes_per_sec))",
+                    tint: t.accent
+                )
+                .frame(maxWidth: .infinity)
+                if engine.vpnActive {
+                    tickerPill(
+                        module: .network,
+                        icon: "lock.shield.fill",
+                        title: "VPN",
+                        value: "ON",
+                        tint: Color(red: 0.22, green: 0.86, blue: 0.64)
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                tickerPill(
+                    module: .power,
+                    icon: engine.nativeBatteryCharging ? "bolt.fill" : "battery.100",
+                    title: "BAT",
+                    value: String(format: "%.0f%%", engine.nativeBatteryPct),
+                    tint: Color(red: 0.32, green: 0.86, blue: 0.54)
+                )
+                .frame(maxWidth: .infinity)
+                if engine.weather.available {
+                    tickerPill(
+                        module: .weather,
+                        icon: engine.weather.isDay ? "sun.max.fill" : "moon.fill",
+                        title: engine.weather.location,
+                        value: OStatFmt.temp(engine.weather.tempC, fahrenheit: engine.fahrenheit),
+                        tint: Color(red: 0.99, green: 0.82, blue: 0.30)
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .clipShape(Capsule(style: .continuous))
+        .background(
+            Capsule(style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule().fill(t.cardFill))
+                .overlay(Capsule().strokeBorder(t.cardBorder, lineWidth: 1))
+        )
+        .padding(.horizontal, 22)
+        #else
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 if let s = engine.snapshot {
@@ -205,6 +338,7 @@ struct LiveTickerStrip: View {
                 .overlay(Capsule().strokeBorder(t.cardBorder, lineWidth: 1))
         )
         .padding(.horizontal, 12)
+        #endif
     }
 
     @ViewBuilder
@@ -269,6 +403,10 @@ struct RangePillBar: View {
         let fontSize: CGFloat = 19
         let hPad: CGFloat = 20
         let vPad: CGFloat = 10
+        #elseif os(visionOS)
+        let fontSize: CGFloat = 13
+        let hPad: CGFloat = 12
+        let vPad: CGFloat = 6
         #else
         let fontSize: CGFloat = 11
         let hPad: CGFloat = 11
@@ -346,14 +484,14 @@ struct ModuleDetailView: View {
     @State private var showFolderPicker: Bool = false
     @State private var copiedHint: String? = nil
     @State private var whoisShowRaw: Bool = false
-    #if os(tvOS)
+    #if os(tvOS) || os(visionOS)
     @FocusState private var tvLanCidrFocused: Bool
     @FocusState private var tvNetToolHostFocused: Bool
     #endif
 
     var body: some View {
         let t = engine.theme
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         let stackSpacing: CGFloat = 20
         let padH: CGFloat = 8
         let padV: CGFloat = 6
@@ -429,7 +567,7 @@ struct ModuleDetailView: View {
         #endif
     }
 
-    #if os(tvOS)
+    #if os(tvOS) || os(visionOS)
     /// Zero-scroll Asymmetric Bento Mission Control for Apple TV 4K.
     /// Every row is tightly proportioned to its visual content (compact hero strip -> wide panoramic waveforms -> rich memory/storage breakdowns) with zero dead space.
     private var tvOverviewCommandCenter: some View {
@@ -473,19 +611,19 @@ struct ModuleDetailView: View {
                             label: "HEALTH",
                             textColor: engine.theme.primaryText
                         )
-                        .frame(width: 96, height: 96)
+                        .frame(width: wsp(96), height: wsp(96))
 
                         VStack(alignment: .leading, spacing: 5) {
                             Text(ins?.bottleneck ?? "Balanced")
-                                .font(.system(size: 22, weight: .bold))
+                                .font(.system(size: wsp(22), weight: .bold))
                                 .foregroundStyle(engine.theme.primaryText)
                                 .lineLimit(1)
                             Text(ins?.findings.first?.title ?? "All subsystems balanced")
-                                .font(.system(size: 16, weight: .medium))
+                                .font(.system(size: wsp(16), weight: .medium))
                                 .foregroundStyle(engine.theme.secondaryText)
                                 .lineLimit(1)
                             Text("10-Step Triage →")
-                                .font(.system(size: 15, weight: .bold))
+                                .font(.system(size: wsp(15), weight: .bold))
                                 .foregroundStyle(engine.theme.accent)
                                 .lineLimit(1)
                         }
@@ -504,19 +642,19 @@ struct ModuleDetailView: View {
                             label: "THERM",
                             textColor: engine.theme.primaryText
                         )
-                        .frame(width: 96, height: 96)
+                        .frame(width: wsp(96), height: wsp(96))
 
                         VStack(alignment: .leading, spacing: 5) {
                             Text(engine.thermalLabel)
-                                .font(.system(size: 22, weight: .bold))
+                                .font(.system(size: wsp(22), weight: .bold))
                                 .foregroundStyle(thermTint)
                                 .lineLimit(1)
                             Text(engine.metalGpuName)
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(size: wsp(15), weight: .semibold))
                                 .foregroundStyle(engine.theme.secondaryText)
                                 .lineLimit(1)
                             Text("Up \(OStatFmt.uptime(s?.cpu.uptime_secs ?? 0))")
-                                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                .font(.system(size: wsp(15), weight: .semibold, design: .monospaced))
                                 .foregroundStyle(engine.theme.primaryText)
                                 .lineLimit(1)
                         }
@@ -538,20 +676,20 @@ struct ModuleDetailView: View {
                         }()
                         HStack(spacing: 16) {
                             Image(systemName: engine.weather.isDay ? "sun.max.fill" : "moon.stars.fill")
-                                .font(.system(size: 48))
+                                .font(.system(size: wsp(48)))
                                 .foregroundStyle(sunCol)
                                 .shadow(color: sunCol.opacity(0.35), radius: 10)
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                                     Text(engine.weather.available ? OStatFmt.temp(engine.weather.tempC, fahrenheit: engine.fahrenheit) : "--")
-                                        .font(.system(size: 38, weight: .bold, design: .rounded))
+                                        .font(.system(size: wsp(38), weight: .bold, design: .rounded))
                                         .foregroundStyle(engine.theme.primaryText)
                                     Text(df.string(from: ctx.date))
-                                        .font(.system(size: 22, weight: .bold, design: .monospaced))
+                                        .font(.system(size: wsp(22), weight: .bold, design: .monospaced))
                                         .foregroundStyle(engine.theme.accent)
                                 }
                                 Text(engine.weather.available ? "\(engine.weather.condition) · H \(OStatFmt.temp(engine.weather.highC, fahrenheit: engine.fahrenheit)) / L \(OStatFmt.temp(engine.weather.lowC, fahrenheit: engine.fahrenheit))" : "Weather & Astronomy")
-                                    .font(.system(size: 15, weight: .medium))
+                                    .font(.system(size: wsp(15), weight: .medium))
                                     .foregroundStyle(engine.theme.secondaryText)
                                     .lineLimit(1)
                             }
@@ -560,8 +698,8 @@ struct ModuleDetailView: View {
                     }
                 }
             }
-            .frame(height: 180)
-            .focusSection()
+            .frame(height: wsp(180))
+            .ostatFocusSection()
 
             // ROW 2: Wide Panoramic Live Waveforms (CPU & GPU · Network)
             HStack(spacing: 18) {
@@ -578,7 +716,7 @@ struct ModuleDetailView: View {
                             Spacer()
                             if let cpu = s?.cpu {
                                 Text(String(format: "Load %.2f · %.2f", cpu.load_1m, cpu.load_5m))
-                                    .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: wsp(16), weight: .semibold, design: .monospaced))
                                     .foregroundStyle(engine.theme.secondaryText)
                             }
                         }
@@ -604,19 +742,19 @@ struct ModuleDetailView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Text("↓ \(OStatFmt.rate(s?.network.total_rx_bytes_per_sec ?? 0))")
-                                .font(.system(size: 21, weight: .bold, design: .monospaced))
+                                .font(.system(size: wsp(21), weight: .bold, design: .monospaced))
                                 .foregroundStyle(engine.theme.accent)
                             Spacer()
                             if let prim = primIface {
                                 Text("↓ \(OStatFmt.bytes(prim.total_rx_bytes)) · ↑ \(OStatFmt.bytes(prim.total_tx_bytes))")
-                                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: wsp(15), weight: .semibold, design: .monospaced))
                                     .foregroundStyle(engine.theme.secondaryText)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.78)
                             }
                             Spacer()
                             Text("↑ \(OStatFmt.rate(s?.network.total_tx_bytes_per_sec ?? 0))")
-                                .font(.system(size: 21, weight: .bold, design: .monospaced))
+                                .font(.system(size: wsp(21), weight: .bold, design: .monospaced))
                                 .foregroundStyle(engine.theme.secondary)
                         }
 
@@ -633,7 +771,7 @@ struct ModuleDetailView: View {
                 }
             }
             .frame(maxHeight: .infinity)
-            .focusSection()
+            .ostatFocusSection()
 
             // ROW 3: Rich Memory & Storage Breakdowns with Full-Width Capacity Bars
             HStack(spacing: 18) {
@@ -652,7 +790,7 @@ struct ModuleDetailView: View {
                                 subtitle: mem?.pressure_level ?? "Normal",
                                 textColor: engine.theme.primaryText
                             )
-                            .frame(width: 118, height: 118)
+                            .frame(width: wsp(118), height: wsp(118))
 
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(spacing: 18) {
@@ -666,7 +804,7 @@ struct ModuleDetailView: View {
                                     statDot("Cache", OStatFmt.bytes(mem?.cached_files_bytes ?? 0), Color(red: 0.28, green: 0.84, blue: 0.64))
                                 }
                                 Text(mem.map { "Free / Available: \(OStatFmt.bytes($0.free_bytes)) · Page-ins \(String(format: "%.0f/s", $0.pageins_per_sec))" } ?? "")
-                                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: wsp(15), weight: .semibold, design: .monospaced))
                                     .foregroundStyle(engine.theme.secondaryText)
                                     .lineLimit(1)
                             }
@@ -703,19 +841,19 @@ struct ModuleDetailView: View {
                                 label: "USED",
                                 textColor: engine.theme.primaryText
                             )
-                            .frame(width: 118, height: 118)
+                            .frame(width: wsp(118), height: wsp(118))
 
                             VStack(alignment: .leading, spacing: 7) {
                                 Text(vol.map { "\(OStatFmt.bytes($0.free_bytes)) Free" } ?? "--")
-                                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                                    .font(.system(size: wsp(28), weight: .bold, design: .rounded))
                                     .foregroundStyle(engine.theme.primaryText)
                                     .lineLimit(1)
                                 Text(vol.map { "\(OStatFmt.bytes($0.used_bytes)) used of \(OStatFmt.bytes($0.total_bytes))" } ?? "")
-                                    .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: wsp(16), weight: .semibold, design: .monospaced))
                                     .foregroundStyle(engine.theme.secondaryText)
                                     .lineLimit(1)
                                 Text("Space Map · File Locks · Speed Test →")
-                                    .font(.system(size: 15, weight: .bold))
+                                    .font(.system(size: wsp(15), weight: .bold))
                                     .foregroundStyle(Color(red: 0.30, green: 0.84, blue: 0.64))
                                     .lineLimit(1)
                             }
@@ -734,8 +872,8 @@ struct ModuleDetailView: View {
                     }
                 }
             }
-            .frame(height: 238)
-            .focusSection()
+            .frame(height: wsp(238))
+            .ostatFocusSection()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -769,7 +907,7 @@ struct ModuleDetailView: View {
     // MARK: Overview (Responsive Multi-Column Grid for iPad/Vision Pro, Single Column for iPhone)
 
     private var overviewGrid: some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         let cols = [
             GridItem(.flexible(), spacing: 24, alignment: .top),
             GridItem(.flexible(), spacing: 24, alignment: .top),
@@ -812,7 +950,7 @@ struct ModuleDetailView: View {
                 RingGauge(
                     fraction: Double(score) / 100.0,
                     lineWidth: {
-                        #if os(tvOS)
+                        #if os(tvOS) || os(visionOS)
                         return 12
                         #else
                         return 8
@@ -824,8 +962,8 @@ struct ModuleDetailView: View {
                     label: "HEALTH",
                     textColor: engine.theme.primaryText
                 )
-                #if os(tvOS)
-                .frame(width: 112, height: 112)
+                #if os(tvOS) || os(visionOS)
+                .frame(width: wsp(112), height: wsp(112))
                 #else
                 .frame(width: 72, height: 72)
                 #endif
@@ -840,16 +978,16 @@ struct ModuleDetailView: View {
                                 .padding(.top, 7)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(first.title)
-                                    #if os(tvOS)
-                                    .font(.system(size: 20, weight: .semibold))
+                                    #if os(tvOS) || os(visionOS)
+                                    .font(.system(size: wsp(20), weight: .semibold))
                                     #else
                                     .font(.system(size: 13, weight: .semibold))
                                     #endif
                                     .foregroundStyle(engine.theme.primaryText)
                                     .lineLimit(1)
                                 Text(first.detail)
-                                    #if os(tvOS)
-                                    .font(.system(size: 17))
+                                    #if os(tvOS) || os(visionOS)
+                                    .font(.system(size: wsp(17)))
                                     #else
                                     .font(.system(size: 11))
                                     #endif
@@ -902,16 +1040,16 @@ struct ModuleDetailView: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(rep?.primary_bottleneck ?? "10-Step USE Triage Playbook")
-                            #if os(tvOS)
-                            .font(.system(size: 20, weight: .bold))
+                            #if os(tvOS) || os(visionOS)
+                            .font(.system(size: wsp(20), weight: .bold))
                             #else
                             .font(.system(size: 13, weight: .bold))
                             #endif
                             .foregroundStyle(engine.theme.primaryText)
                             .lineLimit(1)
                         Text(rep?.summary ?? "10-step USE bottleneck & kernel triage on demand.")
-                            #if os(tvOS)
-                            .font(.system(size: 17))
+                            #if os(tvOS) || os(visionOS)
+                            .font(.system(size: wsp(17)))
                             #else
                             .font(.system(size: 11))
                             #endif
@@ -924,20 +1062,20 @@ struct ModuleDetailView: View {
                     } label: {
                         HStack(spacing: 7) {
                             Image(systemName: engine.isRunningTriage ? "hourglass" : "play.fill")
-                                #if os(tvOS)
-                                .font(.system(size: 18, weight: .bold))
+                                #if os(tvOS) || os(visionOS)
+                                .font(.system(size: wsp(18), weight: .bold))
                                 #else
                                 .font(.system(size: 11, weight: .bold))
                                 #endif
                             Text(engine.isRunningTriage ? "Running" : (rep == nil ? "Run 60s" : "Re-run"))
-                                #if os(tvOS)
-                                .font(.system(size: 19, weight: .bold))
+                                #if os(tvOS) || os(visionOS)
+                                .font(.system(size: wsp(19), weight: .bold))
                                 #else
                                 .font(.system(size: 12, weight: .bold))
                                 #endif
                                 .lineLimit(1)
                         }
-                        #if os(tvOS)
+                        #if os(tvOS) || os(visionOS)
                         .padding(.horizontal, 20)
                         .padding(.vertical, 12)
                         #else
@@ -948,7 +1086,7 @@ struct ModuleDetailView: View {
                         .foregroundStyle(Color.white)
                         .fixedSize(horizontal: true, vertical: false)
                     }
-                    #if os(tvOS)
+                    #if os(tvOS) || os(visionOS)
                     .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.04))
                     .tvGlassFocusClean()
                     #else
@@ -956,7 +1094,7 @@ struct ModuleDetailView: View {
                     #endif
                 }
 
-                #if os(tvOS)
+                #if os(tvOS) || os(visionOS)
                 if rep == nil {
                     let previewSteps: [(Int, String, String)] = [
                         (1, "uptime", "Load averages vs core count"),
@@ -975,16 +1113,16 @@ struct ModuleDetailView: View {
                         ForEach(previewSteps, id: \.0) { step, cmd, desc in
                             HStack(spacing: 12) {
                                 Text("\(step)")
-                                    .font(.system(size: 16, weight: .black, design: .monospaced))
+                                    .font(.system(size: wsp(16), weight: .black, design: .monospaced))
                                     .foregroundStyle(engine.theme.accent)
                                     .frame(width: 34, height: 34)
                                     .background(Circle().fill(engine.theme.accent.opacity(0.18)))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(cmd)
-                                        .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                        .font(.system(size: wsp(18), weight: .bold, design: .monospaced))
                                         .foregroundStyle(engine.theme.primaryText)
                                     Text(desc)
-                                        .font(.system(size: 15, weight: .medium))
+                                        .font(.system(size: wsp(15), weight: .medium))
                                         .foregroundStyle(engine.theme.secondaryText)
                                         .lineLimit(1)
                                 }
@@ -1036,7 +1174,7 @@ struct ModuleDetailView: View {
                                     .padding(.horizontal, 8)
                                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(isOpen ? 0.09 : 0.04)))
                                 }
-                                #if os(tvOS)
+                                #if os(tvOS) || os(visionOS)
                                 .buttonStyle(LiquidGlassFocusButtonStyle(active: isOpen, accent: engine.theme.accent, cornerRadius: 8, focusScale: 1.0))
                                 .tvGlassFocusClean()
                                 #else
@@ -1081,7 +1219,7 @@ struct ModuleDetailView: View {
     // MARK: CPU & GPU (Overview + Activity Monitor + 5-Min Triage!)
 
     private var cpuSection: some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         let iconSz: CGFloat = 20
         let textSz: CGFloat = 21
         let vPad: CGFloat = 14
@@ -1095,7 +1233,7 @@ struct ModuleDetailView: View {
         let tabSpacing: CGFloat = 6
         #endif
         return VStack(spacing: {
-            #if os(tvOS)
+            #if os(tvOS) || os(visionOS)
             return 22
             #else
             return 14
@@ -1128,14 +1266,14 @@ struct ModuleDetailView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, vPad)
                         .padding(.horizontal, hPad)
-                        #if !os(tvOS)
+                        #if !os(tvOS) && !os(visionOS)
                         .background(
                             Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
                         )
                         #endif
                         .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                     }
-                    #if os(tvOS)
+                    #if os(tvOS) || os(visionOS)
                     .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.03))
                     .tvGlassFocusClean()
                     #else
@@ -1143,9 +1281,9 @@ struct ModuleDetailView: View {
                     #endif
                 }
             }
-            #if os(tvOS)
+            #if os(tvOS) || os(visionOS)
             .frame(maxWidth: .infinity)
-            .focusSection()
+            .ostatFocusSection()
             #endif
 
             Group {
@@ -1156,7 +1294,7 @@ struct ModuleDetailView: View {
                 } else if cpuSubTab == 3 {
                     systemBenchmarkSection
                 } else {
-                    #if os(tvOS)
+                    #if os(tvOS) || os(visionOS)
                     HStack(alignment: .top, spacing: 24) {
                         VStack(spacing: 20) {
                             cpuCard
@@ -1175,7 +1313,7 @@ struct ModuleDetailView: View {
                                 GlassCard(theme: engine.theme, title: "Per-Core Activity", trailing: "\(s.cpu.logical_cores) Cores") {
                                     let manyCores = s.cpu.cores.count > 8
                                     let colCount = manyCores ? 6 : (s.cpu.cores.count <= 4 ? max(1, s.cpu.cores.count) : 3)
-                                    let ringSz: CGFloat = manyCores ? 64 : 88
+                                    let ringSz: CGFloat = manyCores ? wsp(64) : wsp(84)
                                     let cols = Array(repeating: GridItem(.flexible(), spacing: manyCores ? 12 : 16), count: colCount)
                                     LazyVGrid(columns: cols, spacing: manyCores ? 14 : 18) {
                                         ForEach(s.cpu.cores) { c in
@@ -1193,10 +1331,10 @@ struct ModuleDetailView: View {
                                     }
                                     HStack {
                                         Label("Performance (\(s.cpu.performance_cores))", systemImage: "circle.fill")
-                                            .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.secondary)
+                                            .font(.system(size: wsp(16), weight: .medium)).foregroundStyle(engine.theme.secondary)
                                         Spacer()
                                         Label("Efficiency (\(s.cpu.efficiency_cores))", systemImage: "circle.fill")
-                                            .font(.system(size: 16, weight: .medium)).foregroundStyle(engine.theme.accent)
+                                            .font(.system(size: wsp(16), weight: .medium)).foregroundStyle(engine.theme.accent)
                                     }
                                     .padding(.top, 6)
                                 }
@@ -1245,9 +1383,9 @@ struct ModuleDetailView: View {
                     #endif
                 }
             }
-            #if os(tvOS)
+            #if os(tvOS) || os(visionOS)
             .frame(maxWidth: .infinity)
-            .focusSection()
+            .ostatFocusSection()
             #endif
         }
     }
@@ -1277,22 +1415,22 @@ struct ModuleDetailView: View {
                         HStack(spacing: 10) {
                             Circle()
                                 .fill((p.state == "Running" || p.cpu_pct >= 0.5) ? Color(red: 0.28, green: 0.86, blue: 0.56) : engine.theme.secondaryText.opacity(0.5))
-                                #if os(tvOS)
+                                #if os(tvOS) || os(visionOS)
                                 .frame(width: 10, height: 10)
                                 #else
                                 .frame(width: 6, height: 6)
                                 #endif
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(p.name)
-                                    #if os(tvOS)
-                                    .font(.system(size: 17, weight: .bold))
+                                    #if os(tvOS) || os(visionOS)
+                                    .font(.system(size: wsp(17), weight: .bold))
                                     #else
                                     .font(.system(size: 12, weight: .semibold))
                                     #endif
                                     .lineLimit(1)
                                 Text("PID \(String(p.pid)) · \(p.threads)t · \(formatCpuTime(p.cpu_time_secs ?? 0))")
-                                    #if os(tvOS)
-                                    .font(.system(size: 14, design: .monospaced))
+                                    #if os(tvOS) || os(visionOS)
+                                    .font(.system(size: wsp(14), design: .monospaced))
                                     #else
                                     .font(.system(size: 9.5, design: .monospaced))
                                     #endif
@@ -1301,15 +1439,15 @@ struct ModuleDetailView: View {
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
                                 Text(String(format: "%.1f%%", p.cpu_pct))
-                                    #if os(tvOS)
-                                    .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                    #if os(tvOS) || os(visionOS)
+                                    .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                     #else
                                     .font(.system(size: 12, weight: .bold, design: .monospaced))
                                     #endif
                                     .foregroundStyle(p.cpu_pct >= 20 ? Color.orange : engine.theme.accent)
                                 Text(OStatFmt.bytes(p.memory_bytes))
-                                    #if os(tvOS)
-                                    .font(.system(size: 14, design: .monospaced))
+                                    #if os(tvOS) || os(visionOS)
+                                    .font(.system(size: wsp(14), design: .monospaced))
                                     #else
                                     .font(.system(size: 9.5, design: .monospaced))
                                     #endif
@@ -1322,20 +1460,20 @@ struct ModuleDetailView: View {
                     } label: {
                         HStack {
                             Text("Open Full Activity Monitor")
-                                #if os(tvOS)
-                                .font(.system(size: 17, weight: .bold))
+                                #if os(tvOS) || os(visionOS)
+                                .font(.system(size: wsp(17), weight: .bold))
                                 #else
                                 .font(.system(size: 12, weight: .semibold))
                                 #endif
                             Spacer()
                             Image(systemName: "chevron.right")
-                                #if os(tvOS)
-                                .font(.system(size: 16, weight: .bold))
+                                #if os(tvOS) || os(visionOS)
+                                .font(.system(size: wsp(16), weight: .bold))
                                 #else
                                 .font(.system(size: 11, weight: .bold))
                                 #endif
                         }
-                        #if os(tvOS)
+                        #if os(tvOS) || os(visionOS)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
                         #else
@@ -1364,7 +1502,7 @@ struct ModuleDetailView: View {
             }
         }()
         let appProc = procs?.top_cpu.first
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         let selectedProc = rawList.first(where: { $0.id == expandedProcId }) ?? rawList.first
         HStack(alignment: .top, spacing: 22) {
             // Left Column: Summary + Sort Controls + Selected Process/Thread Inspector
@@ -1382,14 +1520,14 @@ struct ModuleDetailView: View {
                             }
                         }
                         Text("Sort By")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: wsp(15), weight: .bold))
                             .foregroundStyle(engine.theme.secondaryText)
                         HStack(spacing: 8) {
                             ForEach([(0, "CPU %"), (1, "Size"), (2, "Threads"), (3, "Time")], id: \.0) { idx, lbl in
                                 let on = procSort == idx
                                 Button { procSort = idx } label: {
                                     Text(lbl)
-                                        .font(.system(size: 16, weight: .bold))
+                                        .font(.system(size: wsp(16), weight: .bold))
                                         .lineLimit(1)
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 10)
@@ -1399,7 +1537,7 @@ struct ModuleDetailView: View {
                                 .ostatButtonStyle()
                             }
                         }
-                        .focusSection()
+                        .ostatFocusSection()
                     }
                 }
 
@@ -1407,7 +1545,7 @@ struct ModuleDetailView: View {
                     GlassCard(theme: engine.theme, title: "Selected Inspector", trailing: "ID \(String(sel.pid))") {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(sel.name)
-                                .font(.system(size: 22, weight: .bold))
+                                .font(.system(size: wsp(22), weight: .bold))
                                 .foregroundStyle(engine.theme.primaryText)
                                 .lineLimit(1)
                             Divider().opacity(0.18)
@@ -1423,8 +1561,8 @@ struct ModuleDetailView: View {
                     }
                 }
             }
-            .frame(width: 520)
-            .focusSection()
+            .frame(width: wsp(520))
+            .ostatFocusSection()
 
             // Right Column: Scrollable & Focusable Process/Thread List (ZERO cutoff!)
             GlassCard(
@@ -1435,19 +1573,19 @@ struct ModuleDetailView: View {
                 VStack(spacing: 10) {
                     HStack {
                         Text("PROCESS / THREAD")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: wsp(14), weight: .bold))
                             .foregroundStyle(engine.theme.secondaryText)
                         Spacer()
                         Text("CPU%")
-                            .font(.system(size: 14, weight: .bold, design: .monospaced))
+                            .font(.system(size: wsp(14), weight: .bold, design: .monospaced))
                             .foregroundStyle(engine.theme.secondaryText)
                             .frame(width: 78, alignment: .trailing)
                         Text("SIZE")
-                            .font(.system(size: 14, weight: .bold, design: .monospaced))
+                            .font(.system(size: wsp(14), weight: .bold, design: .monospaced))
                             .foregroundStyle(engine.theme.secondaryText)
                             .frame(width: 104, alignment: .trailing)
                         Text("TIME")
-                            .font(.system(size: 14, weight: .bold, design: .monospaced))
+                            .font(.system(size: wsp(14), weight: .bold, design: .monospaced))
                             .foregroundStyle(engine.theme.secondaryText)
                             .frame(width: 76, alignment: .trailing)
                     }
@@ -1467,25 +1605,25 @@ struct ModuleDetailView: View {
                                             .frame(width: 10, height: 10)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(p.name)
-                                                .font(.system(size: 17, weight: .bold))
+                                                .font(.system(size: wsp(17), weight: .bold))
                                                 .foregroundStyle(engine.theme.primaryText)
                                                 .lineLimit(1)
                                             Text("ID \(String(p.pid)) · \(p.threads)t · \(p.state ?? "Active")")
-                                                .font(.system(size: 14, design: .monospaced))
+                                                .font(.system(size: wsp(14), design: .monospaced))
                                                 .foregroundStyle(engine.theme.secondaryText)
                                                 .lineLimit(1)
                                         }
                                         Spacer(minLength: 8)
                                         Text(String(format: "%.1f%%", p.cpu_pct))
-                                            .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                            .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                             .foregroundStyle(p.cpu_pct >= 20 ? Color.orange : engine.theme.primaryText)
                                             .frame(width: 78, alignment: .trailing)
                                         Text(OStatFmt.bytes(p.memory_bytes))
-                                            .font(.system(size: 16, design: .monospaced))
+                                            .font(.system(size: wsp(16), design: .monospaced))
                                             .foregroundStyle(engine.theme.primaryText)
                                             .frame(width: 104, alignment: .trailing)
                                         Text(formatCpuTime(p.cpu_time_secs ?? 0))
-                                            .font(.system(size: 15, design: .monospaced))
+                                            .font(.system(size: wsp(15), design: .monospaced))
                                             .foregroundStyle(engine.theme.secondaryText)
                                             .frame(width: 76, alignment: .trailing)
                                     }
@@ -1500,13 +1638,13 @@ struct ModuleDetailView: View {
                     }
                     .frame(maxHeight: 540)
 
-                    Text("tvOS App Sandbox exposes this app's physical footprint & live Mach threads.")
-                        .font(.system(size: 14))
+                    Text("\(kPlatformOSName) App Sandbox exposes this app's physical footprint & live Mach threads.")
+                        .font(.system(size: wsp(14)))
                         .foregroundStyle(engine.theme.secondaryText)
                 }
             }
             .frame(maxWidth: .infinity)
-            .focusSection()
+            .ostatFocusSection()
         }
         #else
         VStack(spacing: 14) {
@@ -1668,7 +1806,7 @@ struct ModuleDetailView: View {
                 sysColor: engine.theme.secondary,
                 maxBars: 48
             )
-            #if os(tvOS)
+            #if os(tvOS) || os(visionOS)
             .frame(height: 140)
             #else
             .frame(height: 92)
@@ -1691,7 +1829,7 @@ struct ModuleDetailView: View {
     // MARK: Memory
 
     private var memorySection: some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         let m = engine.snapshot?.memory
         let total = Double(max(1, m?.total_bytes ?? 1))
         let appFrac = Double(m?.app_bytes ?? 0) / total
@@ -1725,7 +1863,7 @@ struct ModuleDetailView: View {
                             subtitle: m?.pressure_level ?? "Normal",
                             textColor: engine.theme.primaryText
                         )
-                        .frame(width: 174, height: 174)
+                        .frame(width: wsp(174), height: wsp(174))
 
                         VStack(alignment: .leading, spacing: 14) {
                             tvMemRow("App Memory", OStatFmt.bytes(m?.app_bytes ?? 0), appFrac, engine.theme.accent)
@@ -1747,11 +1885,11 @@ struct ModuleDetailView: View {
                     VStack(spacing: 14) {
                         HStack {
                             Text("Pressure Status")
-                                .font(.system(size: 20, weight: .medium))
+                                .font(.system(size: wsp(20), weight: .medium))
                                 .foregroundStyle(engine.theme.secondaryText)
                             Spacer()
                             Text(m?.pressure_level ?? "Normal")
-                                .font(.system(size: 19, weight: .bold, design: .rounded))
+                                .font(.system(size: wsp(19), weight: .bold, design: .rounded))
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 6)
                                 .background(Capsule().fill(pCol.opacity(0.22)))
@@ -1798,7 +1936,7 @@ struct ModuleDetailView: View {
                         sysColor: engine.theme.secondary,
                         maxBars: 60
                     )
-                    .frame(height: 150)
+                    .frame(height: wsp(150))
                     .padding(10)
                     .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.28)))
                 }
@@ -1820,23 +1958,23 @@ struct ModuleDetailView: View {
         #endif
     }
 
-    #if os(tvOS)
+    #if os(tvOS) || os(visionOS)
     private func tvMemRow(_ label: String, _ value: String, _ frac: Double, _ color: Color) -> some View {
         HStack(spacing: 8) {
             Circle().fill(color).frame(width: 11, height: 11)
             Text(label)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: wsp(18), weight: .semibold))
                 .foregroundStyle(engine.theme.secondaryText)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             Spacer(minLength: 8)
             Text(value)
-                .font(.system(size: 19, weight: .bold, design: .monospaced))
+                .font(.system(size: wsp(19), weight: .bold, design: .monospaced))
                 .foregroundStyle(engine.theme.primaryText)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             Text(String(format: "(%.0f%%)", frac * 100))
-                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                .font(.system(size: wsp(15), weight: .semibold, design: .monospaced))
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .frame(width: 58, alignment: .trailing)
@@ -1862,7 +2000,7 @@ struct ModuleDetailView: View {
                 MultiSegmentRingView(
                     segments: segs,
                     lineWidth: {
-                        #if os(tvOS)
+                        #if os(tvOS) || os(visionOS)
                         return 12
                         #else
                         return 9
@@ -1872,8 +2010,8 @@ struct ModuleDetailView: View {
                     subtitle: m?.pressure_level ?? "Normal",
                     textColor: engine.theme.primaryText
                 )
-                #if os(tvOS)
-                .frame(width: 112, height: 112)
+                #if os(tvOS) || os(visionOS)
+                .frame(width: wsp(112), height: wsp(112))
                 #else
                 .frame(width: 86, height: 86)
                 #endif
@@ -1899,13 +2037,13 @@ struct ModuleDetailView: View {
             (3, "Speed Test", "gauge.with.dots.needle.67percent"),
         ]
         return VStack(spacing: {
-            #if os(tvOS)
+            #if os(tvOS) || os(visionOS)
             return 22
             #else
             return 14
             #endif
         }()) {
-            #if os(tvOS)
+            #if os(tvOS) || os(visionOS)
             HStack(spacing: 14) {
                 ForEach(storageTabs, id: \.0) { idx, title, icon in
                     let active = storageSubTab == idx
@@ -1923,9 +2061,9 @@ struct ModuleDetailView: View {
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: icon)
-                                .font(.system(size: 20, weight: .semibold))
+                                .font(.system(size: wsp(20), weight: .semibold))
                             Text(title)
-                                .font(.system(size: 21, weight: .bold, design: .rounded))
+                                .font(.system(size: wsp(21), weight: .bold, design: .rounded))
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
@@ -1937,7 +2075,7 @@ struct ModuleDetailView: View {
                     .tvGlassFocusClean()
                 }
             }
-            .focusSection()
+            .ostatFocusSection()
             .onAppear {
                 engine.loadStorageBreakdownIfNeeded()
             }
@@ -1984,7 +2122,7 @@ struct ModuleDetailView: View {
 
             Group {
                 if storageSubTab == 0 {
-                    #if os(tvOS)
+                    #if os(tvOS) || os(visionOS)
                     HStack(alignment: .top, spacing: 24) {
                         VStack(spacing: 16) {
                             storageCard
@@ -2005,9 +2143,9 @@ struct ModuleDetailView: View {
                     diskSpeedTestSection
                 }
             }
-            #if os(tvOS)
+            #if os(tvOS) || os(visionOS)
             .frame(maxWidth: .infinity)
-            .focusSection()
+            .ostatFocusSection()
             #endif
         }
         #if !os(tvOS)
@@ -2031,7 +2169,7 @@ struct ModuleDetailView: View {
         let prog = engine.sysBenchProgress
         let res = engine.sysBenchResult
 
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         return HStack(alignment: .top, spacing: 22) {
             // Left Column: Run Control + 2x2 Giant Score Tiles + Tier Comparison
             VStack(spacing: 18) {
@@ -2052,12 +2190,12 @@ struct ModuleDetailView: View {
                                 if running {
                                     ProgressView().tint(.white)
                                     Text("Stop Benchmark")
-                                        .font(.system(size: 22, weight: .bold))
+                                        .font(.system(size: wsp(22), weight: .bold))
                                 } else {
                                     Image(systemName: "play.fill")
-                                        .font(.system(size: 20, weight: .bold))
+                                        .font(.system(size: wsp(20), weight: .bold))
                                     Text(res == nil ? "Run Performance Benchmark" : "Re-Run Benchmark")
-                                        .font(.system(size: 22, weight: .bold))
+                                        .font(.system(size: wsp(22), weight: .bold))
                                 }
                             }
                             .frame(maxWidth: .infinity)
@@ -2066,24 +2204,24 @@ struct ModuleDetailView: View {
                             .foregroundStyle(.white)
                         }
                         .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
-                        .focusSection()
+                        .ostatFocusSection()
 
                         if running, let p = prog {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Text(p.subtest.isEmpty ? p.phase.uppercased() : p.subtest)
-                                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                        .font(.system(size: wsp(16), weight: .bold, design: .monospaced))
                                         .foregroundStyle(t.accent)
                                     Spacer()
                                     Text(String(format: "%.0f%%", p.pct))
-                                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                        .font(.system(size: wsp(16), weight: .bold, design: .monospaced))
                                 }
                                 ProgressView(value: p.pct, total: 100.0)
                                     .tint(t.accent)
                             }
                         } else if res == nil {
                             Text("Runs Single-Core CPU, Multi-Core CPU, STREAM Memory Bandwidth & Latency, and Native Metal GPU Compute workloads.")
-                                .font(.system(size: 17, weight: .medium))
+                                .font(.system(size: wsp(17), weight: .medium))
                                 .foregroundStyle(t.secondaryText)
                         }
                     }
@@ -2124,15 +2262,15 @@ struct ModuleDetailView: View {
                                 VStack(alignment: .leading, spacing: 5) {
                                     HStack {
                                         Text(st.name)
-                                            .font(.system(size: 17, weight: .bold))
+                                            .font(.system(size: wsp(17), weight: .bold))
                                             .foregroundStyle(t.primaryText)
                                             .lineLimit(1)
                                         Spacer()
                                         Text(String(format: "%.1f %@", st.metric_value, st.metric_unit))
-                                            .font(.system(size: 15, weight: .medium, design: .monospaced))
+                                            .font(.system(size: wsp(15), weight: .medium, design: .monospaced))
                                             .foregroundStyle(t.secondaryText)
                                         Text("\(st.score)")
-                                            .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                            .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                             .foregroundStyle(tint)
                                             .frame(minWidth: 66, alignment: .trailing)
                                     }
@@ -2156,7 +2294,7 @@ struct ModuleDetailView: View {
                         trailing: r.delta_pct.map { String(format: "%+.1f%% vs prev", $0) } ?? r.gpu_backend
                     ) {
                         let refRows: [(String, Int, Color)] = [
-                            ("This Apple TV", r.composite_score, t.accent),
+                            (kPlatformDeviceLabel, r.composite_score, t.accent),
                             ("Workstation Tier", 12000, Color(red: 0.26, green: 0.86, blue: 0.56)),
                             ("Pro Laptop Tier", 6500, Color(red: 0.99, green: 0.74, blue: 0.28)),
                             ("Ultrabook Tier", 2800, t.secondaryText),
@@ -2166,8 +2304,8 @@ struct ModuleDetailView: View {
                             ForEach(Array(refRows.enumerated()), id: \.offset) { _, row in
                                 HStack(spacing: 12) {
                                     Text(row.0)
-                                        .font(.system(size: 16, weight: row.0 == "This Apple TV" ? .bold : .medium))
-                                        .frame(width: 170, alignment: .leading)
+                                        .font(.system(size: wsp(16), weight: row.0 == kPlatformDeviceLabel ? .bold : .medium))
+                                        .frame(width: wsp(170), alignment: .leading)
                                     GeometryReader { g in
                                         ZStack(alignment: .leading) {
                                             Capsule().fill(Color.white.opacity(0.08))
@@ -2177,7 +2315,7 @@ struct ModuleDetailView: View {
                                     }
                                     .frame(height: 9)
                                     Text("\(row.1)")
-                                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                        .font(.system(size: wsp(16), weight: .bold, design: .monospaced))
                                         .foregroundStyle(row.2)
                                         .frame(width: 72, alignment: .trailing)
                                 }
@@ -2206,8 +2344,8 @@ struct ModuleDetailView: View {
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Deterministic Single-Core CPU, Multi-Core CPU, STREAM Memory Bandwidth & Latency, and Native Metal GPU Compute workloads.")
-                        #if os(tvOS)
-                        .font(.system(size: 18, weight: .medium))
+                        #if os(tvOS) || os(visionOS)
+                        .font(.system(size: wsp(18), weight: .medium))
                         #else
                         .font(.system(size: 11.5, weight: .medium))
                         #endif
@@ -2224,22 +2362,22 @@ struct ModuleDetailView: View {
                             if running {
                                 ProgressView().controlSize(.small).tint(.white)
                                 Text("Stop Benchmark")
-                                    #if os(tvOS)
-                                    .font(.system(size: 23, weight: .bold))
+                                    #if os(tvOS) || os(visionOS)
+                                    .font(.system(size: wsp(23), weight: .bold))
                                     #else
                                     .font(.system(size: 13.5, weight: .bold))
                                     #endif
                                     .lineLimit(1)
                             } else {
                                 Image(systemName: "play.fill")
-                                    #if os(tvOS)
-                                    .font(.system(size: 21, weight: .bold))
+                                    #if os(tvOS) || os(visionOS)
+                                    .font(.system(size: wsp(21), weight: .bold))
                                     #else
                                     .font(.system(size: 12, weight: .bold))
                                     #endif
                                 Text(res == nil ? "Run Performance Benchmark" : "Re-Run Performance Benchmark")
-                                    #if os(tvOS)
-                                    .font(.system(size: 23, weight: .bold))
+                                    #if os(tvOS) || os(visionOS)
+                                    .font(.system(size: wsp(23), weight: .bold))
                                     #else
                                     .font(.system(size: 13.5, weight: .bold))
                                     #endif
@@ -2247,7 +2385,7 @@ struct ModuleDetailView: View {
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        #if os(tvOS)
+                        #if os(tvOS) || os(visionOS)
                         .padding(.vertical, 18)
                         #else
                         .padding(.vertical, 11)
@@ -2421,19 +2559,19 @@ struct ModuleDetailView: View {
         #endif
     }
 
-    #if os(tvOS)
+    #if os(tvOS) || os(visionOS)
     private func tvBenchTile(_ label: String, _ score: String, _ detail: String, _ tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
-                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                .font(.system(size: wsp(15), weight: .heavy, design: .rounded))
                 .foregroundStyle(tint)
             Text(score)
-                .font(.system(size: 38, weight: .bold, design: .monospaced))
+                .font(.system(size: wsp(38), weight: .bold, design: .monospaced))
                 .foregroundStyle(engine.theme.primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(detail)
-                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                .font(.system(size: wsp(15), weight: .semibold, design: .monospaced))
                 .foregroundStyle(engine.theme.secondaryText)
                 .lineLimit(1)
         }
@@ -2484,7 +2622,7 @@ struct ModuleDetailView: View {
         let writeCol = Color(red: 0.99, green: 0.72, blue: 0.25)
         let readCol = Color(red: 0.30, green: 0.86, blue: 0.56)
 
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         return HStack(alignment: .top, spacing: 22) {
             // Left Column: Compact Controls + Start CTA + Dual Speedometers
             VStack(spacing: 16) {
@@ -2501,7 +2639,7 @@ struct ModuleDetailView: View {
                                         let active = benchVolIdx == idx
                                         Button { benchVolIdx = idx } label: {
                                             Text("\(v.name) (\(OStatFmt.bytes(v.free_bytes)) free)")
-                                                .font(.system(size: 16, weight: .semibold))
+                                                .font(.system(size: wsp(16), weight: .semibold))
                                                 .padding(.horizontal, 14)
                                                 .padding(.vertical, 9)
                                                 .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
@@ -2520,7 +2658,7 @@ struct ModuleDetailView: View {
                                 let active = benchMode == key
                                 Button { benchMode = key } label: {
                                     Text(lbl)
-                                        .font(.system(size: 16, weight: .bold))
+                                        .font(.system(size: wsp(16), weight: .bold))
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 10)
                                         .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
@@ -2535,7 +2673,7 @@ struct ModuleDetailView: View {
                                 let active = benchSizeMb == sz
                                 Button { benchSizeMb = sz } label: {
                                     Text("\(sz)M")
-                                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                        .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 9)
                                         .background(Capsule().fill(active ? engine.theme.accent.opacity(0.88) : Color.white.opacity(0.08)))
@@ -2545,7 +2683,7 @@ struct ModuleDetailView: View {
                             }
                             Button { benchDirectIo.toggle() } label: {
                                 Text(benchDirectIo ? "NoCache ✓" : "Cached")
-                                    .font(.system(size: 15, weight: .bold))
+                                    .font(.system(size: wsp(15), weight: .bold))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 9)
                                     .background(Capsule().fill(benchDirectIo ? readCol.opacity(0.25) : Color.white.opacity(0.08)))
@@ -2571,9 +2709,9 @@ struct ModuleDetailView: View {
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: engine.isRunningDiskBench ? "stop.fill" : "play.fill")
-                                    .font(.system(size: 19, weight: .bold))
+                                    .font(.system(size: wsp(19), weight: .bold))
                                 Text(engine.isRunningDiskBench ? "Stop Test (\(Int(prog?.pct ?? 0))%)" : "Start Disk Speed Test")
-                                    .font(.system(size: 19, weight: .bold))
+                                    .font(.system(size: wsp(19), weight: .bold))
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 13)
@@ -2601,7 +2739,7 @@ struct ModuleDetailView: View {
                                 label: "WRITE MB/s",
                                 textColor: engine.theme.primaryText
                             )
-                            .frame(width: 158, height: 158)
+                            .frame(width: wsp(158), height: wsp(158))
 
                             RingGauge(
                                 fraction: min(1.0, max(0.03, liveRead / maxGauge)),
@@ -2612,7 +2750,7 @@ struct ModuleDetailView: View {
                                 label: "READ MB/s",
                                 textColor: engine.theme.primaryText
                             )
-                            .frame(width: 158, height: 158)
+                            .frame(width: wsp(158), height: wsp(158))
                         }
                         .frame(maxWidth: .infinity)
 
@@ -2623,14 +2761,14 @@ struct ModuleDetailView: View {
                         }
                         if let err = res?.error {
                             Text(err)
-                                .font(.system(size: 16))
+                                .font(.system(size: wsp(16)))
                                 .foregroundStyle(Color(red: 0.96, green: 0.36, blue: 0.48))
                         }
                     }
                 }
             }
-            .frame(width: 580)
-            .focusSection()
+            .frame(width: wsp(560))
+            .ostatFocusSection()
 
             // Right Column: Pro Video Compatibility Matrix (Zero Cutoff!)
             GlassCard(
@@ -2645,16 +2783,16 @@ struct ModuleDetailView: View {
                                 Button {} label: {
                                     HStack(spacing: 12) {
                                         Text(fmt.label)
-                                            .font(.system(size: 18, weight: .semibold))
+                                            .font(.system(size: wsp(18), weight: .semibold))
                                             .foregroundStyle(engine.theme.primaryText)
                                             .lineLimit(1)
                                         Spacer()
                                         Text(fmt.write_ok ? "✓ W" : "✕ W")
-                                            .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                            .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                             .foregroundStyle(fmt.write_ok ? readCol : Color(red: 0.96, green: 0.36, blue: 0.48))
                                             .frame(width: 72, alignment: .trailing)
                                         Text(fmt.read_ok ? "✓ R" : "✕ R")
-                                            .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                            .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                             .foregroundStyle(fmt.read_ok ? readCol : Color(red: 0.96, green: 0.36, blue: 0.48))
                                             .frame(width: 72, alignment: .trailing)
                                     }
@@ -2671,7 +2809,7 @@ struct ModuleDetailView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Run Disk Speed Test to verify sustained Write & Read throughput against ProRes 422, 4K/8K RAW, and high-bitrate editing formats.")
-                            .font(.system(size: 18, weight: .medium))
+                            .font(.system(size: wsp(18), weight: .medium))
                             .foregroundStyle(engine.theme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                         Divider().opacity(0.18)
@@ -2686,7 +2824,7 @@ struct ModuleDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .focusSection()
+            .ostatFocusSection()
         }
         #else
         let btnFont: CGFloat = 12
@@ -2870,7 +3008,7 @@ struct ModuleDetailView: View {
     }
 
     private func benchMetricPill(_ title: String, _ value: String) -> some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         let tSz: CGFloat = 15
         let vSz: CGFloat = 21
         let vPad: CGFloat = 12
@@ -2913,15 +3051,15 @@ struct ModuleDetailView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(d.model)
-                                        #if os(tvOS)
-                                        .font(.system(size: 19, weight: .bold))
+                                        #if os(tvOS) || os(visionOS)
+                                        .font(.system(size: wsp(19), weight: .bold))
                                         #else
                                         .font(.system(size: 13, weight: .bold))
                                         #endif
                                         .lineLimit(1)
                                     Text(d.protocolName + (d.firmware.map { " · FW \($0)" } ?? ""))
-                                        #if os(tvOS)
-                                        .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                        #if os(tvOS) || os(visionOS)
+                                        .font(.system(size: wsp(16), weight: .semibold, design: .monospaced))
                                         #else
                                         .font(.caption2.monospaced())
                                         #endif
@@ -2930,8 +3068,8 @@ struct ModuleDetailView: View {
                                 Spacer()
                                 let col: Color = (d.health_pct ?? 100) < 75 ? .red : ((d.health_pct ?? 100) < 90 ? .orange : Color(red: 0.28, green: 0.86, blue: 0.56))
                                 Text(d.health_pct.map { String(format: "%.0f%% · %@", $0, d.status) } ?? d.status)
-                                    #if os(tvOS)
-                                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                    #if os(tvOS) || os(visionOS)
+                                    .font(.system(size: wsp(16), weight: .bold, design: .monospaced))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
                                     #else
@@ -2961,9 +3099,9 @@ struct ModuleDetailView: View {
                                 infoRow("Media Errors", "\(err)")
                             }
                             if let note = d.capability_note {
-                                #if os(tvOS)
-                                Text(note.replacingOccurrences(of: "public iOS APIs", with: "public tvOS APIs"))
-                                    .font(.system(size: 16, weight: .medium))
+                                #if os(tvOS) || os(visionOS)
+                                Text(note.replacingOccurrences(of: "public iOS APIs", with: "public \(kPlatformOSName) APIs"))
+                                    .font(.system(size: wsp(16), weight: .medium))
                                     .foregroundStyle(engine.theme.secondaryText)
                                     .fixedSize(horizontal: false, vertical: true)
                                 #else
@@ -2999,12 +3137,12 @@ struct ModuleDetailView: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "square.grid.3x3.topleft.filled")
-                            #if os(tvOS)
-                            .font(.system(size: 19, weight: .bold))
+                            #if os(tvOS) || os(visionOS)
+                            .font(.system(size: wsp(19), weight: .bold))
                             #endif
                         Text("Deep Storage Treemap (On-Demand)")
-                            #if os(tvOS)
-                            .font(.system(size: 18, weight: .bold))
+                            #if os(tvOS) || os(visionOS)
+                            .font(.system(size: wsp(18), weight: .bold))
                             #else
                             .font(.system(size: 12, weight: .semibold))
                             #endif
@@ -3012,13 +3150,13 @@ struct ModuleDetailView: View {
                             .minimumScaleFactor(0.85)
                         Spacer()
                         Image(systemName: "chevron.right")
-                            #if os(tvOS)
-                            .font(.system(size: 17, weight: .bold))
+                            #if os(tvOS) || os(visionOS)
+                            .font(.system(size: wsp(17), weight: .bold))
                             #else
                             .font(.system(size: 11, weight: .bold))
                             #endif
                     }
-                    #if os(tvOS)
+                    #if os(tvOS) || os(visionOS)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 14)
                     #else
@@ -3043,7 +3181,7 @@ struct ModuleDetailView: View {
     @ViewBuilder
     private var spaceMapSection: some View {
         let sm = engine.spaceMap
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         HStack(alignment: .top, spacing: 22) {
             // Left Column: Scan Controls + Squarified Treemap
             VStack(spacing: 18) {
@@ -3061,9 +3199,9 @@ struct ModuleDetailView: View {
                                 } label: {
                                     HStack(spacing: 8) {
                                         Image(systemName: "arrow.up.left")
-                                            .font(.system(size: 19, weight: .bold))
+                                            .font(.system(size: wsp(19), weight: .bold))
                                         Text("Up")
-                                            .font(.system(size: 20, weight: .bold))
+                                            .font(.system(size: wsp(20), weight: .bold))
                                     }
                                     .padding(.horizontal, 22)
                                     .padding(.vertical, 14)
@@ -3082,10 +3220,10 @@ struct ModuleDetailView: View {
                                         ProgressView().tint(.white)
                                     } else {
                                         Image(systemName: "arrow.clockwise")
-                                            .font(.system(size: 20, weight: .bold))
+                                            .font(.system(size: wsp(20), weight: .bold))
                                     }
                                     Text(engine.isScanningSpace ? "Scanning…" : (sm == nil ? "Scan Storage" : "Rescan"))
-                                        .font(.system(size: 20, weight: .bold))
+                                        .font(.system(size: wsp(20), weight: .bold))
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 14)
@@ -3103,7 +3241,7 @@ struct ModuleDetailView: View {
                                 )
                             } label: {
                                 Text(viewingBundle ? "Container" : "App Bundle")
-                                    .font(.system(size: 18, weight: .bold))
+                                    .font(.system(size: wsp(18), weight: .bold))
                                     .lineLimit(1)
                                     .padding(.horizontal, 20)
                                     .padding(.vertical, 14)
@@ -3112,11 +3250,11 @@ struct ModuleDetailView: View {
                             }
                             .ostatButtonStyle()
                         }
-                        .focusSection()
+                        .ostatFocusSection()
 
                         if let sm {
                             Text(sm.root_path)
-                                .font(.system(size: 15, design: .monospaced))
+                                .font(.system(size: wsp(15), design: .monospaced))
                                 .foregroundStyle(engine.theme.secondaryText)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -3127,7 +3265,7 @@ struct ModuleDetailView: View {
                 GlassCard(
                     theme: engine.theme,
                     title: "Storage Treemap",
-                    trailing: sm.map { "\($0.rects.count) blocks · tvOS Sandbox" } ?? "tvOS Sandbox"
+                    trailing: sm.map { "\($0.rects.count) blocks · \(kPlatformOSName) Sandbox" } ?? "\(kPlatformOSName) Sandbox"
                 ) {
                     SpaceTreemapView(
                         rects: sm?.rects ?? [],
@@ -3145,7 +3283,7 @@ struct ModuleDetailView: View {
                                         .fill(StorageCategoryPalette.color(for: cat.label))
                                         .frame(width: 9, height: 9)
                                     Text("\(cat.label) \(OStatFmt.bytes(cat.bytes))")
-                                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                                        .font(.system(size: wsp(14), weight: .semibold, design: .monospaced))
                                         .foregroundStyle(engine.theme.secondaryText)
                                         .lineLimit(1)
                                 }
@@ -3176,19 +3314,19 @@ struct ModuleDetailView: View {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack(spacing: 10) {
                                         Image(systemName: it.is_dir ? "folder.fill" : "doc.fill")
-                                            .font(.system(size: 17))
+                                            .font(.system(size: wsp(17)))
                                             .foregroundStyle(col)
                                         Text(it.name)
-                                            .font(.system(size: 18, weight: .semibold))
+                                            .font(.system(size: wsp(18), weight: .semibold))
                                             .foregroundStyle(engine.theme.primaryText)
                                             .lineLimit(1)
                                         Spacer()
                                         Text(OStatFmt.bytes(it.bytes))
-                                            .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                            .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                             .foregroundStyle(engine.theme.primaryText)
                                         if it.is_dir {
                                             Image(systemName: "chevron.right")
-                                                .font(.system(size: 14, weight: .bold))
+                                                .font(.system(size: wsp(14), weight: .bold))
                                                 .foregroundStyle(engine.theme.secondaryText)
                                         }
                                     }
@@ -3209,20 +3347,20 @@ struct ModuleDetailView: View {
                             .ostatButtonStyle(cornerRadius: 12, focusScale: 1.02)
                         }
                     }
-                    .focusSection()
+                    .ostatFocusSection()
                 } else {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Press Scan Storage to map directory sizes on demand.")
-                            .font(.system(size: 18, weight: .medium))
+                            .font(.system(size: wsp(18), weight: .medium))
                             .foregroundStyle(engine.theme.secondaryText)
                         Text("0% background CPU overhead when idle.")
-                            .font(.system(size: 15, design: .monospaced))
+                            .font(.system(size: wsp(15), design: .monospaced))
                             .foregroundStyle(engine.theme.accent)
                     }
                     .padding(.vertical, 20)
                 }
             }
-            .frame(width: 560)
+            .frame(width: wsp(560))
         }
         .onAppear {
             if engine.spaceMap == nil && !engine.isScanningSpace {
@@ -3270,7 +3408,7 @@ struct ModuleDetailView: View {
                             .background(Capsule().fill(engine.theme.accent))
                             .foregroundStyle(.white)
                         }
-                        #if os(tvOS)
+                        #if os(tvOS) || os(visionOS)
                         .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: engine.theme.accent, cornerRadius: 16, focusScale: 1.0))
                         .tvGlassFocusClean()
                         #else
@@ -3738,7 +3876,7 @@ struct ModuleDetailView: View {
                     RingGauge(
                         fraction: v.used_pct / 100.0,
                         lineWidth: {
-                            #if os(tvOS)
+                            #if os(tvOS) || os(visionOS)
                             return 10
                             #else
                             return 7
@@ -3750,29 +3888,29 @@ struct ModuleDetailView: View {
                         label: "",
                         textColor: engine.theme.primaryText
                     )
-                    #if os(tvOS)
-                    .frame(width: 96, height: 96)
+                    #if os(tvOS) || os(visionOS)
+                    .frame(width: wsp(96), height: wsp(96))
                     #else
                     .frame(width: 58, height: 58)
                     #endif
 
                     VStack(alignment: .leading, spacing: 5) {
                         Text(v.name)
-                            #if os(tvOS)
-                            .font(.system(size: 21, weight: .bold))
+                            #if os(tvOS) || os(visionOS)
+                            .font(.system(size: wsp(21), weight: .bold))
                             #else
                             .font(.system(size: 14, weight: .semibold))
                             #endif
                         Text("\(OStatFmt.bytes(v.free_bytes)) available of \(OStatFmt.bytes(v.total_bytes))")
-                            #if os(tvOS)
-                            .font(.system(size: 18, weight: .medium))
+                            #if os(tvOS) || os(visionOS)
+                            .font(.system(size: wsp(18), weight: .medium))
                             #else
                             .font(.caption)
                             #endif
                             .foregroundStyle(engine.theme.secondaryText)
                         Text("Used: \(OStatFmt.bytes(v.used_bytes)) · \(v.fs_type)")
-                            #if os(tvOS)
-                            .font(.system(size: 17, design: .monospaced))
+                            #if os(tvOS) || os(visionOS)
+                            .font(.system(size: wsp(17), design: .monospaced))
                             #else
                             .font(.caption2.monospaced())
                             #endif
@@ -3836,7 +3974,7 @@ struct ModuleDetailView: View {
             (5, "Ports", "network"),
         ]
         return VStack(spacing: {
-            #if os(tvOS)
+            #if os(tvOS) || os(visionOS)
             return 22
             #else
             return 14
@@ -3845,7 +3983,7 @@ struct ModuleDetailView: View {
             if engine.vpnActive {
                 vpnBannerCard
             }
-            #if os(tvOS)
+            #if os(tvOS) || os(visionOS)
             // Full-width 10-foot sub-tab bar with explicit focusSection so Siri Remote always lands here cleanly
             HStack(spacing: 12) {
                 ForEach(tabs, id: \.0) { idx, title, icon in
@@ -3862,9 +4000,9 @@ struct ModuleDetailView: View {
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: icon)
-                                .font(.system(size: 19, weight: .semibold))
+                                .font(.system(size: wsp(19), weight: .semibold))
                             Text(title)
-                                .font(.system(size: 20, weight: .bold, design: .rounded))
+                                .font(.system(size: wsp(20), weight: .bold, design: .rounded))
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
@@ -3876,7 +4014,7 @@ struct ModuleDetailView: View {
                     .tvGlassFocusClean()
                 }
             }
-            .focusSection()
+            .ostatFocusSection()
             #else
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
@@ -3929,9 +4067,9 @@ struct ModuleDetailView: View {
                     networkInspectorSection(isPorts: true)
                 }
             }
-            #if os(tvOS)
+            #if os(tvOS) || os(visionOS)
             .frame(maxWidth: .infinity)
-            .focusSection()
+            .ostatFocusSection()
             #endif
         }
         #if !os(tvOS)
@@ -4175,7 +4313,7 @@ struct ModuleDetailView: View {
 
     @ViewBuilder
     private var networkTrafficView: some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         HStack(alignment: .top, spacing: 22) {
             VStack(spacing: 18) {
                 networkCard
@@ -4185,18 +4323,18 @@ struct ModuleDetailView: View {
                             ForEach(ifaces.prefix(4)) { iface in
                                 HStack(spacing: 10) {
                                     Text(iface.name + (iface.is_primary ? " ★" : ""))
-                                        .font(.system(size: 18, weight: .bold))
+                                        .font(.system(size: wsp(18), weight: .bold))
                                         .foregroundStyle(engine.theme.primaryText)
                                         .frame(width: 96, alignment: .leading)
                                         .lineLimit(1)
                                     Text(iface.ipv4 ?? iface.ipv6 ?? "No IP")
-                                        .font(.system(size: 16, design: .monospaced))
+                                        .font(.system(size: wsp(16), design: .monospaced))
                                         .foregroundStyle(engine.theme.secondaryText)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.82)
                                     Spacer(minLength: 6)
                                     Text("↓ \(OStatFmt.bytes(iface.total_rx_bytes))  ↑ \(OStatFmt.bytes(iface.total_tx_bytes))")
-                                        .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                        .font(.system(size: wsp(16), weight: .semibold, design: .monospaced))
                                         .foregroundStyle(engine.theme.primaryText)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.80)
@@ -4207,12 +4345,12 @@ struct ModuleDetailView: View {
                     }
                 }
             }
-            .frame(width: 600)
-            .focusSection()
+            .frame(width: wsp(600))
+            .ostatFocusSection()
 
             trafficSankeyCard
                 .frame(maxWidth: .infinity)
-                .focusSection()
+                .ostatFocusSection()
         }
         #else
         VStack(spacing: 14) {
@@ -4251,7 +4389,7 @@ struct ModuleDetailView: View {
     @ViewBuilder
     private var networkInfoAnalyzerView: some View {
         let info = engine.netInfo
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         HStack(alignment: .top, spacing: 22) {
             // Left Column: MAC Browser + IP Calculator + Connection Card
             VStack(spacing: 16) {
@@ -4263,9 +4401,9 @@ struct ModuleDetailView: View {
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "barcode.viewfinder")
-                                .font(.system(size: 19, weight: .semibold))
+                                .font(.system(size: wsp(19), weight: .semibold))
                             Text("MAC Browser")
-                                .font(.system(size: 19, weight: .bold))
+                                .font(.system(size: wsp(19), weight: .bold))
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
@@ -4286,9 +4424,9 @@ struct ModuleDetailView: View {
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "number.square")
-                                .font(.system(size: 19, weight: .semibold))
+                                .font(.system(size: wsp(19), weight: .semibold))
                             Text("IP Calculator")
-                                .font(.system(size: 19, weight: .bold))
+                                .font(.system(size: wsp(19), weight: .bold))
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
@@ -4313,9 +4451,9 @@ struct ModuleDetailView: View {
                                 } label: {
                                     HStack(spacing: 6) {
                                         Image(systemName: "arrow.clockwise")
-                                            .font(.system(size: 15, weight: .bold))
+                                            .font(.system(size: wsp(15), weight: .bold))
                                         Text("Refresh")
-                                            .font(.system(size: 16, weight: .bold))
+                                            .font(.system(size: wsp(16), weight: .bold))
                                     }
                                     .padding(.horizontal, 16)
                                     .padding(.vertical, 9)
@@ -4329,9 +4467,9 @@ struct ModuleDetailView: View {
                                 } label: {
                                     HStack(spacing: 6) {
                                         Image(systemName: "globe")
-                                            .font(.system(size: 15, weight: .bold))
+                                            .font(.system(size: wsp(15), weight: .bold))
                                         Text(engine.isFetchingExtIp ? "Fetching…" : "Reload WAN IP")
-                                            .font(.system(size: 16, weight: .bold))
+                                            .font(.system(size: wsp(16), weight: .bold))
                                     }
                                     .padding(.horizontal, 16)
                                     .padding(.vertical, 9)
@@ -4346,9 +4484,9 @@ struct ModuleDetailView: View {
                                     } label: {
                                         HStack(spacing: 6) {
                                             Image(systemName: "mappin.and.ellipse")
-                                                .font(.system(size: 15, weight: .bold))
+                                                .font(.system(size: wsp(15), weight: .bold))
                                             Text("Geo / rDNS")
-                                                .font(.system(size: 16, weight: .bold))
+                                                .font(.system(size: wsp(16), weight: .bold))
                                         }
                                         .padding(.horizontal, 16)
                                         .padding(.vertical, 9)
@@ -4373,7 +4511,7 @@ struct ModuleDetailView: View {
                         HStack(spacing: 12) {
                             ProgressView()
                             Text("Inspecting local routing, DNS, and interfaces…")
-                                .font(.system(size: 18))
+                                .font(.system(size: wsp(18)))
                                 .foregroundStyle(engine.theme.secondaryText)
                         }
                         .padding(.vertical, 12)
@@ -4381,7 +4519,7 @@ struct ModuleDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .focusSection()
+            .ostatFocusSection()
 
             // Right Column: Active Interface (Wi-Fi / Ethernet) + Optional Public IP Geo
             VStack(spacing: 16) {
@@ -4397,7 +4535,7 @@ struct ModuleDetailView: View {
                             if let bssid = wifi.bssid {
                                 HStack {
                                     Text("BSSID")
-                                        .font(.system(size: 19, weight: .medium))
+                                        .font(.system(size: wsp(19), weight: .medium))
                                         .foregroundStyle(engine.theme.secondaryText)
                                     Spacer()
                                     Button {
@@ -4406,7 +4544,7 @@ struct ModuleDetailView: View {
                                         showMacBrowserSheet = true
                                     } label: {
                                         Text("\(bssid) →")
-                                            .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                            .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 5)
                                             .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
@@ -4444,7 +4582,7 @@ struct ModuleDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .focusSection()
+            .ostatFocusSection()
         }
         .onAppear {
             if engine.netInfo == nil {
@@ -4717,7 +4855,7 @@ struct ModuleDetailView: View {
 
     @ViewBuilder
     private var networkLanDiscoveryView: some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         HStack(alignment: .top, spacing: 22) {
             // Left Column: Controls (ZERO blown-out white TextField!)
             GlassCard(
@@ -4734,7 +4872,7 @@ struct ModuleDetailView: View {
                                 lanSubMode = idx
                             } label: {
                                 Text(lbl)
-                                    .font(.system(size: 18, weight: .bold))
+                                    .font(.system(size: wsp(18), weight: .bold))
                                     .lineLimit(1)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
@@ -4752,20 +4890,15 @@ struct ModuleDetailView: View {
                             .foregroundStyle(engine.theme.secondaryText)
                             .tracking(0.6)
 
-                        TextField(
-                            "",
+                        OStatTextField(
+                            placeholder: "Auto (/24) or CIDR (e.g. 10.0.0.0/24)",
                             text: $lanSubnetInput,
-                            prompt: Text("Auto (/24) or CIDR (e.g. 10.0.0.0/24)")
-                                .foregroundStyle(tvLanCidrFocused ? Color.black.opacity(0.55) : engine.theme.secondaryText)
+                            theme: engine.theme,
+                            fontSize: 18,
+                            onSubmitAction: {
+                                engine.runLanDiscovery(mode: lanSubMode, subnet: lanSubnetInput)
+                            }
                         )
-                        .focused($tvLanCidrFocused)
-                        .font(.system(size: 18, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(tvLanCidrFocused ? Color.black : engine.theme.primaryText)
-                        .tint(engine.theme.accent)
-                        .submitLabel(.search)
-                        .onSubmit {
-                            engine.runLanDiscovery(mode: lanSubMode, subnet: lanSubnetInput)
-                        }
 
                         let presetCols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
                         LazyVGrid(columns: presetCols, spacing: 8) {
@@ -4782,7 +4915,7 @@ struct ModuleDetailView: View {
                                     lanSubnetInput = val
                                 } label: {
                                     Text(lbl)
-                                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                        .font(.system(size: wsp(16), weight: .bold, design: .monospaced))
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.8)
                                         .frame(maxWidth: .infinity)
@@ -4805,11 +4938,11 @@ struct ModuleDetailView: View {
                                 ProgressView().tint(.white)
                             } else {
                                 Image(systemName: "dot.radiowaves.left.and.right")
-                                    .font(.system(size: 20, weight: .bold))
+                                    .font(.system(size: wsp(20), weight: .bold))
                             }
                             let modeLabel = lanSubMode == 0 ? "Scan LAN Hosts" : (lanSubMode == 1 ? "Scan Bonjour" : "Scan UPnP")
                             Text(engine.isScanningLan ? "Stop Scan" : modeLabel)
-                                .font(.system(size: 21, weight: .bold))
+                                .font(.system(size: wsp(21), weight: .bold))
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
@@ -4826,15 +4959,15 @@ struct ModuleDetailView: View {
                             ProgressView(value: frac, total: 1.0)
                                 .tint(engine.theme.accent)
                             Text(lanSubMode == 0 && !engine.lanProgressIp.isEmpty ? "Scanning \(engine.lanProgressIp) · \(engine.lanProgressFound) up" : engine.lanProgressStage)
-                                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                .font(.system(size: wsp(15), weight: .semibold, design: .monospaced))
                                 .foregroundStyle(engine.theme.secondaryText)
                                 .lineLimit(1)
                         }
                     }
                 }
             }
-            .frame(width: 450)
-            .focusSection()
+            .frame(width: wsp(450))
+            .ostatFocusSection()
 
             // Right Column: Siri-Remote Focusable Devices List (press Right from Scan -> glide Up/Down through every device!)
             Group {
@@ -4859,11 +4992,11 @@ struct ModuleDetailView: View {
                                                 HStack(spacing: 12) {
                                                     VStack(alignment: .leading, spacing: 3) {
                                                         Text(h.hostname ?? h.ip)
-                                                            .font(.system(size: 19, weight: .bold))
+                                                            .font(.system(size: wsp(19), weight: .bold))
                                                             .foregroundStyle(engine.theme.primaryText)
                                                             .lineLimit(1)
                                                         Text(h.ip + (h.vendor.map { " · \($0)" } ?? ""))
-                                                            .font(.system(size: 16, design: .monospaced))
+                                                            .font(.system(size: wsp(16), design: .monospaced))
                                                             .foregroundStyle(engine.theme.secondaryText)
                                                             .lineLimit(1)
                                                     }
@@ -4876,7 +5009,7 @@ struct ModuleDetailView: View {
                                                         if h.latency_ms != nil { lanBadge("P", color: Color(red: 0.22, green: 0.78, blue: 0.48)) }
                                                     }
                                                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                                                        .font(.system(size: 15, weight: .bold))
+                                                        .font(.system(size: wsp(15), weight: .bold))
                                                         .foregroundStyle(engine.theme.secondaryText)
                                                 }
                                                 .padding(.horizontal, 16)
@@ -4892,7 +5025,7 @@ struct ModuleDetailView: View {
                                                         engine.runNetDiagnosticTool(kind: 0, host: h.ip)
                                                     } label: {
                                                         Text("Ping")
-                                                            .font(.system(size: 16, weight: .bold))
+                                                            .font(.system(size: wsp(16), weight: .bold))
                                                             .padding(.horizontal, 16).padding(.vertical, 9)
                                                             .background(Capsule().fill(engine.theme.accent))
                                                             .foregroundStyle(.white)
@@ -4902,7 +5035,7 @@ struct ModuleDetailView: View {
                                                         engine.runNetDiagnosticTool(kind: 2, host: h.ip, portMode: "common")
                                                     } label: {
                                                         Text("Common Ports")
-                                                            .font(.system(size: 16, weight: .bold))
+                                                            .font(.system(size: wsp(16), weight: .bold))
                                                             .padding(.horizontal, 16).padding(.vertical, 9)
                                                             .background(Capsule().fill(Color(red: 0.14, green: 0.68, blue: 0.42)))
                                                             .foregroundStyle(.white)
@@ -4912,7 +5045,7 @@ struct ModuleDetailView: View {
                                                         engine.runNetDiagnosticTool(kind: 1, host: h.ip)
                                                     } label: {
                                                         Text("Route")
-                                                            .font(.system(size: 16, weight: .bold))
+                                                            .font(.system(size: wsp(16), weight: .bold))
                                                             .padding(.horizontal, 16).padding(.vertical, 9)
                                                             .background(Capsule().fill(Color.white.opacity(0.14)))
                                                             .foregroundStyle(engine.theme.primaryText)
@@ -4929,7 +5062,7 @@ struct ModuleDetailView: View {
                             .frame(maxHeight: 620)
                         } else {
                             Text("Select Scan LAN Hosts to discover routers, Macs, phones, TVs, and IoT devices on your network.")
-                                .font(.system(size: 18, weight: .medium))
+                                .font(.system(size: wsp(18), weight: .medium))
                                 .foregroundStyle(engine.theme.secondaryText)
                                 .padding(.vertical, 16)
                         }
@@ -4954,11 +5087,11 @@ struct ModuleDetailView: View {
                                             HStack(spacing: 12) {
                                                 VStack(alignment: .leading, spacing: 3) {
                                                     Text(s.service_type)
-                                                        .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                                        .font(.system(size: wsp(18), weight: .bold, design: .monospaced))
                                                         .foregroundStyle(engine.theme.primaryText)
                                                         .lineLimit(1)
                                                     Text("\(s.instances.count) instance\(s.instances.count == 1 ? "" : "s")")
-                                                        .font(.system(size: 15))
+                                                        .font(.system(size: wsp(15)))
                                                         .foregroundStyle(engine.theme.secondaryText)
                                                 }
                                                 Spacer()
@@ -4977,7 +5110,7 @@ struct ModuleDetailView: View {
                             .frame(maxHeight: 620)
                         } else {
                             Text("Select Scan Bonjour to query local mDNS / DNS-SD services (_airplay._tcp, _companion-link._tcp, etc.).")
-                                .font(.system(size: 18, weight: .medium))
+                                .font(.system(size: wsp(18), weight: .medium))
                                 .foregroundStyle(engine.theme.secondaryText)
                                 .padding(.vertical, 16)
                         }
@@ -5000,11 +5133,11 @@ struct ModuleDetailView: View {
                                             HStack(spacing: 12) {
                                                 VStack(alignment: .leading, spacing: 3) {
                                                     Text(d.friendly_name)
-                                                        .font(.system(size: 19, weight: .bold))
+                                                        .font(.system(size: wsp(19), weight: .bold))
                                                         .foregroundStyle(engine.theme.primaryText)
                                                         .lineLimit(1)
                                                     Text([d.ip, d.manufacturer, d.model_name].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                                                        .font(.system(size: 15, design: .monospaced))
+                                                        .font(.system(size: wsp(15), design: .monospaced))
                                                         .foregroundStyle(engine.theme.secondaryText)
                                                         .lineLimit(1)
                                                 }
@@ -5023,7 +5156,7 @@ struct ModuleDetailView: View {
                             .frame(maxHeight: 620)
                         } else {
                             Text("Select Scan UPnP to discover smart TVs, streamers, routers, and media renderers.")
-                                .font(.system(size: 18, weight: .medium))
+                                .font(.system(size: wsp(18), weight: .medium))
                                 .foregroundStyle(engine.theme.secondaryText)
                                 .padding(.vertical, 16)
                         }
@@ -5031,7 +5164,7 @@ struct ModuleDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .focusSection()
+            .ostatFocusSection()
         }
         #else
         VStack(spacing: 14) {
@@ -5597,7 +5730,7 @@ struct ModuleDetailView: View {
     @ViewBuilder
     private var networkToolsQueryView: some View {
         let toolKinds: [(Int, String)] = [(0, "Ping"), (1, "Route"), (2, "Ports"), (3, "Whois"), (4, "DNS")]
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         let runActiveTool: () -> Void = {
             let pSpec = "\(pingCount)|\(pingProtocol)|\(pingIntervalMs)|\(pingPayload)|\(pingDf ? 1 : 0)|\(pingPort)"
             engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode, pingSpec: pSpec)
@@ -5613,7 +5746,7 @@ struct ModuleDetailView: View {
                     // Target Host + Start/Stop CTA
                     HStack(spacing: 10) {
                         Image(systemName: "magnifyingglass")
-                            .font(.system(size: 19, weight: .semibold))
+                            .font(.system(size: wsp(19), weight: .semibold))
                             .foregroundStyle(engine.theme.secondaryText)
                         OStatTextField(
                             placeholder: "Domain Name or IP Address",
@@ -5633,7 +5766,7 @@ struct ModuleDetailView: View {
                         } label: {
                             let isBusy = (netToolKind == 0 && engine.isRunningPing) || (netToolKind == 2 && engine.isScanningPorts)
                             Text(isBusy ? "Stop" : (engine.isRunningNetTool ? "…" : "Start"))
-                                .font(.system(size: 18, weight: .bold))
+                                .font(.system(size: wsp(18), weight: .bold))
                                 .padding(.horizontal, 20)
                                 .padding(.vertical, 10)
                                 .lineLimit(1)
@@ -5646,7 +5779,7 @@ struct ModuleDetailView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.08)))
-                    .focusSection()
+                    .ostatFocusSection()
 
                     // Tool Switcher
                     HStack(spacing: 6) {
@@ -5656,7 +5789,7 @@ struct ModuleDetailView: View {
                                 netToolKind = idx
                             } label: {
                                 Text(lbl)
-                                    .font(.system(size: 16, weight: .bold))
+                                    .font(.system(size: wsp(16), weight: .bold))
                                     .padding(.vertical, 10)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
@@ -5667,7 +5800,7 @@ struct ModuleDetailView: View {
                             .ostatButtonStyle()
                         }
                     }
-                    .focusSection()
+                    .ostatFocusSection()
 
                     // Tool-Specific Controls
                     if netToolKind == 0 {
@@ -5677,7 +5810,7 @@ struct ModuleDetailView: View {
                                     let act = pingProtocol == pr
                                     Button { if !engine.isRunningPing { pingProtocol = pr } } label: {
                                         Text(pr)
-                                            .font(.system(size: 16, weight: .bold))
+                                            .font(.system(size: wsp(16), weight: .bold))
                                             .padding(.vertical, 9)
                                             .frame(maxWidth: .infinity)
                                             .background(Capsule().fill(act ? engine.theme.accent : Color.white.opacity(0.08)))
@@ -5690,7 +5823,7 @@ struct ModuleDetailView: View {
                                     let act = pingCount == c
                                     Button { if !engine.isRunningPing { pingCount = c } } label: {
                                         Text(l)
-                                            .font(.system(size: 15, weight: .bold))
+                                            .font(.system(size: wsp(15), weight: .bold))
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 8)
                                             .background(Capsule().fill(act ? Color(red: 0.14, green: 0.68, blue: 0.42) : Color.white.opacity(0.08)))
@@ -5703,7 +5836,7 @@ struct ModuleDetailView: View {
                                     let act = pingIntervalMs == ms
                                     Button { if !engine.isRunningPing { pingIntervalMs = ms } } label: {
                                         Text(l)
-                                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                            .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 8)
                                             .background(Capsule().fill(act ? engine.theme.accent.opacity(0.36) : Color.white.opacity(0.08)))
@@ -5713,7 +5846,7 @@ struct ModuleDetailView: View {
                                 if pingProtocol == "ICMP" {
                                     Button { if !engine.isRunningPing { pingDf.toggle() } } label: {
                                         Text(pingDf ? "DF ON" : "DF OFF")
-                                            .font(.system(size: 15, weight: .bold))
+                                            .font(.system(size: wsp(15), weight: .bold))
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 8)
                                             .background(Capsule().fill(pingDf ? Color.orange.opacity(0.32) : Color.white.opacity(0.08)))
@@ -5724,7 +5857,7 @@ struct ModuleDetailView: View {
                                         let act = pingPort == pt
                                         Button { if !engine.isRunningPing { pingPort = pt } } label: {
                                             Text(":\(pt)")
-                                                .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                                .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
                                                 .padding(.horizontal, 10)
                                                 .padding(.vertical, 8)
                                                 .background(Capsule().fill(act ? engine.theme.accent.opacity(0.32) : Color.white.opacity(0.08)))
@@ -5741,7 +5874,7 @@ struct ModuleDetailView: View {
                                     let act = portScanMode == mode
                                     Button { if !engine.isScanningPorts { portScanMode = mode } } label: {
                                         Text(lbl)
-                                            .font(.system(size: 16, weight: .bold))
+                                            .font(.system(size: wsp(16), weight: .bold))
                                             .lineLimit(1)
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 10)
@@ -5757,10 +5890,10 @@ struct ModuleDetailView: View {
                                     .tint(Color(red: 0.28, green: 0.86, blue: 0.56))
                                 HStack {
                                     Text("Port \(engine.portScanCurrent > 0 ? engine.portScanCurrent : engine.portScanDone) / \(tot)")
-                                        .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                        .font(.system(size: wsp(15), weight: .semibold, design: .monospaced))
                                     Spacer()
                                     Text("\(Int(frac * 100))% · \(engine.portScanLiveOpen.count) open")
-                                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                        .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
                                         .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
                                 }
                             }
@@ -5774,7 +5907,7 @@ struct ModuleDetailView: View {
                                     let active = dnsRecordType == rt
                                     Button { dnsRecordType = rt } label: {
                                         Text(rt)
-                                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                            .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 8)
                                             .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
@@ -5787,7 +5920,7 @@ struct ModuleDetailView: View {
                                     let active = dnsRecordType == rt
                                     Button { dnsRecordType = rt } label: {
                                         Text(rt)
-                                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                            .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 8)
                                             .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
@@ -5797,7 +5930,7 @@ struct ModuleDetailView: View {
                             }
                             HStack(spacing: 10) {
                                 Text("DNS Server")
-                                    .font(.system(size: 16, weight: .semibold))
+                                    .font(.system(size: wsp(16), weight: .semibold))
                                     .foregroundStyle(engine.theme.secondaryText)
                                 OStatTextField(placeholder: "System / 1.1.1.1", text: $dnsServerInput, theme: engine.theme, fontSize: 17, onSubmitAction: runActiveTool)
                                     .padding(.horizontal, 10)
@@ -5810,7 +5943,7 @@ struct ModuleDetailView: View {
                     // Quick History & Preset Targets
                     Divider().opacity(0.16)
                     Text("Quick Targets")
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: wsp(15), weight: .bold))
                         .foregroundStyle(engine.theme.secondaryText)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                         ForEach(Array(engine.netToolHistory.prefix(6)), id: \.self) { item in
@@ -5824,7 +5957,7 @@ struct ModuleDetailView: View {
                                         .font(.system(size: 13))
                                         .foregroundStyle(engine.starredNetTargets.contains(item) ? .yellow : engine.theme.accent)
                                     Text(item)
-                                        .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                        .font(.system(size: wsp(16), weight: .semibold, design: .monospaced))
                                         .foregroundStyle(engine.theme.primaryText)
                                         .lineLimit(1)
                                     Spacer(minLength: 0)
@@ -5838,8 +5971,8 @@ struct ModuleDetailView: View {
                     }
                 }
             }
-            .frame(width: 560)
-            .focusSection()
+            .frame(width: wsp(560))
+            .ostatFocusSection()
 
             // Right Column: Dedicated Side-by-Side Scrollable Results Pane (ZERO Cutoff!)
             Group {
@@ -5851,7 +5984,7 @@ struct ModuleDetailView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack(spacing: 8) {
                                 Text([p.resolved_ip, p.hostname].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                    .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                     .foregroundStyle(engine.theme.primaryText)
                                     .lineLimit(1)
                                 Spacer()
@@ -5908,28 +6041,13 @@ struct ModuleDetailView: View {
                                 ScrollView(.vertical, showsIndicators: true) {
                                     LazyVStack(spacing: 8) {
                                         ForEach(Array(pkts.reversed())) { pk in
-                                            Button {} label: {
-                                                HStack(spacing: 12) {
-                                                    let meta = ["Seq #\(pk.seq)", pk.bytes.flatMap { $0 > 0 ? "\($0) B" : nil }, pk.ttl.map { "TTL \($0)" }].compactMap { $0 }.joined(separator: "  ·  ")
-                                                    Text(meta)
-                                                        .font(.system(size: 16, weight: .semibold, design: .monospaced))
-                                                        .foregroundStyle(engine.theme.primaryText)
-                                                    Spacer()
-                                                    if let ms = pk.latency_ms {
-                                                        Text(String(format: "%.2f ms", ms))
-                                                            .font(.system(size: 17, weight: .bold, design: .monospaced))
-                                                            .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
-                                                    } else {
-                                                        Text(pk.status ?? "Timeout")
-                                                            .font(.system(size: 17, weight: .bold, design: .monospaced))
-                                                            .foregroundStyle(.red)
-                                                    }
-                                                }
-                                                .padding(.horizontal, 14)
-                                                .padding(.vertical, 9)
-                                                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
-                                            }
-                                            .ostatButtonStyle(cornerRadius: 10, focusScale: 1.01)
+                                            widePingPacketRow(
+                                                seq: Int(pk.seq),
+                                                bytes: pk.bytes.map { Int($0) },
+                                                ttl: pk.ttl.map { Int($0) },
+                                                latencyMs: pk.latency_ms,
+                                                status: pk.status
+                                            )
                                         }
                                     }
                                     .padding(4)
@@ -5972,22 +6090,22 @@ struct ModuleDetailView: View {
                                         } label: {
                                             HStack(spacing: 12) {
                                                 Text("#\(hop.hop)")
-                                                    .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                                    .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                                     .foregroundStyle(sel ? Color.orange : engine.theme.accent)
                                                     .frame(width: 44, alignment: .leading)
                                                 VStack(alignment: .leading, spacing: 2) {
                                                     Text(hop.hostname ?? hop.ip)
-                                                        .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                                        .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                                         .foregroundStyle(engine.theme.primaryText)
                                                         .lineLimit(1)
                                                     Text(!loc.isEmpty ? "📍 \(loc)" + (hop.isp.map { " · \($0)" } ?? "") : (hop.is_private == true ? "\(hop.ip) · Local Network" : hop.ip))
-                                                        .font(.system(size: 14, design: .monospaced))
+                                                        .font(.system(size: wsp(14), design: .monospaced))
                                                         .foregroundStyle(!loc.isEmpty ? Color(red: 0.28, green: 0.86, blue: 0.56) : engine.theme.secondaryText)
                                                         .lineLimit(1)
                                                 }
                                                 Spacer()
                                                 Text(hop.latency_ms.map { String(format: "%.1f ms", $0) } ?? "*")
-                                                    .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                                    .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                                     .foregroundStyle(engine.theme.primaryText)
                                             }
                                             .padding(.horizontal, 14)
@@ -6006,7 +6124,7 @@ struct ModuleDetailView: View {
                     GlassCard(theme: engine.theme, title: "Open Ports · \(ps.host)", trailing: "\(ps.open_ports.count)/\(ps.scanned_count) · \(ps.scan_ms) ms") {
                         if ps.open_ports.isEmpty {
                             Text("No open TCP ports detected among \(ps.scanned_count) scanned ports.")
-                                .font(.system(size: 18))
+                                .font(.system(size: wsp(18)))
                                 .foregroundStyle(engine.theme.secondaryText)
                                 .padding(.vertical, 16)
                         } else {
@@ -6016,15 +6134,15 @@ struct ModuleDetailView: View {
                                         Button {} label: {
                                             HStack(spacing: 12) {
                                                 Text(":\(String(sp.port))")
-                                                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                                    .font(.system(size: wsp(18), weight: .bold, design: .monospaced))
                                                     .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
                                                     .frame(width: 90, alignment: .leading)
                                                 Text(sp.service)
-                                                    .font(.system(size: 17, weight: .semibold))
+                                                    .font(.system(size: wsp(17), weight: .semibold))
                                                     .foregroundStyle(engine.theme.primaryText)
                                                 Spacer()
                                                 Text(String(format: "%.1f ms", sp.latency_ms))
-                                                    .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                                    .font(.system(size: wsp(16), weight: .semibold, design: .monospaced))
                                                     .foregroundStyle(engine.theme.secondaryText)
                                             }
                                             .padding(.horizontal, 14)
@@ -6043,13 +6161,13 @@ struct ModuleDetailView: View {
                     let fields = parsedWhoisFields(w.lines)
                     GlassCard(theme: engine.theme, title: "WHOIS · \(w.query)", trailing: "\(w.server) · \(w.elapsed_ms) ms") {
                         if let err = w.error {
-                            Text(err).font(.system(size: 18)).foregroundStyle(.red)
+                            Text(err).font(.system(size: wsp(18))).foregroundStyle(.red)
                         } else {
                             VStack(alignment: .leading, spacing: 12) {
                                 HStack(spacing: 10) {
                                     Button { whoisShowRaw = false } label: {
                                         Text("Key Fields (\(fields.count))")
-                                            .font(.system(size: 15, weight: .bold))
+                                            .font(.system(size: wsp(15), weight: .bold))
                                             .padding(.horizontal, 14)
                                             .padding(.vertical, 7)
                                             .background(Capsule().fill(!whoisShowRaw ? engine.theme.accent : Color.white.opacity(0.08)))
@@ -6057,7 +6175,7 @@ struct ModuleDetailView: View {
                                     }.ostatButtonStyle()
                                     Button { whoisShowRaw = true } label: {
                                         Text("Raw Output (\(w.lines.count))")
-                                            .font(.system(size: 15, weight: .bold))
+                                            .font(.system(size: wsp(15), weight: .bold))
                                             .padding(.horizontal, 14)
                                             .padding(.vertical, 7)
                                             .background(Capsule().fill(whoisShowRaw ? engine.theme.accent : Color.white.opacity(0.08)))
@@ -6073,12 +6191,12 @@ struct ModuleDetailView: View {
                                                 Button {} label: {
                                                     HStack(alignment: .top, spacing: 14) {
                                                         Text(pair.0)
-                                                            .font(.system(size: 15, weight: .bold))
+                                                            .font(.system(size: wsp(15), weight: .bold))
                                                             .foregroundStyle(engine.theme.accent)
                                                             .frame(width: 210, alignment: .leading)
                                                             .lineLimit(2)
                                                         Text(pair.1)
-                                                            .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                                            .font(.system(size: wsp(16), weight: .semibold, design: .monospaced))
                                                             .foregroundStyle(engine.theme.primaryText)
                                                             .frame(maxWidth: .infinity, alignment: .leading)
                                                             .lineLimit(2)
@@ -6094,7 +6212,7 @@ struct ModuleDetailView: View {
                                             ForEach(Array(nonEmpty.prefix(120).enumerated()), id: \.offset) { _, line in
                                                 Button {} label: {
                                                     Text(line)
-                                                        .font(.system(size: 15, design: .monospaced))
+                                                        .font(.system(size: wsp(15), design: .monospaced))
                                                         .foregroundStyle(engine.theme.primaryText)
                                                         .frame(maxWidth: .infinity, alignment: .leading)
                                                         .lineLimit(2)
@@ -6115,10 +6233,10 @@ struct ModuleDetailView: View {
                 } else if netToolKind == 4, let d = engine.dnsLookup {
                     GlassCard(theme: engine.theme, title: "DNS · \(d.host)", trailing: "\(d.records.count) records · \(d.server) · \(d.query_ms) ms") {
                         if let err = d.error {
-                            Text(err).font(.system(size: 18)).foregroundStyle(.red)
+                            Text(err).font(.system(size: wsp(18))).foregroundStyle(.red)
                         } else if d.records.isEmpty {
                             Text("No DNS records returned for \(dnsRecordType).")
-                                .font(.system(size: 18))
+                                .font(.system(size: wsp(18)))
                                 .foregroundStyle(engine.theme.secondaryText)
                                 .padding(.vertical, 16)
                         } else {
@@ -6129,19 +6247,19 @@ struct ModuleDetailView: View {
                                         Button {} label: {
                                             HStack(alignment: .top, spacing: 12) {
                                                 Text(r.rtype)
-                                                    .font(.system(size: 15, weight: .black, design: .monospaced))
+                                                    .font(.system(size: wsp(15), weight: .black, design: .monospaced))
                                                     .frame(minWidth: 62)
                                                     .padding(.horizontal, 8)
                                                     .padding(.vertical, 5)
                                                     .background(Capsule().fill(col.opacity(0.22)))
                                                     .foregroundStyle(col)
                                                 Text(r.value)
-                                                    .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                                    .font(.system(size: wsp(16), weight: .semibold, design: .monospaced))
                                                     .foregroundStyle(engine.theme.primaryText)
                                                     .frame(maxWidth: .infinity, alignment: .leading)
                                                     .lineLimit(3)
                                                 Text("\(r.ttl)s")
-                                                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                                    .font(.system(size: wsp(15), weight: .semibold, design: .monospaced))
                                                     .foregroundStyle(engine.theme.secondaryText)
                                                     .fixedSize(horizontal: true, vertical: false)
                                             }
@@ -6162,10 +6280,10 @@ struct ModuleDetailView: View {
                     GlassCard(theme: engine.theme, title: "\(activeName) Output", trailing: "Ready") {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Select Start or pick a Quick Target on the left to run \(activeName) against \(netToolHost.isEmpty ? "your target host" : netToolHost).")
-                                .font(.system(size: 18, weight: .medium))
+                                .font(.system(size: wsp(18), weight: .medium))
                                 .foregroundStyle(engine.theme.secondaryText)
-                            Text("Results appear here with Siri Remote Up/Down scrolling.")
-                                .font(.system(size: 16))
+                            Text(kWideScale == 1.0 ? "Results appear here with Siri Remote Up/Down scrolling." : "Results appear here with natural spatial scrolling.")
+                                .font(.system(size: wsp(16)))
                                 .foregroundStyle(engine.theme.secondaryText.opacity(0.8))
                         }
                         .padding(.vertical, 20)
@@ -6173,7 +6291,7 @@ struct ModuleDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .focusSection()
+            .ostatFocusSection()
         }
         #else
         VStack(spacing: 14) {
@@ -6730,7 +6848,7 @@ struct ModuleDetailView: View {
         let gwIp = engine.netInfo?.connection.default_gateway_v4
         let myLanIp = engine.netInfo?.wifi.ipv4 ?? engine.snapshot?.network.interfaces.first(where: { $0.ipv4 != nil })?.ipv4 ?? "0.0.0.0"
 
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         HStack(alignment: .top, spacing: 22) {
             // Left Column: Crisp Compact Controls + Dual Speedometers (Zero wasted space!)
             VStack(spacing: 16) {
@@ -6751,9 +6869,9 @@ struct ModuleDetailView: View {
                                 Button { speedTestMode = idx } label: {
                                     HStack(spacing: 6) {
                                         Image(systemName: icon)
-                                            .font(.system(size: 16, weight: .bold))
+                                            .font(.system(size: wsp(16), weight: .bold))
                                         Text(lbl)
-                                            .font(.system(size: 17, weight: .bold))
+                                            .font(.system(size: wsp(17), weight: .bold))
                                             .lineLimit(1)
                                     }
                                     .frame(maxWidth: .infinity)
@@ -6774,7 +6892,7 @@ struct ModuleDetailView: View {
                                         if !srvOn { engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201) }
                                     } label: {
                                         Text("Self-Test")
-                                            .font(.system(size: 15, weight: .bold))
+                                            .font(.system(size: wsp(15), weight: .bold))
                                             .padding(.horizontal, 13).padding(.vertical, 8)
                                             .background(Capsule().fill(iperfHost == "127.0.0.1" ? engine.theme.accent.opacity(0.36) : Color.white.opacity(0.08)))
                                             .foregroundStyle(engine.theme.primaryText)
@@ -6782,7 +6900,7 @@ struct ModuleDetailView: View {
                                     if let gw = gwIp, !gw.isEmpty {
                                         Button { iperfHost = gw } label: {
                                             Text("GW \(gw)")
-                                                .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                                .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
                                                 .padding(.horizontal, 13).padding(.vertical, 8)
                                                 .background(Capsule().fill(iperfHost == gw ? engine.theme.accent.opacity(0.36) : Color.white.opacity(0.08)))
                                                 .foregroundStyle(engine.theme.primaryText)
@@ -6791,7 +6909,7 @@ struct ModuleDetailView: View {
                                     ForEach((engine.lanScan?.hosts ?? []).filter { !$0.is_self && $0.ip != gwIp }.prefix(4)) { h in
                                         Button { iperfHost = h.ip } label: {
                                             Text(h.hostname ?? h.ip)
-                                                .font(.system(size: 15, weight: .semibold))
+                                                .font(.system(size: wsp(15), weight: .semibold))
                                                 .padding(.horizontal, 13).padding(.vertical, 8)
                                                 .background(Capsule().fill(iperfHost == h.ip ? engine.theme.accent.opacity(0.36) : Color.white.opacity(0.08)))
                                                 .foregroundStyle(engine.theme.primaryText)
@@ -6814,7 +6932,7 @@ struct ModuleDetailView: View {
                                     engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201)
                                 } label: {
                                     Text(srvOn ? "● Srv ON" : "Host Srv")
-                                        .font(.system(size: 15, weight: .bold))
+                                        .font(.system(size: wsp(15), weight: .bold))
                                         .padding(.horizontal, 14).padding(.vertical, 9)
                                         .background(Capsule().fill(srvOn ? dlCol.opacity(0.28) : Color.white.opacity(0.11)))
                                         .foregroundStyle(srvOn ? dlCol : engine.theme.primaryText)
@@ -6824,7 +6942,7 @@ struct ModuleDetailView: View {
 
                             if srvOn {
                                 Text("Server listening at \(myLanIp):\(engine.iperf3Server?.port ?? 5201)")
-                                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: wsp(14), weight: .semibold, design: .monospaced))
                                     .foregroundStyle(dlCol)
                             }
 
@@ -6834,7 +6952,7 @@ struct ModuleDetailView: View {
                                     let active = iperfMode == mk
                                     Button { iperfMode = mk } label: {
                                         Text(ml)
-                                            .font(.system(size: 15, weight: .bold))
+                                            .font(.system(size: wsp(15), weight: .bold))
                                             .lineLimit(1)
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 9)
@@ -6845,7 +6963,7 @@ struct ModuleDetailView: View {
                                 ForEach([1, 2, 4], id: \.self) { p in
                                     Button { iperfParallel = p } label: {
                                         Text("\(p)P")
-                                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                            .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
                                             .padding(.horizontal, 12).padding(.vertical, 9)
                                             .background(Capsule().fill(iperfParallel == p ? engine.theme.accent.opacity(0.85) : Color.white.opacity(0.08)))
                                             .foregroundStyle(iperfParallel == p ? Color.white : engine.theme.primaryText)
@@ -6881,7 +6999,7 @@ struct ModuleDetailView: View {
                                     ProgressView().controlSize(.mini).tint(.white)
                                 } else {
                                     Image(systemName: isLan ? "bolt.horizontal.fill" : "play.fill")
-                                        .font(.system(size: 18, weight: .bold))
+                                        .font(.system(size: wsp(18), weight: .bold))
                                 }
                                 Text(
                                     isRunning
@@ -6890,7 +7008,7 @@ struct ModuleDetailView: View {
                                             : "Stop Test (\(Int(spProg?.pct ?? 0))%)")
                                         : (isLan ? "Start iPerf3 Test" : "Start Internet Speed Test")
                                 )
-                                .font(.system(size: 18, weight: .bold))
+                                .font(.system(size: wsp(18), weight: .bold))
                                 .lineLimit(1)
                             }
                             .frame(maxWidth: .infinity)
@@ -6910,7 +7028,7 @@ struct ModuleDetailView: View {
 
                         if let err = activeError {
                             Text(err)
-                                .font(.system(size: 14, weight: .medium))
+                                .font(.system(size: wsp(14), weight: .medium))
                                 .foregroundStyle(Color(red: 0.99, green: 0.58, blue: 0.30))
                                 .lineLimit(2)
                         }
@@ -6968,8 +7086,8 @@ struct ModuleDetailView: View {
                     }
                 }
             }
-            .frame(width: 580)
-            .focusSection()
+            .frame(width: wsp(560))
+            .ostatFocusSection()
 
             // Right Column: Both Live Updating Download & Upload Area Graphs (100% Visible, Zero Cutoff!)
             VStack(spacing: 18) {
@@ -6989,7 +7107,7 @@ struct ModuleDetailView: View {
                 )
             }
             .frame(maxWidth: .infinity)
-            .focusSection()
+            .ostatFocusSection()
         }
         #else
         VStack(spacing: 14) {
@@ -7014,16 +7132,16 @@ struct ModuleDetailView: View {
                                 }
                             } label: {
                                 HStack(spacing: 8) {
-                                    #if os(tvOS)
-                                    Image(systemName: icon).font(.system(size: 19, weight: .bold))
-                                    Text(title).font(.system(size: 20, weight: .bold)).lineLimit(1)
+                                    #if os(tvOS) || os(visionOS)
+                                    Image(systemName: icon).font(.system(size: wsp(19), weight: .bold))
+                                    Text(title).font(.system(size: wsp(20), weight: .bold)).lineLimit(1)
                                     #else
                                     Image(systemName: icon).font(.system(size: 11, weight: .bold))
                                     Text(title).font(.system(size: 12.5, weight: .bold)).lineLimit(1)
                                     #endif
                                 }
                                 .frame(maxWidth: .infinity)
-                                #if os(tvOS)
+                                #if os(tvOS) || os(visionOS)
                                 .padding(.vertical, 14)
                                 #else
                                 .padding(.vertical, 8)
@@ -7072,7 +7190,7 @@ struct ModuleDetailView: View {
 
                         // Host + Port + Peer Server toggle
                         HStack(spacing: 6) {
-                            #if os(tvOS)
+                            #if os(tvOS) || os(visionOS)
                             OStatTextField(placeholder: "Host / LAN IP", text: $iperfHost, theme: engine.theme, fontSize: 18)
                             OStatTextField(placeholder: "5201", text: $iperfPort, theme: engine.theme, fontSize: 18)
                                 .frame(width: 110)
@@ -7165,8 +7283,8 @@ struct ModuleDetailView: View {
                             if isRunning {
                                 ProgressView().controlSize(.mini).tint(.white)
                             } else {
-                                #if os(tvOS)
-                                Image(systemName: isLan ? "bolt.horizontal.fill" : "play.fill").font(.system(size: 22, weight: .bold))
+                                #if os(tvOS) || os(visionOS)
+                                Image(systemName: isLan ? "bolt.horizontal.fill" : "play.fill").font(.system(size: wsp(22), weight: .bold))
                                 #else
                                 Image(systemName: isLan ? "bolt.horizontal.fill" : "play.fill").font(.system(size: 12, weight: .bold))
                                 #endif
@@ -7178,8 +7296,8 @@ struct ModuleDetailView: View {
                                         : "Stop Speed Test (\(Int(spProg?.pct ?? 0))% · \(spProg?.phase.capitalized ?? "Starting"))")
                                     : (isLan ? "Start iPerf3 Speed Test" : "Start Internet Speed Test")
                             )
-                            #if os(tvOS)
-                            .font(.system(size: 23, weight: .bold))
+                            #if os(tvOS) || os(visionOS)
+                            .font(.system(size: wsp(23), weight: .bold))
                             #else
                             .font(.system(size: 13, weight: .bold))
                             #endif
@@ -7187,7 +7305,7 @@ struct ModuleDetailView: View {
                             .minimumScaleFactor(0.85)
                         }
                         .frame(maxWidth: .infinity)
-                        #if os(tvOS)
+                        #if os(tvOS) || os(visionOS)
                         .padding(.vertical, 18)
                         #else
                         .padding(.vertical, 10)
@@ -7221,7 +7339,7 @@ struct ModuleDetailView: View {
             ) {
                 VStack(spacing: 12) {
                     HStack(spacing: {
-                        #if os(tvOS)
+                        #if os(tvOS) || os(visionOS)
                         return 36
                         #else
                         return 18
@@ -7230,7 +7348,7 @@ struct ModuleDetailView: View {
                         RingGauge(
                             fraction: min(1.0, max(0.03, (activeDlMbps ?? 0) / gaugeScale)),
                             lineWidth: {
-                                #if os(tvOS)
+                                #if os(tvOS) || os(visionOS)
                                 return 16
                                 #else
                                 return 11
@@ -7242,8 +7360,8 @@ struct ModuleDetailView: View {
                             label: "↓ DOWN Mbps",
                             textColor: engine.theme.primaryText
                         )
-                        #if os(tvOS)
-                        .frame(width: 192, height: 192)
+                        #if os(tvOS) || os(visionOS)
+                        .frame(width: wsp(192), height: wsp(192))
                         #else
                         .frame(width: 118, height: 118)
                         #endif
@@ -7251,7 +7369,7 @@ struct ModuleDetailView: View {
                         RingGauge(
                             fraction: min(1.0, max(0.03, (activeUlMbps ?? 0) / gaugeScale)),
                             lineWidth: {
-                                #if os(tvOS)
+                                #if os(tvOS) || os(visionOS)
                                 return 16
                                 #else
                                 return 11
@@ -7263,8 +7381,8 @@ struct ModuleDetailView: View {
                             label: "↑ UP Mbps",
                             textColor: engine.theme.primaryText
                         )
-                        #if os(tvOS)
-                        .frame(width: 192, height: 192)
+                        #if os(tvOS) || os(visionOS)
+                        .frame(width: wsp(192), height: wsp(192))
                         #else
                         .frame(width: 118, height: 118)
                         #endif
@@ -7311,7 +7429,7 @@ struct ModuleDetailView: View {
 
     private func speedChartCard(title: String, mbps: Double?, bps: Double, samples: [Double], tint: Color) -> some View {
         let peak = samples.max() ?? 0.0
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         let chartH: CGFloat = 174
         let footerFont: CGFloat = 17
         let emptyFont: CGFloat = 17
@@ -7407,17 +7525,17 @@ struct ModuleDetailView: View {
     // MARK: MAC Browser & IP Calculator Sheets (iOS, iPadOS, visionOS & tvOS)
 
     private var macBrowserSheetView: some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         ZStack {
             LinearGradient(colors: engine.theme.bgGradient, startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
             VStack(spacing: 22) {
                 HStack {
                     HStack(spacing: 12) {
                         Image(systemName: "barcode.viewfinder")
-                            .font(.system(size: 28, weight: .bold))
+                            .font(.system(size: wsp(28), weight: .bold))
                             .foregroundStyle(engine.theme.accent)
                         Text("MAC Browser")
-                            .font(.system(size: 36, weight: .bold, design: .rounded))
+                            .font(.system(size: wsp(36), weight: .bold, design: .rounded))
                             .foregroundStyle(engine.theme.primaryText)
                     }
                     Spacer()
@@ -7425,7 +7543,7 @@ struct ModuleDetailView: View {
                         showMacBrowserSheet = false
                     } label: {
                         Text("Done")
-                            .font(.system(size: 20, weight: .bold))
+                            .font(.system(size: wsp(20), weight: .bold))
                             .padding(.horizontal, 26)
                             .padding(.vertical, 12)
                             .background(Capsule().fill(engine.theme.accent))
@@ -7433,7 +7551,7 @@ struct ModuleDetailView: View {
                     }
                     .ostatButtonStyle()
                 }
-                .focusSection()
+                .ostatFocusSection()
 
                 HStack(alignment: .top, spacing: 24) {
                     GlassCard(theme: engine.theme, title: "MAC Address Lookup", trailing: "IEEE OUI") {
@@ -7455,7 +7573,7 @@ struct ModuleDetailView: View {
                                     engine.runMacLookup(macInput)
                                 } label: {
                                     Text("Lookup")
-                                        .font(.system(size: 19, weight: .bold))
+                                        .font(.system(size: wsp(19), weight: .bold))
                                         .padding(.horizontal, 22)
                                         .padding(.vertical, 12)
                                         .background(Capsule().fill(engine.theme.accent))
@@ -7466,7 +7584,7 @@ struct ModuleDetailView: View {
 
                             Divider().opacity(0.16)
                             Text("Quick Presets")
-                                .font(.system(size: 16, weight: .bold))
+                                .font(.system(size: wsp(16), weight: .bold))
                                 .foregroundStyle(engine.theme.secondaryText)
 
                             let lanMacs: [(String, String)] = (engine.lanScan?.hosts ?? []).compactMap { h in
@@ -7485,11 +7603,11 @@ struct ModuleDetailView: View {
                                     } label: {
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(lbl)
-                                                .font(.system(size: 16, weight: .bold))
+                                                .font(.system(size: wsp(16), weight: .bold))
                                                 .foregroundStyle(engine.theme.primaryText)
                                                 .lineLimit(1)
                                             Text(mac)
-                                                .font(.system(size: 14, design: .monospaced))
+                                                .font(.system(size: wsp(14), design: .monospaced))
                                                 .foregroundStyle(engine.theme.secondaryText)
                                                 .lineLimit(1)
                                         }
@@ -7503,8 +7621,8 @@ struct ModuleDetailView: View {
                             }
                         }
                     }
-                    .frame(width: 600)
-                    .focusSection()
+                    .frame(width: wsp(600))
+                    .ostatFocusSection()
 
                     GlassCard(theme: engine.theme, title: "Vendor & Registry Information", trailing: engine.macLookup?.oui ?? "Ready") {
                         if let m = engine.macLookup {
@@ -7521,13 +7639,13 @@ struct ModuleDetailView: View {
                             }
                         } else {
                             Text("Enter a MAC address or choose a preset on the left to inspect IEEE OUI vendor & IPv6 link-local details.")
-                                .font(.system(size: 19))
+                                .font(.system(size: wsp(19)))
                                 .foregroundStyle(engine.theme.secondaryText)
                                 .padding(.vertical, 20)
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .focusSection()
+                    .ostatFocusSection()
                 }
                 Spacer()
             }
@@ -7591,7 +7709,7 @@ struct ModuleDetailView: View {
 
     @ViewBuilder
     private var ipCalculatorSheetView: some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         let runCalc: () -> Void = {
             engine.runIpCalc(ipCalcInput, splitPrefix: ipCalcSplitPrefix, supernet: ipCalcSupernetOther, member: ipCalcMemberTest)
         }
@@ -7601,10 +7719,10 @@ struct ModuleDetailView: View {
                 HStack {
                     HStack(spacing: 12) {
                         Image(systemName: "number.square")
-                            .font(.system(size: 28, weight: .bold))
+                            .font(.system(size: wsp(28), weight: .bold))
                             .foregroundStyle(engine.theme.accent)
                         Text("IP / CIDR Calculator")
-                            .font(.system(size: 34, weight: .bold, design: .rounded))
+                            .font(.system(size: wsp(34), weight: .bold, design: .rounded))
                             .foregroundStyle(engine.theme.primaryText)
                     }
                     Spacer()
@@ -7612,7 +7730,7 @@ struct ModuleDetailView: View {
                         showIpCalcSheet = false
                     } label: {
                         Text("Done")
-                            .font(.system(size: 20, weight: .bold))
+                            .font(.system(size: wsp(20), weight: .bold))
                             .padding(.horizontal, 26)
                             .padding(.vertical, 12)
                             .background(Capsule().fill(engine.theme.accent))
@@ -7620,7 +7738,7 @@ struct ModuleDetailView: View {
                     }
                     .ostatButtonStyle()
                 }
-                .focusSection()
+                .ostatFocusSection()
 
                 HStack(alignment: .top, spacing: 22) {
                     // Left Column: CIDR Input + Network Summary + Supernet/Member Test
@@ -7641,7 +7759,7 @@ struct ModuleDetailView: View {
 
                                     Button { runCalc() } label: {
                                         Text("Calc")
-                                            .font(.system(size: 18, weight: .bold))
+                                            .font(.system(size: wsp(18), weight: .bold))
                                             .padding(.horizontal, 20)
                                             .padding(.vertical, 10)
                                             .background(Capsule().fill(engine.theme.accent))
@@ -7658,7 +7776,7 @@ struct ModuleDetailView: View {
                                             runCalc()
                                         } label: {
                                             Text(preset)
-                                                .font(.system(size: 14, weight: .bold, design: .monospaced))
+                                                .font(.system(size: wsp(14), weight: .bold, design: .monospaced))
                                                 .lineLimit(1)
                                                 .minimumScaleFactor(0.8)
                                                 .frame(maxWidth: .infinity)
@@ -7687,34 +7805,34 @@ struct ModuleDetailView: View {
                                 VStack(spacing: 10) {
                                     HStack(spacing: 10) {
                                         Text("Supernet")
-                                            .font(.system(size: 16, weight: .semibold))
+                                            .font(.system(size: wsp(16), weight: .semibold))
                                             .foregroundStyle(engine.theme.secondaryText)
                                             .frame(width: 96, alignment: .leading)
                                         OStatTextField(placeholder: "e.g. 192.168.3.0/24", text: $ipCalcSupernetOther, theme: engine.theme, fontSize: 17, onSubmitAction: runCalc)
                                             .padding(.horizontal, 10).padding(.vertical, 6)
                                             .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
                                         Text(c.supernet ?? "—")
-                                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                            .font(.system(size: wsp(16), weight: .bold, design: .monospaced))
                                             .foregroundStyle(engine.theme.accent)
                                     }
                                     HStack(spacing: 10) {
                                         Text("Member")
-                                            .font(.system(size: 16, weight: .semibold))
+                                            .font(.system(size: wsp(16), weight: .semibold))
                                             .foregroundStyle(engine.theme.secondaryText)
                                             .frame(width: 96, alignment: .leading)
                                         OStatTextField(placeholder: "e.g. 192.168.1.99", text: $ipCalcMemberTest, theme: engine.theme, fontSize: 17, onSubmitAction: runCalc)
                                             .padding(.horizontal, 10).padding(.vertical, 6)
                                             .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
                                         Text(c.membership_result.map { $0 ? "Inside ✓" : "Outside ✕" } ?? "—")
-                                            .font(.system(size: 16, weight: .bold))
+                                            .font(.system(size: wsp(16), weight: .bold))
                                             .foregroundStyle(c.membership_result == true ? Color(red: 0.28, green: 0.86, blue: 0.56) : engine.theme.secondaryText)
                                     }
                                 }
                             }
                         }
                     }
-                    .frame(width: 780)
-                    .focusSection()
+                    .frame(width: wsp(760))
+                    .ostatFocusSection()
 
                     // Right Column: Representation + Interactive Subnet Splitter
                     VStack(spacing: 16) {
@@ -7736,7 +7854,7 @@ struct ModuleDetailView: View {
                                 VStack(spacing: 10) {
                                     HStack(spacing: 10) {
                                         Text("Split Prefix /\(ipCalcSplitPrefix)")
-                                            .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                            .font(.system(size: wsp(18), weight: .bold, design: .monospaced))
                                         Spacer()
                                         let minP = Int(c.prefix_len)
                                         let maxP = c.is_ipv6 ? 128 : 32
@@ -7747,7 +7865,7 @@ struct ModuleDetailView: View {
                                             }
                                         } label: {
                                             Image(systemName: "minus")
-                                                .font(.system(size: 17, weight: .bold))
+                                                .font(.system(size: wsp(17), weight: .bold))
                                                 .frame(width: 46, height: 36)
                                                 .background(Capsule().fill(Color.white.opacity(0.14)))
                                                 .foregroundStyle(engine.theme.primaryText)
@@ -7760,7 +7878,7 @@ struct ModuleDetailView: View {
                                             }
                                         } label: {
                                             Image(systemName: "plus")
-                                                .font(.system(size: 17, weight: .bold))
+                                                .font(.system(size: wsp(17), weight: .bold))
                                                 .frame(width: 46, height: 36)
                                                 .background(Capsule().fill(Color.white.opacity(0.14)))
                                                 .foregroundStyle(engine.theme.primaryText)
@@ -7778,11 +7896,11 @@ struct ModuleDetailView: View {
                                                 } label: {
                                                     HStack {
                                                         Text(sub.cidr)
-                                                            .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                                            .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                                             .foregroundStyle(engine.theme.accent)
                                                         Spacer()
                                                         Text(sub.range)
-                                                            .font(.system(size: 15, design: .monospaced))
+                                                            .font(.system(size: wsp(15), design: .monospaced))
                                                             .foregroundStyle(engine.theme.secondaryText)
                                                     }
                                                     .padding(.horizontal, 12)
@@ -7800,7 +7918,7 @@ struct ModuleDetailView: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .focusSection()
+                    .ostatFocusSection()
                 }
                 Spacer()
             }
@@ -7957,7 +8075,7 @@ struct ModuleDetailView: View {
     @ViewBuilder
     private func networkInspectorSection(isPorts: Bool) -> some View {
         let ins = engine.inspector
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         return HStack(alignment: .top, spacing: 22) {
             // Left Column: Full-Width Scan CTA + Sankey Ribbon Diagram
             VStack(spacing: 18) {
@@ -7975,10 +8093,10 @@ struct ModuleDetailView: View {
                                     ProgressView().tint(.white)
                                 } else {
                                     Image(systemName: "arrow.clockwise")
-                                        .font(.system(size: 20, weight: .bold))
+                                        .font(.system(size: wsp(20), weight: .bold))
                                 }
                                 Text(engine.isInspecting ? "Scanning…" : (isPorts ? "Scan Open Ports" : "Scan File Locks"))
-                                    .font(.system(size: 21, weight: .bold))
+                                    .font(.system(size: wsp(21), weight: .bold))
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
@@ -7986,7 +8104,7 @@ struct ModuleDetailView: View {
                             .foregroundStyle(.white)
                         }
                         .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
-                        .focusSection()
+                        .ostatFocusSection()
 
                         if let ins {
                             HStack(spacing: 12) {
@@ -8028,8 +8146,8 @@ struct ModuleDetailView: View {
                 if let ins {
                     if isPorts {
                         if ins.ports.isEmpty {
-                            Text("tvOS sandbox restricts visibility to this app's active sockets. macOS, Linux, and Windows inspect all host ports.")
-                                .font(.system(size: 17, weight: .medium))
+                            Text("\(kPlatformOSName) sandbox restricts visibility to this app's active sockets. macOS, Linux, and Windows inspect all host ports.")
+                                .font(.system(size: wsp(17), weight: .medium))
                                 .foregroundStyle(engine.theme.secondaryText)
                                 .padding(.vertical, 12)
                         } else {
@@ -8041,22 +8159,22 @@ struct ModuleDetailView: View {
                                             HStack(spacing: 12) {
                                                 Circle().fill(col).frame(width: 10, height: 10)
                                                 Text(p.protocolName == "UNIX" ? "IPC" : ":\(String(p.port))")
-                                                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                                    .font(.system(size: wsp(18), weight: .bold, design: .monospaced))
                                                     .foregroundStyle(engine.theme.primaryText)
                                                     .frame(width: 78, alignment: .leading)
                                                 VStack(alignment: .leading, spacing: 2) {
                                                     Text("\(p.process) (\(String(p.pid)))")
-                                                        .font(.system(size: 17, weight: .bold))
+                                                        .font(.system(size: wsp(17), weight: .bold))
                                                         .foregroundStyle(engine.theme.primaryText)
                                                         .lineLimit(1)
                                                     Text(p.remote_addr ?? p.local_addr)
-                                                        .font(.system(size: 14, design: .monospaced))
+                                                        .font(.system(size: wsp(14), design: .monospaced))
                                                         .foregroundStyle(engine.theme.secondaryText)
                                                         .lineLimit(1)
                                                 }
                                                 Spacer()
                                                 Text("\(p.protocolName) · \(p.state == "ESTABLISHED" ? "EST" : p.state)")
-                                                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                                                    .font(.system(size: wsp(14), weight: .bold, design: .monospaced))
                                                     .padding(.horizontal, 10)
                                                     .padding(.vertical, 5)
                                                     .background(Capsule().fill(col.opacity(0.20)))
@@ -8075,7 +8193,7 @@ struct ModuleDetailView: View {
                         }
                     } else if ins.files.isEmpty {
                         Text("No open or locked files discovered right now.")
-                            .font(.system(size: 17, weight: .medium))
+                            .font(.system(size: wsp(17), weight: .medium))
                             .foregroundStyle(engine.theme.secondaryText)
                             .padding(.vertical, 12)
                     } else {
@@ -8089,17 +8207,17 @@ struct ModuleDetailView: View {
                                             Circle().fill(col).frame(width: 10, height: 10)
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(f.short_name)
-                                                    .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                                    .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
                                                     .foregroundStyle(engine.theme.primaryText)
                                                     .lineLimit(1)
                                                 Text("\(f.process) · \(f.category)")
-                                                    .font(.system(size: 14))
+                                                    .font(.system(size: wsp(14)))
                                                     .foregroundStyle(engine.theme.secondaryText)
                                                     .lineLimit(1)
                                             }
                                             Spacer()
                                             Text(f.is_locked ? "LOCK" : f.access)
-                                                .font(.system(size: 14, weight: .bold, design: .monospaced))
+                                                .font(.system(size: wsp(14), weight: .bold, design: .monospaced))
                                                 .padding(.horizontal, 10)
                                                 .padding(.vertical, 5)
                                                 .background(Capsule().fill(col.opacity(0.20)))
@@ -8118,13 +8236,13 @@ struct ModuleDetailView: View {
                     }
                 } else {
                     Text(isPorts ? "Select Scan Open Ports to inspect active sockets." : "Select Scan File Locks to inspect locked databases & open file descriptors.")
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.system(size: wsp(17), weight: .medium))
                         .foregroundStyle(engine.theme.secondaryText)
                         .padding(.vertical, 16)
                 }
             }
-            .frame(width: 580)
-            .focusSection()
+            .frame(width: wsp(560))
+            .ostatFocusSection()
         }
         .onAppear {
             if engine.inspector == nil && !engine.isInspecting {
@@ -8189,7 +8307,7 @@ struct ModuleDetailView: View {
                         .background(Capsule().fill(engine.theme.accent))
                         .foregroundStyle(.white)
                     }
-                    #if os(tvOS)
+                    #if os(tvOS) || os(visionOS)
                     .buttonStyle(LiquidGlassFocusButtonStyle(active: true, accent: engine.theme.accent, cornerRadius: 16, focusScale: 1.0))
                     .tvGlassFocusClean()
                     #else
@@ -8364,14 +8482,14 @@ struct ModuleDetailView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(OStatFmt.rate(net?.total_rx_bytes_per_sec ?? 0))
-                        #if os(tvOS)
-                        .font(.system(size: 24, weight: .bold, design: .monospaced))
+                        #if os(tvOS) || os(visionOS)
+                        .font(.system(size: wsp(24), weight: .bold, design: .monospaced))
                         #else
                         .font(.system(size: 15, weight: .bold, design: .monospaced))
                         #endif
                     Text("● Download")
-                        #if os(tvOS)
-                        .font(.system(size: 18, weight: .semibold))
+                        #if os(tvOS) || os(visionOS)
+                        .font(.system(size: wsp(18), weight: .semibold))
                         #else
                         .font(.caption2)
                         #endif
@@ -8380,14 +8498,14 @@ struct ModuleDetailView: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(OStatFmt.rate(net?.total_tx_bytes_per_sec ?? 0))
-                        #if os(tvOS)
-                        .font(.system(size: 24, weight: .bold, design: .monospaced))
+                        #if os(tvOS) || os(visionOS)
+                        .font(.system(size: wsp(24), weight: .bold, design: .monospaced))
                         #else
                         .font(.system(size: 15, weight: .bold, design: .monospaced))
                         #endif
                     Text("● Upload")
-                        #if os(tvOS)
-                        .font(.system(size: 18, weight: .semibold))
+                        #if os(tvOS) || os(visionOS)
+                        .font(.system(size: wsp(18), weight: .semibold))
                         #else
                         .font(.caption2)
                         #endif
@@ -8400,7 +8518,7 @@ struct ModuleDetailView: View {
                 bottomColor: engine.theme.secondary,
                 maxBars: 48
             )
-            #if os(tvOS)
+            #if os(tvOS) || os(visionOS)
             .frame(height: 112)
             #else
             .frame(height: 76)
@@ -8418,7 +8536,7 @@ struct ModuleDetailView: View {
 
     @ViewBuilder
     private var thermalSection: some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         let tint: Color = engine.thermalFraction > 0.75 ? .red : (engine.thermalFraction > 0.45 ? .orange : Color(red: 0.30, green: 0.86, blue: 0.56))
         let stages: [(String, Double, Color)] = [
             ("Nominal", 0.25, Color(red: 0.30, green: 0.86, blue: 0.56)),
@@ -8442,18 +8560,18 @@ struct ModuleDetailView: View {
                                 label: "THERMAL",
                                 textColor: engine.theme.primaryText
                             )
-                            .frame(width: 174, height: 174)
+                            .frame(width: wsp(174), height: wsp(174))
 
                             VStack(alignment: .leading, spacing: 10) {
                                 Text(engine.thermalLabel)
-                                    .font(.system(size: 38, weight: .bold, design: .rounded))
+                                    .font(.system(size: wsp(38), weight: .bold, design: .rounded))
                                     .foregroundStyle(tint)
                                 Text(engine.thermalFraction < 0.45 ? "Full sustained boost headroom" : (engine.thermalFraction < 0.75 ? "Moderate thermal pressure" : "Thermal throttling active"))
-                                    .font(.system(size: 18, weight: .medium))
+                                    .font(.system(size: wsp(18), weight: .medium))
                                     .foregroundStyle(engine.theme.secondaryText)
                                 HStack(spacing: 8) {
                                     Text(engine.metalGpuName)
-                                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                        .font(.system(size: wsp(16), weight: .bold, design: .monospaced))
                                         .padding(.horizontal, 12).padding(.vertical, 6)
                                         .background(Capsule().fill(engine.theme.accent.opacity(0.20)))
                                         .foregroundStyle(engine.theme.primaryText)
@@ -8472,7 +8590,7 @@ struct ModuleDetailView: View {
                                         .fill(filled ? col : Color.white.opacity(0.10))
                                         .frame(height: 10)
                                     Text(name)
-                                        .font(.system(size: 15, weight: isActive ? .black : .semibold))
+                                        .font(.system(size: wsp(15), weight: isActive ? .black : .semibold))
                                         .foregroundStyle(isActive ? col : engine.theme.secondaryText)
                                 }
                                 .frame(maxWidth: .infinity)
@@ -8488,7 +8606,7 @@ struct ModuleDetailView: View {
                         sysColor: tint,
                         maxBars: 56
                     )
-                    .frame(height: 132)
+                    .frame(height: wsp(132))
                     .padding(8)
                     .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.28)))
                 }
@@ -8522,14 +8640,14 @@ struct ModuleDetailView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 10) {
                                 Image(systemName: "checkmark.shield.fill")
-                                    .font(.system(size: 22))
+                                    .font(.system(size: wsp(22)))
                                     .foregroundStyle(tint)
                                 Text("SoC Thermal Monitor Active")
-                                    .font(.system(size: 20, weight: .bold))
+                                    .font(.system(size: wsp(20), weight: .bold))
                                     .foregroundStyle(engine.theme.primaryText)
                             }
-                            Text("tvOS exposes real-time ProcessInfo thermal pressure envelopes (Nominal → Fair → Serious → Critical) for App Store compliance. Raw SMC/die sensor probes are available on macOS, Linux, and Windows.")
-                                .font(.system(size: 16, weight: .medium))
+                            Text("\(kPlatformOSName) exposes real-time ProcessInfo thermal pressure envelopes (Nominal → Fair → Serious → Critical) for App Store compliance. Raw SMC/die sensor probes are available on macOS, Linux, and Windows.")
+                                .font(.system(size: wsp(16), weight: .medium))
                                 .foregroundStyle(engine.theme.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -8573,6 +8691,96 @@ struct ModuleDetailView: View {
     private var powerSection: some View {
         #if os(tvOS)
         powerCard.frame(maxWidth: 960)
+        #elseif os(visionOS)
+        let tint: Color = engine.nativeBatteryPct < 20 ? .red : Color(red: 0.30, green: 0.86, blue: 0.56)
+        let bat = engine.snapshot?.battery
+        let hasDeep = bat?.cycle_count != nil || bat?.health_pct != nil || bat?.design_capacity_mah != nil || bat?.voltage_v != nil
+        return VStack(spacing: 16) {
+            HStack(alignment: .top, spacing: 18) {
+                GlassCard(theme: engine.theme, title: "Battery & Power Envelope", trailing: engine.nativeBatteryState) {
+                    VStack(spacing: 16) {
+                        HStack(spacing: 22) {
+                            RingGauge(
+                                fraction: max(0.04, engine.nativeBatteryPct / 100.0),
+                                lineWidth: 13,
+                                tint: tint,
+                                track: Color.white.opacity(0.10),
+                                valueText: String(format: "%.0f%%", engine.nativeBatteryPct),
+                                label: engine.nativeBatteryCharging ? "CHARGING" : "BATTERY",
+                                textColor: engine.theme.primaryText
+                            )
+                            .frame(width: 136, height: 136)
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(engine.nativeBatteryCharging ? "Charging Pack" : "External Battery Pack")
+                                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                                    .foregroundStyle(tint)
+                                    .lineLimit(1)
+                                Text(engine.lowPowerMode ? "Low Power Mode enabled" : "Full spatial performance active")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                if let up = engine.snapshot?.cpu.uptime_secs {
+                                    Text("Session Uptime · \(OStatFmt.uptime(up))")
+                                        .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(engine.theme.primaryText)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.10))
+                                Capsule()
+                                    .fill(LinearGradient(colors: [engine.theme.accent, tint], startPoint: .leading, endPoint: .trailing))
+                                    .frame(width: max(12, geo.size.width * CGFloat(max(0.02, min(1.0, engine.nativeBatteryPct / 100.0)))))
+                            }
+                        }
+                        .frame(height: 12)
+
+                        VStack(spacing: 8) {
+                            infoRow("Power Source", engine.nativeBatteryState)
+                            infoRow("Low Power Mode", engine.lowPowerMode ? "Enabled" : "Off")
+                            infoRow("Thermal State", engine.thermalLabel)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+
+                GlassCard(theme: engine.theme, title: "Battery Health & Cells", trailing: "\(engine.editionName) Ed.") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let h = bat?.health_pct {
+                            infoRow("Maximum Capacity", String(format: "%.1f%%", h))
+                        }
+                        if let cyc = bat?.cycle_count {
+                            infoRow("Cycle Count", "\(cyc) cycles")
+                        }
+                        if let mx = bat?.max_capacity_mah, let ds = bat?.design_capacity_mah {
+                            infoRow("Capacity (Max / Design)", "\(mx) / \(ds) mAh")
+                        }
+                        if let temp = bat?.temperature_c {
+                            infoRow("Cell Temperature", OStatFmt.temp(temp, fahrenheit: engine.fahrenheit))
+                        }
+                        if let v = bat?.voltage_v {
+                            let wStr = bat?.power_watts.map { String(format: " · %+.1f W", $0) } ?? ""
+                            infoRow("Voltage & Draw", String(format: "%.2f V%@", v, wStr))
+                        }
+                        if !hasDeep {
+                            infoRow("Charge Level", String(format: "%.0f%% (%@)", engine.nativeBatteryPct, engine.nativeBatteryState))
+                            infoRow("Device", engine.deviceName)
+                            infoRow("Metal GPU", engine.metalGpuName)
+                            infoRow("Thermal Headroom", engine.thermalLabel)
+                            Divider().opacity(0.18)
+                            Text("visionOS exposes Apple Vision Pro battery charge, charging state, Low Power Mode, and thermal headroom via public system APIs for App Store compliance. Raw cell cycle counts & watt draw are exposed on macOS, Linux, Windows, and Android.")
+                                .font(.system(size: 13))
+                                .foregroundStyle(engine.theme.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
         #else
         VStack(spacing: 14) {
             powerCard
@@ -8650,7 +8858,7 @@ struct ModuleDetailView: View {
 
     @ViewBuilder
     private var weatherSection: some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         let w = engine.weather
         let sunCol = Color(red: 0.99, green: 0.82, blue: 0.30)
         let minWeek = w.daily.map { min($0.1, $0.2) }.min() ?? min(w.lowC, w.highC)
@@ -8662,16 +8870,16 @@ struct ModuleDetailView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         HStack(spacing: 24) {
                             Image(systemName: w.isDay ? "sun.max.fill" : "moon.stars.fill")
-                                .font(.system(size: 76))
+                                .font(.system(size: wsp(76)))
                                 .foregroundStyle(sunCol)
                                 .shadow(color: sunCol.opacity(0.45), radius: 18)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(w.available ? OStatFmt.temp(w.tempC, fahrenheit: engine.fahrenheit) : "--")
-                                    .font(.system(size: 78, weight: .bold, design: .rounded))
+                                    .font(.system(size: wsp(78), weight: .bold, design: .rounded))
                                     .foregroundStyle(engine.theme.primaryText)
                                     .lineLimit(1)
                                 Text(w.condition)
-                                    .font(.system(size: 26, weight: .semibold))
+                                    .font(.system(size: wsp(26), weight: .semibold))
                                     .foregroundStyle(engine.theme.secondaryText)
                                     .lineLimit(1)
                             }
@@ -8694,13 +8902,13 @@ struct ModuleDetailView: View {
                             ForEach(Array(w.hourly.prefix(6).enumerated()), id: \.offset) { _, hr in
                                 VStack(spacing: 8) {
                                     Text(hr.0)
-                                        .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                        .font(.system(size: wsp(16), weight: .semibold, design: .monospaced))
                                         .foregroundStyle(engine.theme.secondaryText)
                                     Text(OStatFmt.temp(hr.1, fahrenheit: engine.fahrenheit))
-                                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                                        .font(.system(size: wsp(22), weight: .bold, design: .rounded))
                                         .foregroundStyle(engine.theme.primaryText)
                                     Text("\(hr.2)% 💧")
-                                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                                        .font(.system(size: wsp(14), weight: .semibold, design: .monospaced))
                                         .foregroundStyle(engine.theme.accent)
                                 }
                                 .frame(maxWidth: .infinity)
@@ -8711,7 +8919,7 @@ struct ModuleDetailView: View {
                     }
                 }
             }
-            .frame(width: 660)
+            .frame(width: wsp(640))
 
             // Right Column: Full-Height 7-Day Forecast with Thermal Range Bars
             GlassCard(theme: engine.theme, title: "7-Day Forecast", trailing: engine.fahrenheit ? "°F" : "°C") {
@@ -8724,17 +8932,17 @@ struct ModuleDetailView: View {
                             let hiFrac = CGFloat(max(loFrac + 0.08, min(1.0, (hiTemp - minWeek) / (maxWeek - minWeek))))
                             HStack(spacing: 16) {
                                 Text(idx == 0 ? "Today" : day.0)
-                                    .font(.system(size: 21, weight: .bold))
+                                    .font(.system(size: wsp(21), weight: .bold))
                                     .foregroundStyle(engine.theme.primaryText)
-                                    .frame(width: 110, alignment: .leading)
+                                    .frame(width: wsp(110), alignment: .leading)
                                 Text("\(day.3)% 💧")
-                                    .font(.system(size: 17, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: wsp(17), weight: .semibold, design: .monospaced))
                                     .foregroundStyle(engine.theme.accent)
-                                    .frame(width: 82, alignment: .leading)
+                                    .frame(width: wsp(82), alignment: .leading)
                                 Text(OStatFmt.temp(loTemp, fahrenheit: engine.fahrenheit))
-                                    .font(.system(size: 19, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: wsp(19), weight: .semibold, design: .monospaced))
                                     .foregroundStyle(engine.theme.secondaryText)
-                                    .frame(width: 68, alignment: .trailing)
+                                    .frame(width: wsp(68), alignment: .trailing)
                                 GeometryReader { geo in
                                     ZStack(alignment: .leading) {
                                         Capsule().fill(Color.white.opacity(0.10))
@@ -8746,9 +8954,9 @@ struct ModuleDetailView: View {
                                 }
                                 .frame(height: 10)
                                 Text(OStatFmt.temp(hiTemp, fahrenheit: engine.fahrenheit))
-                                    .font(.system(size: 20, weight: .bold, design: .monospaced))
+                                    .font(.system(size: wsp(20), weight: .bold, design: .monospaced))
                                     .foregroundStyle(engine.theme.primaryText)
-                                    .frame(width: 68, alignment: .trailing)
+                                    .frame(width: wsp(68), alignment: .trailing)
                             }
                             .padding(.vertical, 6)
                             if idx < min(7, w.daily.count) - 1 {
@@ -8758,7 +8966,7 @@ struct ModuleDetailView: View {
                     }
                 } else {
                     Text("Loading 7-day forecast…")
-                        .font(.system(size: 20))
+                        .font(.system(size: wsp(20)))
                         .foregroundStyle(engine.theme.secondaryText)
                         .padding(.vertical, 24)
                 }
@@ -8823,7 +9031,7 @@ struct ModuleDetailView: View {
 
     @ViewBuilder
     private var astronomySection: some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         let a = engine.snapshot?.astronomy
         let phase = a?.moon_phase ?? 0.5
         let lunarDay = phase * 29.53
@@ -8855,18 +9063,18 @@ struct ModuleDetailView: View {
                     ZStack {
                         Circle()
                             .fill(RadialGradient(colors: [Color(red: 0.96, green: 0.92, blue: 0.76).opacity(0.28), .clear], center: .center, startRadius: 40, endRadius: 155))
-                            .frame(width: 280, height: 280)
+                            .frame(width: wsp(260), height: wsp(260))
                         MoonPhaseDisc(phase: phase)
-                            .frame(width: 214, height: 214)
+                            .frame(width: wsp(206), height: wsp(206))
                     }
                     .frame(maxWidth: .infinity)
 
                     VStack(spacing: 6) {
                         Text(a?.moon_phase_name ?? "Moon Phase")
-                            .font(.system(size: 32, weight: .bold, design: .rounded))
+                            .font(.system(size: wsp(32), weight: .bold, design: .rounded))
                             .foregroundStyle(engine.theme.primaryText)
                         Text(a.map { String(format: "%.0f%% Illuminated · Day %.1f of 29.5", $0.moon_illumination_pct, lunarDay) } ?? "--")
-                            .font(.system(size: 19, weight: .semibold, design: .monospaced))
+                            .font(.system(size: wsp(19), weight: .semibold, design: .monospaced))
                             .foregroundStyle(engine.theme.secondaryText)
                     }
 
@@ -8891,7 +9099,7 @@ struct ModuleDetailView: View {
                             Text("Full").frame(maxWidth: .infinity)
                             Text("Last Qtr").frame(maxWidth: .infinity, alignment: .trailing)
                         }
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: wsp(14), weight: .semibold))
                         .foregroundStyle(engine.theme.secondaryText)
                     }
 
@@ -8901,7 +9109,7 @@ struct ModuleDetailView: View {
                     }
                 }
             }
-            .frame(width: 580)
+            .frame(width: wsp(560))
 
             // Right Column: Live Solar Arc Canvas + 2x2 Solar Event Cards
             VStack(spacing: 20) {
@@ -8959,7 +9167,7 @@ struct ModuleDetailView: View {
                         ctx.fill(Path(ellipseIn: CGRect(x: sx - 10, y: sy - 10, width: 20, height: 20)), with: .color(sunCol))
                         ctx.fill(Path(ellipseIn: CGRect(x: sx - 5, y: sy - 5, width: 10, height: 10)), with: .color(.white))
                     }
-                    .frame(height: 230)
+                    .frame(height: wsp(220))
                     .clipShape(RoundedRectangle(cornerRadius: 14))
                 }
 
@@ -8978,15 +9186,15 @@ struct ModuleDetailView: View {
         #endif
     }
 
-    #if os(tvOS)
+    #if os(tvOS) || os(visionOS)
     private func tvSolarStatCard(icon: String, title: String, value: String, tint: Color) -> some View {
         GlassCard(theme: engine.theme, title: title) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: wsp(32), weight: .bold))
                     .foregroundStyle(tint)
                 Text(value)
-                    .font(.system(size: 30, weight: .bold, design: .monospaced))
+                    .font(.system(size: wsp(30), weight: .bold, design: .monospaced))
                     .foregroundStyle(engine.theme.primaryText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -9023,7 +9231,7 @@ struct ModuleDetailView: View {
             ("Tokyo", 9, "UTC+9"),
             ("Sydney", 11, "UTC+11"),
         ]
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         return TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let localDf: DateFormatter = {
                 let d = DateFormatter()
@@ -9040,21 +9248,21 @@ struct ModuleDetailView: View {
                     HStack(alignment: .center, spacing: 28) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(localDf.string(from: ctx.date))
-                                .font(.system(size: 86, weight: .bold, design: .monospaced))
+                                .font(.system(size: wsp(86), weight: .bold, design: .monospaced))
                                 .foregroundStyle(engine.theme.primaryText)
                                 .lineLimit(1)
                             Text(ctx.date.formatted(date: .complete, time: .omitted))
-                                .font(.system(size: 25, weight: .semibold))
+                                .font(.system(size: wsp(25), weight: .semibold))
                                 .foregroundStyle(engine.theme.secondaryText)
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 10) {
                             Text(TimeZone.current.identifier.replacingOccurrences(of: "_", with: " "))
-                                .font(.system(size: 22, weight: .bold))
+                                .font(.system(size: wsp(22), weight: .bold))
                                 .foregroundStyle(engine.theme.accent)
                             if let up = engine.snapshot?.cpu.uptime_secs {
                                 Text("Uptime · \(OStatFmt.uptime(up))")
-                                    .font(.system(size: 19, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: wsp(19), weight: .semibold, design: .monospaced))
                                     .foregroundStyle(engine.theme.secondaryText)
                             }
                         }
@@ -9080,7 +9288,7 @@ struct ModuleDetailView: View {
 
                         VStack(spacing: 14) {
                             Text(city)
-                                .font(.system(size: 21, weight: .bold, design: .rounded))
+                                .font(.system(size: wsp(21), weight: .bold, design: .rounded))
                                 .foregroundStyle(engine.theme.primaryText)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.80)
@@ -9118,18 +9326,18 @@ struct ModuleDetailView: View {
                                 c.stroke(sp, with: .color(engine.theme.accent), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                                 c.fill(Path(ellipseIn: CGRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7)), with: .color(engine.theme.accent))
                             }
-                            .frame(width: 120, height: 120)
+                            .frame(width: wsp(120), height: wsp(120))
 
                             Text(formatted)
-                                .font(.system(size: 36, weight: .bold, design: .monospaced))
+                                .font(.system(size: wsp(36), weight: .bold, design: .monospaced))
                                 .foregroundStyle(engine.theme.primaryText)
 
                             HStack(spacing: 6) {
                                 Image(systemName: isDay ? "sun.max.fill" : "moon.stars.fill")
-                                    .font(.system(size: 16))
+                                    .font(.system(size: wsp(16)))
                                     .foregroundStyle(isDay ? Color(red: 0.99, green: 0.82, blue: 0.30) : Color(red: 0.62, green: 0.74, blue: 0.98))
                                 Text(utcLabel)
-                                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                    .font(.system(size: wsp(16), weight: .bold, design: .monospaced))
                                     .foregroundStyle(engine.theme.secondaryText)
                             }
                         }
@@ -9177,7 +9385,7 @@ struct ModuleDetailView: View {
     // MARK: Settings Studio
 
     private var settingsSection: some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(visionOS)
         HStack(alignment: .top, spacing: 28) {
             GlassCard(theme: engine.theme, title: "Liquid Glass Theme") {
                 VStack(spacing: 10) {
@@ -9198,12 +9406,12 @@ struct ModuleDetailView: View {
                                     .overlay(Circle().strokeBorder(Color.white.opacity(0.65), lineWidth: 1.5))
                                     .frame(width: 18, height: 18)
                                 Text(th.rawValue)
-                                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                                    .font(.system(size: wsp(20), weight: .semibold, design: .rounded))
                                     .foregroundStyle(selected ? Color.white : engine.theme.primaryText)
                                 Spacer()
                                 if selected {
                                     Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 20))
+                                        .font(.system(size: wsp(20)))
                                         .foregroundStyle(Color.white)
                                 }
                             }
@@ -9217,45 +9425,69 @@ struct ModuleDetailView: View {
             }
             .frame(maxWidth: .infinity)
 
-            GlassCard(theme: engine.theme, title: "Units & Telemetry") {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack {
-                        Text("Temperature Scale")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(engine.theme.secondaryText)
-                        Spacer()
-                        HStack(spacing: 12) {
-                            Button {
-                                engine.fahrenheit = false
-                            } label: {
-                                Text("°C")
-                                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                                    .foregroundStyle(!engine.fahrenheit ? Color.white : engine.theme.primaryText)
-                                    .padding(.horizontal, 22)
-                                    .padding(.vertical, 10)
-                            }
-                            .buttonStyle(LiquidGlassFocusButtonStyle(active: !engine.fahrenheit, accent: engine.theme.accent, cornerRadius: 12, focusScale: 1.04))
-                            .tvGlassFocusClean()
+            VStack(spacing: 16) {
+                GlassCard(theme: engine.theme, title: "Units & Telemetry") {
+                    VStack(alignment: .leading, spacing: 18) {
+                        HStack {
+                            Text("Temperature Scale")
+                                .font(.system(size: wsp(18), weight: .medium))
+                                .foregroundStyle(engine.theme.secondaryText)
+                            Spacer()
+                            HStack(spacing: 12) {
+                                Button {
+                                    engine.fahrenheit = false
+                                } label: {
+                                    Text("°C")
+                                        .font(.system(size: wsp(18), weight: .bold, design: .rounded))
+                                        .foregroundStyle(!engine.fahrenheit ? Color.white : engine.theme.primaryText)
+                                        .padding(.horizontal, 22)
+                                        .padding(.vertical, 10)
+                                }
+                                .buttonStyle(LiquidGlassFocusButtonStyle(active: !engine.fahrenheit, accent: engine.theme.accent, cornerRadius: 12, focusScale: 1.04))
+                                .tvGlassFocusClean()
 
-                            Button {
-                                engine.fahrenheit = true
-                            } label: {
-                                Text("°F")
-                                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                                    .foregroundStyle(engine.fahrenheit ? Color.white : engine.theme.primaryText)
-                                    .padding(.horizontal, 22)
-                                    .padding(.vertical, 10)
+                                Button {
+                                    engine.fahrenheit = true
+                                } label: {
+                                    Text("°F")
+                                        .font(.system(size: wsp(18), weight: .bold, design: .rounded))
+                                        .foregroundStyle(engine.fahrenheit ? Color.white : engine.theme.primaryText)
+                                        .padding(.horizontal, 22)
+                                        .padding(.vertical, 10)
+                                }
+                                .buttonStyle(LiquidGlassFocusButtonStyle(active: engine.fahrenheit, accent: engine.theme.accent, cornerRadius: 12, focusScale: 1.04))
+                                .tvGlassFocusClean()
                             }
-                            .buttonStyle(LiquidGlassFocusButtonStyle(active: engine.fahrenheit, accent: engine.theme.accent, cornerRadius: 12, focusScale: 1.04))
-                            .tvGlassFocusClean()
+                        }
+                        Divider().opacity(0.22)
+                        infoRow("Edition", "\(engine.editionName) Edition (\(engine.isPowerEdition ? "Direct / Sideload" : "App Store"))")
+                        infoRow("Backend Engine", "Pure Rust (ostat-core + SQLite)")
+                        infoRow("Device", engine.deviceName)
+                        infoRow("Metal GPU", engine.metalGpuName)
+                        infoRow("License", "Apache-2.0 (100% Free)")
+                    }
+                }
+
+                #if os(visionOS)
+                GlassCard(theme: engine.theme, title: engine.tr("settings.language", "Language")) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(engine.i18nLanguages, id: \.code) { opt in
+                                let selected = engine.languageCode == opt.code
+                                Button(opt.name) {
+                                    engine.setLanguage(opt.code)
+                                }
+                                .font(.system(size: 13, weight: .semibold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(selected ? engine.theme.accent : Color.white.opacity(0.08)))
+                                .foregroundStyle(selected ? Color.white : engine.theme.primaryText)
+                                .ostatButtonStyle()
+                            }
                         }
                     }
-                    Divider().opacity(0.22)
-                    infoRow("Backend Engine", "Pure Rust (ostat-core + SQLite)")
-                    infoRow("Device", engine.deviceName)
-                    infoRow("Metal GPU", engine.metalGpuName)
-                    infoRow("License", "Apache-2.0 (100% Free)")
                 }
+                #endif
             }
             .frame(maxWidth: .infinity)
         }
@@ -9321,10 +9553,42 @@ struct ModuleDetailView: View {
 
     // MARK: Helper Views
 
+    #if os(tvOS) || os(visionOS)
+    private func widePingPacketRow(seq: Int, bytes: Int?, ttl: Int?, latencyMs: Double?, status: String?) -> some View {
+        let bytesPart: String? = (bytes ?? 0) > 0 ? "\(bytes ?? 0) B" : nil
+        let ttlPart: String? = ttl.map { "TTL \($0)" }
+        let meta = ["Seq #\(seq)", bytesPart, ttlPart].compactMap { $0 }.joined(separator: "  ·  ")
+        return Button {} label: {
+            HStack(spacing: 12) {
+                Text(meta)
+                    .font(.system(size: wsp(16), weight: .semibold, design: .monospaced))
+                    .foregroundStyle(engine.theme.primaryText)
+                Spacer()
+                if let ms = latencyMs {
+                    Text(String(format: "%.2f ms", ms))
+                        .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                } else {
+                    Text(status ?? "Timeout")
+                        .font(.system(size: wsp(17), weight: .bold, design: .monospaced))
+                        .foregroundStyle(.red)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
+        }
+        .ostatButtonStyle(cornerRadius: 10, focusScale: 1.01)
+    }
+    #endif
+
     private func statDot(_ label: String, _ value: String, _ color: Color) -> some View {
         #if os(tvOS)
         let dotSz: CGFloat = 11
         let fontSz: CGFloat = 19
+        #elseif os(visionOS)
+        let dotSz: CGFloat = 8.5
+        let fontSz: CGFloat = 13.5
         #else
         let dotSz: CGFloat = 6.5
         let fontSz: CGFloat = 11
@@ -9347,6 +9611,8 @@ struct ModuleDetailView: View {
     private func infoRow(_ label: String, _ value: String) -> some View {
         #if os(tvOS)
         let fontSz: CGFloat = 20
+        #elseif os(visionOS)
+        let fontSz: CGFloat = 14
         #else
         let fontSz: CGFloat = 12
         #endif
