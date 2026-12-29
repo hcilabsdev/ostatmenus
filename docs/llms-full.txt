@@ -91,7 +91,7 @@ App store sandboxes restrict low-level hardware and kernel visibility. OpenStatM
 ## 6. Frequently Asked Questions
 
 **Q: Is OpenStatMenus free and open source?**
-A: Yes. OpenStatMenus is 100% free and licensed under Apache 2.0 with zero paid tiers, zero subscriptions, and zero telemetry.
+A: Yes. OpenStatMenus is 100% free and licensed under Apache 2.0 with zero paid tiers, zero subscriptions, and zero analytics or user tracking.
 
 **Q: Does OpenStatMenus use Electron or WebViews?**
 A: No. The core engine is 100% pure Rust, and every platform renders a native OS user interface (AppKit/SwiftUI/Metal on Apple, Win32/Direct2D on Windows, GNOME Shell/GTK on Linux, Jetpack Compose on Android, and a 24-bit Braille TUI in the terminal).
@@ -99,8 +99,8 @@ A: No. The core engine is 100% pure Rust, and every platform renders a native OS
 **Q: How do I install OpenStatMenus on macOS, Windows, or Linux?**
 A: On macOS run `brew install --cask hcilabsdev/ostatmenus/openstatmenus`. On Windows run `choco install openstatmenus` or install via Scoop (`scoop bucket add ostatmenus https://github.com/hcilabsdev/scoop-ostatmenus && scoop install ostatmenus/openstatmenus`). On Linux run `brew install hcilabsdev/ostatmenus/ostatmenus` or download the `.deb`/tarball from GitHub Releases. For CLI, TUI, and MCP on any OS, run `cargo install ostat-app`.
 
-**Q: Does OpenStatMenus collect analytics or telemetry?**
-A: No. OpenStatMenus has zero analytics SDKs, zero crash uploaders, zero accounts, and zero background phone-home pings. All 30-day history stays in local SQLite on your machine.
+**Q: Does OpenStatMenus send analytics or track users?**
+A: No. OpenStatMenus has zero analytics SDKs, zero crash uploaders, zero accounts, and zero background phone-home pings. All hardware telemetry and 30-day history stay locally in SQLite on your machine.
 
 **Q: Can AI agents like Claude, ChatGPT, Gemini, or Cursor query my machine safely with OpenStatMenus?**
 A: Yes. Run `ostatmenus mcp --redact --read-only` to expose hardware telemetry and diagnostics via the Model Context Protocol while automatically redacting public IPs, MAC addresses, SSIDs, and user home directories.

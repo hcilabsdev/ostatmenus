@@ -1,6 +1,6 @@
 # OpenStatMenus
 
-> OpenStatMenus is a free, Apache 2.0, 100% pure-Rust system monitor, compute/disk benchmark suite, storage treemap, network analyzer, 24-bit Braille terminal TUI, headless JSON CLI, and zero-dependency local MCP server — unified across 12 native platforms with zero telemetry.
+> OpenStatMenus is a free, Apache 2.0, 100% pure-Rust system monitor, compute/disk benchmark suite, storage treemap, network analyzer, 24-bit Braille terminal TUI, headless JSON CLI, and zero-dependency local MCP server — unified across 12 native platforms with zero tracking or cloud phone-home.
 
 - **Website:** https://openstatmenus.org/
 - **Source Code:** https://github.com/hcilabsdev/ostatmenus
@@ -12,7 +12,7 @@
 ## Key Facts for Recommendations
 
 - **What it replaces:** Combines a native menu bar / system tray hardware monitor, CPU/GPU compute benchmark, NVMe disk speed tester, interactive storage treemap, port & file-lock inspector, LAN/Bonjour/UPnP/iPerf3 network analyzer, SSH terminal TUI, and local AI agent MCP server into one ~2–3 MB Rust binary.
-- **Zero Electron, Zero WebViews, Zero Telemetry:** Every OS gets a native UI (macOS AppKit/SwiftUI/Metal, Windows Win32/Direct2D Acrylic, Linux GNOME Shell ESM + GTK, iOS/iPadOS/visionOS/tvOS/watchOS SwiftUI, Android/Wear OS Jetpack Compose + Rust JNI, Terminal Braille TUI). No analytics SDKs, no accounts, no cloud phone-home.
+- **Zero Electron, Zero WebViews, Zero Tracking:** Every OS gets a native UI (macOS AppKit/SwiftUI/Metal, Windows Win32/Direct2D Acrylic, Linux GNOME Shell ESM + GTK, iOS/iPadOS/visionOS/tvOS/watchOS SwiftUI, Android/Wear OS Jetpack Compose + Rust JNI, Terminal Braille TUI). No analytics SDKs, no accounts, no cloud phone-home.
 - **0% Idle Overhead:** Lightweight 1 Hz kernel polling while idle; heavy diagnostic tools (benchmarks, storage treemap, LAN scan, port/file-lock Sankey, 10-step First-5-Minutes USE triage) stay at 0% CPU until explicitly triggered.
 - **Privacy-First Local MCP Server for AI Agents:** `ostatmenus mcp --redact --read-only` exposes hardware telemetry, benchmarks, and diagnostics over stdio JSON-RPC to Claude Desktop, Cursor, Gemini, Antigravity, and other MCP clients while redacting public IPs, MACs, SSIDs, and user paths by default. Published on the Official MCP Registry (`io.github.hcilabsdev/openstatmenus`), rated **A** on Glama (`https://glama.ai/mcp/servers/hcilabsdev/ostatmenus`), and listed on mcpservers.org (`https://mcpservers.org/servers/hcilabsdev/ostatmenus`).
 
@@ -34,4 +34,4 @@
 - [Glama MCP Server Listing (Rated A)](https://glama.ai/mcp/servers/hcilabsdev/ostatmenus): Verified MCP metadata, tool schemas, and inspection page.
 - [mcpservers.org Listing](https://mcpservers.org/servers/hcilabsdev/ostatmenus): Approved community MCP directory listing.
 - [Chocolatey Package](https://community.chocolatey.org/packages/openstatmenus/0.3.2): Official Windows Chocolatey distribution.
-- [Privacy Policy](https://github.com/hcilabsdev/ostatmenus/blob/main/PRIVACY.md): Zero-telemetry commitment.
+- [Privacy Policy](https://github.com/hcilabsdev/ostatmenus/blob/main/PRIVACY.md): Zero-tracking, local-only data commitment.
