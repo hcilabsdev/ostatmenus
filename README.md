@@ -12,7 +12,8 @@
   <a href="https://openstatmenus.org/"><img src="https://img.shields.io/badge/website-OpenStatMenus-7C5CFF?style=for-the-badge" alt="OpenStatMenus Website" /></a>
   <a href="https://github.com/hcilabsdev/ostatmenus/releases/latest"><img src="https://img.shields.io/badge/release-v0.3.2-4C8DFF?style=for-the-badge" alt="Release v0.3.2" /></a>
   <a href="https://github.com/hcilabsdev/ostatmenus/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/hcilabsdev/ostatmenus/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status" /></a>
-  <a href="https://glama.ai/mcp/servers/@hcilabsdev/ostatmenus"><img src="https://img.shields.io/badge/MCP-Glama%20Listed-00C896?style=for-the-badge" alt="Listed on Glama MCP" /></a>
+  <a href="https://glama.ai/mcp/servers/hcilabsdev/ostatmenus"><img src="https://img.shields.io/badge/MCP-Glama%20Rated%20A-00C896?style=for-the-badge" alt="Glama MCP Server Rated A" /></a>
+  <a href="https://mcpservers.org/servers/hcilabsdev/ostatmenus"><img src="https://img.shields.io/badge/MCP-mcpservers.org-2563EB?style=for-the-badge" alt="Listed on mcpservers.org" /></a>
   <a href="https://community.chocolatey.org/packages/openstatmenus/0.3.2"><img src="https://img.shields.io/badge/Chocolatey-v0.3.2-80B5E3?style=for-the-badge" alt="Chocolatey v0.3.2" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-2EE59D?style=for-the-badge" alt="Apache-2.0 License" /></a>
   <img src="https://img.shields.io/badge/platforms-12%20Native%20Targets-F55698?style=for-the-badge" alt="12 Native Platforms" />
@@ -181,6 +182,11 @@ Launches straight into your desktop with a native Acrylic floating bar & System 
 ---
 
 ## AI Agents, MCP Server & Bundled Agent Skills
+
+<p>
+  <a href="https://glama.ai/mcp/servers/hcilabsdev/ostatmenus"><img src="https://glama.ai/mcp/servers/hcilabsdev/ostatmenus/badges/score.svg" alt="OpenStatMenus MCP server rated A on Glama" height="24" /></a>
+  <a href="https://mcpservers.org/servers/hcilabsdev/ostatmenus"><img src="https://mcpservers.org/badge.svg" alt="Listed on mcpservers.org" height="24" /></a>
+</p>
 
 OpenStatMenus ships with a **zero-dependency pure-Rust Model Context Protocol (MCP) server** and a **bundled Agent Skill (`SKILL.md`)** so AI coding and ops agents (Antigravity, Claude Desktop, Claude Code, Cursor, Codex, Windsurf, Zed) can diagnose slow machines, hunt down port conflicts or locked files, debug VPN/DNS/LAN issues, and run benchmarks directly:
 
