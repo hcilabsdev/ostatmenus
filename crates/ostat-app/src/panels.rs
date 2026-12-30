@@ -853,7 +853,7 @@ fn render_cpu_sys_bench_panel(
     let running = ui.busy_sys_bench || prog.running;
     let res = ui.sys_bench_result.as_ref();
 
-    let hdr_h = if running { 94.0 } else { 70.0 };
+    let hdr_h = if running { 130.0 } else { 98.0 };
     let grid_h = if res.is_some() { 142.0 } else { 0.0 };
     let subs_n = res.map(|r| r.subtests.len()).unwrap_or(0);
     let subs_h = if subs_n > 0 { 30.0 + subs_n as f64 * 22.0 + 8.0 } else { 0.0 };
@@ -872,39 +872,10 @@ fn render_cpu_sys_bench_panel(
     draw_cpu_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
-    // 1. Header & Run/Stop control card
-    c.draw_glass_card(10.0, y - hdr_h, w - 20.0, hdr_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("COMPUTE BENCHMARK · CPU / MEM / GPU", 22.0, y - 17.0, 9.2, true, pal.accent);
-    if running {
-        draw_danger_pill_button(
-            &c,
-            &mut hits,
-            ui,
-            pal,
-            CGRect::new(w - 86.0, y - 24.0, 66.0, 19.0),
-            "■ Stop",
-            UiAction::CancelSysBench,
-        );
-    } else {
-        draw_pill_button(
-            &c,
-            &mut hits,
-            ui,
-            pal,
-            CGRect::new(w - 94.0, y - 24.0, 74.0, 19.0),
-            if res.is_some() { "▶ Re-Run" } else { "▶ Run" },
-            true,
-            UiAction::RunSysBench,
-        );
-    }
-    c.draw_text(
-        "Single/Multi CPU, STREAM Memory GB/s & ns, and FP32 Compute",
-        22.0,
-        y - 36.0,
-        9.4,
-        false,
-        pal.text_secondary,
-    );
+    // 1. Target Device -> Workload Suite -> Primary Run Action
+    c.draw_glass_card(10.0, y - hdr_h, w - 20.0, hdr_h, 12.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("Compute Benchmark", 22.0, y - 18.0, 10.2, true, pal.text_primary);
+    c.draw_text_right("CPU · Memory · GPU", w - 22.0, y - 18.0, 8.2, false, false, pal.text_muted);
     if let Some(r) = res {
         let delta = r.delta_pct.map(|d| format!(" ({:+.1}%)", d)).unwrap_or_default();
         c.draw_mono(
@@ -917,19 +888,41 @@ fn render_cpu_sys_bench_panel(
                 r.elapsed_ms as f64 / 1000.0
             ),
             22.0,
-            y - 54.0,
-            9.5,
+            y - 38.0,
+            9.4,
             true,
             pal.text_primary,
         );
-    } else if !running {
+    } else {
         c.draw_text(
-            "On-demand only (0% idle overhead). Click Run to benchmark.",
+            "Single/Multi CPU, Memory Bandwidth & FP32 Compute",
             22.0,
-            y - 54.0,
-            9.4,
+            y - 38.0,
+            9.2,
             false,
-            pal.text_muted,
+            pal.text_secondary,
+        );
+    }
+    c.fill_rect(20.0, y - 54.0, w - 40.0, 0.75, pal.border);
+    if running {
+        draw_danger_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(20.0, y - 86.0, w - 40.0, 24.0),
+            "■ Stop Compute Benchmark",
+            UiAction::CancelSysBench,
+        );
+    } else {
+        draw_primary_action_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(20.0, y - 86.0, w - 40.0, 24.0),
+            if res.is_some() { "▶ Re-Run Compute Benchmark" } else { "▶ Run Compute Benchmark" },
+            UiAction::RunSysBench,
         );
     }
     if running {
@@ -938,20 +931,20 @@ fn render_cpu_sys_bench_panel(
         } else {
             prog.subtest.clone()
         };
-        c.draw_text(&trunc_label(&lbl, 34), 22.0, y - 58.0, 9.4, true, pal.accent);
+        c.draw_text(&trunc_label(&lbl, 34), 22.0, y - 102.0, 9.0, true, pal.accent);
         c.draw_text_right(
             &format!("{:.0}%", prog.pct),
             w - 22.0,
-            y - 58.0,
-            9.6,
+            y - 102.0,
+            9.2,
             true,
             true,
             pal.text_primary,
         );
         let bar_w = w - 44.0;
-        c.fill_rounded_rect(22.0, y - 78.0, bar_w, 7.0, 3.5, Rgba(1.0, 1.0, 1.0, 0.10));
+        c.fill_rounded_rect(22.0, y - 118.0, bar_w, 6.0, 3.0, pal.well_bg);
         let fill_w = (bar_w * (prog.pct / 100.0).clamp(0.03, 1.0)).max(6.0);
-        c.fill_rounded_rect(22.0, y - 78.0, fill_w, 7.0, 3.5, pal.accent);
+        c.fill_rounded_rect(22.0, y - 118.0, fill_w, 6.0, 3.0, pal.accent);
     }
     y -= hdr_h + 8.0;
 
@@ -3457,7 +3450,7 @@ fn render_network_tools_panel(
     let live_ports = ostat_core::net_analyzer::get_port_scan_progress();
     let any_cancellable = (ui.net_tool_kind == 0 && live_ping.running)
         || (ui.net_tool_kind == 2 && live_ports.running);
-    let ctrl_h = 100.0;
+    let ctrl_h = 136.0;
     let res_h = 434.0;
     let h = 12.0 + tab_bar_h + 6.0 + ctrl_h + 8.0 + res_h + 12.0 + 38.0;
 
@@ -3470,12 +3463,12 @@ fn render_network_tools_panel(
     draw_network_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
-    // 1. Target & Tool Control Card
+    // 1. Target Host -> Diagnostic Job -> Primary Run Action
     let (target_host, target_mac) = resolve_net_tool_target(ui);
-    c.draw_glass_card(10.0, y - ctrl_h, w - 20.0, ctrl_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("NETWORK QUERY TOOLS", 22.0, y - 17.0, 9.2, true, pal.text_muted);
-    // Clickable target display badge (opens Custom IP / Domain / CIDR / MAC prompt!)
-    let tgt_badge_rect = CGRect::new(w - 176.0, y - 22.5, 156.0, 17.0);
+    c.draw_glass_card(10.0, y - ctrl_h, w - 20.0, ctrl_h, 12.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("Network Diagnostics", 22.0, y - 18.0, 10.0, true, pal.text_primary);
+    // Clickable target display badge (opens Custom IP / Domain / CIDR / MAC prompt)
+    let tgt_badge_rect = CGRect::new(w - 176.0, y - 23.0, 156.0, 17.5);
     draw_pill_button(
         &c, &mut hits, ui, pal,
         tgt_badge_rect,
@@ -3484,55 +3477,66 @@ fn render_network_tools_panel(
         UiAction::PromptCustomToolHost,
     );
 
-    // Target selector pills: GW | 1.1.1.1 | 8.8.8.8 | Local | Custom…
+    // Step 1: Target selector pills: GW | 1.1.1.1 | 8.8.8.8 | Local | Custom…
     let tgts = [(0, "GW"), (1, "1.1.1.1"), (2, "8.8.8.8"), (3, "Local")];
     let pt_w = (w - 40.0 - 16.0) / 5.0;
     for (i, (ti, lbl)) in tgts.iter().enumerate() {
         draw_pill_button(
             &c, &mut hits, ui, pal,
-            CGRect::new(20.0 + i as f64 * (pt_w + 4.0), y - 43.0, pt_w, 18.5),
+            CGRect::new(20.0 + i as f64 * (pt_w + 4.0), y - 44.0, pt_w, 18.5),
             lbl, ui.custom_tool_host.is_none() && ui.net_tool_target == *ti, UiAction::SelectNetToolTarget(*ti),
         );
     }
     draw_pill_button(
         &c, &mut hits, ui, pal,
-        CGRect::new(20.0 + 4.0 * (pt_w + 4.0), y - 43.0, pt_w, 18.5),
+        CGRect::new(20.0 + 4.0 * (pt_w + 4.0), y - 44.0, pt_w, 18.5),
         "Custom…", ui.custom_tool_host.is_some(), UiAction::PromptCustomToolHost,
     );
-    let tgw = (w - 40.0 - 12.0) / 4.0;
 
-    // Tool row 1: Ping | DNS | Ports | Route
+    // Step 2: Diagnostic Job (quiet neutral selectors)
+    let tgw = (w - 40.0 - 12.0) / 4.0;
     let r1 = [(0, "Ping"), (1, "DNS"), (2, "Ports"), (3, "Route")];
     for (i, (ki, lbl)) in r1.iter().enumerate() {
         draw_pill_button(
             &c, &mut hits, ui, pal,
-            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 67.0, tgw, 18.5),
+            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 68.0, tgw, 18.5),
             lbl, ui.net_tool_kind == *ki, UiAction::SelectNetToolKind(*ki),
         );
     }
-    // Tool row 2: Whois | MAC | IP Calc | ▶ Run (or ■ Stop!)
+    let tgw3 = (w - 40.0 - 8.0) / 3.0;
     let r2 = [(4, "Whois"), (5, "MAC"), (6, "IP Calc")];
     for (i, (ki, lbl)) in r2.iter().enumerate() {
         draw_pill_button(
             &c, &mut hits, ui, pal,
-            CGRect::new(20.0 + i as f64 * (tgw + 4.0), y - 91.0, tgw, 18.5),
+            CGRect::new(20.0 + i as f64 * (tgw3 + 4.0), y - 92.0, tgw3, 18.5),
             lbl, ui.net_tool_kind == *ki, UiAction::SelectNetToolKind(*ki),
         );
     }
+
+    // Step 3: Hairline -> Unmistakable Full-Width Primary Run Action
+    c.fill_rect(20.0, y - 101.0, w - 40.0, 0.75, pal.border);
+    let run_lbl = match ui.net_tool_kind {
+        0 => "▶ Run Ping",
+        1 => "▶ Run DNS Lookup",
+        2 => "▶ Scan Open Ports",
+        3 => "▶ Run Traceroute",
+        4 => "▶ Run Whois Lookup",
+        5 => "▶ Lookup MAC Vendor",
+        _ => "▶ Calculate Subnet",
+    };
     if any_cancellable {
         let cancel_act = if ui.net_tool_kind == 0 { UiAction::CancelPing } else { UiAction::CancelPortScan };
         draw_danger_pill_button(
             &c, &mut hits, ui, pal,
-            CGRect::new(20.0 + 3.0 * (tgw + 4.0), y - 91.0, tgw, 18.5),
-            "■ Stop",
+            CGRect::new(20.0, y - 130.0, w - 40.0, 23.0),
+            "■ Stop Diagnostic",
             cancel_act,
         );
     } else {
-        draw_pill_button(
+        draw_primary_action_button(
             &c, &mut hits, ui, pal,
-            CGRect::new(20.0 + 3.0 * (tgw + 4.0), y - 91.0, tgw, 18.5),
-            if ui.busy_tool { "Running…" } else { "▶ Run" },
-            !ui.busy_tool,
+            CGRect::new(20.0, y - 130.0, w - 40.0, 23.0),
+            if ui.busy_tool { "Running…" } else { run_lbl },
             UiAction::RunNetTool,
         );
     }

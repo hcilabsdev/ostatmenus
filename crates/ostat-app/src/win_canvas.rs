@@ -944,21 +944,16 @@ impl Canvas {
         user_col: Rgba,
         sys_col: Rgba,
     ) {
-        let bars = max_bars.max(1);
-        let slot = rect.size.width / bars as f64;
-        let bw = (slot - 1.2).max(1.4);
-        let start = series.len().saturating_sub(bars);
-        let offset = bars.saturating_sub(series.len());
-        for (i, &(u, s)) in series.iter().skip(start).enumerate() {
-            let x = rect.origin.x + (offset + i) as f64 * slot + 0.4;
-            let uh = ((u / 100.0) * rect.size.height).clamp(0.0, rect.size.height);
-            let sh = ((s / 100.0) * rect.size.height).clamp(0.0, rect.size.height - uh);
-            if uh > 0.4 {
-                self.fill_rounded_rect(x, rect.origin.y, bw, uh, 0.8, user_col);
-            }
-            if sh > 0.4 {
-                self.fill_rounded_rect(x, rect.origin.y + uh, bw, sh, 0.8, sys_col);
-            }
+        let start = series.len().saturating_sub(max_bars.max(2));
+        let slice = &series[start..];
+        if slice.is_empty() {
+            return;
+        }
+        let totals: Vec<f64> = slice.iter().map(|&(u, s)| (u + s).clamp(0.0, 100.0)).collect();
+        let sys_vals: Vec<f64> = slice.iter().map(|&(_, s)| s.clamp(0.0, 100.0)).collect();
+        self.draw_smooth_area_chart(rect, &totals, 100.0, user_col, 0.22);
+        if sys_vals.iter().any(|&v| v > 1.5) {
+            self.draw_smooth_area_chart(rect, &sys_vals, 100.0, sys_col.with_alpha(0.65), 0.08);
         }
     }
 
@@ -973,26 +968,18 @@ impl Canvas {
         midline_col: Rgba,
     ) {
         let mid_y = rect.origin.y + rect.size.height * 0.5;
-        let half_h = rect.size.height * 0.5 - 1.5;
-        self.line(rect.origin.x, mid_y, rect.origin.x + rect.size.width, mid_y, 0.6, midline_col);
+        self.line(rect.origin.x, mid_y, rect.origin.x + rect.size.width, mid_y, 0.5, midline_col);
         if peak <= 0.0 || series.is_empty() {
             return;
         }
-        let bars = max_bars.max(1);
-        let slot = rect.size.width / bars as f64;
-        let bw = (slot - 1.2).max(1.3);
-        let start = series.len().saturating_sub(bars);
-        let offset = bars.saturating_sub(series.len());
-        for (i, &(top_v, bot_v)) in series.iter().skip(start).enumerate() {
-            let x = rect.origin.x + (offset + i) as f64 * slot + 0.4;
-            let th = ((top_v / peak) * half_h).clamp(0.0, half_h);
-            let bh = ((bot_v / peak) * half_h).clamp(0.0, half_h);
-            if th > 0.4 {
-                self.fill_rounded_rect(x, mid_y + 0.4, bw, th, 0.8, top_col);
-            }
-            if bh > 0.4 {
-                self.fill_rounded_rect(x, mid_y - 0.4 - bh, bw, bh, 0.8, bot_col);
-            }
+        let start = series.len().saturating_sub(max_bars.max(2));
+        let slice = &series[start..];
+        let down: Vec<f64> = slice.iter().map(|&(t, _)| t.max(0.0)).collect();
+        let up: Vec<f64> = slice.iter().map(|&(_, b)| b.max(0.0)).collect();
+        let max_v = peak.max(1.0);
+        self.draw_smooth_area_chart(rect, &down, max_v, top_col, 0.20);
+        if up.iter().any(|&v| v > 0.0) {
+            self.draw_smooth_area_chart(rect, &up, max_v, bot_col.with_alpha(0.70), 0.06);
         }
     }
 

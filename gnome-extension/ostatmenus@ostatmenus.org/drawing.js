@@ -5,54 +5,54 @@ export const PALETTES = {
     LiquidGlassDark: {
         isLight: false,
         cls: 'ostat-theme-dark',
-        text: [0.98, 0.99, 1.0, 0.98],
-        muted: [0.68, 0.74, 0.88, 0.78],
-        outline: [0.82, 0.88, 1.0, 0.38],
-        well: [0.02, 0.03, 0.06, 0.48],
-        grid: [1.0, 1.0, 1.0, 0.09],
-        accent: [0.42, 0.56, 1.0, 1.0],
-        cpuUser: [0.40, 0.56, 1.0, 1.0],
-        cpuSys: [0.92, 0.40, 0.62, 1.0],
-        pcore: [0.92, 0.40, 0.62, 1.0],
-        ecore: [0.40, 0.56, 1.0, 1.0],
-        gpu: [0.42, 0.56, 1.0, 1.0],
-        memApp: [0.40, 0.56, 1.0, 1.0],
-        memWired: [0.92, 0.40, 0.62, 1.0],
-        memComp: [0.96, 0.80, 0.28, 1.0],
-        diskRead: [0.92, 0.40, 0.62, 1.0],
-        diskWrite: [0.40, 0.56, 1.0, 1.0],
-        netUp: [0.92, 0.40, 0.62, 1.0],
-        netDown: [0.40, 0.56, 1.0, 1.0],
-        good: [0.32, 0.86, 0.54, 1.0],
-        warn: [0.96, 0.78, 0.24, 1.0],
-        crit: [0.96, 0.34, 0.44, 1.0],
-        sun: [0.99, 0.82, 0.30, 1.0],
+        text: [0.961, 0.961, 0.969, 0.98],
+        muted: [0.557, 0.573, 0.620, 0.90],
+        outline: [1.0, 1.0, 1.0, 0.14],
+        well: [0.118, 0.129, 0.157, 0.55],
+        grid: [1.0, 1.0, 1.0, 0.06],
+        accent: [0.369, 0.573, 0.953, 1.0],
+        cpuUser: [0.369, 0.573, 0.953, 1.0],
+        cpuSys: [0.565, 0.612, 0.706, 1.0],
+        pcore: [0.565, 0.612, 0.706, 1.0],
+        ecore: [0.369, 0.573, 0.953, 1.0],
+        gpu: [0.369, 0.573, 0.953, 1.0],
+        memApp: [0.369, 0.573, 0.953, 1.0],
+        memWired: [0.369, 0.573, 0.953, 0.62],
+        memComp: [0.369, 0.573, 0.953, 0.34],
+        diskRead: [0.369, 0.573, 0.953, 1.0],
+        diskWrite: [0.565, 0.612, 0.706, 1.0],
+        netUp: [0.565, 0.612, 0.706, 1.0],
+        netDown: [0.369, 0.573, 0.953, 1.0],
+        good: [0.302, 0.765, 0.541, 1.0],
+        warn: [0.898, 0.663, 0.235, 1.0],
+        crit: [0.898, 0.420, 0.435, 1.0],
+        sun: [0.898, 0.663, 0.235, 1.0],
     },
     LiquidGlassLight: {
         isLight: true,
         cls: 'ostat-theme-light',
-        text: [0.09, 0.11, 0.16, 0.96],
-        muted: [0.32, 0.38, 0.48, 0.82],
-        outline: [0.12, 0.16, 0.24, 0.34],
-        well: [0.82, 0.87, 0.95, 0.48],
-        grid: [0.08, 0.12, 0.20, 0.10],
-        accent: [0.02, 0.52, 0.84, 1.0],
-        cpuUser: [0.02, 0.52, 0.84, 1.0],
-        cpuSys: [0.88, 0.22, 0.38, 1.0],
-        pcore: [0.88, 0.22, 0.38, 1.0],
-        ecore: [0.02, 0.52, 0.84, 1.0],
-        gpu: [0.49, 0.24, 0.93, 1.0],
-        memApp: [0.02, 0.52, 0.84, 1.0],
-        memWired: [0.88, 0.22, 0.38, 1.0],
-        memComp: [0.85, 0.52, 0.04, 1.0],
-        diskRead: [0.88, 0.24, 0.40, 1.0],
-        diskWrite: [0.02, 0.52, 0.84, 1.0],
-        netUp: [0.88, 0.28, 0.38, 1.0],
-        netDown: [0.02, 0.52, 0.84, 1.0],
-        good: [0.05, 0.65, 0.46, 1.0],
-        warn: [0.85, 0.50, 0.04, 1.0],
-        crit: [0.86, 0.18, 0.26, 1.0],
-        sun: [0.92, 0.58, 0.04, 1.0],
+        text: [0.114, 0.114, 0.122, 0.98],
+        muted: [0.431, 0.431, 0.451, 0.92],
+        outline: [0.0, 0.0, 0.0, 0.12],
+        well: [0.925, 0.929, 0.945, 0.72],
+        grid: [0.0, 0.0, 0.0, 0.06],
+        accent: [0.000, 0.400, 0.800, 1.0],
+        cpuUser: [0.000, 0.400, 0.800, 1.0],
+        cpuSys: [0.451, 0.494, 0.569, 1.0],
+        pcore: [0.451, 0.494, 0.569, 1.0],
+        ecore: [0.000, 0.400, 0.800, 1.0],
+        gpu: [0.000, 0.400, 0.800, 1.0],
+        memApp: [0.000, 0.400, 0.800, 1.0],
+        memWired: [0.000, 0.400, 0.800, 0.58],
+        memComp: [0.000, 0.400, 0.800, 0.30],
+        diskRead: [0.000, 0.400, 0.800, 1.0],
+        diskWrite: [0.451, 0.494, 0.569, 1.0],
+        netUp: [0.451, 0.494, 0.569, 1.0],
+        netDown: [0.000, 0.400, 0.800, 1.0],
+        good: [0.157, 0.569, 0.365, 1.0],
+        warn: [0.749, 0.490, 0.071, 1.0],
+        crit: [0.800, 0.220, 0.267, 1.0],
+        sun: [0.749, 0.490, 0.071, 1.0],
     },
     MidnightOled: {
         isLight: false,
@@ -232,101 +232,97 @@ export function drawMultiSegmentRing(cr, cx, cy, r, lw, trackCol, segments) {
     cr.restore();
 }
 
-export function drawStackedHistogram(cr, w, h, series, pal, maxBars = 56, hoverIdx = -1) {
-    roundedRect(cr, 0, 0, w, h, 5);
-    setColor(cr, pal.well);
+function drawSmoothArea(cr, x0, y0, w, h, vals, maxVal, col, fillAlpha) {
+    if (!vals || vals.length === 0 || maxVal <= 0) return;
+    const pts = vals.length === 1
+        ? [[x0, y0 + h - Math.min(1, Math.max(0, vals[0] / maxVal)) * (h - 4) - 2],
+           [x0 + w, y0 + h - Math.min(1, Math.max(0, vals[0] / maxVal)) * (h - 4) - 2]]
+        : vals.map((v, i) => [
+            x0 + (i / (vals.length - 1)) * w,
+            y0 + h - Math.min(1, Math.max(0, v / maxVal)) * (h - 4) - 2,
+        ]);
+
+    cr.save();
+    cr.newPath();
+    cr.moveTo(pts[0][0], y0 + h);
+    cr.lineTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) {
+        const [px, py] = pts[i - 1];
+        const [cx, cy] = pts[i];
+        const mx = (px + cx) * 0.5;
+        cr.curveTo(mx, py, mx, cy, cx, cy);
+    }
+    cr.lineTo(pts[pts.length - 1][0], y0 + h);
+    cr.closePath();
+    const grad = new Cairo.LinearGradient(0, y0, 0, y0 + h);
+    grad.addColorStopRGBA(0, col[0], col[1], col[2], fillAlpha);
+    grad.addColorStopRGBA(1, col[0], col[1], col[2], 0.0);
+    cr.setSource(grad);
     cr.fill();
 
-    // Subtle gridlines
-    cr.setLineWidth(0.6);
+    cr.newPath();
+    cr.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) {
+        const [px, py] = pts[i - 1];
+        const [cx, cy] = pts[i];
+        const mx = (px + cx) * 0.5;
+        cr.curveTo(mx, py, mx, cy, cx, cy);
+    }
+    setColor(cr, col);
+    cr.setLineWidth(1.8);
+    cr.setLineCap(Cairo.LineCap.ROUND);
+    cr.stroke();
+    cr.restore();
+}
+
+export function drawStackedHistogram(cr, w, h, series, pal, maxBars = 56, hoverIdx = -1) {
+    cr.setLineWidth(0.5);
     setColor(cr, pal.grid);
-    for (const f of [0.33, 0.66]) {
-        const gy = h * (1 - f);
-        cr.moveTo(2, gy);
-        cr.lineTo(w - 2, gy);
+    for (const f of [0.5, 1.0]) {
+        const gy = h * f - (f === 1.0 ? 0.5 : 0);
+        cr.moveTo(0, gy);
+        cr.lineTo(w, gy);
         cr.stroke();
     }
 
     const slice = (series || []).slice(-maxBars);
-    const pad = 4;
-    const innerW = w - pad * 2;
-    const innerH = h - 6;
-    const slotW = innerW / maxBars;
-    const bw = Math.max(1.5, slotW - 1.1);
-    const offset = maxBars - slice.length;
-
-    for (let i = 0; i < slice.length; i++) {
-        const [u, s] = slice[i];
-        const x = pad + (offset + i) * slotW;
-        const uh = Math.min(1, Math.max(0, u / 100)) * innerH;
-        const sh = Math.min(1 - uh / innerH, Math.max(0, s / 100)) * innerH;
-        if (uh > 0.5) {
-            setColor(cr, pal.cpuUser);
-            cr.rectangle(x, h - 3 - uh, bw, uh);
-            cr.fill();
-        }
-        if (sh > 0.5) {
-            setColor(cr, pal.cpuSys);
-            cr.rectangle(x, h - 3 - uh - sh, bw, sh);
-            cr.fill();
-        }
-        if (i === hoverIdx) {
-            setColor(cr, pal.accent);
-            cr.setLineWidth(1.1);
-            cr.moveTo(x + bw * 0.5, 2);
-            cr.lineTo(x + bw * 0.5, h - 2);
-            cr.stroke();
-        }
+    if (slice.length === 0) return;
+    const totals = slice.map(([u, s]) => Math.min(100, Math.max(0, (u || 0) + (s || 0))));
+    const sysVals = slice.map(([, s]) => Math.min(100, Math.max(0, s || 0)));
+    drawSmoothArea(cr, 2, 2, w - 4, h - 4, totals, 100, pal.cpuUser, 0.22);
+    if (sysVals.some(v => v > 1.5)) {
+        drawSmoothArea(cr, 2, 2, w - 4, h - 4, sysVals, 100, [pal.cpuSys[0], pal.cpuSys[1], pal.cpuSys[2], 0.65], 0.08);
+    }
+    if (hoverIdx >= 0 && hoverIdx < slice.length) {
+        const hx = 2 + (slice.length > 1 ? (hoverIdx / (slice.length - 1)) * (w - 4) : w - 4);
+        setColor(cr, pal.accent, 0.7);
+        cr.setLineWidth(1.0);
+        cr.moveTo(hx, 2);
+        cr.lineTo(hx, h - 2);
+        cr.stroke();
     }
 }
 
 export function drawCenteredWaveform(cr, w, h, series, topCol, botCol, pal, maxBars = 56, hoverIdx = -1) {
-    roundedRect(cr, 0, 0, w, h, 5);
-    setColor(cr, pal.well);
-    cr.fill();
-
     const midY = h * 0.5;
-    cr.setLineWidth(0.7);
-    setColor(cr, pal.grid, 1.5);
-    cr.moveTo(2, midY);
-    cr.lineTo(w - 2, midY);
+    cr.setLineWidth(0.5);
+    setColor(cr, pal.grid);
+    cr.moveTo(0, midY);
+    cr.lineTo(w, midY);
     cr.stroke();
 
     const slice = (series || []).slice(-maxBars);
+    if (slice.length === 0) return;
     let peak = 16384;
     for (const [a, b] of slice) {
         if (a > peak) peak = a;
         if (b > peak) peak = b;
     }
-
-    const pad = 4;
-    const slotW = (w - pad * 2) / maxBars;
-    const bw = Math.max(1.5, slotW - 1.1);
-    const halfH = midY - 3;
-    const offset = maxBars - slice.length;
-
-    for (let i = 0; i < slice.length; i++) {
-        const [topVal, botVal] = slice[i];
-        const x = pad + (offset + i) * slotW;
-        const th = Math.min(1, topVal / peak) * halfH;
-        const bh = Math.min(1, botVal / peak) * halfH;
-        if (th > 0.5) {
-            setColor(cr, topCol);
-            cr.rectangle(x, midY - th, bw, th);
-            cr.fill();
-        }
-        if (bh > 0.5) {
-            setColor(cr, botCol);
-            cr.rectangle(x, midY, bw, bh);
-            cr.fill();
-        }
-        if (i === hoverIdx) {
-            setColor(cr, pal.accent);
-            cr.setLineWidth(1.1);
-            cr.moveTo(x + bw * 0.5, 2);
-            cr.lineTo(x + bw * 0.5, h - 2);
-            cr.stroke();
-        }
+    const down = slice.map(([a]) => Math.max(0, a || 0));
+    const up = slice.map(([, b]) => Math.max(0, b || 0));
+    drawSmoothArea(cr, 2, 2, w - 4, h - 4, down, peak * 1.12, topCol, 0.20);
+    if (up.some(v => v > 0)) {
+        drawSmoothArea(cr, 2, 2, w - 4, h - 4, up, peak * 1.12, [botCol[0], botCol[1], botCol[2], 0.70], 0.06);
     }
 }
 

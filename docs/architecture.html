@@ -8,7 +8,8 @@
   <link rel="canonical" href="https://openstatmenus.org/architecture.html" />
   <link rel="alternate" type="text/markdown" href="llms.txt" title="LLM-readable summary" />
   <link rel="icon" type="image/png" href="assets/ostatmenus-256.png" />
-  <meta name="theme-color" content="#0a0e1a" />
+  <meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -18,22 +19,36 @@
     "author": { "@type": "Organization", "name": "HCI Labs LLC", "url": "https://hcilabs.com" },
     "publisher": { "@type": "Organization", "name": "HCI Labs LLC", "url": "https://hcilabs.com" },
     "datePublished": "2026-12-28",
-    "dateModified": "2026-12-28",
+    "dateModified": "2026-12-30",
     "mainEntityOfPage": "https://openstatmenus.org/architecture.html",
     "about": { "@type": "SoftwareApplication", "name": "OpenStatMenus", "url": "https://openstatmenus.org/" }
   }
   </script>
   <style>
     :root {
-      --bg: #070a13;
-      --glass: rgba(255, 255, 255, 0.045);
-      --border: rgba(255, 255, 255, 0.11);
-      --text: #f3f6ff;
-      --muted: #9aa7c4;
-      --blue: #6094ff;
-      --emerald: #34d399;
+      color-scheme: dark light;
+      --bg: #0a0b0e;
+      --surface: #15171c;
+      --well: #1d2028;
+      --border: rgba(255, 255, 255, 0.07);
+      --text: #f5f5f7;
+      --body: #c9ccd6;
+      --muted: #8e929e;
+      --accent: #5e92f3;
       --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f5f5f7;
+        --surface: #ffffff;
+        --well: #eceef2;
+        --border: rgba(29, 29, 31, 0.08);
+        --text: #1d1d1f;
+        --body: #3a3a40;
+        --muted: #58585e;
+        --accent: #0066cc;
+      }
     }
     * { box-sizing: border-box; }
     body {
@@ -42,53 +57,56 @@
       background: var(--bg);
       color: var(--text);
       line-height: 1.65;
-      background-image: radial-gradient(900px 520px at 14% -8%, rgba(96, 148, 255, 0.20), transparent 62%);
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+      caret-color: var(--accent);
     }
-    a { color: var(--blue); text-decoration: none; }
+    ::selection { background: rgba(94, 146, 243, 0.25); color: var(--text); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+    a { color: var(--accent); text-decoration: none; text-underline-offset: 3px; }
     a:hover { text-decoration: underline; }
     code, pre { font-family: var(--mono); }
     pre {
-      background: rgba(0, 0, 0, 0.42);
+      background: var(--well);
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px 16px;
+      border-radius: 14px;
+      padding: 16px 18px;
       overflow-x: auto;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
+      color: var(--text);
     }
-    .wrap { max-width: 920px; margin: 0 auto; padding: 36px 22px 72px; }
-    .nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 32px; gap: 16px; flex-wrap: wrap; }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); font-size: 1.1rem; }
-    .brand img { width: 32px; height: 32px; border-radius: 8px; }
-    h1 { font-size: clamp(1.8rem, 3.6vw, 2.6rem); line-height: 1.18; margin: 0 0 14px; }
-    h2 { font-size: 1.4rem; margin: 38px 0 12px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
-    p, li { color: #d5def2; }
-    .lead { color: var(--muted); font-size: 1.08rem; margin-bottom: 26px; }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 36px 24px 72px; }
+    .nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 40px; gap: 16px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--text); font-size: 1.04rem; }
+    .brand img { width: 30px; height: 30px; border-radius: 8px; }
+    h1 { font-size: clamp(2rem, 3.8vw, 2.75rem); font-weight: 600; letter-spacing: -0.032em; line-height: 1.12; margin: 0 0 14px; }
+    h2 { font-size: 1.38rem; font-weight: 600; letter-spacing: -0.02em; margin: 40px 0 12px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    p, li { color: var(--body); }
+    .lead { color: var(--muted); font-size: 1.08rem; margin-bottom: 28px; max-width: 66ch; }
     .card {
-      background: var(--glass);
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 18px 20px;
+      border-radius: 18px;
+      padding: 20px 22px;
       margin: 16px 0;
     }
     table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 0.94rem; }
-    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
-    th { color: var(--blue); font-weight: 600; }
-    .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: rgba(52, 211, 153, 0.14); color: var(--emerald); }
+    th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--text); font-weight: 600; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <nav class="nav">
+    <nav class="nav" aria-label="Primary">
       <a class="brand" href="./"><img src="assets/ostatmenus-256.png" alt="OpenStatMenus" /> OpenStatMenus</a>
-      <div style="display:flex;gap:18px;font-size:0.95rem;">
-        <a href="./">Downloads</a>
+      <div style="display:flex;gap:18px;font-size:0.94rem;">
+        <a href="./">Home</a>
         <a href="llms.txt">llms.txt</a>
         <a href="llms-full.txt">llms-full.txt</a>
         <a href="https://github.com/hcilabsdev/ostatmenus">GitHub</a>
       </div>
     </nav>
 
-    <span class="pill">Apache 2.0 · Pure Rust · Zero Tracking</span>
     <h1>Architecture &amp; Technical FAQ</h1>
     <p class="lead">
       How OpenStatMenus combines a lightweight 1 Hz system monitor, on-demand compute/disk/network diagnostics, a 24-bit Braille terminal console, and a PII-redacting local MCP server across 12 native platforms from one shared Rust core.

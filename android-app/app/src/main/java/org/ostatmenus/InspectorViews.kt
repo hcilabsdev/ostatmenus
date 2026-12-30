@@ -2443,130 +2443,131 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                 }
             }
             3 -> {
-                GlassCardBox("NETWORK QUERY TOOLS", if (busy) "Running…" else "On-Demand", theme) {
-                    OStatSegmentedBar(
-                        items = listOf(0 to "Ping", 1 to "Route", 2 to "Ports", 3 to "Whois", 4 to "DNS", 5 to "MAC", 6 to "IP Calc"),
-                        selectedId = toolKind,
-                        onSelect = { k ->
-                            toolKind = k
-                            if (k == 5 && !toolInput.contains(":")) toolInput = "00:00:5e:00:53:01"
-                            if (k == 6 && !toolInput.contains("/")) toolInput = "198.51.100.10/24"
-                        }
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlassCardBox("Network Diagnostics", if (busy) "Running…" else "On-Demand", theme) {
+                    // 1. Target Host
+                    StudioStepGroup("Target Host") {
                         OutlinedTextField(
                             value = toolInput,
                             onValueChange = { toolInput = it },
                             singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Monospace, fontSize = ui.valueSp)
+                            placeholder = { Text("Domain, IP, CIDR, or MAC") },
+                            modifier = Modifier.fillMaxWidth(),
+                            textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = ui.valueSp)
                         )
-                        val isStoppable = (toolKind == 0 && pingRunning) || (toolKind == 2 && hostScanningIp != null)
-                        OStatActionButton(
-                            label = if (isStoppable) "■ Stop" else if (busy) "…" else "▶ Run",
-                            onClick = { runTool() },
-                            containerColor = if (isStoppable) OStatPalette.critical() else MaterialTheme.colorScheme.primary,
-                            contentColor = if (isStoppable) Color.White else MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
-                    // Pro Ping Controls (Protocol, Count/Continuous, Interval, Payload/DF or Port)
-                    if (toolKind == 0) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OStatSegmentedBar(
-                                items = listOf(0 to "ICMP", 1 to "TCP", 2 to "UDP"),
-                                selectedId = when (pingProto) { "TCP" -> 1; "UDP" -> 2; else -> 0 },
-                                onSelect = { if (!pingRunning) pingProto = when (it) { 1 -> "TCP"; 2 -> "UDP"; else -> "ICMP" } }
-                            )
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                listOf(4 to "4x", 10 to "10x", 20 to "20x", 0 to "∞ Live").forEach { (c, l) ->
+                        if (toolOutJson == null && toolKind in listOf(0, 1, 2, 3, 4)) {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                listOf("1.1.1.1", "8.8.8.8", "cloudflare.com", "github.com").forEach { target ->
                                     OStatPillChip(
-                                        label = l,
-                                        selected = pingCount == c,
-                                        onClick = { if (!pingRunning) pingCount = c },
-                                        accentColor = OStatPalette.positive()
+                                        label = target,
+                                        selected = toolInput == target,
+                                        onClick = { toolInput = target }
                                     )
-                                }
-                                listOf(200 to "0.2s", 500 to "0.5s", 1000 to "1s").forEach { (ms, l) ->
-                                    OStatPillChip(
-                                        label = l,
-                                        selected = pingIntervalMs == ms,
-                                        onClick = { if (!pingRunning) pingIntervalMs = ms }
-                                    )
-                                }
-                            }
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (pingProto == "ICMP") {
-                                    listOf(56 to "56B", 512 to "512B", 1472 to "1472B MTU").forEach { (sz, l) ->
-                                        OStatPillChip(
-                                            label = l,
-                                            selected = pingPayload == sz,
-                                            onClick = { if (!pingRunning) pingPayload = sz }
-                                        )
-                                    }
-                                    OStatPillChip(
-                                        label = if (pingDf) "DF: ON" else "DF: OFF",
-                                        selected = pingDf,
-                                        onClick = { if (!pingRunning) pingDf = !pingDf },
-                                        accentColor = OStatPalette.warning()
-                                    )
-                                } else {
-                                    listOf(443, 80, 53, 22, 8080).forEach { pt ->
-                                        OStatPillChip(
-                                            label = ":$pt",
-                                            selected = pingPort == pt,
-                                            onClick = { if (!pingRunning) pingPort = pt }
-                                        )
-                                    }
                                 }
                             }
                         }
                     }
-                    // Quick target presets when idle
-                    if (toolOutJson == null && toolKind in listOf(0, 1, 2, 3, 4)) {
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Quick Targets:", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-                            listOf("1.1.1.1", "8.8.8.8", "cloudflare.com", "github.com").forEach { target ->
+
+                    // 2. Diagnostic Job
+                    StudioStepGroup("Diagnostic Job") {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0 to "Ping", 1 to "Route", 2 to "Ports", 3 to "Whois", 4 to "DNS", 5 to "MAC", 6 to "IP Calc").forEach { (k, lbl) ->
                                 OStatPillChip(
-                                    label = target,
-                                    selected = false,
-                                    onClick = { toolInput = target; runTool() }
+                                    label = lbl,
+                                    selected = toolKind == k,
+                                    onClick = {
+                                        toolKind = k
+                                        if (k == 5 && !toolInput.contains(":")) toolInput = "00:00:5e:00:53:01"
+                                        if (k == 6 && !toolInput.contains("/")) toolInput = "198.51.100.10/24"
+                                    }
                                 )
+                            }
+                        }
+                    }
+
+                    // 2b. Job Options (quiet neutral selectors)
+                    if (toolKind == 0) {
+                        StudioStepGroup("Ping Options") {
+                            StudioSegmentTrack {
+                                listOf("ICMP", "TCP", "UDP").forEach { pr ->
+                                    StudioFilterOption(
+                                        label = pr,
+                                        selected = pingProto == pr,
+                                        onClick = { if (!pingRunning) pingProto = pr },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(4 to "4×", 10 to "10×", 20 to "20×", 0 to "Live").forEach { (c, l) ->
+                                    OStatPillChip(label = l, selected = pingCount == c, onClick = { if (!pingRunning) pingCount = c })
+                                }
+                                listOf(200 to "0.2s", 500 to "0.5s", 1000 to "1s").forEach { (ms, l) ->
+                                    OStatPillChip(label = l, selected = pingIntervalMs == ms, onClick = { if (!pingRunning) pingIntervalMs = ms })
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (pingProto == "ICMP") {
+                                    listOf(56 to "56B", 512 to "512B", 1472 to "1472B MTU").forEach { (sz, l) ->
+                                        OStatPillChip(label = l, selected = pingPayload == sz, onClick = { if (!pingRunning) pingPayload = sz })
+                                    }
+                                    OStatPillChip(label = if (pingDf) "DF On" else "DF Off", selected = pingDf, onClick = { if (!pingRunning) pingDf = !pingDf })
+                                } else {
+                                    listOf(443, 80, 53, 22, 8080).forEach { pt ->
+                                        OStatPillChip(label = ":$pt", selected = pingPort == pt, onClick = { if (!pingRunning) pingPort = pt })
+                                    }
+                                }
                             }
                         }
                     }
                     if (toolKind == 2) {
-                        OStatSegmentedBar(
-                            items = listOf(0 to "Common (44)", 1 to "All 65,535 Ports"),
-                            selectedId = if (portScanMode == "all") 1 else 0,
-                            onSelect = { if (hostScanningIp == null) portScanMode = if (it == 1) "all" else "common" }
-                        )
-                        if (hostScanningIp != null) {
-                            PortScanLiveProgressBox(
-                                done = portScanDone,
-                                total = portScanTotal,
-                                currentPort = portScanCurrent,
-                                elapsedMs = portScanElapsedMs,
-                                liveOpen = portScanLiveOpen,
-                                theme = theme,
-                                onStop = { stopPortScan() }
-                            )
-                        }
-                    }
-                    if (toolKind == 4) {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("ALL", "A", "AAAA", "CNAME", "MX", "NS", "TXT", "CAA", "SOA").forEach { rt ->
-                                OStatPillChip(
-                                    label = rt,
-                                    selected = dnsType == rt,
-                                    onClick = { dnsType = rt }
+                        StudioStepGroup("Port Range") {
+                            StudioSegmentTrack {
+                                StudioFilterOption(label = "Common (44)", selected = portScanMode != "all", onClick = { if (hostScanningIp == null) portScanMode = "common" }, modifier = Modifier.weight(1f))
+                                StudioFilterOption(label = "All 65,535 Ports", selected = portScanMode == "all", onClick = { if (hostScanningIp == null) portScanMode = "all" }, modifier = Modifier.weight(1f))
+                            }
+                            if (hostScanningIp != null) {
+                                PortScanLiveProgressBox(
+                                    done = portScanDone,
+                                    total = portScanTotal,
+                                    currentPort = portScanCurrent,
+                                    elapsedMs = portScanElapsedMs,
+                                    liveOpen = portScanLiveOpen,
+                                    theme = theme,
+                                    onStop = { stopPortScan() }
                                 )
                             }
                         }
                     }
+                    if (toolKind == 4) {
+                        StudioStepGroup("DNS Record Type") {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("ALL", "A", "AAAA", "CNAME", "MX", "NS", "TXT", "CAA", "SOA").forEach { rt ->
+                                    OStatPillChip(label = rt, selected = dnsType == rt, onClick = { dnsType = rt })
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Primary Run Action (cleanly separated after Target & Job)
+                    val isStoppable = (toolKind == 0 && pingRunning) || (toolKind == 2 && hostScanningIp != null)
+                    val toolRunLabel = when (toolKind) {
+                        0 -> "▶ Run Ping"
+                        1 -> "▶ Run Traceroute"
+                        2 -> "▶ Scan Open Ports"
+                        3 -> "▶ Run Whois Lookup"
+                        4 -> "▶ Run DNS Lookup"
+                        5 -> "▶ Lookup MAC Vendor"
+                        else -> "▶ Calculate Subnet"
+                    }
+                    StudioRunButton(
+                        label = if (isStoppable) "Stop Diagnostic" else if (busy) "Running…" else toolRunLabel,
+                        isRunning = isStoppable,
+                        onClick = { runTool() }
+                    )
                     toolOutJson?.let { res ->
                         when (toolKind) {
                             0 -> {
