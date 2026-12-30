@@ -4,7 +4,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use objc2::rc::Retained;
+use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject};
 use objc2::{class, define_class, extern_class, msg_send, sel, ClassType};
 
@@ -54,6 +54,7 @@ struct PopoverHost {
     panel: Retained<AnyObject>,
     effect_view: Retained<AnyObject>,
     is_glass: bool,
+    last_backdrop_theme: Option<ThemeId>,
     canvas_view: Retained<OStatPopoverView>,
     open_kind: Option<PanelKind>,
     hits: Vec<HitRegion>,
@@ -75,6 +76,7 @@ struct DetachedHost {
     panel: Retained<AnyObject>,
     effect_view: Retained<AnyObject>,
     is_glass: bool,
+    last_backdrop_theme: Option<ThemeId>,
     canvas_view: Retained<OStatDetachedView>,
     hits: Vec<HitRegion>,
     flyouts: Vec<HoverFlyoutRegion>,
@@ -1036,12 +1038,12 @@ define_class!(
     impl OStatController {
         #[unsafe(method(onTick:))]
         fn on_tick(&self, _timer: *mut AnyObject) {
-            update_all();
+            autoreleasepool(|_| update_all());
         }
 
         #[unsafe(method(onProgressTick:))]
         fn on_progress_tick(&self, _timer: *mut AnyObject) {
-            poll_async_progress();
+            autoreleasepool(|_| poll_async_progress());
         }
 
         #[unsafe(method(onStatusClick:))]
@@ -1345,6 +1347,13 @@ fn update_window_appearance(window: &AnyObject, theme: ThemeId) {
     }
 }
 
+fn frame_differs(a: CGRect, b: CGRect) -> bool {
+    (a.origin.x - b.origin.x).abs() > 0.5
+        || (a.origin.y - b.origin.y).abs() > 0.5
+        || (a.size.width - b.size.width).abs() > 0.5
+        || (a.size.height - b.size.height).abs() > 0.5
+}
+
 fn update_backdrop_appearance(
     effect_view: &AnyObject,
     is_glass: bool,
@@ -1454,6 +1463,7 @@ fn create_popover_host(ctrl: &OStatController, theme: ThemeId) -> PopoverHost {
             panel,
             effect_view,
             is_glass,
+            last_backdrop_theme: Some(theme),
             canvas_view,
             open_kind: None,
             hits: Vec::new(),
@@ -1570,6 +1580,7 @@ fn create_detached_host(
             panel,
             effect_view,
             is_glass,
+            last_backdrop_theme: Some(theme),
             canvas_view,
             hits: Vec::new(),
             flyouts: Vec::new(),
@@ -1685,7 +1696,7 @@ fn move_detached_window(det_id: u64, origin: CGPoint) {
 }
 
 fn redraw_detached(det_id: u64) {
-    STATE.with(|cell| {
+    autoreleasepool(|_| STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(st) = guard.as_mut() else {
             return;
@@ -1709,20 +1720,25 @@ fn redraw_detached(det_id: u64) {
         det.hits = rendered.hits;
         det.flyouts = rendered.flyouts;
         det.current_image = ns_image_from_cg(&rendered.image);
-        update_backdrop_appearance(&det.effect_view, det.is_glass, st.config.theme, &det.panel);
+        if det.last_backdrop_theme != Some(st.config.theme) {
+            update_backdrop_appearance(&det.effect_view, det.is_glass, st.config.theme, &det.panel);
+            det.last_backdrop_theme = Some(st.config.theme);
+        }
 
         unsafe {
             let cur: CGRect = msg_send![&*det.panel, frame];
             // Anchor top edge when panel height adapts dynamically
             let top = cur.origin.y + cur.size.height;
             let new_frame = CGRect::new(cur.origin.x, top - rendered.height, rendered.width, rendered.height);
-            let local = CGRect::new(0.0, 0.0, rendered.width, rendered.height);
-            let _: () = msg_send![&*det.panel, setFrame: new_frame, display: Bool::YES];
-            let _: () = msg_send![&*det.effect_view, setFrame: local];
-            let _: () = msg_send![&*det.canvas_view, setFrame: local];
+            if frame_differs(cur, new_frame) {
+                let local = CGRect::new(0.0, 0.0, rendered.width, rendered.height);
+                let _: () = msg_send![&*det.panel, setFrame: new_frame, display: Bool::YES];
+                let _: () = msg_send![&*det.effect_view, setFrame: local];
+                let _: () = msg_send![&*det.canvas_view, setFrame: local];
+            }
             let _: () = msg_send![&*det.canvas_view, setNeedsDisplay: Bool::YES];
         }
-    });
+    }));
 }
 
 fn redraw_all_detached() {
@@ -1761,7 +1777,7 @@ fn open_or_update_flyout(
 }
 
 fn redraw_flyout_only() {
-    STATE.with(|cell| {
+    autoreleasepool(|_| STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(st) = guard.as_mut() else {
             return;
@@ -1823,14 +1839,17 @@ fn redraw_flyout_only() {
                 .max(vis.origin.y + 8.0)
                 .min(vis.origin.y + vis.size.height - fh - 8.0);
             let frame = CGRect::new(fx, fy, fw, fh);
-            let local = CGRect::new(0.0, 0.0, fw, fh);
-            let _: () = msg_send![&*st.flyout.panel, setFrame: frame, display: Bool::YES];
-            let _: () = msg_send![&*st.flyout.effect_view, setFrame: local];
-            let _: () = msg_send![&*st.flyout.canvas_view, setFrame: local];
+            let cur: CGRect = msg_send![&*st.flyout.panel, frame];
+            if frame_differs(cur, frame) {
+                let local = CGRect::new(0.0, 0.0, fw, fh);
+                let _: () = msg_send![&*st.flyout.panel, setFrame: frame, display: Bool::YES];
+                let _: () = msg_send![&*st.flyout.effect_view, setFrame: local];
+                let _: () = msg_send![&*st.flyout.canvas_view, setFrame: local];
+            }
             let _: () = msg_send![&*st.flyout.canvas_view, setNeedsDisplay: Bool::YES];
             let _: () = msg_send![&*st.flyout.panel, orderFrontRegardless];
         }
-    });
+    }));
 }
 
 fn close_flyout() {
@@ -1996,7 +2015,7 @@ fn open_settings_window() {
 }
 
 fn redraw_popover_only() {
-    STATE.with(|cell| {
+    autoreleasepool(|_| STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(st) = guard.as_mut() else {
             return;
@@ -2020,12 +2039,15 @@ fn redraw_popover_only() {
         st.popover.hits = rendered.hits;
         st.popover.flyouts = rendered.flyouts;
         st.popover.current_image = ns_image_from_cg(&rendered.image);
-        update_backdrop_appearance(
-            &st.popover.effect_view,
-            st.popover.is_glass,
-            st.config.theme,
-            &st.popover.panel,
-        );
+        if st.popover.last_backdrop_theme != Some(st.config.theme) {
+            update_backdrop_appearance(
+                &st.popover.effect_view,
+                st.popover.is_glass,
+                st.config.theme,
+                &st.popover.panel,
+            );
+            st.popover.last_backdrop_theme = Some(st.config.theme);
+        }
 
         // Clamp panel position inside primary screen visible bounds
         unsafe {
@@ -2046,17 +2068,20 @@ fn redraw_popover_only() {
             }
             let y = (st.popover.anchor_top_y - h).max(vis.origin.y + 8.0);
             let frame = CGRect::new(x, y, w, h);
-            let local = CGRect::new(0.0, 0.0, w, h);
-            let _: () = msg_send![&*st.popover.panel, setFrame: frame, display: Bool::YES];
-            let _: () = msg_send![&*st.popover.effect_view, setFrame: local];
-            let _: () = msg_send![&*st.popover.canvas_view, setFrame: local];
+            let cur: CGRect = msg_send![&*st.popover.panel, frame];
+            if frame_differs(cur, frame) {
+                let local = CGRect::new(0.0, 0.0, w, h);
+                let _: () = msg_send![&*st.popover.panel, setFrame: frame, display: Bool::YES];
+                let _: () = msg_send![&*st.popover.effect_view, setFrame: local];
+                let _: () = msg_send![&*st.popover.canvas_view, setFrame: local];
+            }
             let _: () = msg_send![&*st.popover.canvas_view, setNeedsDisplay: Bool::YES];
         }
-    });
+    }));
 }
 
 fn redraw_settings() {
-    STATE.with(|cell| {
+    autoreleasepool(|_| STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(st) = guard.as_mut() else {
             return;
@@ -2081,7 +2106,7 @@ fn redraw_settings() {
                 let _: () = msg_send![&*st.settings.canvas_view, setNeedsDisplay: Bool::YES];
             }
         }
-    });
+    }));
 }
 
 fn handle_ui_action(action: UiAction) {
