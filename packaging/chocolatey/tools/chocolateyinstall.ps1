@@ -8,9 +8,9 @@ $url      = if ($isArm64) {
   'https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.3/OpenStatMenus-v0.3.3-windows-x64.exe'
 }
 $checksum = if ($isArm64) {
-  'f3118c4cdb5a9c2892d9e214b3690ce2200e26793330e26ffa4ca340aef1a12b'
+  '22138ce6b989083507a249352b02e74e80218ad8e5d7a48b64b33708aac8ec0e'
 } else {
-  '3e76ebe17f02a2d4268260fbf557a19d166e51132579d3d281280cea9a8a2ce4'
+  '6b226ecd7eb60dcc1a3cc3f1620cfacaacdfddef88ea3f7f39f69481164f70b4'
 }
 
 $exePath = Join-Path $toolsDir 'ostatmenus.exe'

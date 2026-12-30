@@ -13,7 +13,7 @@
     {
       "registryType": "mcpb",
       "identifier": "https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.3/OpenStatMenus-v0.3.3-macos-arm64.mcpb",
-      "fileSha256": "cdfeb2aa0b312383975a767f2eff0f7807b72e20783ef45022d755283f536589",
+      "fileSha256": "a2dd812b8ced7dac03fe61823e93ec5cfea679b1caa7610f5b99e56996de0498",
       "transport": {
         "type": "stdio"
       }

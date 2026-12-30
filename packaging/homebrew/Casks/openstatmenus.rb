@@ -1,6 +1,6 @@
 cask "openstatmenus" do
   version "0.3.3"
-  sha256 "ed5cfe6b2f96c76e460fe96467a0ee4c2b14c8df887db23dcda46516fe1dd358"
+  sha256 "3e2c7af149107bebb3f42198601367351bab61402e93a629b0fc2d511e60c7fd"
 
   url "https://github.com/hcilabsdev/ostatmenus/releases/download/v#{version}/OpenStatMenus-v#{version}-macos-arm64.dmg"
   name "OpenStatMenus"
