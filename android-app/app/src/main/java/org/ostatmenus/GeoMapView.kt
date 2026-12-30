@@ -4,10 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -145,20 +145,20 @@ fun GeoRouteMapCanvas(
 
     val activePin = pins.firstOrNull { it.id == selectedId } ?: pins.last()
     val isTablet = LocalIsTablet.current
+    val cs = MaterialTheme.colorScheme
 
-    Column(verticalArrangement = Arrangement.spacedBy(if (isTablet) 10.dp else 6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (isTablet) 12.dp else 8.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isTablet) 256.dp else 188.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .height(if (isTablet) 268.dp else 196.dp)
+                .clip(RoundedCornerShape(18.dp))
                 .background(
                     Brush.verticalGradient(
-                        if (theme.isLight) listOf(Color(0xFFD6E5FA), Color(0xFFC3D7F5))
-                        else listOf(Color(0xFF0A1228), Color(0xFF101936))
+                        if (theme.isLight) listOf(Color(0xFFDCE8FA), Color(0xFFC9DCF6))
+                        else listOf(Color(0xFF0D1528), Color(0xFF131D38))
                     )
                 )
-                .border(1.dp, theme.border, RoundedCornerShape(14.dp))
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
@@ -243,24 +243,28 @@ fun GeoRouteMapCanvas(
                 }
             }
 
-            // Top-right Zoom / Global toggle pill
-            Box(
+            // Top-right Zoom / Global toggle pill (48dp accessible touch target)
+            Surface(
+                onClick = { globalView = !globalView },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable { globalView = !globalView }
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                    .padding(10.dp)
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(99.dp),
+                color = Color(0xCC0D1322)
             ) {
-                Text(
-                    if (globalView) "⊕ Focus" else "🌐 World",
-                    color = Color.White,
-                    fontSize = if (isTablet) 12.5.sp else 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                Box(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (globalView) "Focus" else "World",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
 
             // Bottom-left active pin GPS HUD overlay
@@ -268,44 +272,39 @@ fun GeoRouteMapCanvas(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.56f))
-                    .padding(horizontal = if (isTablet) 14.dp else 10.dp, vertical = if (isTablet) 9.dp else 6.dp),
+                    .background(Color(0xCC0D1322))
+                    .padding(horizontal = if (isTablet) 16.dp else 12.dp, vertical = if (isTablet) 10.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         activePin.label,
                         color = Color.White,
-                        fontSize = if (isTablet) 13.5.sp else 10.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         "${activePin.subtitle} · ${formatGpsCoord(activePin.lat, activePin.lon)}",
-                        color = Color(0xFFB8CEFA),
-                        fontSize = if (isTablet) 12.sp else 9.5.sp,
-                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFFC8DAFA),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(theme.accent)
-                        .clickable {
-                            val q = Uri.encode("${activePin.lat},${activePin.lon}(${activePin.label})")
-                            val uri = Uri.parse("geo:${activePin.lat},${activePin.lon}?q=$q")
-                            runCatching {
-                                ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                            }
+                OStatActionButton(
+                    label = "Maps ↗",
+                    onClick = {
+                        val q = Uri.encode("${activePin.lat},${activePin.lon}(${activePin.label})")
+                        val uri = Uri.parse("geo:${activePin.lat},${activePin.lon}?q=$q")
+                        runCatching {
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
-                        .padding(horizontal = if (isTablet) 12.dp else 8.dp, vertical = if (isTablet) 6.dp else 4.dp)
-                ) {
-                    Text("Maps ↗", color = Color.White, fontSize = if (isTablet) 12.sp else 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
+                    },
+                    containerColor = cs.primary,
+                    contentColor = cs.onPrimary
+                )
             }
         }
 
@@ -313,27 +312,16 @@ fun GeoRouteMapCanvas(
         if (pins.size > 1 && onSelectPin != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 pins.take(6).forEach { pin ->
                     val act = pin.id == activePin.id
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (act) Color(0xFFFAAD42).copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
-                            .clickable { onSelectPin(pin) }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            pin.hopNum?.let { "#$it" } ?: pin.label.take(10),
-                            color = if (act) Color(0xFFFAAD42) else theme.textSecondary,
-                            fontSize = 9.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    OStatPillChip(
+                        label = pin.hopNum?.let { "#$it" } ?: pin.label.take(10),
+                        selected = act,
+                        onClick = { onSelectPin(pin) },
+                        accentColor = OStatPalette.warning()
+                    )
                 }
             }
         }

@@ -14,6 +14,7 @@ import android.provider.DocumentsContract
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import java.io.File
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,8 +27,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.*
@@ -316,13 +320,14 @@ private fun tagColor(tag: String, theme: GlassTheme): Color = when (tag) {
 @Composable
 fun StorageBreakdownCard(br: StorageBreakdownData, theme: GlassTheme, onOpenSpaceMap: () -> Unit) {
     val ui = rememberUiTokens()
+    val cs = MaterialTheme.colorScheme
     GlassCardBox("STORAGE BREAKDOWN", "${fmtBytesPublic(br.usedBytes)} used", theme) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(if (ui.isTablet) 22.dp else 16.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.10f))
+                .clip(RoundedCornerShape(10.dp))
+                .background(OStatPalette.wellBg())
         ) {
             var x = 2f
             val usable = max(10f, size.width - 4f)
@@ -333,39 +338,41 @@ fun StorageBreakdownCard(br: StorageBreakdownData, theme: GlassTheme, onOpenSpac
                         color = catColor(c.label),
                         topLeft = Offset(x, 2f),
                         size = Size(bw, max(4f, size.height - 4f)),
-                        cornerRadius = CornerRadius(5f, 5f)
+                        cornerRadius = CornerRadius(6f, 6f)
                     )
                     x += bw + 2f
                 }
             }
         }
         br.categories.chunked(2).forEach { pair ->
-            Row(Modifier.fillMaxWidth().padding(vertical = if (ui.isTablet) 3.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = if (ui.isTablet) 4.dp else 1.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 pair.forEach { cat ->
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(if (ui.isTablet) 10.dp else 8.dp).clip(CircleShape).background(catColor(cat.label)))
                         Spacer(Modifier.width(8.dp))
-                        Text(cat.label, color = theme.textPrimary, fontSize = ui.bodySp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text(fmtBytesPublic(cat.bytes), color = theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Text(cat.label, color = cs.onSurface, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(fmtBytesPublic(cat.bytes), color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace))
                     }
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(theme.accent.copy(alpha = 0.18f))
-                .clickable(onClick = onOpenSpaceMap)
-                .padding(horizontal = 14.dp, vertical = if (ui.isTablet) 12.dp else 9.dp)
+        Surface(
+            onClick = onOpenSpaceMap,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = cs.primaryContainer
         ) {
-            Text(
-                "Open Deep Storage Treemap (On-Demand) →",
-                color = theme.accent,
-                fontSize = ui.buttonSp,
-                fontWeight = FontWeight.Bold,
-            )
+            Box(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    "Open Deep Storage Treemap (On-Demand) →",
+                    color = cs.onPrimaryContainer,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
         }
     }
 }
@@ -398,26 +405,27 @@ fun SankeyDiagramCanvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(if (ui.isTablet) 220.dp else 140.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color.Black.copy(alpha = if (theme.isLight) 0.05f else 0.25f))
-                .padding(18.dp),
+                .clip(RoundedCornerShape(16.dp))
+                .background(OStatPalette.wellBg())
+                .padding(20.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text(emptyMsg, color = theme.textSecondary, fontSize = ui.bodySp)
+            Text(emptyMsg, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
         return
     }
 
-    val nodeCols = listOf(theme.accent, Color(0xFF47DB8F), Color(0xFFB875FA), Color(0xFFFAAD42), theme.secondary, Color(0xFF4DD1E6))
-    Column(verticalArrangement = Arrangement.spacedBy(if (ui.isTablet) 10.dp else 8.dp)) {
+    val cs = MaterialTheme.colorScheme
+    val nodeCols = listOf(cs.primary, OStatPalette.positive(), Color(0xFFB388EB), OStatPalette.warning(), cs.secondary, OStatPalette.info())
+    Column(verticalArrangement = Arrangement.spacedBy(if (ui.isTablet) 12.dp else 10.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(if (allowDetailDialog) (if (ui.isTablet) 280.dp else 216.dp) else 340.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color.Black.copy(alpha = if (theme.isLight) 0.05f else 0.28f))
+                .clip(RoundedCornerShape(16.dp))
+                .background(OStatPalette.wellBg())
                 .then(if (allowDetailDialog) Modifier.clickable { showDetail = true } else Modifier)
-                .padding(if (ui.isTablet) 12.dp else 8.dp)
+                .padding(if (ui.isTablet) 14.dp else 10.dp)
         ) {
             Row(Modifier.fillMaxSize()) {
                 // Left Process Labels
@@ -541,49 +549,26 @@ fun SankeyDiagramCanvas(
                 }
             }
         }
-        // Filter chips + Click-to-Expand Detail pill
+        // Filter chips + Click-to-Expand Detail pill (48dp Material 3 chips)
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (allowDetailDialog) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(theme.accent.copy(alpha = 0.22f))
-                        .border(1.dp, theme.accent.copy(alpha = 0.55f), RoundedCornerShape(99.dp))
-                        .clickable { showDetail = true }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        "⤢ Detail",
-                        color = theme.textPrimary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
+                OStatPillChip(
+                    label = "⤢ Detail",
+                    selected = true,
+                    onClick = { showDetail = true }
+                )
             }
             listOf<String?>(null).plus(leftTotals.map { it.first }).forEach { node ->
                 val activeChip = selectedNode == node
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (activeChip) theme.accent else Color.White.copy(alpha = 0.08f))
-                        .clickable { selectedNode = if (activeChip) null else node }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        node ?: "All",
-                        color = if (activeChip) Color.White else theme.textSecondary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
+                OStatPillChip(
+                    label = node ?: "All",
+                    selected = activeChip,
+                    onClick = { selectedNode = if (activeChip) null else node }
+                )
             }
         }
     }
@@ -593,103 +578,98 @@ fun SankeyDiagramCanvas(
             onDismissRequest = { showDetail = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            Column(
+            Surface(
                 modifier = Modifier
-                    .fillMaxWidth(0.95f)
-                    .fillMaxHeight(0.86f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(theme.bgTop)
-                    .border(1.dp, theme.border, RoundedCornerShape(20.dp))
-                    .padding(14.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxWidth(0.92f)
+                    .fillMaxHeight(0.86f),
+                shape = RoundedCornerShape(24.dp),
+                color = cs.surfaceContainer,
+                tonalElevation = 4.dp
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(20.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        "SANKEY FLOW DETAIL",
-                        color = theme.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        "${flows.size} flows",
-                        color = theme.textSecondary,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(end = 10.dp)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .clickable { showDetail = false }
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Text("Done", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                SankeyDiagramCanvas(
-                    flows = flows,
-                    theme = theme,
-                    emptyMsg = emptyMsg,
-                    allowDetailDialog = false,
-                )
-
-                Text(
-                    "FLOW BREAKDOWN",
-                    color = theme.textSecondary,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                flows.take(30).forEach { f ->
-                    val col = tagColor(f.tag, theme)
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            f.source,
-                            color = theme.textPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(0.36f)
+                            "Flow Detail",
+                            color = cs.onSurface,
+                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.weight(1f)
                         )
-                        Text("→", color = theme.textSecondary, fontSize = 10.sp)
                         Text(
-                            f.target,
-                            color = theme.textPrimary,
-                            fontSize = 10.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(0.42f)
+                            "${flows.size} flows",
+                            color = cs.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
                         )
-                        Box(
+                        OStatPillChip(
+                            label = "Done",
+                            selected = false,
+                            onClick = { showDetail = false }
+                        )
+                    }
+
+                    SankeyDiagramCanvas(
+                        flows = flows,
+                        theme = theme,
+                        emptyMsg = emptyMsg,
+                        allowDetailDialog = false,
+                    )
+
+                    Text(
+                        "Flow Breakdown",
+                        color = cs.onSurfaceVariant,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    flows.take(30).forEach { f ->
+                        val col = tagColor(f.tag, theme)
+                        Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(col.copy(alpha = 0.18f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(OStatPalette.wellBg())
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(f.tag, color = col, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                            Text(
+                                f.source,
+                                color = cs.onSurface,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(0.36f)
+                            )
+                            Text("→", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                f.target,
+                                color = cs.onSurface,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(0.42f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(col.copy(alpha = 0.16f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(f.tag, color = col, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace))
+                            }
+                            Text(
+                                "×${f.weight}",
+                                color = cs.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
+                            )
                         }
-                        Text(
-                            "×${f.weight}",
-                            color = theme.textSecondary,
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
                     }
                 }
             }
@@ -779,17 +759,17 @@ private fun PortScanLiveProgressBox(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.07f))
-            .padding(9.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(OStatPalette.wellBg())
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(6.dp)
                 .clip(RoundedCornerShape(3.dp))
-                .background(Color.White.copy(alpha = 0.12f))
+                .background(OStatPalette.chipBg())
         ) {
             Box(
                 modifier = Modifier
@@ -1248,64 +1228,50 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
         if (initialSubTab == 5 && inspector == null) runInspect()
     }
 
+    BackHandler(enabled = expandedHostIp != null) {
+        expandedHostIp = null
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(ui.sectionGap)) {
         if (vpnStatus.active) {
+            val okCol = OStatPalette.positive()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF1EB87D).copy(alpha = if (theme.isLight) 0.16f else 0.18f))
-                    .border(1.dp, Color(0xFF2AD996).copy(alpha = 0.50f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 14.dp, vertical = if (ui.isTablet) 12.dp else 9.dp),
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(okCol.copy(alpha = 0.14f))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("🔒", fontSize = if (ui.isTablet) 20.sp else 16.sp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        "VPN ACTIVE · ${vpnStatus.protocol ?: "VPN"} (${vpnStatus.ifaceName ?: "tun0"})",
-                        color = Color(0xFF2AD996),
-                        fontSize = ui.bodySp,
-                        fontWeight = FontWeight.ExtraBold,
+                        "VPN Active · ${vpnStatus.protocol ?: "VPN"} (${vpnStatus.ifaceName ?: "tun0"})",
+                        color = okCol,
+                        style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         "${vpnStatus.ipv4?.let { "Tunnel $it · " } ?: ""}WAN IP, DNS, Ping, Route & Speed traverse VPN; LAN uses physical Wi-Fi.",
-                        color = theme.textSecondary,
-                        fontSize = ui.captionSp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .then(if (!ui.isTablet) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
-            horizontalArrangement = Arrangement.spacedBy(if (ui.isTablet) 8.dp else 6.dp)
-        ) {
-            listOf(0 to "Traffic", 1 to "Info", 2 to "LAN", 3 to "Tools", 4 to "Speed", 5 to "Ports").forEach { (idx, lbl) ->
-                val active = subTab == idx
-                Box(
-                    modifier = Modifier
-                        .then(if (ui.isTablet) Modifier.weight(1f) else Modifier)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (active) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
-                        .border(1.dp, if (active) theme.accent else theme.border.copy(alpha = 0.35f), RoundedCornerShape(99.dp))
-                        .clickable {
-                            subTab = idx
-                            if (idx == 1 && netInfoJson == null) runNetInfo()
-                            if (idx == 5 && inspector == null) runInspect()
-                        }
-                        .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
+        OStatSegmentedBar(
+            items = listOf(0 to "Traffic", 1 to "Info", 2 to "LAN", 3 to "Tools", 4 to "Speed", 5 to "Ports"),
+            selectedId = subTab,
+            onSelect = { idx ->
+                subTab = idx
+                if (idx == 1 && netInfoJson == null) runNetInfo()
+                if (idx == 5 && inspector == null) runInspect()
             }
-        }
+        )
 
         when (subTab) {
             0 -> {
@@ -1361,25 +1327,19 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                             },
                             theme
                         ) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                listOf(0 to "Hosts", 1 to "Ifaces", 2 to "Live", 3 to "Apps").forEach { (m, l) ->
-                                    val act = trafficSankeyMode == m
-                                    Box(
-                                        Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
-                                            .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
-                                            .clickable { trafficSankeyMode = m }
-                                            .padding(vertical = if (ui.isTablet) 8.dp else 6.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                                }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OStatSegmentedBar(
+                                    items = listOf(0 to "Hosts", 1 to "Ifaces", 2 to "Live", 3 to "Apps"),
+                                    selectedId = trafficSankeyMode,
+                                    onSelect = { trafficSankeyMode = it },
+                                    modifier = Modifier.weight(1f)
+                                )
                                 if (trafficSankeyMode == 0) {
-                                    Box(
-                                        Modifier.clip(RoundedCornerShape(99.dp))
-                                            .background(Color.White.copy(alpha = 0.10f))
-                                            .clickable { hostTrafficRefreshGen++ }
-                                            .padding(horizontal = 11.dp, vertical = if (ui.isTablet) 8.dp else 6.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) { Text("↻", color = theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold) }
+                                    OStatPillChip(
+                                        label = "↻",
+                                        selected = false,
+                                        onClick = { hostTrafficRefreshGen++ }
+                                    )
                                 }
                             }
                             if (trafficSankeyMode == 0 && BuildConfig.IS_POWER_EDITION && PowerPrivilegeBridge.activeBackend() == EscalationBackend.NONE) {
@@ -1478,35 +1438,36 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                     rightWeight = 1f,
                     left = {
                         GlassCardBox("CONNECTION", netInfoJson?.optString("timestamp") ?: "On-Demand", theme) {
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent)
-                                        .clickable { runNetInfo(fetchExt = true) }.padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
-                                ) { Text(if (busy) "Loading…" else "↻ Refresh & Ext IP", color = Color.White, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
-                                        .clickable { toolKind = 5; toolInput = wifi?.optString("bssid")?.takeIf { it.isNotBlank() } ?: "00:00:5e:00:53:01"; subTab = 3; runTool() }
-                                        .padding(horizontal = 12.dp, vertical = ui.pillPadV)
-                                ) { Text("MAC", color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
-                                        .clickable { toolKind = 6; toolInput = (wifi?.optString("ipv4")?.takeIf { it.isNotBlank() } ?: "198.51.100.10") + "/24"; subTab = 3; runTool() }
-                                        .padding(horizontal = 12.dp, vertical = ui.pillPadV)
-                                ) { Text("IP Calc", color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
-                                        .clickable {
-                                            val rep = OStatBridge.safeNetAnalyzerJson("report")?.let { runCatching { JSONObject(it).optString("report") }.getOrNull() } ?: ""
-                                            if (rep.isNotBlank()) {
-                                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(Intent.EXTRA_TEXT, rep)
-                                                }
-                                                ctx.startActivity(Intent.createChooser(sendIntent, "Share Network Report"))
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OStatActionButton(
+                                    label = if (busy) "Loading…" else "↻ Refresh & Ext IP",
+                                    onClick = { runNetInfo(fetchExt = true) },
+                                    enabled = !busy
+                                )
+                                OStatPillChip(
+                                    label = "MAC",
+                                    selected = false,
+                                    onClick = { toolKind = 5; toolInput = wifi?.optString("bssid")?.takeIf { it.isNotBlank() } ?: "00:00:5e:00:53:01"; subTab = 3; runTool() }
+                                )
+                                OStatPillChip(
+                                    label = "IP Calc",
+                                    selected = false,
+                                    onClick = { toolKind = 6; toolInput = (wifi?.optString("ipv4")?.takeIf { it.isNotBlank() } ?: "198.51.100.10") + "/24"; subTab = 3; runTool() }
+                                )
+                                OStatPillChip(
+                                    label = "Share",
+                                    selected = true,
+                                    onClick = {
+                                        val rep = OStatBridge.safeNetAnalyzerJson("report")?.let { runCatching { JSONObject(it).optString("report") }.getOrNull() } ?: ""
+                                        if (rep.isNotBlank()) {
+                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, rep)
                                             }
+                                            ctx.startActivity(Intent.createChooser(sendIntent, "Share Network Report"))
                                         }
-                                        .padding(horizontal = 12.dp, vertical = ui.pillPadV)
-                                ) { Text("Share", color = theme.accent, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                    }
+                                )
                             }
                             if (conn != null) {
                                 val dns4 = (0 until (conn.optJSONArray("dns_servers_v4")?.length() ?: 0))
@@ -1544,7 +1505,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(99.dp))
-                                                .background(Color.White.copy(alpha = 0.10f))
+                                                .background(OStatPalette.chipBg())
                                                 .clickable {
                                                     runNetInfo(fetchExt = true)
                                                     runPublicIpGeo("")
@@ -1660,30 +1621,19 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                     if (lanScanning) "$pct% · ${"%.1f".format(lanElapsedMs / 1000.0)}s" else "0% idle",
                     theme
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        listOf(0 to "Hosts", 1 to "Bonjour", 2 to "UPnP").forEach { (m, l) ->
-                            val act = lanMode == m
-                            Box(
-                                Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
-                                    .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
-                                    .clickable { if (!lanScanning) lanMode = m }.padding(vertical = ui.pillPadV),
-                                contentAlignment = Alignment.Center
-                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                        }
-                        Box(
-                            Modifier.clip(RoundedCornerShape(99.dp))
-                                .background(if (lanScanning) Color(0xFFE55365) else Color(0xFF38C77A))
-                                .clickable { runLan() }.padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
-                        ) {
-                            Text(
-                                if (lanScanning) "■ Stop" else "↻ Scan",
-                                color = Color.White,
-                                fontSize = ui.buttonSp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OStatSegmentedBar(
+                            items = listOf(0 to "Hosts", 1 to "Bonjour", 2 to "UPnP"),
+                            selectedId = lanMode,
+                            onSelect = { if (!lanScanning) lanMode = it },
+                            modifier = Modifier.weight(1f)
+                        )
+                        OStatActionButton(
+                            label = if (lanScanning) "■ Stop" else "↻ Scan",
+                            onClick = { runLan() },
+                            containerColor = if (lanScanning) OStatPalette.critical() else OStatPalette.positive(),
+                            contentColor = Color.White
+                        )
                     }
 
                     // Custom LAN Range / CIDR input & quick-pick presets (Hosts mode)
@@ -1695,12 +1645,12 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                             placeholder = {
                                 Text(
                                     "Auto (/24) or CIDR / range (e.g. 10.0.0.0/24, 192.168.1.1-50)",
-                                    color = theme.textSecondary,
-                                    fontSize = ui.bodySp
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium
                                 )
                             },
                             textStyle = LocalTextStyle.current.copy(
-                                color = theme.textPrimary,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = ui.valueSp,
                                 fontFamily = FontFamily.Monospace
                             ),
@@ -1718,23 +1668,11 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                 "172.16.0.0/24" to "172.16.0.0/24",
                             ).forEach { (lbl, valStr) ->
                                 val active = lanSubnet.trim() == valStr
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(99.dp))
-                                        .background(if (active) theme.accent.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f))
-                                        .clickable { lanSubnet = valStr }
-                                        .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
-                                ) {
-                                    Text(
-                                        lbl,
-                                        color = if (active) theme.accent else theme.textPrimary,
-                                        fontSize = ui.captionSp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFamily = FontFamily.Monospace,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
+                                OStatPillChip(
+                                    label = lbl,
+                                    selected = active,
+                                    onClick = { lanSubnet = valStr }
+                                )
                             }
                         }
                     }
@@ -1745,17 +1683,17 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.07f))
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(OStatPalette.wellBg())
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(7.dp)
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .background(OStatPalette.chipBg())
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1887,13 +1825,12 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(
-                                                if (expanded) theme.accent.copy(alpha = if (theme.isLight) 0.14f else 0.16f)
-                                                else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.05f)
+                                                if (expanded) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                                else OStatPalette.wellBg()
                                             )
-                                            .border(
-                                                1.dp,
-                                                if (expanded) theme.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
-                                                RoundedCornerShape(12.dp)
+                                            .then(
+                                                if (expanded) Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                                else Modifier
                                             )
                                             .clickable { expandedHostIp = if (expanded) null else ip }
                                             .padding(horizontal = 10.dp, vertical = 9.dp),
@@ -2160,13 +2097,12 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(
-                                                if (expanded) theme.accent.copy(alpha = if (theme.isLight) 0.14f else 0.16f)
-                                                else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.05f)
+                                                if (expanded) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                                else OStatPalette.wellBg()
                                             )
-                                            .border(
-                                                1.dp,
-                                                if (expanded) theme.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
-                                                RoundedCornerShape(12.dp)
+                                            .then(
+                                                if (expanded) Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                                else Modifier
                                             )
                                             .clickable { expandedBonjourKey = if (expanded) null else stype }
                                             .padding(horizontal = 10.dp, vertical = 9.dp),
@@ -2203,7 +2139,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                         }
 
                                         if (expanded) {
-                                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
+                                            Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
                                             InfoRow("Service Type", stype, theme)
                                             InfoRow("Transport", if (isUdp) "UDP (mDNS 5353)" else "TCP (mDNS 5353)", theme)
                                             if (instances.isNotEmpty()) {
@@ -2382,13 +2318,12 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(
-                                                if (expanded) theme.accent.copy(alpha = if (theme.isLight) 0.14f else 0.16f)
-                                                else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.05f)
+                                                if (expanded) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                                else OStatPalette.wellBg()
                                             )
-                                            .border(
-                                                1.dp,
-                                                if (expanded) theme.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
-                                                RoundedCornerShape(12.dp)
+                                            .then(
+                                                if (expanded) Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                                else Modifier
                                             )
                                             .clickable { expandedUpnpKey = if (expanded) null else key }
                                             .padding(horizontal = 10.dp, vertical = 9.dp),
@@ -2416,7 +2351,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                         }
 
                                         if (expanded) {
-                                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
+                                            Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
                                             InfoRow("IP Address", ip, theme)
                                             if (mfr.isNotBlank()) InfoRow("Manufacturer", mfr, theme)
                                             if (model.isNotBlank()) InfoRow("Model Name", model, theme)
@@ -2509,111 +2444,78 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
             }
             3 -> {
                 GlassCardBox("NETWORK QUERY TOOLS", if (busy) "Running…" else "On-Demand", theme) {
-                    Row(
-                        Modifier.fillMaxWidth().then(if (!ui.isTablet) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
-                        horizontalArrangement = Arrangement.spacedBy(if (ui.isTablet) 8.dp else 5.dp)
-                    ) {
-                        listOf(0 to "Ping", 1 to "Route", 2 to "Ports", 3 to "Whois", 4 to "DNS", 5 to "MAC", 6 to "IP Calc").forEach { (k, l) ->
-                            val act = toolKind == k
-                            Box(
-                                Modifier
-                                    .then(if (ui.isTablet) Modifier.weight(1f) else Modifier)
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
-                                    .clickable {
-                                        toolKind = k
-                                        if (k == 5 && !toolInput.contains(":")) toolInput = "00:00:5e:00:53:01"
-                                        if (k == 6 && !toolInput.contains("/")) toolInput = "198.51.100.10/24"
-                                    }.padding(horizontal = ui.pillPadH, vertical = ui.pillPadV),
-                                contentAlignment = Alignment.Center
-                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                    OStatSegmentedBar(
+                        items = listOf(0 to "Ping", 1 to "Route", 2 to "Ports", 3 to "Whois", 4 to "DNS", 5 to "MAC", 6 to "IP Calc"),
+                        selectedId = toolKind,
+                        onSelect = { k ->
+                            toolKind = k
+                            if (k == 5 && !toolInput.contains(":")) toolInput = "00:00:5e:00:53:01"
+                            if (k == 6 && !toolInput.contains("/")) toolInput = "198.51.100.10/24"
                         }
-                    }
+                    )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = toolInput,
                             onValueChange = { toolInput = it },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
-                            textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontFamily = FontFamily.Monospace, fontSize = ui.valueSp)
+                            textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Monospace, fontSize = ui.valueSp)
                         )
                         val isStoppable = (toolKind == 0 && pingRunning) || (toolKind == 2 && hostScanningIp != null)
-                        Box(
-                            Modifier.clip(RoundedCornerShape(99.dp))
-                                .background(if (isStoppable) Color(0xFFE55365) else theme.accent)
-                                .clickable { runTool() }.padding(horizontal = if (ui.isTablet) 24.dp else 14.dp, vertical = if (ui.isTablet) 14.dp else 10.dp)
-                        ) {
-                            Text(
-                                if (isStoppable) "■ Stop" else if (busy) "…" else "▶ Run",
-                                color = Color.White,
-                                fontSize = ui.buttonSp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                        OStatActionButton(
+                            label = if (isStoppable) "■ Stop" else if (busy) "…" else "▶ Run",
+                            onClick = { runTool() },
+                            containerColor = if (isStoppable) OStatPalette.critical() else MaterialTheme.colorScheme.primary,
+                            contentColor = if (isStoppable) Color.White else MaterialTheme.colorScheme.onPrimary
+                        )
                     }
                     // Pro Ping Controls (Protocol, Count/Continuous, Interval, Payload/DF or Port)
                     if (toolKind == 0) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("ICMP", "TCP", "UDP").forEach { pr ->
-                                    val act = pingProto == pr
-                                    Box(
-                                        Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
-                                            .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
-                                            .clickable { if (!pingRunning) pingProto = pr }
-                                            .padding(vertical = ui.pillPadV),
-                                        contentAlignment = Alignment.Center
-                                    ) { Text(pr, color = if (act) Color.White else theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                                }
-                            }
+                            OStatSegmentedBar(
+                                items = listOf(0 to "ICMP", 1 to "TCP", 2 to "UDP"),
+                                selectedId = when (pingProto) { "TCP" -> 1; "UDP" -> 2; else -> 0 },
+                                onSelect = { if (!pingRunning) pingProto = when (it) { 1 -> "TCP"; 2 -> "UDP"; else -> "ICMP" } }
+                            )
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 listOf(4 to "4x", 10 to "10x", 20 to "20x", 0 to "∞ Live").forEach { (c, l) ->
-                                    val act = pingCount == c
-                                    Box(
-                                        Modifier.clip(RoundedCornerShape(99.dp))
-                                            .background(if (act) Color(0xFF38C77A) else Color.White.copy(alpha = 0.08f))
-                                            .clickable { if (!pingRunning) pingCount = c }
-                                            .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
-                                    ) { Text(l, color = if (act) Color.White else theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                    OStatPillChip(
+                                        label = l,
+                                        selected = pingCount == c,
+                                        onClick = { if (!pingRunning) pingCount = c },
+                                        accentColor = OStatPalette.positive()
+                                    )
                                 }
                                 listOf(200 to "0.2s", 500 to "0.5s", 1000 to "1s").forEach { (ms, l) ->
-                                    val act = pingIntervalMs == ms
-                                    Box(
-                                        Modifier.clip(RoundedCornerShape(99.dp))
-                                            .background(if (act) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
-                                            .clickable { if (!pingRunning) pingIntervalMs = ms }
-                                            .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
-                                    ) { Text(l, color = if (act) theme.accent else theme.textSecondary, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                    OStatPillChip(
+                                        label = l,
+                                        selected = pingIntervalMs == ms,
+                                        onClick = { if (!pingRunning) pingIntervalMs = ms }
+                                    )
                                 }
                             }
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (pingProto == "ICMP") {
                                     listOf(56 to "56B", 512 to "512B", 1472 to "1472B MTU").forEach { (sz, l) ->
-                                        val act = pingPayload == sz
-                                        Box(
-                                            Modifier.clip(RoundedCornerShape(99.dp))
-                                                .background(if (act) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
-                                                .clickable { if (!pingRunning) pingPayload = sz }
-                                                .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
-                                        ) { Text(l, color = if (act) theme.accent else theme.textSecondary, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                        OStatPillChip(
+                                            label = l,
+                                            selected = pingPayload == sz,
+                                            onClick = { if (!pingRunning) pingPayload = sz }
+                                        )
                                     }
-                                    Box(
-                                        Modifier.clip(RoundedCornerShape(99.dp))
-                                            .background(if (pingDf) Color(0xFFFAAD42).copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
-                                            .clickable { if (!pingRunning) pingDf = !pingDf }
-                                            .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
-                                    ) { Text(if (pingDf) "DF: ON" else "DF: OFF", color = if (pingDf) Color(0xFFFAAD42) else theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                    OStatPillChip(
+                                        label = if (pingDf) "DF: ON" else "DF: OFF",
+                                        selected = pingDf,
+                                        onClick = { if (!pingRunning) pingDf = !pingDf },
+                                        accentColor = OStatPalette.warning()
+                                    )
                                 } else {
                                     listOf(443, 80, 53, 22, 8080).forEach { pt ->
-                                        val act = pingPort == pt
-                                        Box(
-                                            Modifier.clip(RoundedCornerShape(99.dp))
-                                                .background(if (act) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
-                                                .clickable { if (!pingRunning) pingPort = pt }
-                                                .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
-                                        ) { Text(":$pt", color = if (act) theme.accent else theme.textSecondary, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                        OStatPillChip(
+                                            label = ":$pt",
+                                            selected = pingPort == pt,
+                                            onClick = { if (!pingRunning) pingPort = pt }
+                                        )
                                     }
                                 }
                             }
@@ -2626,32 +2528,22 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Quick Targets:", color = theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold)
+                            Text("Quick Targets:", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
                             listOf("1.1.1.1", "8.8.8.8", "cloudflare.com", "github.com").forEach { target ->
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(99.dp))
-                                        .background(Color.White.copy(alpha = 0.08f))
-                                        .clickable { toolInput = target; runTool() }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text(target, color = theme.accent, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                                }
+                                OStatPillChip(
+                                    label = target,
+                                    selected = false,
+                                    onClick = { toolInput = target; runTool() }
+                                )
                             }
                         }
                     }
                     if (toolKind == 2) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("common" to "Common (44)", "all" to "All 65,535 Ports").forEach { (mode, lbl) ->
-                                val act = portScanMode == mode
-                                Box(
-                                    Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
-                                        .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
-                                        .clickable { if (hostScanningIp == null) portScanMode = mode }
-                                        .padding(vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) { Text(lbl, color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                            }
-                        }
+                        OStatSegmentedBar(
+                            items = listOf(0 to "Common (44)", 1 to "All 65,535 Ports"),
+                            selectedId = if (portScanMode == "all") 1 else 0,
+                            onSelect = { if (hostScanningIp == null) portScanMode = if (it == 1) "all" else "common" }
+                        )
                         if (hostScanningIp != null) {
                             PortScanLiveProgressBox(
                                 done = portScanDone,
@@ -2665,14 +2557,13 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                         }
                     }
                     if (toolKind == 4) {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("ALL", "A", "AAAA", "CNAME", "MX", "NS", "TXT", "CAA", "SOA").forEach { rt ->
-                                val act = dnsType == rt
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(99.dp))
-                                        .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
-                                        .clickable { dnsType = rt }.padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) { Text(rt, color = if (act) Color.White else theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) }
+                                OStatPillChip(
+                                    label = rt,
+                                    selected = dnsType == rt,
+                                    onClick = { dnsType = rt }
+                                )
                             }
                         }
                     }
@@ -2731,13 +2622,14 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                 if (pktList.isNotEmpty()) {
                                     val visible = pktList.takeLast(32)
                                     val peakMs = max(10.0, visible.mapNotNull { if (!it.isNull("latency_ms")) it.optDouble("latency_ms") else null }.maxOrNull() ?: 10.0) * 1.15
+                                    val avgGuideCol = MaterialTheme.colorScheme.outline
                                     Canvas(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(92.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color.Black.copy(alpha = if (theme.isLight) 0.06f else 0.30f))
-                                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                                            .height(104.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(OStatPalette.wellBg())
+                                            .padding(horizontal = 10.dp, vertical = 10.dp)
                                     ) {
                                         val w = size.width
                                         val h = size.height
@@ -2750,7 +2642,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                         if (pAvg != null) {
                                             val avgY = h - ((pAvg / peakMs).coerceIn(0.0, 1.0).toFloat() * h)
                                             drawLine(
-                                                color = Color.White.copy(alpha = 0.25f),
+                                                color = avgGuideCol,
                                                 start = Offset(0f, avgY),
                                                 end = Offset(w, avgY),
                                                 strokeWidth = 1.2f
@@ -2875,7 +2767,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(if (sel) Color(0xFFFAAD42).copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
+                                            .background(if (sel) OStatPalette.warning().copy(alpha = 0.16f) else OStatPalette.wellBg())
                                             .clickable { if (latVal != null && lonVal != null) selectedRouteHop = key }
                                             .padding(horizontal = 9.dp, vertical = 6.dp),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -3165,33 +3057,22 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
         if (initialSubTab == 2 && inspector == null) scanLocks()
     }
 
+    BackHandler(enabled = subTab == 1 && navStack.isNotEmpty()) {
+        val prev = navStack.last()
+        navStack = navStack.dropLast(1)
+        scanSpace(prev, false)
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(ui.sectionGap)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .then(if (!ui.isTablet) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
-            horizontalArrangement = Arrangement.spacedBy(if (ui.isTablet) 10.dp else 6.dp)
-        ) {
-            listOf(0 to "Overview", 1 to "Space Map", 2 to "File Locks", 3 to "Speed Test").forEach { (idx, lbl) ->
-                val active = subTab == idx
-                Box(
-                    modifier = Modifier
-                        .then(if (ui.isTablet) Modifier.weight(1f) else Modifier)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (active) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
-                        .border(1.dp, if (active) theme.accent else theme.border.copy(alpha = 0.35f), RoundedCornerShape(99.dp))
-                        .clickable {
-                            subTab = idx
-                            if (idx == 1 && spaceMap == null) scanSpace()
-                            if (idx == 2 && inspector == null) scanLocks()
-                        }
-                        .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
+        OStatSegmentedBar(
+            items = listOf(0 to "Overview", 1 to "Space Map", 2 to "File Locks", 3 to "Speed Test"),
+            selectedId = subTab,
+            onSelect = { idx ->
+                subTab = idx
+                if (idx == 1 && spaceMap == null) scanSpace()
+                if (idx == 2 && inspector == null) scanLocks()
             }
-        }
+        )
 
         when (subTab) {
             0 -> {
@@ -3232,38 +3113,29 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                             spaceMap?.let { "${it.scanMs} ms · 0% idle" } ?: "Idle",
                             theme
                         ) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (navStack.isNotEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(99.dp))
-                                            .background(Color.White.copy(alpha = 0.12f))
-                                            .clickable {
-                                                val prev = navStack.last()
-                                                navStack = navStack.dropLast(1)
-                                                scanSpace(prev, false)
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                                    ) {
-                                        Text("↑ Up", color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold)
-                                    }
+                                    OStatPillChip(
+                                        label = "↑ Up",
+                                        selected = false,
+                                        onClick = {
+                                            val prev = navStack.last()
+                                            navStack = navStack.dropLast(1)
+                                            scanSpace(prev, false)
+                                        }
+                                    )
                                 }
                                 Text(
                                     spaceMap?.let { "${fmtBytesPublic(it.totalBytes)} · ${it.totalFiles} files" } ?: "Tap Scan",
-                                    color = theme.textPrimary,
-                                    fontSize = ui.bodySp,
-                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
                                     modifier = Modifier.weight(1f)
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(99.dp))
-                                        .background(theme.accent)
-                                        .clickable { scanSpace(spaceMap?.rootPath ?: "", false) }
-                                        .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
-                                ) {
-                                    Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                                }
+                                OStatActionButton(
+                                    label = if (scanning) "Scanning…" else "↻ Scan",
+                                    onClick = { scanSpace(spaceMap?.rootPath ?: "", false) },
+                                    enabled = !scanning
+                                )
                             }
 
                             Row(
@@ -3272,45 +3144,36 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (BuildConfig.IS_POWER_EDITION && !hasAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(99.dp))
-                                            .background(Color(0xFFFAAD42).copy(alpha = 0.22f))
-                                            .clickable {
-                                                runCatching {
-                                                    val intent = Intent(
-                                                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                                        Uri.parse("package:${ctx.packageName}")
-                                                    )
-                                                    ctx.startActivity(intent)
-                                                }.onFailure {
-                                                    runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
-                                                }
+                                    OStatPillChip(
+                                        label = "Unlock Full /sdcard →",
+                                        selected = true,
+                                        accentColor = OStatPalette.warning(),
+                                        onClick = {
+                                            runCatching {
+                                                val intent = Intent(
+                                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                    Uri.parse("package:${ctx.packageName}")
+                                                )
+                                                ctx.startActivity(intent)
+                                            }.onFailure {
+                                                runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
                                             }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    ) {
-                                        Text("Unlock Full /sdcard →", color = Color(0xFFFAAD42), fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                                    }
+                                        }
+                                    )
                                 }
                                 if (hasAllFiles) {
-                                    val act = spaceMap?.rootPath?.startsWith("/storage/emulated/0") == true
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(99.dp))
-                                            .background(if (act) theme.accent else Color.White.copy(alpha = 0.10f))
-                                            .clickable { scanSpace("/storage/emulated/0", false) }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    ) { Text("Internal", color = if (act) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                    OStatPillChip(
+                                        label = "Internal",
+                                        selected = spaceMap?.rootPath?.startsWith("/storage/emulated/0") == true,
+                                        onClick = { scanSpace("/storage/emulated/0", false) }
+                                    )
                                 }
                                 listOf("/system" to "System", "/product" to "Product", ctx.dataDir.absolutePath to "App Data").forEach { (path, lbl) ->
-                                    val act = spaceMap?.rootPath == path
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(99.dp))
-                                            .background(if (act) theme.accent else Color.White.copy(alpha = 0.10f))
-                                            .clickable { scanSpace(path, false) }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    ) { Text(lbl, color = if (act) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                    OStatPillChip(
+                                        label = lbl,
+                                        selected = spaceMap?.rootPath == path,
+                                        onClick = { scanSpace(path, false) }
+                                    )
                                 }
                             }
 
@@ -3393,7 +3256,7 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(99.dp))
-                                            .background(Color.White.copy(alpha = 0.10f))
+                                            .background(OStatPalette.chipBg())
                                             .clickable { copyPath(rp) }
                                             .padding(horizontal = 10.dp, vertical = 5.dp)
                                     ) {
@@ -3407,8 +3270,8 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.White.copy(alpha = if (theme.isLight) 0.45f else 0.10f))
-                                        .padding(12.dp),
+                                        .background(OStatPalette.wellBg())
+                                        .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(sel.name, color = theme.textPrimary, fontSize = ui.bodySp, fontWeight = FontWeight.Bold, maxLines = 2)
@@ -3450,7 +3313,7 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(99.dp))
-                                                .background(Color.White.copy(alpha = 0.12f))
+                                                .background(OStatPalette.chipBg())
                                                 .clickable { copyPath(sel.path) }
                                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                                         ) {
@@ -3461,12 +3324,31 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                             }
 
                             val tiles = spaceMap?.rects ?: emptyList()
+                            val density = LocalDensity.current
+                            val titleLargePx = with(density) { 14.sp.toPx() }
+                            val titleSmallPx = with(density) { 11.5.sp.toPx() }
+                            val subLargePx = with(density) { 11.5.sp.toPx() }
+                            val subSmallPx = with(density) { 10.sp.toPx() }
+                            val titlePaint = remember(density) {
+                                android.graphics.Paint().apply {
+                                    color = android.graphics.Color.WHITE
+                                    isAntiAlias = true
+                                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                                }
+                            }
+                            val subPaint = remember(density) {
+                                android.graphics.Paint().apply {
+                                    color = android.graphics.Color.argb(220, 240, 246, 255)
+                                    isAntiAlias = true
+                                    typeface = android.graphics.Typeface.MONOSPACE
+                                }
+                            }
                             Canvas(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(if (ui.isTablet) 360.dp else 230.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.Black.copy(alpha = if (theme.isLight) 0.08f else 0.34f))
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(OStatPalette.wellBg())
                                     .pointerInput(tiles) {
                                         detectTapGestures { pos ->
                                             val nx = pos.x / max(1f, size.width.toFloat())
@@ -3491,35 +3373,27 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: 
                                     val isSel = selectedTile?.path == r.path && selectedTile?.bytes == r.bytes
                                     drawRoundRect(
                                         brush = Brush.linearGradient(
-                                            listOf(base.copy(alpha = if (isSel) 0.98f else 0.84f), base.copy(alpha = 0.50f)),
+                                            listOf(base.copy(alpha = if (isSel) 0.96f else 0.82f), base.copy(alpha = 0.56f)),
                                             start = Offset(rx, ry),
                                             end = Offset(rx + rw, ry + rh)
                                         ),
                                         topLeft = Offset(rx, ry),
                                         size = Size(rw, rh),
-                                        cornerRadius = CornerRadius(6f, 6f)
+                                        cornerRadius = CornerRadius(8f, 8f)
                                     )
-                                    drawRoundRect(
-                                        color = if (isSel) Color.White else Color.White.copy(alpha = 0.25f),
-                                        topLeft = Offset(rx, ry),
-                                        size = Size(rw, rh),
-                                        cornerRadius = CornerRadius(6f, 6f),
-                                        style = Stroke(if (isSel) 3f else 1f)
-                                    )
+                                    if (isSel) {
+                                        drawRoundRect(
+                                            color = Color.White,
+                                            topLeft = Offset(rx, ry),
+                                            size = Size(rw, rh),
+                                            cornerRadius = CornerRadius(8f, 8f),
+                                            style = Stroke(3f)
+                                        )
+                                    }
                                     if (rw >= 135f && rh >= 58f) {
                                         val nc = drawContext.canvas.nativeCanvas
-                                        val titlePaint = android.graphics.Paint().apply {
-                                            color = android.graphics.Color.WHITE
-                                            textSize = if (rw >= 220f) 28f else 22f
-                                            isAntiAlias = true
-                                            typeface = android.graphics.Typeface.DEFAULT_BOLD
-                                        }
-                                        val subPaint = android.graphics.Paint().apply {
-                                            color = android.graphics.Color.argb(215, 240, 246, 255)
-                                            textSize = if (rw >= 220f) 22f else 18f
-                                            isAntiAlias = true
-                                            typeface = android.graphics.Typeface.MONOSPACE
-                                        }
+                                        titlePaint.textSize = if (rw >= 220f) titleLargePx else titleSmallPx
+                                        subPaint.textSize = if (rw >= 220f) subLargePx else subSmallPx
                                         val maxChars = max(4, ((rw - 24f) / (titlePaint.textSize * 0.6f)).toInt())
                                         val labelTxt = if (r.name.length > maxChars) r.name.take(maxChars - 1) + "…" else r.name
                                         nc.drawText(labelTxt, rx + 14f, ry + titlePaint.textSize + 10f, titlePaint)
@@ -3706,30 +3580,19 @@ fun FirstFiveMinutesTriageCard(theme: GlassTheme) {
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(theme.accent)
-                    .clickable(enabled = !running) {
-                        running = true
-                        scope.launch {
-                            report = withContext(Dispatchers.IO) {
-                                AndroidPowerTelemetry.runEnrichedFirstFiveMinutes(ctx)
-                            }
-                            running = false
+            OStatActionButton(
+                label = if (running) "Running…" else if (report == null) "▶ Run 60s" else "↻ Re-run",
+                onClick = {
+                    running = true
+                    scope.launch {
+                        report = withContext(Dispatchers.IO) {
+                            AndroidPowerTelemetry.runEnrichedFirstFiveMinutes(ctx)
                         }
+                        running = false
                     }
-                    .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
-            ) {
-                Text(
-                    if (running) "Running…" else if (report == null) "▶ Run 60s" else "↻ Re-run",
-                    color = Color.White,
-                    fontSize = ui.buttonSp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+                },
+                enabled = !running
+            )
         }
 
         val checks = report?.optJSONArray("checks")
@@ -3747,25 +3610,26 @@ fun FirstFiveMinutesTriageCard(theme: GlassTheme) {
                 "10. top" to "Combined bottleneck verdict",
             )
             Spacer(Modifier.height(4.dp))
-            val cols = if (ui.isTablet) 2 else 1
+            val cols = if (ui.isExpanded) 2 else 1
+            val cs = MaterialTheme.colorScheme
             previewSteps.chunked(cols).forEach { rowPair ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     rowPair.forEach { (cmdName, desc) ->
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.05f))
-                                .padding(horizontal = 12.dp, vertical = if (ui.isTablet) 10.dp else 7.dp),
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(OStatPalette.wellBg())
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
-                                Modifier.clip(RoundedCornerShape(6.dp)).background(theme.accent.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) { Text("READY", color = theme.accent, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+                                Modifier.clip(RoundedCornerShape(8.dp)).background(cs.primaryContainer).padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) { Text("READY", color = cs.onPrimaryContainer, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)) }
                             Column(Modifier.weight(1f)) {
-                                Text(cmdName, color = theme.textPrimary, fontSize = ui.bodySp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1)
-                                Text(desc, color = theme.textSecondary, fontSize = ui.captionSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(cmdName, color = cs.onSurface, style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace), maxLines = 1)
+                                Text(desc, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -3784,19 +3648,19 @@ fun FirstFiveMinutesTriageCard(theme: GlassTheme) {
                 val scopeNote = chk.optString("scope_note", "").takeIf { it.isNotBlank() && it != "null" }
                 val isOpen = expandedStep == step
                 val badgeCol = when (status) {
-                    "CRIT" -> Color(0xFFF55C7A)
-                    "WARN" -> Color(0xFFFCBE48)
-                    "LIMITED" -> theme.textSecondary
-                    else -> Color(0xFF47D6A3)
+                    "CRIT" -> OStatPalette.critical()
+                    "WARN" -> OStatPalette.warning()
+                    "LIMITED" -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> OStatPalette.positive()
                 }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 3.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = if (isOpen) 0.09f else 0.04f))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isOpen) OStatPalette.chipBg() else OStatPalette.wellBg())
                         .clickable { expandedStep = if (isOpen) -1 else step }
-                        .padding(horizontal = 12.dp, vertical = if (ui.isTablet) 10.dp else 7.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -3866,98 +3730,67 @@ fun AndroidDiskSpeedTestSection(theme: GlassTheme) {
             ) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     volumes.forEachIndexed { idx, (lbl, _) ->
-                        val active = volIdx == idx
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
-                                .clickable { volIdx = idx }
-                                .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
-                        ) {
-                            Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
+                        OStatPillChip(
+                            label = lbl,
+                            selected = volIdx == idx,
+                            onClick = { volIdx = idx }
+                        )
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("sequential" to "Seq 1MB", "random" to "Rand 4K", "mixed" to "Mixed 70/30").forEach { (mk, ml) ->
-                        val active = mode == mk
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
-                                .clickable { mode = mk }
-                                .padding(vertical = ui.pillPadV),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(ml, color = if (active) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(64, 128, 256, 512).forEach { sz ->
-                        val active = sizeMb == sz
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(if (active) theme.accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.07f))
-                                .clickable { sizeMb = sz }
-                                .padding(vertical = ui.pillPadV),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("${sz}M", color = if (active) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (directIo) readCol.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
-                            .clickable { directIo = !directIo }
-                            .padding(horizontal = 12.dp, vertical = ui.pillPadV)
-                    ) {
-                        Text(if (directIo) "Sync ✓" else "Cached", color = if (directIo) readCol else theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (running) Color(0xFFF55C7A) else readCol)
-                        .clickable {
-                            if (running) {
-                                OStatBridge.safeDiskBenchCancel()
-                            } else {
-                                running = true
-                                val targetPath = volumes.getOrNull(volIdx)?.second ?: ctx.cacheDir.absolutePath
-                                val blk = when (mode) { "random" -> 4; "mixed" -> 64; else -> 1024 }
-                                val pollJob = scope.launch {
-                                    while (running) {
-                                        delay(120)
-                                        val pStr = withContext(Dispatchers.IO) { OStatBridge.safeDiskBenchProgressJson() }
-                                        if (pStr != null) progress = runCatching { JSONObject(pStr) }.getOrNull()
-                                    }
-                                }
-                                scope.launch {
-                                    val raw = withContext(Dispatchers.IO) {
-                                        OStatBridge.safeDiskBenchJson(targetPath, mode, sizeMb, blk, directIo)
-                                    }
-                                    pollJob.cancel()
-                                    if (raw != null) result = runCatching { JSONObject(raw) }.getOrNull()
-                                    running = false
-                                }
-                            }
-                        }
-                        .padding(vertical = if (ui.isTablet) 14.dp else 10.dp),
-                    contentAlignment = Alignment.Center
+                OStatSegmentedBar(
+                    items = listOf(0 to "Seq 1MB", 1 to "Rand 4K", 2 to "Mixed 70/30"),
+                    selectedId = when (mode) { "random" -> 1; "mixed" -> 2; else -> 0 },
+                    onSelect = { mode = when (it) { 1 -> "random"; 2 -> "mixed"; else -> "sequential" } }
+                )
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        if (running) "■ Stop Speed Test (${progress?.optDouble("pct", 0.0)?.toInt() ?: 0}%)" else "▶ Start Disk Speed Test",
-                        color = Color.White,
-                        fontSize = if (ui.isTablet) 15.sp else 13.sp,
-                        fontWeight = FontWeight.Bold
+                    listOf(64, 128, 256, 512).forEach { sz ->
+                        OStatPillChip(
+                            label = "${sz}M",
+                            selected = sizeMb == sz,
+                            onClick = { sizeMb = sz }
+                        )
+                    }
+                    OStatPillChip(
+                        label = if (directIo) "Sync ✓" else "Cached",
+                        selected = directIo,
+                        accentColor = readCol,
+                        onClick = { directIo = !directIo }
                     )
                 }
+                OStatActionButton(
+                    label = if (running) "■ Stop Speed Test (${progress?.optDouble("pct", 0.0)?.toInt() ?: 0}%)" else "▶ Start Disk Speed Test",
+                    onClick = {
+                        if (running) {
+                            OStatBridge.safeDiskBenchCancel()
+                        } else {
+                            running = true
+                            val targetPath = volumes.getOrNull(volIdx)?.second ?: ctx.cacheDir.absolutePath
+                            val blk = when (mode) { "random" -> 4; "mixed" -> 64; else -> 1024 }
+                            val pollJob = scope.launch {
+                                while (running) {
+                                    delay(120)
+                                    val pStr = withContext(Dispatchers.IO) { OStatBridge.safeDiskBenchProgressJson() }
+                                    if (pStr != null) progress = runCatching { JSONObject(pStr) }.getOrNull()
+                                }
+                            }
+                            scope.launch {
+                                val raw = withContext(Dispatchers.IO) {
+                                    OStatBridge.safeDiskBenchJson(targetPath, mode, sizeMb, blk, directIo)
+                                }
+                                pollJob.cancel()
+                                if (raw != null) result = runCatching { JSONObject(raw) }.getOrNull()
+                                running = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = if (running) OStatPalette.critical() else readCol,
+                    contentColor = Color(0xFF061A12)
+                )
             }
             val fmts = result?.optJSONArray("formats")
             if (fmts != null && fmts.length() > 0) {
@@ -4100,61 +3933,44 @@ fun AndroidUnifiedSpeedStudio(
                 else (if (isLan) "$host:$port" else (speedJson?.optString("server")?.takeIf { it.isNotBlank() } ?: "Cloudflare 4x TCP · 8s")),
                 theme
             ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0 to "🌐 Internet", 1 to "⚡ LAN / iPerf3").forEach { (idx, lbl) ->
-                        val active = testMode == idx
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(if (active) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
-                                .clickable {
-                                    testMode = idx
-                                    if (idx == 1 && host == "127.0.0.1" && !gatewayIp.isNullOrBlank()) host = gatewayIp
-                                }
-                                .padding(vertical = ui.pillPadV),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
+                OStatSegmentedBar(
+                    items = listOf(0 to "Internet", 1 to "LAN / iPerf3"),
+                    selectedId = testMode,
+                    onSelect = { idx ->
+                        testMode = idx
+                        if (idx == 1 && host == "127.0.0.1" && !gatewayIp.isNullOrBlank()) host = gatewayIp
                     }
-                }
+                )
 
                 if (isLan) {
                     Spacer(Modifier.height(4.dp))
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(if (host == "127.0.0.1") theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
-                                .clickable {
-                                    host = "127.0.0.1"
-                                    if (!serverOn) {
-                                        scope.launch {
-                                            val r = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_server_start", port.ifEmpty { "5201" }) }
-                                            serverOn = r?.let { runCatching { JSONObject(it).optBoolean("running", true) }.getOrDefault(true) } ?: true
-                                        }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OStatPillChip(
+                            label = "Self-Test (Local)",
+                            selected = host == "127.0.0.1",
+                            onClick = {
+                                host = "127.0.0.1"
+                                if (!serverOn) {
+                                    scope.launch {
+                                        val r = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_server_start", port.ifEmpty { "5201" }) }
+                                        serverOn = r?.let { runCatching { JSONObject(it).optBoolean("running", true) }.getOrDefault(true) } ?: true
                                     }
                                 }
-                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                        ) { Text("Self-Test (Local)", color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                            }
+                        )
                         if (!gatewayIp.isNullOrBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(if (host == gatewayIp) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
-                                    .clickable { host = gatewayIp }
-                                    .padding(horizontal = 11.dp, vertical = 6.dp)
-                            ) { Text("GW $gatewayIp", color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false) }
+                            OStatPillChip(
+                                label = "GW $gatewayIp",
+                                selected = host == gatewayIp,
+                                onClick = { host = gatewayIp }
+                            )
                         }
                         lanHostIps.forEach { (nm, ip) ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(if (host == ip) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
-                                    .clickable { host = ip }
-                                    .padding(horizontal = 11.dp, vertical = 6.dp)
-                            ) { Text(nm.take(16), color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                            OStatPillChip(
+                                label = nm.take(16),
+                                selected = host == ip,
+                                onClick = { host = ip }
+                            )
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -4163,110 +3979,82 @@ fun AndroidUnifiedSpeedStudio(
                             onValueChange = { host = it },
                             singleLine = true,
                             placeholder = { Text("Host / LAN IP", fontSize = ui.captionSp) },
-                            textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontSize = ui.bodySp, fontFamily = FontFamily.Monospace),
+                            textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = ui.bodySp, fontFamily = FontFamily.Monospace),
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = port,
                             onValueChange = { port = it.filter { c -> c.isDigit() }.take(5) },
                             singleLine = true,
-                            textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontSize = ui.bodySp, fontFamily = FontFamily.Monospace),
+                            textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = ui.bodySp, fontFamily = FontFamily.Monospace),
                             modifier = Modifier.width(if (ui.isTablet) 84.dp else 68.dp)
                         )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(if (serverOn) dlCol.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.10f))
-                                .clickable {
-                                    val stop = serverOn
-                                    scope.launch {
-                                        val raw = withContext(Dispatchers.IO) {
-                                            OStatBridge.safeNetAnalyzerJson(if (stop) "iperf3_server_stop" else "iperf3_server_start", port.ifEmpty { "5201" })
-                                        }
-                                        serverOn = raw?.let { runCatching { JSONObject(it).optBoolean("running", !stop) }.getOrDefault(!stop) } ?: !stop
+                        OStatPillChip(
+                            label = if (serverOn) "● Srv" else "Host Srv",
+                            selected = serverOn,
+                            accentColor = dlCol,
+                            onClick = {
+                                val stop = serverOn
+                                scope.launch {
+                                    val raw = withContext(Dispatchers.IO) {
+                                        OStatBridge.safeNetAnalyzerJson(if (stop) "iperf3_server_stop" else "iperf3_server_start", port.ifEmpty { "5201" })
                                     }
+                                    serverOn = raw?.let { runCatching { JSONObject(it).optBoolean("running", !stop) }.getOrDefault(!stop) } ?: !stop
                                 }
-                                .padding(horizontal = 12.dp, vertical = 12.dp)
-                        ) { Text(if (serverOn) "● Srv" else "Host Srv", color = if (serverOn) dlCol else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                            }
+                        )
                     }
                     if (serverOn) {
-                        Text("Peer iPerf3 Server listening on :${port.ifEmpty { "5201" }} (compatible with iperf3 -c)", color = dlCol, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace)
+                        Text("Peer iPerf3 Server listening on :${port.ifEmpty { "5201" }} (compatible with iperf3 -c)", color = dlCol, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace))
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("both" to "Both ↓↑", "download" to "-R Rev ↓", "upload" to "↑ Send").forEach { (mk, ml) ->
-                            val active = iperfMode == mk
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
-                                    .clickable { iperfMode = mk }
-                                    .padding(vertical = ui.pillPadV),
-                                contentAlignment = Alignment.Center
-                            ) { Text(ml, color = if (active) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                            OStatPillChip(label = ml, selected = iperfMode == mk, onClick = { iperfMode = mk })
                         }
                         listOf(1, 2, 4).forEach { p ->
-                            val active = parallel == p
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(if (active) theme.accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f))
-                                    .clickable { parallel = p }
-                                    .padding(horizontal = 11.dp, vertical = ui.pillPadV)
-                            ) { Text("${p}P", color = if (active) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+                            OStatPillChip(label = "${p}P", selected = parallel == p, onClick = { parallel = p })
                         }
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (isRunning) ulCol else dlCol)
-                        .clickable {
-                            if (isLan) {
-                                if (isRunningIperf) {
-                                    scope.launch(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_cancel") }
-                                } else {
-                                    isRunningIperf = true
-                                    iperfProg = null
-                                    val pollJob = scope.launch {
-                                        while (isRunningIperf) {
-                                            delay(180)
-                                            val pStr = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_progress") }
-                                            if (pStr != null) iperfProg = runCatching { JSONObject(pStr) }.getOrNull()
-                                        }
-                                    }
-                                    scope.launch {
-                                        val raw = withContext(Dispatchers.IO) {
-                                            OStatBridge.safeNetAnalyzerJson("iperf3", host.trim().ifEmpty { "127.0.0.1" }, "4|$parallel|$iperfMode", port.ifEmpty { "5201" })
-                                        }
-                                        pollJob.cancel()
-                                        if (raw != null) iperfRes = runCatching { JSONObject(raw) }.getOrNull()
-                                        isRunningIperf = false
+                OStatActionButton(
+                    label = if (isRunning) (if (isLan) "■ Stop iPerf3 (${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${iperfProg?.optString("phase", "")})" else "■ Stop Speed Test (${internetProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${internetProg?.optString("phase", "starting")})")
+                    else (if (isLan) "⚡ Start iPerf3 Speed Test" else "▶ Start Internet Speed Test"),
+                    onClick = {
+                        if (isLan) {
+                            if (isRunningIperf) {
+                                scope.launch(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_cancel") }
+                            } else {
+                                isRunningIperf = true
+                                iperfProg = null
+                                val pollJob = scope.launch {
+                                    while (isRunningIperf) {
+                                        delay(180)
+                                        val pStr = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_progress") }
+                                        if (pStr != null) iperfProg = runCatching { JSONObject(pStr) }.getOrNull()
                                     }
                                 }
-                            } else {
-                                if (isRunningInternet) {
-                                    scope.launch(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("speed_cancel") }
-                                } else {
-                                    onRunInternet()
+                                scope.launch {
+                                    val raw = withContext(Dispatchers.IO) {
+                                        OStatBridge.safeNetAnalyzerJson("iperf3", host.trim().ifEmpty { "127.0.0.1" }, "4|$parallel|$iperfMode", port.ifEmpty { "5201" })
+                                    }
+                                    pollJob.cancel()
+                                    if (raw != null) iperfRes = runCatching { JSONObject(raw) }.getOrNull()
+                                    isRunningIperf = false
                                 }
                             }
+                        } else {
+                            if (isRunningInternet) {
+                                scope.launch(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("speed_cancel") }
+                            } else {
+                                onRunInternet()
+                            }
                         }
-                        .padding(vertical = if (ui.isTablet) 14.dp else 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        if (isRunning) (if (isLan) "■ Stop iPerf3 (${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${iperfProg?.optString("phase", "")})" else "■ Stop Speed Test (${internetProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${internetProg?.optString("phase", "starting")})")
-                        else (if (isLan) "⚡ Start iPerf3 Speed Test" else "▶ Start Internet Speed Test"),
-                        color = Color.White,
-                        fontSize = if (ui.isTablet) 15.sp else 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = if (isRunning) OStatPalette.critical() else dlCol,
+                    contentColor = if (isRunning) Color.White else Color(0xFF061A12)
+                )
                 if (activeError != null) {
                     Text(activeError, color = Color(0xFFFAAD42), fontSize = ui.captionSp)
                 }
@@ -4342,12 +4130,13 @@ fun SpeedThroughputChartCard(
         theme
     ) {
         val mx = max(10.0, peak * 1.18)
+        val gridCol = MaterialTheme.colorScheme.outlineVariant
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (ui.isTablet) 148.dp else 92.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color.Black.copy(alpha = if (theme.isLight) 0.05f else 0.25f)),
+                .height(if (ui.isTablet) 152.dp else 96.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(OStatPalette.wellBg()),
             contentAlignment = Alignment.Center
         ) {
             if (samples.size >= 2) {
@@ -4356,7 +4145,7 @@ fun SpeedThroughputChartCard(
                     val h = size.height
                     for (g in 1..3) {
                         val gy = h * g / 4f
-                        drawLine(Color.White.copy(alpha = 0.08f), Offset(0f, gy), Offset(w, gy), strokeWidth = 1f)
+                        drawLine(gridCol, Offset(0f, gy), Offset(w, gy), strokeWidth = 1f)
                     }
                     val stepX = w / (samples.size - 1).toFloat()
                     val area = Path()
@@ -4489,27 +4278,16 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
                 Text(msg, color = Color(0xFFFAAD42), fontSize = 10.sp)
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val labels = if (isUsageMode) {
-                listOf(0 to "Activity", 1 to "Size", 2 to "State", 3 to "FG Time")
-            } else {
-                listOf(0 to "CPU %", 1 to "Size", 2 to "Threads", 3 to "Time")
-            }
-            labels.forEach { (idx, lbl) ->
-                val active = sortIdx == idx
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
-                        .clickable { sortIdx = idx }
-                        .padding(vertical = ui.pillPadV),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(lbl, color = if (active) Color.White else theme.textSecondary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
-            }
+        val labels = if (isUsageMode) {
+            listOf(0 to "Activity", 1 to "Size", 2 to "State", 3 to "FG Time")
+        } else {
+            listOf(0 to "CPU %", 1 to "Size", 2 to "Threads", 3 to "Time")
         }
+        OStatSegmentedBar(
+            items = labels,
+            selectedId = sortIdx,
+            onSelect = { sortIdx = it }
+        )
         if (sorted.isEmpty()) {
             Text(
                 "Process table reflects processes visible to the app sandbox.",
@@ -4697,8 +4475,8 @@ fun AndroidMemorySection(t: MobileTelemetry, theme: GlassTheme) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(if (ui.isTablet) 18.dp else 14.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.10f))
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(OStatPalette.wellBg())
                 ) {
                     var x = 2f
                     val usable = max(10f, size.width - 4f)
@@ -4734,10 +4512,10 @@ fun AndroidMemorySection(t: MobileTelemetry, theme: GlassTheme) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (ui.isTablet) 128.dp else 74.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black.copy(alpha = if (theme.isLight) 0.06f else 0.28f))
-                        .padding(8.dp)
+                        .height(if (ui.isTablet) 136.dp else 78.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(OStatPalette.wellBg())
+                        .padding(10.dp)
                 ) {
                     val bars = 48
                     val slot = size.width / bars
@@ -4778,7 +4556,7 @@ fun AndroidMemorySection(t: MobileTelemetry, theme: GlassTheme) {
                             .fillMaxWidth()
                             .height(if (ui.isTablet) 14.dp else 10.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.10f))
+                            .background(OStatPalette.wellBg())
                     ) {
                         val fillW = max(4f, (swapPct / 100.0).toFloat() * size.width)
                         drawRoundRect(
@@ -4898,7 +4676,7 @@ fun AndroidMemorySection(t: MobileTelemetry, theme: GlassTheme) {
                                     .fillMaxWidth()
                                     .height(if (ui.isTablet) 7.dp else 5.dp)
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.White.copy(alpha = if (theme.isLight) 0.25f else 0.08f))
+                                    .background(OStatPalette.wellBg())
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -4938,46 +4716,36 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
                 fontSize = ui.bodySp,
             )
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (running) Color(0xFFEB4D6B) else theme.accent)
-                    .clickable {
-                        if (running) {
-                            OStatBridge.safeSysBenchCancel()
-                        } else {
-                            running = true
-                            scope.launch {
-                                val pollJob = launch {
-                                    while (running) {
-                                        val pStr = withContext(Dispatchers.IO) { OStatBridge.safeSysBenchProgressJson() }
-                                        if (!pStr.isNullOrBlank()) {
-                                            runCatching { JSONObject(pStr) }.getOrNull()?.let { progress = it }
-                                        }
-                                        delay(140)
+            OStatActionButton(
+                label = if (running) "■ Stop Benchmark" else if (result == null) "▶ Run Compute Benchmark" else "▶ Re-Run Compute Benchmark",
+                onClick = {
+                    if (running) {
+                        OStatBridge.safeSysBenchCancel()
+                    } else {
+                        running = true
+                        scope.launch {
+                            val pollJob = launch {
+                                while (running) {
+                                    val pStr = withContext(Dispatchers.IO) { OStatBridge.safeSysBenchProgressJson() }
+                                    if (!pStr.isNullOrBlank()) {
+                                        runCatching { JSONObject(pStr) }.getOrNull()?.let { progress = it }
                                     }
+                                    delay(140)
                                 }
-                                val raw = withContext(Dispatchers.IO) { OStatBridge.safeSysBenchJson() }
-                                running = false
-                                pollJob.cancel()
-                                if (!raw.isNullOrBlank()) {
-                                    runCatching { JSONObject(raw) }.getOrNull()?.let { result = it }
-                                }
+                            }
+                            val raw = withContext(Dispatchers.IO) { OStatBridge.safeSysBenchJson() }
+                            running = false
+                            pollJob.cancel()
+                            if (!raw.isNullOrBlank()) {
+                                runCatching { JSONObject(raw) }.getOrNull()?.let { result = it }
                             }
                         }
                     }
-                    .padding(vertical = if (ui.isTablet) 14.dp else 11.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    if (running) "■ Stop Benchmark" else if (result == null) "▶ Run Compute Benchmark" else "▶ Re-Run Compute Benchmark",
-                    color = Color.White,
-                    fontSize = if (ui.isTablet) 15.sp else 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                )
-            }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = if (running) OStatPalette.critical() else MaterialTheme.colorScheme.primary,
+                contentColor = if (running) Color.White else MaterialTheme.colorScheme.onPrimary
+            )
 
             if (running) {
                 val pct = (progress?.optDouble("pct", 5.0) ?: 5.0).toFloat().coerceIn(2f, 100f)
@@ -4989,7 +4757,7 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
                     }
                     Box(
                         Modifier.fillMaxWidth().height(if (ui.isTablet) 9.dp else 6.dp).clip(RoundedCornerShape(4.dp))
-                            .background(Color.White.copy(alpha = 0.10f))
+                            .background(OStatPalette.wellBg())
                     ) {
                         Box(
                             Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().clip(RoundedCornerShape(4.dp))
@@ -5059,7 +4827,7 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
                                 Text(lbl, color = if (lbl == "This Run") theme.textPrimary else theme.textSecondary, fontSize = ui.bodySp)
                                 Text("$valScore", color = tint, fontSize = ui.valueSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                             }
-                            Box(Modifier.fillMaxWidth().height(if (ui.isTablet) 7.dp else 4.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.08f))) {
+                            Box(Modifier.fillMaxWidth().height(if (ui.isTablet) 7.dp else 4.dp).clip(RoundedCornerShape(3.dp)).background(OStatPalette.wellBg())) {
                                 Box(Modifier.fillMaxWidth((valScore.toFloat() / maxTier.toFloat()).coerceIn(0.03f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(tint))
                             }
                         }
@@ -5094,7 +4862,7 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
                                         fontFamily = FontFamily.Monospace
                                     )
                                 }
-                                Box(Modifier.fillMaxWidth().height(if (ui.isTablet) 6.dp else 4.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.08f))) {
+                                Box(Modifier.fillMaxWidth().height(if (ui.isTablet) 6.dp else 4.dp).clip(RoundedCornerShape(3.dp)).background(OStatPalette.wellBg())) {
                                     Box(Modifier.fillMaxWidth((stScore.toFloat() / maxS.toFloat()).coerceIn(0.03f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(tint))
                                 }
                             }
@@ -5109,16 +4877,16 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
 @Composable
 private fun SysBenchTile(label: String, score: String, detail: String, tint: Color, theme: GlassTheme, modifier: Modifier = Modifier) {
     val ui = rememberUiTokens()
+    val cs = MaterialTheme.colorScheme
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = if (theme.isLight) 0.45f else 0.06f))
-            .border(1.dp, tint.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
-            .padding(if (ui.isTablet) 14.dp else 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(OStatPalette.wellBg())
+            .padding(if (ui.isTablet) 18.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(label, color = tint, fontSize = if (ui.isTablet) 11.5.sp else 9.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-        Text(score, color = theme.textPrimary, fontSize = if (ui.isTablet) 30.sp else 20.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1)
-        Text(detail, color = theme.textSecondary, fontSize = if (ui.isTablet) 12.sp else 9.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = tint, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+        Text(score, color = cs.onSurface, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace), maxLines = 1)
+        Text(detail, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
