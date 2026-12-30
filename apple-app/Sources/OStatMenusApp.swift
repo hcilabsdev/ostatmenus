@@ -499,11 +499,16 @@ struct RootShellView: View {
                     }
                 } label: {
                     Label(engine.isSpatialBarOpen ? "Hide Bar" : "Float Bar", systemImage: "menubar.rectangle")
-                        .font(.system(size: 13, weight: .semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 38)
+                        .background(
+                            Capsule().fill(engine.isSpatialBarOpen ? engine.theme.accent : Color.black.opacity(0.26))
+                        )
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
                 .help("Toggle the floating spatial status bar")
 
                 Button {
@@ -513,15 +518,20 @@ struct RootShellView: View {
                     dismissWindow(id: "main-dashboard")
                 } label: {
                     Label("Bar Only", systemImage: "arrow.down.right.and.arrow.up.left")
-                        .font(.system(size: 13, weight: .semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 38)
+                        .background(
+                            Capsule().fill(Color.black.opacity(0.26))
+                        )
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(engine.theme.accent)
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
                 .help("Switch to floating status bar only")
 
                 RangePillBar(engine: engine)
+                    .frame(maxWidth: 280)
             }
             .padding(.horizontal, 26)
             .padding(.top, 20)
@@ -542,7 +552,7 @@ struct RootShellView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 18)
+            .padding(.bottom, 34)
         }
         .glassBackgroundEffect()
         .ornament(attachmentAnchor: .scene(.bottom)) {

@@ -399,16 +399,10 @@ struct RangePillBar: View {
     @ObservedObject var engine: OStatEngine
 
     var body: some View {
-        #if os(tvOS) || os(visionOS)
         #if os(tvOS)
         let fontSize: CGFloat = 19
         let hPad: CGFloat = 20
         let vPad: CGFloat = 10
-        #else
-        let fontSize: CGFloat = 13
-        let hPad: CGFloat = 12
-        let vPad: CGFloat = 7
-        #endif
         HStack(spacing: 8) {
             ForEach(HistoryWindow.allCases) { r in
                 let active = engine.selectedRange == r
@@ -1073,7 +1067,8 @@ struct ModuleDetailView: View {
                             Text(ins?.findings.first?.title ?? "All subsystems balanced")
                                 .font(.system(size: wsp(16), weight: .medium))
                                 .foregroundStyle(engine.theme.secondaryText)
-                                .lineLimit(1)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
                             Text("10-Step Triage →")
                                 .font(.system(size: wsp(15), weight: .bold))
                                 .foregroundStyle(engine.theme.accent)
