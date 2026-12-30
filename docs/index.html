@@ -16,7 +16,8 @@
   <meta name="twitter:image" content="https://openstatmenus.org/assets/screenshots/macos_studio.jpg" />
   <link rel="canonical" href="https://openstatmenus.org/" />
   <link rel="alternate" type="text/markdown" href="llms.txt" title="LLM-readable summary" />
-  <meta name="theme-color" content="#0a0e1a" />
+  <meta name="theme-color" content="#0d1118" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f3f6fb" media="(prefers-color-scheme: light)" />
   <link rel="icon" type="image/png" href="assets/ostatmenus-256.png" />
   <script type="application/ld+json">
   {
@@ -103,49 +104,109 @@
   </script>
   <style>
     :root {
-      --bg: #070a13;
-      --bg-elev: rgba(16, 22, 38, 0.72);
-      --glass: rgba(255, 255, 255, 0.045);
-      --glass-strong: rgba(255, 255, 255, 0.075);
-      --border: rgba(255, 255, 255, 0.11);
-      --border-hi: rgba(125, 168, 255, 0.42);
-      --text: #f3f6ff;
-      --muted: #9aa7c4;
-      --dim: #6e7c9c;
-      --blue: #6094ff;
-      --pink: #f4669a;
-      --emerald: #34d399;
-      --amber: #fbbf24;
-      --purple: #a78bfa;
-      --radius: 18px;
-      --radius-sm: 12px;
+      color-scheme: dark light;
+      --bg: #0d1118;
+      --bg-surface: #151b26;
+      --bg-well: #10151f;
+      --bg-chip: #1e2636;
+      --header-bg: rgba(13, 17, 24, 0.84);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-hi: rgba(122, 162, 247, 0.48);
+      --text: #f2f5fa;
+      --muted: #a2aec4;
+      --dim: #7f8da6;
+      --accent: #7aa2f7;
+      --accent-strong: #2557d6;
+      --accent-strong-hover: #1d48b8;
+      --pink: #e57ca3;
+      --emerald: #4fd1a5;
+      --amber: #eab85e;
+      --code-text: #d3e1ff;
+      --shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.28);
+      --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.42);
+      --radius: 20px;
+      --radius-sm: 14px;
       --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
-      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f3f6fb;
+        --bg-surface: #ffffff;
+        --bg-well: #eef2f8;
+        --bg-chip: #e4ebf6;
+        --header-bg: rgba(243, 246, 251, 0.86);
+        --border: rgba(21, 27, 38, 0.09);
+        --border-hi: rgba(37, 87, 214, 0.42);
+        --text: #151b26;
+        --muted: #4b5870;
+        --dim: #5f6d85;
+        --accent: #2557d6;
+        --accent-strong: #1e4bc2;
+        --accent-strong-hover: #173ca0;
+        --pink: #c24174;
+        --emerald: #137a55;
+        --amber: #9a5d04;
+        --code-text: #1c366b;
+        --shadow-sm: 0 2px 10px rgba(21, 27, 38, 0.06);
+        --shadow-lg: 0 14px 36px rgba(21, 27, 38, 0.08);
+      }
     }
 
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
+    html {
+      scroll-behavior: smooth;
+      scrollbar-color: var(--bg-chip) var(--bg);
+      scrollbar-width: thin;
+    }
     body {
       margin: 0;
       font-family: var(--sans);
       background: var(--bg);
       color: var(--text);
-      line-height: 1.55;
+      line-height: 1.6;
       -webkit-font-smoothing: antialiased;
       overflow-x: hidden;
-      background-image:
-        radial-gradient(900px 520px at 14% -8%, rgba(96, 148, 255, 0.22), transparent 62%),
-        radial-gradient(760px 480px at 86% 2%, rgba(244, 102, 154, 0.16), transparent 60%),
-        radial-gradient(640px 440px at 50% 45%, rgba(167, 139, 250, 0.07), transparent 65%);
+      font-variant-numeric: tabular-nums;
+      caret-color: var(--accent);
     }
 
-    a { color: inherit; text-decoration: none; }
+    ::selection {
+      background: rgba(122, 162, 247, 0.28);
+      color: var(--text);
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+      text-underline-offset: 3px;
+    }
     code { font-family: var(--mono); }
 
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+      border-radius: 6px;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 8px;
+      z-index: 100;
+      padding: 10px 16px;
+      border-radius: 10px;
+      background: var(--accent-strong);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .skip-link:focus { left: 12px; }
+
     .wrap {
-      max-width: 1140px;
+      max-width: 1120px;
       margin: 0 auto;
-      padding: 0 22px;
+      padding: 0 24px;
     }
 
     /* Top Nav */
@@ -153,16 +214,16 @@
       position: sticky;
       top: 0;
       z-index: 40;
-      backdrop-filter: blur(20px) saturate(160%);
-      -webkit-backdrop-filter: blur(20px) saturate(160%);
-      background: rgba(7, 10, 19, 0.72);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      background: var(--header-bg);
+      border-bottom: 1px solid var(--border);
     }
     .nav {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 64px;
+      min-height: 68px;
       gap: 16px;
     }
     .brand {
@@ -172,90 +233,71 @@
       font-weight: 700;
       font-size: 1.04rem;
       letter-spacing: -0.015em;
+      min-height: 44px;
     }
     .brand img {
       width: 30px;
       height: 30px;
-      border-radius: 7px;
-      box-shadow: 0 4px 14px rgba(96, 148, 255, 0.35);
+      border-radius: 8px;
+      box-shadow: var(--shadow-sm);
     }
     .nav-links {
       display: flex;
       align-items: center;
-      gap: 22px;
-      font-size: 0.9rem;
+      gap: 8px;
+      font-size: 0.92rem;
       color: var(--muted);
     }
-    .nav-links a:hover { color: var(--text); }
-    .nav-cta {
+    .nav-links a {
       display: inline-flex;
       align-items: center;
+      min-height: 44px;
+      padding: 0 11px;
+      border-radius: 10px;
+      transition: color 0.15s ease, background 0.15s ease;
+    }
+    .nav-links a:hover {
+      color: var(--text);
+      background: var(--bg-chip);
+    }
+    .nav-cta {
       gap: 8px;
-      padding: 8px 14px;
-      border-radius: 999px;
-      background: var(--glass-strong);
+      padding: 0 16px !important;
+      border-radius: 999px !important;
+      background: var(--bg-surface);
       border: 1px solid var(--border);
       color: var(--text) !important;
       font-weight: 600;
-      font-size: 0.86rem;
-      transition: border-color 0.15s, background 0.15s;
+      font-size: 0.88rem;
     }
     .nav-cta:hover {
       border-color: var(--border-hi);
-      background: rgba(96, 148, 255, 0.16);
+      background: var(--bg-chip) !important;
     }
 
     /* Hero */
     .hero {
-      padding: 68px 0 44px;
+      padding: 76px 0 48px;
       text-align: center;
     }
-    .pill-row {
-      display: inline-flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 8px;
-      margin-bottom: 20px;
-    }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 5px 12px;
-      border-radius: 999px;
-      font-size: 0.78rem;
-      font-weight: 600;
-      letter-spacing: 0.01em;
-      background: var(--glass);
-      border: 1px solid var(--border);
-      color: var(--muted);
-    }
-    .pill .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--emerald);
-      box-shadow: 0 0 10px var(--emerald);
-    }
     h1 {
-      margin: 0 auto 16px;
-      max-width: 820px;
-      font-size: clamp(2.15rem, 4.8vw, 3.55rem);
+      margin: 0 auto 18px;
+      max-width: 780px;
+      font-size: clamp(2.25rem, 4.6vw, 3.6rem);
       line-height: 1.08;
       letter-spacing: -0.035em;
       font-weight: 800;
+      text-wrap: balance;
     }
-    .grad {
-      background: linear-gradient(110deg, #8bb4ff 0%, #c084fc 48%, #f4669a 100%);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
+    .accent-word {
+      color: var(--accent);
     }
     .subtitle {
-      margin: 0 auto 30px;
-      max-width: 680px;
-      font-size: clamp(1.02rem, 1.7vw, 1.16rem);
+      margin: 0 auto 32px;
+      max-width: 66ch;
+      font-size: clamp(1.04rem, 1.6vw, 1.18rem);
       color: var(--muted);
+      text-wrap: pretty;
     }
 
     /* Primary OS-aware CTA bar */
@@ -264,36 +306,39 @@
       flex-wrap: wrap;
       justify-content: center;
       gap: 12px;
-      margin-bottom: 18px;
+      margin-bottom: 20px;
     }
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 10px;
-      padding: 13px 22px;
-      border-radius: 13px;
-      font-weight: 650;
+      min-height: 48px;
+      padding: 12px 22px;
+      border-radius: 14px;
+      font-weight: 600;
       font-size: 0.96rem;
       border: 1px solid var(--border);
-      background: var(--glass-strong);
+      background: var(--bg-surface);
       color: var(--text);
       cursor: pointer;
-      transition: transform 0.12s ease, border-color 0.15s, background 0.15s, box-shadow 0.15s;
+      transition: transform 0.14s ease, border-color 0.15s ease, background 0.15s ease;
     }
     .btn:hover {
       transform: translateY(-1px);
       border-color: var(--border-hi);
-      background: rgba(255, 255, 255, 0.1);
+      background: var(--bg-chip);
     }
     .btn-primary {
-      background: linear-gradient(135deg, #4b83ff 0%, #7c5cff 55%, #d94c86 100%);
-      border-color: rgba(255, 255, 255, 0.22);
-      box-shadow: 0 10px 30px rgba(96, 148, 255, 0.28);
+      background: var(--accent-strong);
+      border-color: transparent;
+      color: #ffffff;
+      box-shadow: var(--shadow-sm);
     }
     .btn-primary:hover {
-      box-shadow: 0 14px 36px rgba(96, 148, 255, 0.42);
-      background: linear-gradient(135deg, #5a8eff 0%, #8b6cff 55%, #e65892 100%);
+      background: var(--accent-strong-hover);
+      border-color: transparent;
+      color: #ffffff;
     }
     .btn svg { width: 19px; height: 19px; flex-shrink: 0; }
 
@@ -302,46 +347,63 @@
       align-items: center;
       gap: 10px;
       max-width: 100%;
-      padding: 9px 12px 9px 16px;
-      border-radius: 12px;
-      background: rgba(11, 16, 29, 0.88);
+      padding: 6px 8px 6px 16px;
+      border-radius: 14px;
+      background: var(--bg-surface);
       border: 1px solid var(--border);
       font-family: var(--mono);
-      font-size: 0.84rem;
-      color: #cfe0ff;
-      margin-bottom: 10px;
+      font-size: 0.86rem;
+      color: var(--code-text);
+      margin-bottom: 14px;
     }
     .hero-cmd-wrap code {
       overflow-x: auto;
       white-space: nowrap;
     }
     .copy-btn {
-      padding: 5px 10px;
-      border-radius: 8px;
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 10px;
       border: 1px solid var(--border);
-      background: var(--glass);
-      color: var(--muted);
+      background: var(--bg-chip);
+      color: var(--text);
       font-family: var(--sans);
-      font-size: 0.76rem;
+      font-size: 0.8rem;
       font-weight: 600;
       cursor: pointer;
       flex-shrink: 0;
-      transition: color 0.15s, border-color 0.15s;
+      transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
     }
-    .copy-btn:hover { color: var(--text); border-color: var(--border-hi); }
-    .copy-btn.copied { color: var(--emerald); border-color: rgba(52, 211, 153, 0.5); }
+    .copy-btn:hover { border-color: var(--border-hi); }
+    .copy-btn.copied { color: var(--emerald); border-color: var(--emerald); }
 
     .hero-meta {
-      font-size: 0.83rem;
-      color: var(--dim);
-      margin-top: 6px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 8px 16px;
+      font-size: 0.88rem;
+      color: var(--muted);
+      margin-top: 8px;
     }
-    .hero-meta a { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
-    .hero-meta a:hover { color: var(--text); }
+    .hero-meta a {
+      color: var(--text);
+      text-decoration: underline;
+    }
+    .status-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--emerald);
+      margin-right: 6px;
+      vertical-align: middle;
+    }
 
     /* Showcase Gallery */
     .section {
-      padding: 46px 0;
+      padding: 56px 0;
     }
     .section-head {
       display: flex;
@@ -349,59 +411,62 @@
       align-items: flex-end;
       justify-content: space-between;
       gap: 12px;
-      margin-bottom: 22px;
+      margin-bottom: 24px;
     }
     .section-head h2 {
       margin: 0;
-      font-size: clamp(1.45rem, 2.6vw, 2rem);
+      font-size: clamp(1.55rem, 2.6vw, 2.1rem);
       letter-spacing: -0.025em;
+      text-wrap: balance;
     }
     .section-head p {
-      margin: 4px 0 0;
+      margin: 6px 0 0;
+      max-width: 68ch;
       color: var(--muted);
-      font-size: 0.95rem;
+      font-size: 0.98rem;
     }
 
     .tabs {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
-      margin-bottom: 18px;
+      margin-bottom: 20px;
     }
     .tab {
-      padding: 8px 14px;
+      min-height: 44px;
+      padding: 8px 13px;
       border-radius: 999px;
       border: 1px solid var(--border);
-      background: var(--glass);
+      background: var(--bg-surface);
       color: var(--muted);
       font-size: 0.85rem;
       font-weight: 600;
       cursor: pointer;
-      transition: all 0.15s;
+      white-space: nowrap;
+      transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
     }
-    .tab:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.22); }
+    .tab:hover { color: var(--text); border-color: var(--border-hi); }
     .tab.active {
-      background: rgba(96, 148, 255, 0.18);
-      border-color: var(--border-hi);
-      color: var(--text);
+      background: var(--accent-strong);
+      border-color: transparent;
+      color: #ffffff;
     }
 
     .stage {
-      border-radius: 22px;
-      background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02));
+      border-radius: 24px;
+      background: var(--bg-surface);
       border: 1px solid var(--border);
-      padding: 18px;
-      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
-      backdrop-filter: blur(18px);
+      padding: 22px;
+      box-shadow: var(--shadow-lg);
     }
     .stage-grid {
       display: grid;
       grid-template-columns: 1fr;
-      gap: 14px;
+      gap: 18px;
       align-items: center;
     }
     .stage-grid.dual {
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     }
     .shot {
       margin: 0;
@@ -413,41 +478,40 @@
       width: auto;
       height: auto;
       border-radius: 14px;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
       display: inline-block;
       object-fit: contain;
     }
     .shot figcaption {
-      margin-top: 10px;
-      font-size: 0.86rem;
+      margin-top: 12px;
+      font-size: 0.9rem;
       color: var(--muted);
     }
 
     /* Download Cards */
     .dl-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
-      gap: 16px;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 20px;
     }
     .card {
       position: relative;
       display: flex;
       flex-direction: column;
-      gap: 14px;
-      padding: 22px;
+      gap: 16px;
+      padding: 24px;
       border-radius: var(--radius);
-      background: var(--bg-elev);
+      background: var(--bg-surface);
       border: 1px solid var(--border);
-      backdrop-filter: blur(16px);
-      transition: border-color 0.15s, transform 0.15s;
+      box-shadow: var(--shadow-sm);
+      transition: border-color 0.15s ease;
     }
     .card:hover {
-      border-color: rgba(255, 255, 255, 0.22);
+      border-color: var(--border-hi);
     }
     .card.os-match {
       border-color: var(--border-hi);
-      box-shadow: 0 0 0 1px rgba(96, 148, 255, 0.22), 0 18px 46px rgba(96, 148, 255, 0.14);
     }
     .card-top {
       display: flex;
@@ -458,18 +522,17 @@
     .card-title {
       display: flex;
       align-items: center;
-      gap: 11px;
+      gap: 12px;
     }
     .os-icon {
-      width: 40px;
-      height: 40px;
-      border-radius: 11px;
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      background: rgba(96, 148, 255, 0.12);
-      border: 1px solid rgba(96, 148, 255, 0.25);
-      color: #a9c6ff;
+      background: var(--bg-well);
+      color: var(--accent);
       flex-shrink: 0;
     }
     .os-icon svg { width: 21px; height: 21px; }
@@ -479,30 +542,23 @@
       letter-spacing: -0.015em;
     }
     .card-sub {
-      font-size: 0.8rem;
+      font-size: 0.84rem;
       color: var(--muted);
     }
     .badge {
-      padding: 3px 9px;
+      padding: 4px 10px;
       border-radius: 999px;
-      font-size: 0.72rem;
+      font-size: 0.76rem;
       font-weight: 700;
-      letter-spacing: 0.02em;
+      letter-spacing: 0.01em;
       white-space: nowrap;
+      background: var(--bg-well);
     }
-    .badge-live {
-      background: rgba(52, 211, 153, 0.14);
-      color: var(--emerald);
-      border: 1px solid rgba(52, 211, 153, 0.32);
-    }
-    .badge-review {
-      background: rgba(251, 191, 36, 0.13);
-      color: var(--amber);
-      border: 1px solid rgba(251, 191, 36, 0.32);
-    }
+    .badge-live { color: var(--emerald); }
+    .badge-review { color: var(--amber); }
     .card p {
       margin: 0;
-      font-size: 0.89rem;
+      font-size: 0.92rem;
       color: var(--muted);
     }
     .dl-links {
@@ -514,22 +570,26 @@
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      padding: 9px 13px;
-      border-radius: 10px;
-      font-size: 0.84rem;
+      min-height: 40px;
+      padding: 8px 14px;
+      border-radius: 11px;
+      font-size: 0.86rem;
       font-weight: 600;
-      background: rgba(255, 255, 255, 0.07);
+      background: var(--bg-chip);
       border: 1px solid var(--border);
       color: var(--text);
-      transition: background 0.15s, border-color 0.15s;
+      transition: background 0.15s ease, border-color 0.15s ease;
     }
     .dl-btn:hover {
-      background: rgba(96, 148, 255, 0.18);
       border-color: var(--border-hi);
     }
     .dl-btn.primary {
-      background: rgba(96, 148, 255, 0.22);
-      border-color: rgba(96, 148, 255, 0.45);
+      background: var(--accent-strong);
+      border-color: transparent;
+      color: #ffffff;
+    }
+    .dl-btn.primary:hover {
+      background: var(--accent-strong-hover);
     }
     .dl-btn svg { width: 15px; height: 15px; }
 
@@ -537,14 +597,13 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      background: rgba(5, 8, 16, 0.85);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      gap: 10px;
+      padding: 8px 10px 8px 12px;
+      border-radius: 12px;
+      background: var(--bg-well);
       font-family: var(--mono);
-      font-size: 0.77rem;
-      color: #c8daff;
+      font-size: 0.8rem;
+      color: var(--code-text);
       margin-top: auto;
     }
     .cmd-box code {
@@ -555,79 +614,88 @@
     /* Feature Grid */
     .feat-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
-      gap: 14px;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 18px;
     }
     .feat {
-      padding: 18px 20px;
-      border-radius: var(--radius-sm);
-      background: var(--glass);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 22px 24px;
+      border-radius: var(--radius);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
     }
-    .feat h4 {
-      margin: 0 0 6px;
-      font-size: 0.98rem;
+    .feat h3 {
+      margin: 0 0 8px;
+      font-size: 1.04rem;
       color: var(--text);
     }
     .feat p {
       margin: 0;
-      font-size: 0.86rem;
+      font-size: 0.92rem;
       color: var(--muted);
     }
 
     /* Editions & Privacy Banner */
     .split {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      gap: 16px;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 20px;
     }
     .callout {
-      padding: 22px 24px;
+      padding: 26px 28px;
       border-radius: var(--radius);
-      background: linear-gradient(145deg, rgba(96, 148, 255, 0.08), rgba(244, 102, 154, 0.05));
+      background: var(--bg-surface);
       border: 1px solid var(--border);
     }
-    .callout h3 { margin: 0 0 8px; font-size: 1.08rem; }
-    .callout p { margin: 0 0 12px; color: var(--muted); font-size: 0.9rem; }
-    .callout ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 0.87rem; }
-    .callout li { margin-bottom: 5px; }
+    .callout h2 { margin: 0 0 10px; font-size: 1.2rem; }
+    .callout p { margin: 0 0 14px; color: var(--muted); font-size: 0.94rem; }
+    .callout ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 0.92rem; }
+    .callout li { margin-bottom: 7px; }
 
     footer {
-      margin-top: 40px;
-      padding: 32px 0 46px;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      margin-top: 48px;
+      padding: 36px 0 52px;
+      border-top: 1px solid var(--border);
       color: var(--dim);
-      font-size: 0.85rem;
+      font-size: 0.88rem;
     }
     .foot-row {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
-      gap: 14px;
+      gap: 16px;
     }
     .foot-links {
       display: flex;
       flex-wrap: wrap;
       gap: 18px;
     }
-    .foot-links a:hover { color: var(--text); }
+    .foot-links a:hover { color: var(--text); text-decoration: underline; }
 
     @media (max-width: 680px) {
       .nav-links .hide-sm { display: none; }
-      .hero { padding: 44px 0 28px; }
-      .stage { padding: 12px; }
+      .hero { padding: 48px 0 32px; }
+      .section { padding: 40px 0; }
+      .stage { padding: 14px; }
+      .wrap { padding: 0 16px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .btn, .tab, .dl-btn, .copy-btn, .card { transition: none; }
+      .btn:hover { transform: none; }
     }
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
   <header>
     <div class="wrap nav">
-      <a class="brand" href="#top">
-        <img src="assets/ostatmenus-256.png" alt="OpenStatMenus icon" />
+      <a class="brand" href="#main-content">
+        <img src="assets/ostatmenus-256.png" alt="OpenStatMenus icon" width="30" height="30" />
         <span>OpenStatMenus</span>
       </a>
-      <nav class="nav-links">
+      <nav class="nav-links" aria-label="Primary navigation">
         <a class="hide-sm" href="#downloads">Downloads</a>
         <a class="hide-sm" href="#showcase">Showcase</a>
         <a class="hide-sm" href="#features">Features</a>
@@ -640,20 +708,13 @@
     </div>
   </header>
 
-  <main id="top">
+  <main id="main-content">
     <!-- Hero -->
     <section class="hero">
       <div class="wrap">
-        <div class="pill-row">
-          <span class="pill"><span class="dot"></span> v0.3.2 · Apple Developer ID Notarized</span>
-          <span class="pill">Apache 2.0 · 100% Free</span>
-          <span class="pill">Pure Rust · Zero Tracking</span>
-          <span class="pill">Built-in MCP Server &amp; Agent Skills</span>
-        </div>
-
-        <h1>One <span class="grad">pure-Rust</span> system monitor for every screen you own.</h1>
+        <h1>One <span class="accent-word">pure-Rust</span> system monitor for every screen you own.</h1>
         <p class="subtitle">
-          Native Liquid Glass interfaces on macOS, Windows 11, Linux/GNOME, iOS, iPadOS, visionOS, tvOS, watchOS, Android, Wear OS, and a 24-bit terminal TUI — plus a zero-dependency MCP server for AI agents.
+          Native interfaces on macOS, Windows 11, Linux/GNOME, iOS, iPadOS, visionOS, tvOS, watchOS, Android, Wear OS, and a 24-bit terminal TUI, backed by a zero-dependency MCP server for AI agents.
         </p>
 
         <div class="hero-actions" id="hero-actions">
@@ -667,13 +728,14 @@
 
         <div class="hero-cmd-wrap">
           <code id="hero-cmd">brew install --cask hcilabsdev/ostatmenus/openstatmenus</code>
-          <button class="copy-btn" data-copy-target="hero-cmd">Copy</button>
+          <button class="copy-btn" type="button" data-copy-target="hero-cmd">Copy</button>
         </div>
 
         <div class="hero-meta">
-          Release <a href="https://github.com/hcilabsdev/ostatmenus/releases/tag/v0.3.2">v0.3.2</a> ·
-          <a href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/SHA256SUMS.txt">SHA256SUMS.txt</a> ·
-          Zero analytics, zero accounts, zero background bloat.
+          <span><span class="status-dot" aria-hidden="true"></span><a href="https://github.com/hcilabsdev/ostatmenus/releases/tag/v0.3.2">v0.3.2</a> Apple Developer ID Notarized</span>
+          <span>Apache 2.0 · 100% Free</span>
+          <span><a href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/SHA256SUMS.txt">SHA256SUMS.txt</a></span>
+          <span>Zero tracking, zero accounts</span>
         </div>
       </div>
     </section>
@@ -689,15 +751,15 @@
         </div>
 
         <div class="tabs" role="tablist" aria-label="Platform screenshots">
-          <button class="tab active" data-tab="macos">macOS</button>
-          <button class="tab" data-tab="visionos">visionOS</button>
-          <button class="tab" data-tab="windows">Windows 11</button>
-          <button class="tab" data-tab="linux">Linux / GNOME</button>
-          <button class="tab" data-tab="apple-mobile">iOS &amp; iPadOS</button>
-          <button class="tab" data-tab="android">Android &amp; Wear OS</button>
-          <button class="tab" data-tab="watch-tv">watchOS &amp; tvOS</button>
-          <button class="tab" data-tab="diagnostics">Benchmarks &amp; Network</button>
-          <button class="tab" data-tab="tui">24-bit Terminal TUI</button>
+          <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="macos">macOS</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="visionos">visionOS</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="windows">Windows 11</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="linux">Linux / GNOME</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="apple-mobile">iOS / iPadOS</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="android">Android</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="watch-tv">Watch / TV</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="diagnostics">Benchmarks</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="tui">Terminal TUI</button>
         </div>
 
         <div class="stage">
@@ -717,7 +779,7 @@
         <div class="section-head">
           <div>
             <h2>Download OpenStatMenus v0.3.2</h2>
-            <p>Direct signed installers, package managers, and mobile app stores — all pointing to reproducible open-source builds.</p>
+            <p>Direct signed installers, package managers, and mobile app stores built from reproducible open-source code.</p>
           </div>
         </div>
 
@@ -901,27 +963,27 @@
 
         <div class="feat-grid">
           <div class="feat">
-            <h4>First-5-Minutes USE Triage</h4>
+            <h3>First-5-Minutes USE Triage</h3>
             <p>One-click 10-step automated diagnostic playbook across CPU saturation, memory pressure, disk I/O queues, network drops, and thermal throttling.</p>
           </div>
           <div class="feat">
-            <h4>Network Analyzer &amp; Native iPerf3</h4>
-            <p>LAN host sweep, Bonjour/mDNS &amp; UPnP discovery, GeoIP traceroute, DNS/TLS latency, VPN leak inspection, internet speedometers, and native iPerf3 client/server.</p>
+            <h3>Network Analyzer &amp; Native iPerf3</h3>
+            <p>LAN host sweep, Bonjour/mDNS and UPnP discovery, GeoIP traceroute, DNS/TLS latency, VPN leak inspection, internet speedometers, and native iPerf3 client/server.</p>
           </div>
           <div class="feat">
-            <h4>Storage Treemap &amp; Lock Sankeys</h4>
-            <p>Interactive space treemap, open listening ports map, and locked file descriptor tracing — zero background scanning overhead.</p>
+            <h3>Storage Treemap &amp; Lock Sankeys</h3>
+            <p>Interactive space treemap, open listening ports map, and locked file descriptor tracing with zero background scanning overhead.</p>
           </div>
           <div class="feat">
-            <h4>Compute &amp; Cache-Bypass SSD Benchmarks</h4>
-            <p>Single-core &amp; multi-core CPU/GPU compute scoring plus direct-I/O sequential and random disk throughput benchmarks.</p>
+            <h3>Compute &amp; Cache-Bypass SSD Benchmarks</h3>
+            <p>Single-core and multi-core CPU/GPU compute scoring plus direct-I/O sequential and random disk throughput benchmarks.</p>
           </div>
           <div class="feat">
-            <h4>Privacy-First Local MCP &amp; Skills</h4>
-            <p>Run <code>ostatmenus mcp --redact --read-only</code> over stdio or HTTP so coding agents diagnose your machine without seeing home LAN IPs or running destructive tests. Verified on <a href="https://glama.ai/mcp/servers/hcilabsdev/ostatmenus" style="color:var(--emerald);text-decoration:underline">Glama (Grade A)</a> and <a href="https://mcpservers.org/servers/hcilabsdev/ostatmenus" style="color:var(--blue);text-decoration:underline">mcpservers.org</a>.</p>
+            <h3>Privacy-First Local MCP &amp; Skills</h3>
+            <p>Run <code>ostatmenus mcp --redact --read-only</code> over stdio or HTTP so coding agents diagnose your machine without seeing home LAN IPs or running destructive tests. Verified on <a href="https://glama.ai/mcp/servers/hcilabsdev/ostatmenus" style="color:var(--emerald);text-decoration:underline">Glama (Grade A)</a> and <a href="https://mcpservers.org/servers/hcilabsdev/ostatmenus" style="color:var(--accent);text-decoration:underline">mcpservers.org</a>.</p>
           </div>
           <div class="feat">
-            <h4>12 Languages &amp; 30-Day SQLite History</h4>
+            <h3>12 Languages &amp; 30-Day SQLite History</h3>
             <p>Localized into 12 languages with automatic OS locale detection, hover-to-expand sparklines, and local-only SQLite telemetry retention.</p>
           </div>
         </div>
@@ -932,21 +994,21 @@
     <section class="section">
       <div class="wrap split">
         <div class="callout">
-          <h3>Store Edition vs. Power Edition</h3>
-          <p>App store sandboxes restrict low-level hardware inspection — so OpenStatMenus is transparent about both:</p>
+          <h2>Store Edition vs. Power Edition</h2>
+          <p>App store sandboxes restrict low-level hardware inspection, so OpenStatMenus is transparent about both:</p>
           <ul>
-            <li><strong>macOS:</strong> Distributed exclusively as the full, unsandboxed, Apple Developer ID–notarized release (not nerfed in a sandbox).</li>
-            <li><strong>iOS / iPadOS / visionOS / tvOS / watchOS:</strong> 100% App Store compliant universal app with Liquid Glass HUD, network tools, and benchmarks.</li>
-            <li><strong>Android:</strong> Play Store compliant edition on Google Play, plus the full unrestricted <strong>Power Edition APK</strong> right on GitHub Releases.</li>
+            <li><strong>macOS:</strong> Distributed exclusively as the full, unsandboxed, Apple Developer ID notarized release (never sandboxed).</li>
+            <li><strong>iOS / iPadOS / visionOS / tvOS / watchOS:</strong> 100% App Store compliant universal app with native SwiftUI views, network tools, and benchmarks.</li>
+            <li><strong>Android:</strong> Play Store compliant Material 3 edition on Google Play, plus the unrestricted <strong>Power Edition APK</strong> on GitHub Releases.</li>
           </ul>
         </div>
         <div class="callout">
-          <h3>Zero Tracking. Zero Accounts.</h3>
-          <p>A system monitor should watch your machine — never watch you.</p>
+          <h2>Zero Tracking. Zero Accounts.</h2>
+          <p>A system monitor should watch your machine, never watch you.</p>
           <ul>
             <li><strong>No analytics SDKs, no crash uploaders, no phone-home beacons.</strong></li>
             <li>All 30-day history stays strictly in local SQLite on your device.</li>
-            <li>Even update checks (<code>ostatmenus update-check</code>) are strictly on-demand — zero background pings.</li>
+            <li>Even update checks (<code>ostatmenus update-check</code>) are strictly on-demand with zero background pings.</li>
             <li>Fully auditable Apache 2.0 Rust source code with published <a href="https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/SHA256SUMS.txt" style="text-decoration:underline">SHA256 checksums</a>.</li>
           </ul>
         </div>
@@ -1113,8 +1175,12 @@
       const stage = document.getElementById("stage-content");
       document.querySelectorAll(".tab").forEach(function (tab) {
         tab.addEventListener("click", function () {
-          document.querySelectorAll(".tab").forEach(function (t) { t.classList.remove("active"); });
+          document.querySelectorAll(".tab").forEach(function (t) {
+            t.classList.remove("active");
+            t.setAttribute("aria-selected", "false");
+          });
           tab.classList.add("active");
+          tab.setAttribute("aria-selected", "true");
           const key = tab.getAttribute("data-tab");
           const entry = gallery[key];
           if (!entry || !stage) return;

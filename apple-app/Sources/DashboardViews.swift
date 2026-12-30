@@ -399,18 +399,15 @@ struct RangePillBar: View {
     @ObservedObject var engine: OStatEngine
 
     var body: some View {
+        #if os(tvOS) || os(visionOS)
         #if os(tvOS)
         let fontSize: CGFloat = 19
         let hPad: CGFloat = 20
         let vPad: CGFloat = 10
-        #elseif os(visionOS)
+        #else
         let fontSize: CGFloat = 13
         let hPad: CGFloat = 12
-        let vPad: CGFloat = 6
-        #else
-        let fontSize: CGFloat = 11
-        let hPad: CGFloat = 11
-        let vPad: CGFloat = 5
+        let vPad: CGFloat = 7
         #endif
         HStack(spacing: 8) {
             ForEach(HistoryWindow.allCases) { r in
@@ -427,6 +424,453 @@ struct RangePillBar: View {
                 .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, focusScale: 1.04))
                 .tvGlassFocusClean()
             }
+        }
+        #else
+        Picker("Time Range", selection: Binding(
+            get: { engine.selectedRange },
+            set: { engine.selectRange($0) }
+        )) {
+            ForEach(HistoryWindow.allCases) { r in
+                Text(r.rawValue).tag(r)
+            }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityLabel("Chart time range")
+        #endif
+    }
+}
+
+// MARK: - Calm 5-Hub Router & Bento Overview (iPhone, iPad, visionOS)
+
+struct AppleHubDetailView: View {
+    @ObservedObject var engine: OStatEngine
+    let hub: AppleHub
+    @Binding var systemSubTab: Int
+    @Binding var skySubTab: Int
+    let onNavigate: (AppleHub, Int) -> Void
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private static let hmFormatter: DateFormatter = {
+        let d = DateFormatter()
+        d.dateFormat = "HH:mm"
+        return d
+    }()
+
+    var body: some View {
+        switch hub {
+        case .overview:
+            #if os(visionOS)
+            ModuleDetailView(engine: engine, module: .overview) { mod in
+                let routed = AppleHub.route(from: mod)
+                if !routed.isSettings {
+                    onNavigate(routed.hub, routed.subIndex)
+                }
+            }
+            #else
+            appleCalmOverview
+            #endif
+        case .system:
+            VStack(spacing: 0) {
+                Picker("System Section", selection: $systemSubTab) {
+                    Text("CPU").tag(0)
+                    Text("Memory").tag(1)
+                    Text("Thermal").tag(2)
+                    Text("Power").tag(3)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, sizeClass == .regular ? 24 : 16)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+                .frame(maxWidth: 1120)
+
+                let activeMod: OStatModule = {
+                    switch systemSubTab {
+                    case 1: return .memory
+                    case 2: return .thermal
+                    case 3: return .power
+                    default: return .cpu
+                    }
+                }()
+                ModuleDetailView(engine: engine, module: activeMod)
+            }
+        case .storage:
+            ModuleDetailView(engine: engine, module: .storage)
+        case .network:
+            ModuleDetailView(engine: engine, module: .network)
+        case .sky:
+            VStack(spacing: 0) {
+                Picker("Sky Section", selection: $skySubTab) {
+                    Text("Weather").tag(0)
+                    Text("Sky & Clocks").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, sizeClass == .regular ? 24 : 16)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+                .frame(maxWidth: 1120)
+
+                if skySubTab == 0 {
+                    ModuleDetailView(engine: engine, module: .weather)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 20) {
+                            ModuleDetailView(engine: engine, module: .astronomy)
+                                .frame(minHeight: 340)
+                            ModuleDetailView(engine: engine, module: .time)
+                                .frame(minHeight: 320)
+                        }
+                        .frame(maxWidth: 1120)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+    }
+
+    private var appleCalmOverview: some View {
+        let t = engine.theme
+        let s = engine.snapshot
+        let ins = s?.insights
+        let score = ins?.health_score ?? 100
+        let healthCol: Color = score >= 80 ? t.positive : (score >= 58 ? t.warning : t.critical)
+        let thermCol: Color = engine.thermalFraction > 0.75 ? t.critical : (engine.thermalFraction > 0.45 ? t.warning : t.positive)
+        let batCol: Color = engine.nativeBatteryPct < 20 ? t.critical : t.positive
+        let cpuSeries = engine.selectedRange == .live ? engine.cpuHistory : engine.rangeCpuSeries
+        let netSeries = engine.selectedRange == .live ? engine.netHistory : engine.rangeNetSeries
+        let mem = s?.memory
+        let memTot = Double(max(1, mem?.total_bytes ?? 1))
+        let memSegs: [(Double, Color)] = [
+            (Double(mem?.app_bytes ?? 0) / memTot, t.accent),
+            (Double(mem?.wired_bytes ?? 0) / memTot, t.secondary),
+            (Double(mem?.compressed_bytes ?? 0) / memTot, t.warning),
+            (Double(mem?.cached_files_bytes ?? 0) / memTot, t.positive),
+        ]
+        let vol = s?.disks.volumes.first
+        let primIface = s?.network.interfaces.first(where: { $0.is_primary }) ?? s?.network.interfaces.first
+
+        return GeometryReader { geo in
+            let wide = geo.size.width >= 760
+            let hPad: CGFloat = wide ? 24 : 16
+            let gap: CGFloat = wide ? 20 : 16
+
+            ScrollView {
+                VStack(spacing: gap) {
+                    // ROW 1: Calm Hero Summary Strip (3 equal-height cards on wide iPad, 1-col airy stack on compact iPhone)
+                    if wide {
+                        HStack(alignment: .top, spacing: gap) {
+                            overviewHealthHero(score: score, grade: ins?.grade ?? "Optimal", bottleneck: ins?.bottleneck ?? "Balanced", detail: ins?.findings.first?.title ?? "All subsystems balanced", tint: healthCol)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            overviewPowerThermalHero(thermCol: thermCol, batCol: batCol, uptime: s?.cpu.uptime_secs ?? 0)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            overviewWeatherHero()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        overviewHealthHero(score: score, grade: ins?.grade ?? "Optimal", bottleneck: ins?.bottleneck ?? "Balanced", detail: ins?.findings.first?.title ?? "All subsystems balanced", tint: healthCol)
+                        overviewPowerThermalHero(thermCol: thermCol, batCol: batCol, uptime: s?.cpu.uptime_secs ?? 0)
+                        overviewWeatherHero()
+                    }
+
+                    // ROW 2: Live Panoramic Charts (CPU & Cores + Network Traffic)
+                    if wide {
+                        HStack(alignment: .top, spacing: gap) {
+                            overviewCpuCard(s: s, series: cpuSeries)
+                                .frame(maxWidth: .infinity)
+                            overviewNetworkCard(s: s, series: netSeries, iface: primIface)
+                                .frame(maxWidth: .infinity)
+                        }
+                    } else {
+                        overviewCpuCard(s: s, series: cpuSeries)
+                        overviewNetworkCard(s: s, series: netSeries, iface: primIface)
+                    }
+
+                    // ROW 3: Memory & Storage
+                    if wide {
+                        HStack(alignment: .top, spacing: gap) {
+                            overviewMemoryCard(mem: mem, segs: memSegs)
+                                .frame(maxWidth: .infinity)
+                            overviewStorageCard(vol: vol)
+                                .frame(maxWidth: .infinity)
+                        }
+                    } else {
+                        overviewMemoryCard(mem: mem, segs: memSegs)
+                        overviewStorageCard(vol: vol)
+                    }
+                }
+                .padding(.horizontal, hPad)
+                .padding(.vertical, 16)
+                .frame(maxWidth: 1120)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func overviewHealthHero(score: Int, grade: String, bottleneck: String, detail: String, tint: Color) -> some View {
+        let t = engine.theme
+        return Button { onNavigate(.system, 0) } label: {
+            GlassCard(theme: t, title: "System Health", trailing: grade) {
+                HStack(spacing: 16) {
+                    RingGauge(
+                        fraction: Double(score) / 100.0,
+                        lineWidth: 8,
+                        tint: tint,
+                        track: t.surfaceWell,
+                        valueText: "\(score)",
+                        label: "Score",
+                        textColor: t.primaryText
+                    )
+                    .frame(width: 76, height: 76)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(bottleneck)
+                            .font(.headline)
+                            .foregroundStyle(t.primaryText)
+                            .lineLimit(1)
+                        Text(detail)
+                            .font(.subheadline)
+                            .foregroundStyle(t.secondaryText)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func overviewPowerThermalHero(thermCol: Color, batCol: Color, uptime: UInt64) -> some View {
+        let t = engine.theme
+        return Button { onNavigate(.system, 2) } label: {
+            GlassCard(theme: t, title: "Thermal & Power", trailing: engine.thermalLabel) {
+                HStack(spacing: 16) {
+                    RingGauge(
+                        fraction: max(0.05, engine.nativeBatteryPct / 100.0),
+                        lineWidth: 8,
+                        tint: batCol,
+                        track: t.surfaceWell,
+                        valueText: String(format: "%.0f%%", engine.nativeBatteryPct),
+                        label: engine.nativeBatteryCharging ? "Chg" : "Bat",
+                        textColor: t.primaryText
+                    )
+                    .frame(width: 76, height: 76)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(engine.thermalLabel)
+                            .font(.headline)
+                            .foregroundStyle(thermCol)
+                            .lineLimit(1)
+                        Text(engine.nativeBatteryCharging ? "Charging" : "On Battery")
+                            .font(.subheadline)
+                            .foregroundStyle(t.primaryText)
+                            .lineLimit(1)
+                        Text("Up \(OStatFmt.uptime(uptime))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(t.secondaryText)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func overviewWeatherHero() -> some View {
+        let t = engine.theme
+        let w = engine.weather
+        return Button { onNavigate(.sky, 0) } label: {
+            GlassCard(theme: t, title: w.available ? w.location : "Weather", trailing: Self.hmFormatter.string(from: Date())) {
+                HStack(spacing: 16) {
+                    ZStack {
+                        Circle()
+                            .fill(t.surfaceWell)
+                            .frame(width: 64, height: 64)
+                        Image(systemName: w.isDay ? "cloud.sun.fill" : "moon.stars.fill")
+                            .font(.title2)
+                            .foregroundStyle(w.isDay ? t.warning : t.accent)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(w.available ? OStatFmt.temp(w.tempC, fahrenheit: engine.fahrenheit) : "--°")
+                            .font(.title.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(t.primaryText)
+                            .lineLimit(1)
+                        Text(w.available ? "\(w.condition) · \(OStatFmt.temp(w.lowC, fahrenheit: engine.fahrenheit)) / \(OStatFmt.temp(w.highC, fahrenheit: engine.fahrenheit))" : "Tap for forecast")
+                            .font(.subheadline)
+                            .foregroundStyle(t.secondaryText)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func overviewCpuCard(s: TelemetrySnapshot?, series: [(Double, Double)]) -> some View {
+        let t = engine.theme
+        return GlassCard(
+            theme: t,
+            title: "CPU & Cores",
+            trailing: s.map { String(format: "%.0f%% · %d cores", $0.cpu.total_pct, $0.cpu.logical_cores) } ?? "--"
+        ) {
+            RangePillBar(engine: engine)
+            StackedHistogramView(
+                series: series,
+                userColor: t.accent,
+                sysColor: t.secondary,
+                maxBars: 48
+            )
+            .frame(height: 112)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(t.surfaceWell))
+
+            if let cpu = s?.cpu {
+                HStack {
+                    Text(String(format: "User %.1f%%", cpu.user_pct))
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(t.accent)
+                    Spacer()
+                    Text(String(format: "Sys %.1f%%", cpu.system_pct))
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(t.secondary)
+                    Spacer()
+                    Text(String(format: "Idle %.1f%%", cpu.idle_pct))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(t.secondaryText)
+                }
+            }
+        }
+    }
+
+    private func overviewNetworkCard(s: TelemetrySnapshot?, series: [(Double, Double)], iface: NetworkInterface?) -> some View {
+        let t = engine.theme
+        let rx = s?.network.total_rx_bytes_per_sec ?? 0
+        let tx = s?.network.total_tx_bytes_per_sec ?? 0
+        return Button { onNavigate(.network, 0) } label: {
+            GlassCard(
+                theme: t,
+                title: "Network Traffic",
+                trailing: "↓\(OStatFmt.rate(rx))  ↑\(OStatFmt.rate(tx))"
+            ) {
+                MirroredWaveformView(
+                    series: series,
+                    topColor: t.accent,
+                    bottomColor: t.secondary,
+                    maxBars: 48
+                )
+                .frame(height: 112)
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(t.surfaceWell))
+
+                HStack {
+                    Text("Total ↓ \(OStatFmt.bytes(iface?.total_rx_bytes ?? 0))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(t.secondaryText)
+                    Spacer()
+                    Text("Total ↑ \(OStatFmt.bytes(iface?.total_tx_bytes ?? 0))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(t.secondaryText)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func overviewMemoryCard(mem: MemoryStats?, segs: [(Double, Color)]) -> some View {
+        let t = engine.theme
+        return Button { onNavigate(.system, 1) } label: {
+            GlassCard(
+                theme: t,
+                title: "Memory",
+                trailing: mem.map { "\(OStatFmt.bytes($0.used_bytes)) / \(OStatFmt.bytes($0.total_bytes))" } ?? "--"
+            ) {
+                HStack(spacing: 18) {
+                    MultiSegmentRingView(
+                        segments: segs,
+                        lineWidth: 9,
+                        centerText: mem.map { String(format: "%.0f%%", $0.used_pct) } ?? "--",
+                        subtitle: mem?.pressure_level ?? "Normal",
+                        textColor: t.primaryText
+                    )
+                    .frame(width: 84, height: 84)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        overviewLegendRow("App", OStatFmt.bytes(mem?.app_bytes ?? 0), t.accent)
+                        overviewLegendRow("Wired", OStatFmt.bytes(mem?.wired_bytes ?? 0), t.secondary)
+                        overviewLegendRow("Compressed", OStatFmt.bytes(mem?.compressed_bytes ?? 0), t.warning)
+                        overviewLegendRow("Cached", OStatFmt.bytes(mem?.cached_files_bytes ?? 0), t.positive)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func overviewStorageCard(vol: DiskVolume?) -> some View {
+        let t = engine.theme
+        let pct = vol?.used_pct ?? 0
+        return Button { onNavigate(.storage, 0) } label: {
+            GlassCard(
+                theme: t,
+                title: "Storage",
+                trailing: String(format: "%.0f%% used", pct)
+            ) {
+                HStack(spacing: 18) {
+                    RingGauge(
+                        fraction: max(0.03, pct / 100.0),
+                        lineWidth: 9,
+                        tint: t.positive,
+                        track: t.surfaceWell,
+                        valueText: String(format: "%.0f%%", pct),
+                        label: "Used",
+                        textColor: t.primaryText
+                    )
+                    .frame(width: 84, height: 84)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(OStatFmt.bytes(vol?.free_bytes ?? 0)) Free")
+                            .font(.title3.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(t.primaryText)
+                            .lineLimit(1)
+                        Text("\(OStatFmt.bytes(vol?.used_bytes ?? 0)) of \(OStatFmt.bytes(vol?.total_bytes ?? 0))")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(t.secondaryText)
+                            .lineLimit(1)
+                        Text("Space Map · Speed Test →")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(t.accent)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func overviewLegendRow(_ label: String, _ value: String, _ color: Color) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(engine.theme.secondaryText)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(engine.theme.primaryText)
+                .lineLimit(1)
         }
     }
 }
@@ -546,7 +990,7 @@ struct ModuleDetailView: View {
         #endif
         #else
         ScrollView {
-            VStack(spacing: 14) {
+            VStack(spacing: 18) {
                 switch module {
                 case .overview: overviewGrid
                 case .cpu: cpuSection
@@ -561,13 +1005,21 @@ struct ModuleDetailView: View {
                 case .settings: settingsSection
                 }
             }
-            .padding(16)
+            .padding(20)
+            .frame(maxWidth: 1120)
+            .frame(maxWidth: .infinity)
         }
         .foregroundStyle(t.primaryText)
         #endif
     }
 
     #if os(tvOS) || os(visionOS)
+    private static let tvHmFormatter: DateFormatter = {
+        let d = DateFormatter()
+        d.dateFormat = "HH:mm"
+        return d
+    }()
+
     /// Zero-scroll Asymmetric Bento Mission Control for Apple TV 4K.
     /// Every row is tightly proportioned to its visual content (compact hero strip -> wide panoramic waveforms -> rich memory/storage breakdowns) with zero dead space.
     private var tvOverviewCommandCenter: some View {
@@ -669,11 +1121,6 @@ struct ModuleDetailView: View {
                     subTab: 0
                 ) {
                     TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                        let df: DateFormatter = {
-                            let d = DateFormatter()
-                            d.dateFormat = "HH:mm"
-                            return d
-                        }()
                         HStack(spacing: 16) {
                             Image(systemName: engine.weather.isDay ? "sun.max.fill" : "moon.stars.fill")
                                 .font(.system(size: wsp(48)))
@@ -684,7 +1131,7 @@ struct ModuleDetailView: View {
                                     Text(engine.weather.available ? OStatFmt.temp(engine.weather.tempC, fahrenheit: engine.fahrenheit) : "--")
                                         .font(.system(size: wsp(38), weight: .bold, design: .rounded))
                                         .foregroundStyle(engine.theme.primaryText)
-                                    Text(df.string(from: ctx.date))
+                                    Text(Self.tvHmFormatter.string(from: ctx.date))
                                         .font(.system(size: wsp(22), weight: .bold, design: .monospaced))
                                         .foregroundStyle(engine.theme.accent)
                                 }
@@ -1239,6 +1686,7 @@ struct ModuleDetailView: View {
             return 14
             #endif
         }()) {
+            #if os(tvOS) || os(visionOS)
             HStack(spacing: tabSpacing) {
                 ForEach([
                     (0, "Overview", "cpu"),
@@ -1266,24 +1714,30 @@ struct ModuleDetailView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, vPad)
                         .padding(.horizontal, hPad)
-                        #if !os(tvOS) && !os(visionOS)
-                        .background(
-                            Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
-                        )
-                        #endif
                         .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                     }
-                    #if os(tvOS) || os(visionOS)
                     .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.03))
                     .tvGlassFocusClean()
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
                 }
             }
-            #if os(tvOS) || os(visionOS)
             .frame(maxWidth: .infinity)
             .ostatFocusSection()
+            #else
+            Picker("CPU View", selection: Binding(
+                get: { cpuSubTab },
+                set: { idx in
+                    cpuSubTab = idx
+                    if idx == 2 && engine.triageReport == nil {
+                        engine.runFirstFiveMinutesTriage()
+                    }
+                }
+            )) {
+                Text("Overview").tag(0)
+                Text("Activity").tag(1)
+                Text("Triage").tag(2)
+                Text("Bench").tag(3)
+            }
+            .pickerStyle(.segmented)
             #endif
 
             Group {
@@ -1806,13 +2260,9 @@ struct ModuleDetailView: View {
                 sysColor: engine.theme.secondary,
                 maxBars: 48
             )
-            #if os(tvOS) || os(visionOS)
-            .frame(height: 140)
-            #else
-            .frame(height: 92)
-            #endif
-            .padding(8)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(engine.theme.isLight ? 0.06 : 0.28)))
+            .frame(height: 112)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(engine.theme.surfaceWell))
 
             if let cpu = s?.cpu {
                 HStack(spacing: 6) {
@@ -2080,41 +2530,25 @@ struct ModuleDetailView: View {
                 engine.loadStorageBreakdownIfNeeded()
             }
             #else
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(storageTabs, id: \.0) { idx, title, icon in
-                        let active = storageSubTab == idx
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                storageSubTab = idx
-                            }
-                            if idx == 0 {
-                                engine.loadStorageBreakdownIfNeeded()
-                            } else if idx == 1 && engine.spaceMap == nil {
-                                engine.runOnDemandSpaceMap()
-                            } else if idx == 2 && engine.inspector == nil {
-                                engine.runOnDemandInspect()
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: icon)
-                                    .font(.system(size: 11, weight: .semibold))
-                                Text(title)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .lineLimit(1)
-                            }
-                            .padding(.vertical, 8)
-                            .padding(.horizontal, 11)
-                            .background(
-                                Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
-                            )
-                            .foregroundStyle(active ? Color.white : engine.theme.primaryText)
-                            .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .ostatButtonStyle()
+            Picker("Storage View", selection: Binding(
+                get: { storageSubTab },
+                set: { idx in
+                    storageSubTab = idx
+                    if idx == 0 {
+                        engine.loadStorageBreakdownIfNeeded()
+                    } else if idx == 1 && engine.spaceMap == nil {
+                        engine.runOnDemandSpaceMap()
+                    } else if idx == 2 && engine.inspector == nil {
+                        engine.runOnDemandInspect()
                     }
                 }
+            )) {
+                Text("Overview").tag(0)
+                Text("Space Map").tag(1)
+                Text("Locks").tag(2)
+                Text("Speed").tag(3)
             }
+            .pickerStyle(.segmented)
             .onAppear {
                 engine.loadStorageBreakdownIfNeeded()
             }
@@ -4017,7 +4451,7 @@ struct ModuleDetailView: View {
             .ostatFocusSection()
             #else
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
+                HStack(spacing: 8) {
                     ForEach(tabs, id: \.0) { idx, title, icon in
                         let active = networkSubTab == idx
                         Button {
@@ -4030,22 +4464,23 @@ struct ModuleDetailView: View {
                                 engine.runOnDemandInspect()
                             }
                         } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 Image(systemName: icon)
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(.subheadline.weight(.semibold))
                                 Text(title)
-                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .font(.subheadline.weight(.semibold))
                                     .lineLimit(1)
                                     .fixedSize(horizontal: true, vertical: false)
                             }
-                            .padding(.vertical, 8)
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
                             .background(
-                                Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08))
+                                Capsule().fill(active ? engine.theme.accent : engine.theme.surfaceChip)
                             )
                             .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                         }
                         .ostatButtonStyle()
+                        .accessibilityAddTraits(active ? [.isSelected] : [])
                     }
                 }
             }
@@ -9492,32 +9927,39 @@ struct ModuleDetailView: View {
             .frame(maxWidth: .infinity)
         }
         #else
-        VStack(spacing: 14) {
-            GlassCard(theme: engine.theme, title: "Liquid Glass Theme") {
-                ForEach(OStatTheme.allCases) { th in
-                    let selected = engine.theme == th
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.25)) {
-                            engine.theme = th
-                        }
-                    } label: {
-                        HStack {
-                            Circle().fill(th.accent).frame(width: 12, height: 12)
-                            Circle().fill(th.secondary).frame(width: 12, height: 12)
-                            Text(th.rawValue)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(selected ? Color.white : engine.theme.primaryText)
-                            Spacer()
-                            if selected {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(Color.white)
+        VStack(spacing: 18) {
+            GlassCard(theme: engine.theme, title: "Appearance") {
+                VStack(spacing: 8) {
+                    ForEach(OStatTheme.allCases) { th in
+                        let selected = engine.theme == th
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                engine.theme = th
                             }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Circle().fill(th.accent).frame(width: 14, height: 14)
+                                Circle().fill(th.secondary).frame(width: 14, height: 14)
+                                Text(th.rawValue)
+                                    .font(.body.weight(selected ? .semibold : .regular))
+                                    .foregroundStyle(engine.theme.primaryText)
+                                Spacer()
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(engine.theme.accent)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 48)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(selected ? engine.theme.accent.opacity(0.18) : engine.theme.surfaceWell)
+                            )
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? [.isSelected] : [])
                     }
-                    .buttonStyle(LiquidGlassFocusButtonStyle(active: selected, accent: engine.theme.accent.opacity(0.55), cornerRadius: 12, focusScale: 1.0))
-                    .tvGlassFocusClean()
                 }
             }
 
@@ -9529,25 +9971,31 @@ struct ModuleDetailView: View {
                             Button(opt.name) {
                                 engine.setLanguage(opt.code)
                             }
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(Capsule().fill(selected ? engine.theme.accent : Color.white.opacity(0.08)))
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(Capsule().fill(selected ? engine.theme.accent : engine.theme.surfaceChip))
                             .foregroundStyle(selected ? Color.white : engine.theme.primaryText)
                             .ostatButtonStyle()
+                            .accessibilityAddTraits(selected ? [.isSelected] : [])
                         }
                     }
                 }
             }
 
-            GlassCard(theme: engine.theme, title: engine.tr("settings.general_title", "Units & Telemetry")) {
+            GlassCard(theme: engine.theme, title: engine.tr("settings.general_title", "Units & System")) {
                 Toggle("Use Fahrenheit (°F)", isOn: $engine.fahrenheit)
+                    .font(.body)
                     .tint(engine.theme.accent)
+                    .frame(minHeight: 44)
+                Divider().opacity(0.2)
                 infoRow("Edition", "\(engine.editionName) Edition (\(engine.isPowerEdition ? "Direct / Sideload" : "App Store"))")
-                infoRow("Backend Engine", "Pure Rust (ostat-core + SQLite)")
+                infoRow("Backend Engine", "Pure Rust (ostat-core)")
                 infoRow("License", "Apache-2.0 (100% Free)")
             }
         }
+        .frame(maxWidth: 820)
+        .frame(maxWidth: .infinity)
         #endif
     }
 
@@ -9610,24 +10058,46 @@ struct ModuleDetailView: View {
 
     private func infoRow(_ label: String, _ value: String) -> some View {
         #if os(tvOS)
-        let fontSz: CGFloat = 20
-        #elseif os(visionOS)
-        let fontSz: CGFloat = 14
-        #else
-        let fontSz: CGFloat = 12
-        #endif
         return HStack(spacing: 12) {
             Text(label)
-                .font(.system(size: fontSz, weight: .medium))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(engine.theme.secondaryText)
                 .lineLimit(1)
             Spacer(minLength: 8)
             Text(value)
-                .font(.system(size: fontSz, weight: .semibold, design: .monospaced))
+                .font(.system(size: 20, weight: .semibold, design: .monospaced))
                 .foregroundStyle(engine.theme.primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
+        #elseif os(visionOS)
+        return HStack(spacing: 12) {
+            Text(label)
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(engine.theme.secondaryText)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 14.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(engine.theme.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        #else
+        return HStack(spacing: 12) {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(engine.theme.secondaryText)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(engine.theme.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .padding(.vertical, 2)
+        #endif
     }
 }
 

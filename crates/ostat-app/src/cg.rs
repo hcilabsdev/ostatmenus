@@ -508,42 +508,25 @@ impl Canvas {
         r: f64,
         tint: Rgba,
         border: Rgba,
-        specular: Rgba,
+        _specular: Rgba,
         is_light: bool,
     ) {
-        // Subtle vertical glass sheen wash over native NSGlassEffectView / NSVisualEffectView
+        // Calm tonal window shell over native macOS vibrancy (zero harsh glare)
         let top_sheen = if is_light {
-            Rgba(1.0, 1.0, 1.0, (tint.3 + 0.14).min(0.45))
+            Rgba(1.0, 1.0, 1.0, (tint.3 + 0.04).min(0.96))
         } else {
             Rgba(
-                (tint.0 + 0.10).min(1.0),
-                (tint.1 + 0.12).min(1.0),
-                (tint.2 + 0.18).min(1.0),
-                (tint.3 + 0.08).min(0.62),
+                (tint.0 + 0.015).min(1.0),
+                (tint.1 + 0.018).min(1.0),
+                (tint.2 + 0.025).min(1.0),
+                tint.3,
             )
         };
         self.fill_rounded_gradient_v(0.0, 0.0, w, h, r, top_sheen, tint);
-
-        // Luminous top-edge glass caustic glow (subtle 28pt fade from top edge)
-        let glow_top = Rgba(1.0, 1.0, 1.0, if is_light { 0.28 } else { 0.09 });
-        let glow_bot = Rgba(1.0, 1.0, 1.0, 0.0);
-        self.fill_rounded_gradient_v(1.0, h - 30.0, w - 2.0, 29.0, r - 1.0, glow_top, glow_bot);
-
-        // Outer refractive rim + inner fine specular bevel
-        self.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, r, 1.0, border);
-        self.stroke_rounded_rect(
-            1.5,
-            1.5,
-            w - 3.0,
-            h - 3.0,
-            (r - 1.0).max(1.0),
-            0.6,
-            specular.with_alpha(specular.3 * 0.28),
-        );
-        self.line(r, h - 1.0, w - r, h - 1.0, 1.1, specular);
+        self.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, r, 0.75, border);
     }
 
-    /// Draws a Liquid Glass inner card with subtle translucent top-to-bottom glass sheen & specular rim.
+    /// Draws a calm borderless tonal card with gentle elevation and zero wireframe clutter.
     pub fn draw_glass_card(
         &self,
         x: f64,
@@ -552,26 +535,10 @@ impl Canvas {
         h: f64,
         r: f64,
         bg: Rgba,
-        border: Rgba,
-        specular: Rgba,
+        _border: Rgba,
+        _specular: Rgba,
     ) {
-        let top_col = Rgba(
-            (bg.0 + 0.06).min(1.0),
-            (bg.1 + 0.07).min(1.0),
-            (bg.2 + 0.10).min(1.0),
-            (bg.3 + 0.06).min(0.85),
-        );
-        self.fill_rounded_gradient_v(x, y, w, h, r, top_col, bg);
-        self.stroke_rounded_rect(x + 0.4, y + 0.4, w - 0.8, h - 0.8, r, 0.85, border);
-        // Luminous top specular highlight hairline
-        self.line(
-            x + r,
-            y + h - 0.8,
-            x + w - r,
-            y + h - 0.8,
-            0.85,
-            specular.with_alpha(specular.3 * 0.82),
-        );
+        self.fill_rounded_rect(x, y, w, h, r, bg);
     }
 
     pub fn line(&self, x1: f64, y1: f64, x2: f64, y2: f64, lw: f64, c: Rgba) {

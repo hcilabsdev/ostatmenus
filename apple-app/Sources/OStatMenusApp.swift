@@ -50,9 +50,21 @@ struct OStatMenusAppleApp: App {
     }
 }
 
+enum AppleSidebarItem: Hashable {
+    case hub(AppleHub)
+    case settings
+}
+
 struct RootShellView: View {
     @ObservedObject var engine: OStatEngine
     @State private var selectedModule: OStatModule = .overview
+    @State private var selectedHub: AppleHub = .overview
+    @State private var systemSubTab: Int = 0 // 0 CPU, 1 Memory, 2 Thermal, 3 Power
+    @State private var skySubTab: Int = 0    // 0 Weather, 1 Sky & Clocks
+    @State private var showSettingsSheet: Bool = false
+    @State private var iPadSidebarSelection: AppleSidebarItem? = .hub(.overview)
+    @State private var visionSettingsOpen: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if !os(watchOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
@@ -64,6 +76,21 @@ struct RootShellView: View {
     @ObservedObject private var pipHud = PipHudManager.shared
     @Environment(\.scenePhase) private var scenePhase
     #endif
+
+    private func navigateTo(hub: AppleHub, subIndex: Int = 0) {
+        let perform = {
+            selectedHub = hub
+            iPadSidebarSelection = .hub(hub)
+            visionSettingsOpen = false
+            if hub == .system { systemSubTab = subIndex }
+            if hub == .sky { skySubTab = subIndex }
+        }
+        if reduceMotion {
+            perform()
+        } else {
+            withAnimation(.easeOut(duration: 0.22)) { perform() }
+        }
+    }
 
     var body: some View {
         #if os(watchOS)
@@ -95,13 +122,35 @@ struct RootShellView: View {
             }
             #endif
         }
+        .tint(engine.theme.accent)
         .preferredColorScheme(engine.theme.isLight ? .light : .dark)
         #if targetEnvironment(simulator)
         .onAppear {
             let env = ProcessInfo.processInfo.environment
+            if let th = env["OSTAT_AUDIT_THEME"]?.lowercased(), !th.isEmpty {
+                switch th {
+                case "light": engine.theme = .liquidGlassLight
+                case "oled": engine.theme = .midnightOled
+                case "nord": engine.theme = .nordFrost
+                case "sunset": engine.theme = .sunsetGlass
+                default: engine.theme = .liquidGlassDark
+                }
+            }
             if let target = env["OSTAT_AUDIT_MODULE"]?.lowercased(), !target.isEmpty {
                 if let matched = OStatModule.allCases.first(where: { $0.rawValue.lowercased().contains(target) }) {
                     selectedModule = matched
+                    let routed = AppleHub.route(from: matched)
+                    if routed.isSettings {
+                        showSettingsSheet = true
+                        iPadSidebarSelection = .settings
+                        visionSettingsOpen = true
+                    } else {
+                        selectedHub = routed.hub
+                        iPadSidebarSelection = .hub(routed.hub)
+                        visionSettingsOpen = false
+                        if routed.hub == .system { systemSubTab = routed.subIndex }
+                        if routed.hub == .sky { skySubTab = routed.subIndex }
+                    }
                 }
             }
         }
@@ -117,123 +166,120 @@ struct RootShellView: View {
     }
 
     #if !os(watchOS)
-    // MARK: iPhone Layout (Compact)
+    // MARK: iPhone Layout — 100% Native SwiftUI TabView (5 Calm Hubs + Native Large Titles + Settings Sheet)
 
     private var iPhoneLayout: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Text("OpenStatMenus")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .foregroundStyle(engine.theme.primaryText)
-                Spacer()
-                #if os(iOS)
-                if engine.isPowerEdition && pipHud.isSupported {
-                    Button {
-                        pipHud.toggle(engine: engine)
-                    } label: {
-        HStack(spacing: 4) {
-                            Image(systemName: pipHud.isActive ? "pip.exit" : "pip.enter")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text(pipHud.isActive ? "Stop PiP" : "PiP HUD")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
+        TabView(selection: $selectedHub) {
+            ForEach(AppleHub.allCases) { hub in
+                NavigationStack {
+                    AppleHubDetailView(
+                        engine: engine,
+                        hub: hub,
+                        systemSubTab: $systemSubTab,
+                        skySubTab: $skySubTab,
+                        onNavigate: { targetHub, sub in
+                            navigateTo(hub: targetHub, subIndex: sub)
                         }
-                        .foregroundStyle(pipHud.isActive ? Color.white : engine.theme.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule().fill(pipHud.isActive ? engine.theme.accent : Color.white.opacity(0.08))
+                    )
+                    .background(
+                        LinearGradient(
+                            colors: engine.theme.bgGradient,
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
                         )
-                    }
-                    .buttonStyle(.plain)
-                }
-                #endif
-                Button {
-                    selectedModule = selectedModule == .settings ? .overview : .settings
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(engine.theme.accent)
-                        .padding(8)
-                        .background(Circle().fill(.ultraThinMaterial))
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-
-            LiveTickerStrip(engine: engine, selectedModule: $selectedModule)
-
-            ModuleDetailView(engine: engine, module: selectedModule)
-
-            // Floating Glass Bottom Navigation Pill
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(OStatModule.allCases) { mod in
-                            let active = selectedModule == mod
-                            Button {
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                                    selectedModule = mod
-                                    proxy.scrollTo(mod, anchor: .center)
+                        .ignoresSafeArea()
+                    )
+                    .navigationTitle(hub == .overview ? "OpenStatMenus" : hub.rawValue)
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.large)
+                    .toolbar {
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            if engine.isPowerEdition && pipHud.isSupported {
+                                Button {
+                                    pipHud.toggle(engine: engine)
+                                } label: {
+                                    Image(systemName: pipHud.isActive ? "pip.exit" : "pip.enter")
+                                        .accessibilityLabel(pipHud.isActive ? "Stop PiP HUD" : "Start PiP HUD")
                                 }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: mod.symbol)
-                                        .font(.system(size: 12, weight: .semibold))
-                                    if active {
-                                        Text(mod.rawValue)
-                                            .font(.system(size: 11, weight: .bold))
-                                            .lineLimit(1)
-                                            .fixedSize(horizontal: true, vertical: false)
-                                    }
-                                }
-                                .foregroundStyle(active ? Color.white : engine.theme.secondaryText)
-                                .padding(.horizontal, active ? 12 : 10)
-                                .padding(.vertical, 8)
-                                .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.06)))
                             }
-                            .buttonStyle(.plain)
-                            .id(mod)
+                            Button {
+                                showSettingsSheet = true
+                            } label: {
+                                Image(systemName: "gearshape")
+                                    .accessibilityLabel("Settings")
+                            }
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    #endif
                 }
-                .onChange(of: selectedModule) { _, next in
-                    withAnimation(.easeInOut(duration: 0.22)) {
-                        proxy.scrollTo(next, anchor: .center)
-                    }
+                .tabItem {
+                    Label(hub.rawValue, systemImage: hub.symbol)
                 }
+                .tag(hub)
             }
-            .clipShape(Capsule(style: .continuous))
-            .background(
-                Capsule(style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(Capsule().strokeBorder(engine.theme.cardBorder, lineWidth: 1))
-            )
-            .padding(.horizontal, 12)
-            .padding(.bottom, 6)
+        }
+        .sheet(isPresented: $showSettingsSheet) {
+            NavigationStack {
+                ModuleDetailView(engine: engine, module: .settings)
+                    .background(
+                        LinearGradient(
+                            colors: engine.theme.bgGradient,
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .ignoresSafeArea()
+                    )
+                    .navigationTitle("Settings")
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showSettingsSheet = false }
+                        }
+                    }
+                    #endif
+            }
+            .preferredColorScheme(engine.theme.isLight ? .light : .dark)
+            .tint(engine.theme.accent)
         }
     }
 
-    // MARK: iPad Layout (Adaptive Split View for Stage Manager, Windowed Apps & Slide Over)
+    // MARK: iPad Layout — Native NavigationSplitView (Clean 5-Hub Sidebar, Zero Ticker Clutter)
 
     private var iPadLayout: some View {
         NavigationSplitView {
-            List(OStatModule.allCases, selection: Binding(
-                get: { Optional(selectedModule) },
-                set: { if let v = $0 { selectedModule = v } }
-            )) { mod in
-                Label(mod.rawValue, systemImage: mod.symbol)
-                    .tag(mod)
+            List(selection: $iPadSidebarSelection) {
+                Section("Monitors") {
+                    ForEach(AppleHub.allCases) { hub in
+                        Label(hub.rawValue, systemImage: hub.symbol)
+                            .tag(AppleSidebarItem.hub(hub))
+                    }
+                }
+                Section("Preferences") {
+                    Label("Settings", systemImage: "gearshape")
+                        .tag(AppleSidebarItem.settings)
+                }
             }
             .navigationTitle("OpenStatMenus")
         } detail: {
-            VStack(spacing: 10) {
-                LiveTickerStrip(engine: engine, selectedModule: $selectedModule)
-                    .padding(.top, 8)
-                ModuleDetailView(engine: engine, module: selectedModule)
+            let activeItem = iPadSidebarSelection ?? .hub(.overview)
+            Group {
+                switch activeItem {
+                case .hub(let hub):
+                    AppleHubDetailView(
+                        engine: engine,
+                        hub: hub,
+                        systemSubTab: $systemSubTab,
+                        skySubTab: $skySubTab,
+                        onNavigate: { targetHub, sub in
+                            navigateTo(hub: targetHub, subIndex: sub)
+                        }
+                    )
+                    .navigationTitle(hub == .overview ? "Overview" : hub.rawValue)
+                case .settings:
+                    ModuleDetailView(engine: engine, module: .settings)
+                        .navigationTitle("Settings")
+                }
             }
             .background(
                 LinearGradient(
@@ -243,7 +289,6 @@ struct RootShellView: View {
                 )
                 .ignoresSafeArea()
             )
-            .navigationTitle(selectedModule.rawValue)
             #if os(iOS)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -411,11 +456,7 @@ struct RootShellView: View {
         .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.07))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-                )
+                .fill(engine.theme.surfaceWell)
         )
     }
     #endif
@@ -440,20 +481,14 @@ struct RootShellView: View {
     }
 
     private var visionOSLayout: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 12) {
+        VStack(spacing: 14) {
+            HStack(spacing: 14) {
                 HStack(spacing: 10) {
                     Image(systemName: "visionpro")
-                        .font(.system(size: 20, weight: .bold))
+                        .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(engine.theme.accent)
-                    Text("OpenStatMenus")
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                    Text("Spatial")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(engine.theme.accent.opacity(0.22)))
-                        .foregroundStyle(engine.theme.accent)
+                    Text(visionSettingsOpen ? "Settings" : (selectedHub == .overview ? "OpenStatMenus" : selectedHub.rawValue))
+                        .font(.system(size: 24, weight: .bold, design: .rounded))
                 }
                 Spacer()
                 Button {
@@ -466,10 +501,10 @@ struct RootShellView: View {
                     Label(engine.isSpatialBarOpen ? "Hide Bar" : "Float Bar", systemImage: "menubar.rectangle")
                         .font(.system(size: 13, weight: .semibold))
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                        .padding(.vertical, 8)
                 }
                 .buttonStyle(.bordered)
-                .help("Toggle the floating macOS-style spatial status bar")
+                .help("Toggle the floating spatial status bar")
 
                 Button {
                     if !engine.isSpatialBarOpen {
@@ -480,7 +515,7 @@ struct RootShellView: View {
                     Label("Bar Only", systemImage: "arrow.down.right.and.arrow.up.left")
                         .font(.system(size: 13, weight: .semibold))
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                        .padding(.vertical, 8)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(engine.theme.accent)
@@ -488,46 +523,76 @@ struct RootShellView: View {
 
                 RangePillBar(engine: engine)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 16)
+            .padding(.horizontal, 26)
+            .padding(.top, 20)
 
-            LiveTickerStrip(engine: engine, selectedModule: $selectedModule)
-
-            ModuleDetailView(engine: engine, module: selectedModule) { target in
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                    selectedModule = target
+            Group {
+                if visionSettingsOpen {
+                    ModuleDetailView(engine: engine, module: .settings)
+                } else {
+                    AppleHubDetailView(
+                        engine: engine,
+                        hub: selectedHub,
+                        systemSubTab: $systemSubTab,
+                        skySubTab: $skySubTab,
+                        onNavigate: { targetHub, sub in
+                            navigateTo(hub: targetHub, subIndex: sub)
+                        }
+                    )
                 }
             }
+            .padding(.horizontal, 12)
             .padding(.bottom, 18)
         }
         .glassBackgroundEffect()
         .ornament(attachmentAnchor: .scene(.bottom)) {
-            HStack(spacing: 6) {
-                ForEach(OStatModule.allCases) { mod in
-                    let active = selectedModule == mod
+            HStack(spacing: 8) {
+                ForEach(AppleHub.allCases) { hub in
+                    let active = !visionSettingsOpen && selectedHub == hub
                     Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                            selectedModule = mod
-                        }
+                        navigateTo(hub: hub)
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: mod.symbol)
-                                .font(.system(size: 14, weight: .semibold))
-                            Text(visionShortLabel(mod))
-                                .font(.system(size: 13, weight: active ? .bold : .semibold, design: .rounded))
+                        HStack(spacing: 8) {
+                            Image(systemName: hub.symbol)
+                                .font(.system(size: 16, weight: .semibold))
+                            Text(hub.rawValue)
+                                .font(.system(size: 15, weight: active ? .bold : .semibold, design: .rounded))
                                 .lineLimit(1)
                         }
                         .foregroundStyle(active ? Color.white : Color.primary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 48)
                         .background(
-                            Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.06))
+                            Capsule().fill(active ? engine.theme.accent : Color.clear)
                         )
                     }
                     .buttonStyle(.plain)
                     .hoverEffect(.highlight)
-                    .help(mod.rawValue)
                 }
+                Divider().frame(height: 24).padding(.horizontal, 4)
+                Button {
+                    if reduceMotion {
+                        visionSettingsOpen = true
+                    } else {
+                        withAnimation(.easeOut(duration: 0.22)) { visionSettingsOpen = true }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text("Settings")
+                            .font(.system(size: 15, weight: visionSettingsOpen ? .bold : .semibold, design: .rounded))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(visionSettingsOpen ? Color.white : Color.primary)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
+                    .background(
+                        Capsule().fill(visionSettingsOpen ? engine.theme.accent : Color.clear)
+                    )
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

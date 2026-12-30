@@ -22,39 +22,57 @@ struct GlassCard<Content: View>: View {
 
     var body: some View {
         #if os(tvOS)
-        let titleSize: CGFloat = 20
-        let trailingSize: CGFloat = 20
         let cardPad: CGFloat = 26
         let cardSpacing: CGFloat = 18
         let cornerR: CGFloat = 24
         #elseif os(visionOS)
-        let titleSize: CGFloat = 14
-        let trailingSize: CGFloat = 14
-        let cardPad: CGFloat = 18
-        let cardSpacing: CGFloat = 12
-        let cornerR: CGFloat = 20
+        let cardPad: CGFloat = 20
+        let cardSpacing: CGFloat = 14
+        let cornerR: CGFloat = 22
         #else
-        let titleSize: CGFloat = 11
-        let trailingSize: CGFloat = 12
-        let cardPad: CGFloat = 14
-        let cardSpacing: CGFloat = 10
-        let cornerR: CGFloat = 18
+        let cardPad: CGFloat = 20
+        let cardSpacing: CGFloat = 14
+        let cornerR: CGFloat = 22
         #endif
         VStack(alignment: .leading, spacing: cardSpacing) {
             if title != nil || trailing != nil {
-                HStack {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
                     if let title {
-                        Text(title.uppercased())
-                            .font(.system(size: titleSize, weight: .bold, design: .rounded))
-                            .foregroundStyle(theme.accent)
-                            .tracking(0.8)
-                    }
-                    Spacer()
-                    if let trailing {
-                        Text(trailing)
-                            .font(.system(size: trailingSize, weight: .semibold, design: .monospaced))
+                        #if os(tvOS)
+                        Text(title)
+                            .font(.system(size: 22, weight: .semibold, design: .rounded))
                             .foregroundStyle(theme.primaryText)
                             .lineLimit(1)
+                        #elseif os(visionOS)
+                        Text(title)
+                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                            .foregroundStyle(theme.primaryText)
+                            .lineLimit(1)
+                        #else
+                        Text(title)
+                            .font(.headline)
+                            .foregroundStyle(theme.primaryText)
+                            .lineLimit(1)
+                        #endif
+                    }
+                    Spacer(minLength: 8)
+                    if let trailing {
+                        #if os(tvOS)
+                        Text(trailing)
+                            .font(.system(size: 19, weight: .medium, design: .monospaced))
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(1)
+                        #elseif os(visionOS)
+                        Text(trailing)
+                            .font(.system(size: 14, weight: .medium, design: .monospaced))
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(1)
+                        #else
+                        Text(trailing)
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(1)
+                        #endif
                     }
                 }
             }
@@ -62,25 +80,21 @@ struct GlassCard<Content: View>: View {
         }
         .padding(cardPad)
         .background(
-            RoundedRectangle(cornerRadius: cornerR, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
-                        .fill(theme.cardFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [Color.white.opacity(theme.isLight ? 0.9 : 0.32), theme.cardBorder.opacity(0.4)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 1
-                        )
-                )
+            Group {
+                #if os(visionOS)
+                RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                            .fill(theme.cardFill.opacity(0.62))
+                    )
+                #else
+                RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                    .fill(theme.cardFill)
+                #endif
+            }
         )
-        .shadow(color: Color.black.opacity(theme.isLight ? 0.08 : 0.25), radius: 14, y: 6)
+        .shadow(color: theme.isLight ? Color.black.opacity(0.05) : .clear, radius: 10, y: 3)
     }
 }
 
@@ -94,6 +108,7 @@ struct RingGauge: View {
     let valueText: String
     let label: String
     let textColor: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -103,7 +118,7 @@ struct RingGauge: View {
                 .trim(from: 0, to: CGFloat(max(0, min(1, fraction))))
                 .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.easeOut(duration: 0.35), value: fraction)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: fraction)
             VStack(spacing: 2) {
                 #if os(tvOS)
                 Text(valueText)
@@ -113,8 +128,8 @@ struct RingGauge: View {
                     .minimumScaleFactor(0.55)
                 if !label.isEmpty {
                     Text(label)
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(textColor.opacity(0.72))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(textColor.opacity(0.68))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
@@ -126,24 +141,30 @@ struct RingGauge: View {
                     .minimumScaleFactor(0.55)
                 if !label.isEmpty {
                     Text(label)
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(textColor.opacity(0.72))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(textColor.opacity(0.68))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
                 #else
                 Text(valueText)
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .font(.callout.weight(.bold).monospacedDigit())
                     .foregroundStyle(textColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 if !label.isEmpty {
                     Text(label)
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(textColor.opacity(0.65))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
                 #endif
             }
             .padding(.horizontal, 6)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label.isEmpty ? valueText : "\(label) \(valueText)")
     }
 }
 
@@ -166,13 +187,13 @@ struct StackedHistogramView: View {
                     let bw = max(2, slot - 1.6)
                     let offset = max(0, bars - data.count)
 
-                    // Subtle horizontal grid
+                    // Subtle horizontal grid (adapts to Light & Dark)
                     for g in [0.33, 0.66] {
                         let y = size.height * (1.0 - g)
                         var p = Path()
                         p.move(to: CGPoint(x: 0, y: y))
                         p.addLine(to: CGPoint(x: size.width, y: y))
-                        ctx.stroke(p, with: .color(.white.opacity(0.08)), lineWidth: 0.6)
+                        ctx.stroke(p, with: .color(.primary.opacity(0.08)), lineWidth: 0.6)
                     }
 
                     for (i, pair) in data.enumerated() {
@@ -242,7 +263,7 @@ struct MirroredWaveformView: View {
             var mid = Path()
             mid.move(to: CGPoint(x: 0, y: midY))
             mid.addLine(to: CGPoint(x: size.width, y: midY))
-            ctx.stroke(mid, with: .color(.white.opacity(0.14)), lineWidth: 0.7)
+            ctx.stroke(mid, with: .color(.primary.opacity(0.12)), lineWidth: 0.7)
 
             let data = Array(series.suffix(maxBars))
             let peak = max(1024.0, data.flatMap { [$0.0, $0.1] }.max() ?? 1024.0)

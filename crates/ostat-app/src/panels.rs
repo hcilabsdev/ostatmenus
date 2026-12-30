@@ -353,7 +353,11 @@ fn draw_pill_button(
     } else {
         pal.pill_bg
     };
-    let fg = if active { pal.accent } else { pal.text_secondary };
+    let fg = if active {
+        Rgba(1.0, 1.0, 1.0, 1.0)
+    } else {
+        pal.text_secondary
+    };
     c.fill_rounded_rect(
         rect.origin.x,
         rect.origin.y,
@@ -362,19 +366,15 @@ fn draw_pill_button(
         rect.size.height * 0.5,
         bg,
     );
-    if active || is_hov {
+    if is_hov && !active {
         c.stroke_rounded_rect(
             rect.origin.x,
             rect.origin.y,
             rect.size.width,
             rect.size.height,
             rect.size.height * 0.5,
-            0.8,
-            if active {
-                pal.accent.with_alpha(0.6)
-            } else {
-                pal.border
-            },
+            0.75,
+            pal.border,
         );
     }
     c.draw_text_center(

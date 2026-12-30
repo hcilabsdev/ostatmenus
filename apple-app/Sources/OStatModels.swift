@@ -726,11 +726,11 @@ struct SpeedTestProgress: Decodable {
 // MARK: - Themes & Navigation
 
 enum OStatTheme: String, CaseIterable, Identifiable {
-    case liquidGlassDark = "Liquid Glass Dark"
-    case liquidGlassLight = "Liquid Glass Light"
+    case liquidGlassDark = "Calm Slate Dark"
+    case liquidGlassLight = "Calm Alabaster Light"
     case midnightOled = "Midnight OLED"
     case nordFrost = "Nord Frost"
-    case sunsetGlass = "Sunset Glass"
+    case sunsetGlass = "Sunset Dusk"
 
     var id: String { rawValue }
     var isLight: Bool { self == .liquidGlassLight }
@@ -738,49 +738,131 @@ enum OStatTheme: String, CaseIterable, Identifiable {
     var bgGradient: [Color] {
         switch self {
         case .liquidGlassDark:
-            return [Color(red: 0.05, green: 0.07, blue: 0.14), Color(red: 0.09, green: 0.06, blue: 0.16)]
+            return [Color(red: 0.055, green: 0.071, blue: 0.102), Color(red: 0.067, green: 0.086, blue: 0.125)]
         case .liquidGlassLight:
-            return [Color(red: 0.89, green: 0.93, blue: 0.99), Color(red: 0.94, green: 0.95, blue: 0.99)]
+            return [Color(red: 0.953, green: 0.965, blue: 0.984), Color(red: 0.965, green: 0.973, blue: 0.988)]
         case .midnightOled:
-            return [Color(red: 0.01, green: 0.01, blue: 0.03), Color(red: 0.03, green: 0.04, blue: 0.07)]
+            return [Color.black, Color(red: 0.020, green: 0.027, blue: 0.047)]
         case .nordFrost:
-            return [Color(red: 0.11, green: 0.15, blue: 0.21), Color(red: 0.15, green: 0.20, blue: 0.27)]
+            return [Color(red: 0.106, green: 0.129, blue: 0.173), Color(red: 0.122, green: 0.149, blue: 0.200)]
         case .sunsetGlass:
-            return [Color(red: 0.15, green: 0.06, blue: 0.13), Color(red: 0.08, green: 0.05, blue: 0.16)]
+            return [Color(red: 0.114, green: 0.063, blue: 0.106), Color(red: 0.086, green: 0.055, blue: 0.125)]
         }
     }
 
     var accent: Color {
         switch self {
-        case .liquidGlassDark, .midnightOled: return Color(red: 0.40, green: 0.56, blue: 1.0)
-        case .liquidGlassLight: return Color(red: 0.16, green: 0.42, blue: 0.92)
-        case .nordFrost: return Color(red: 0.53, green: 0.75, blue: 0.82)
-        case .sunsetGlass: return Color(red: 0.98, green: 0.56, blue: 0.36)
+        case .liquidGlassDark, .midnightOled: return Color(red: 0.478, green: 0.635, blue: 0.969)
+        case .liquidGlassLight: return Color(red: 0.169, green: 0.388, blue: 0.851)
+        case .nordFrost: return Color(red: 0.533, green: 0.753, blue: 0.816)
+        case .sunsetGlass: return Color(red: 0.941, green: 0.588, blue: 0.420)
         }
     }
 
     var secondary: Color {
         switch self {
-        case .sunsetGlass: return Color(red: 0.96, green: 0.36, blue: 0.58)
-        case .nordFrost: return Color(red: 0.75, green: 0.38, blue: 0.42)
-        default: return Color(red: 0.92, green: 0.40, blue: 0.62)
+        case .liquidGlassLight: return Color(red: 0.788, green: 0.294, blue: 0.498)
+        case .sunsetGlass: return Color(red: 0.902, green: 0.420, blue: 0.612)
+        case .nordFrost: return Color(red: 0.816, green: 0.478, blue: 0.510)
+        default: return Color(red: 0.898, green: 0.486, blue: 0.639)
         }
     }
 
+    /// Calm borderless tonal card surface (replaces wireframe border soup)
     var cardFill: Color {
-        isLight ? Color.white.opacity(0.62) : Color(red: 0.09, green: 0.11, blue: 0.19).opacity(0.56)
+        switch self {
+        case .liquidGlassLight: return Color.white
+        case .midnightOled: return Color(red: 0.063, green: 0.075, blue: 0.110)
+        case .nordFrost: return Color(red: 0.149, green: 0.180, blue: 0.239)
+        case .sunsetGlass: return Color(red: 0.157, green: 0.098, blue: 0.153)
+        case .liquidGlassDark: return Color(red: 0.090, green: 0.114, blue: 0.157)
+        }
+    }
+
+    /// Inset tonal well for charts, progress tracks, and sub-tiles (crisp in Light & Dark)
+    var surfaceWell: Color {
+        switch self {
+        case .liquidGlassLight: return Color(red: 0.933, green: 0.949, blue: 0.973)
+        case .midnightOled: return Color(red: 0.039, green: 0.047, blue: 0.071)
+        case .nordFrost: return Color(red: 0.129, green: 0.161, blue: 0.212)
+        case .sunsetGlass: return Color(red: 0.114, green: 0.067, blue: 0.110)
+        case .liquidGlassDark: return Color(red: 0.071, green: 0.086, blue: 0.125)
+        }
+    }
+
+    /// Elevated chip / pill resting surface (zero white-alpha Light mode washout)
+    var surfaceChip: Color {
+        switch self {
+        case .liquidGlassLight: return Color(red: 0.902, green: 0.925, blue: 0.965)
+        case .midnightOled: return Color(red: 0.102, green: 0.118, blue: 0.169)
+        case .nordFrost: return Color(red: 0.204, green: 0.243, blue: 0.310)
+        case .sunsetGlass: return Color(red: 0.196, green: 0.118, blue: 0.184)
+        case .liquidGlassDark: return Color(red: 0.137, green: 0.165, blue: 0.227)
+        }
     }
 
     var cardBorder: Color {
-        isLight ? Color.white.opacity(0.85) : Color.white.opacity(0.18)
+        isLight ? Color(red: 0.85, green: 0.88, blue: 0.93) : Color.white.opacity(0.08)
     }
 
     var primaryText: Color {
-        isLight ? Color(red: 0.08, green: 0.10, blue: 0.16) : Color.white
+        isLight ? Color(red: 0.082, green: 0.106, blue: 0.149) : Color(red: 0.949, green: 0.961, blue: 0.980)
     }
 
     var secondaryText: Color {
-        isLight ? Color(red: 0.32, green: 0.38, blue: 0.48) : Color(red: 0.76, green: 0.82, blue: 0.94)
+        isLight ? Color(red: 0.337, green: 0.388, blue: 0.478) : Color(red: 0.608, green: 0.659, blue: 0.749)
+    }
+
+    var positive: Color {
+        isLight ? Color(red: 0.118, green: 0.557, blue: 0.392) : Color(red: 0.353, green: 0.831, blue: 0.651)
+    }
+
+    var warning: Color {
+        isLight ? Color(red: 0.722, green: 0.463, blue: 0.039) : Color(red: 0.918, green: 0.722, blue: 0.369)
+    }
+
+    var critical: Color {
+        isLight ? Color(red: 0.780, green: 0.212, blue: 0.322) : Color(red: 0.910, green: 0.435, blue: 0.533)
+    }
+
+    var info: Color {
+        isLight ? Color(red: 0.114, green: 0.455, blue: 0.659) : Color(red: 0.420, green: 0.737, blue: 0.910)
+    }
+}
+
+/// Consolidated 5 calm top-level Apple navigation hubs (conforms to HIG 2–5 tab rule).
+enum AppleHub: String, CaseIterable, Identifiable {
+    case overview = "Overview"
+    case system = "System"
+    case storage = "Storage"
+    case network = "Network"
+    case sky = "Sky"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .overview: return "square.grid.2x2"
+        case .system: return "cpu"
+        case .storage: return "internaldrive"
+        case .network: return "wifi"
+        case .sky: return "sun.max"
+        }
+    }
+
+    static func route(from module: OStatModule) -> (hub: AppleHub, subIndex: Int, isSettings: Bool) {
+        switch module {
+        case .overview: return (.overview, 0, false)
+        case .cpu: return (.system, 0, false)
+        case .memory: return (.system, 1, false)
+        case .thermal: return (.system, 2, false)
+        case .power: return (.system, 3, false)
+        case .storage: return (.storage, 0, false)
+        case .network: return (.network, 0, false)
+        case .weather: return (.sky, 0, false)
+        case .astronomy, .time: return (.sky, 1, false)
+        case .settings: return (.overview, 0, true)
+        }
     }
 }
 
@@ -1038,8 +1120,10 @@ enum OStatFmt {
 
     static func temp(_ c: Double, fahrenheit: Bool) -> String {
         if fahrenheit {
-            return String(format: "%.0f°F", c * 9.0 / 5.0 + 32.0)
+            let v = Int((c * 9.0 / 5.0 + 32.0).rounded())
+            return "\(v == 0 ? 0 : v)°F"
         }
-        return String(format: "%.0f°C", c)
+        let v = Int(c.rounded())
+        return "\(v == 0 ? 0 : v)°C"
     }
 }
