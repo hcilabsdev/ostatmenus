@@ -14,6 +14,7 @@
   <a href="https://github.com/hcilabsdev/ostatmenus/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/hcilabsdev/ostatmenus/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status" /></a>
   <a href="https://glama.ai/mcp/servers/hcilabsdev/ostatmenus"><img src="https://img.shields.io/badge/MCP-Glama%20Rated%20A-00C896?style=for-the-badge" alt="Glama MCP Server Rated A" /></a>
   <a href="https://mcpservers.org/servers/hcilabsdev/ostatmenus"><img src="https://img.shields.io/badge/MCP-mcpservers.org-2563EB?style=for-the-badge" alt="Listed on mcpservers.org" /></a>
+  <a href="https://play.google.com/store/apps/details?id=org.ostatmenus.store"><img src="https://img.shields.io/badge/Google%20Play-Live-34A853?style=for-the-badge&logo=google-play&logoColor=white" alt="Get it on Google Play" /></a>
   <a href="https://community.chocolatey.org/packages/openstatmenus/0.3.2"><img src="https://img.shields.io/badge/Chocolatey-v0.3.2-80B5E3?style=for-the-badge" alt="Chocolatey v0.3.2" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-2EE59D?style=for-the-badge" alt="Apache-2.0 License" /></a>
   <img src="https://img.shields.io/badge/platforms-12%20Native%20Targets-F55698?style=for-the-badge" alt="12 Native Platforms" />
@@ -176,7 +177,7 @@ scoop install ostatmenus/openstatmenus
 Launches straight into your desktop with a native Acrylic floating bar & System Tray icon. *(Winget PR `OpenStatMenus.OpenStatMenus` is in review.)*
 
 ### Apple Mobile / Spatial / TV / Watch & Android
-- **Android:** Install `OpenStatMenus-v0.3.2-android-power.apk` (full Shizuku/Power edition) or `OpenStatMenus-v0.3.2-android-store.apk` (Play Store compliant).
+- **Android:** Install directly from the **[Google Play Store](https://play.google.com/store/apps/details?id=org.ostatmenus.store)** (`org.ostatmenus.store`), or sideload `OpenStatMenus-v0.3.2-android-power.apk` (full Shizuku/Power edition) from Releases.
 - **iOS / iPadOS / visionOS / tvOS / watchOS:** Open `apple-app/OStatMenus.xcodeproj` in Xcode, pick your Team, and run on any Apple device — or sign the prebuilt `.ipa`s from Releases.
 
 ---

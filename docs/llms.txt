@@ -22,6 +22,7 @@
 - **Windows (Chocolatey):** `choco install openstatmenus`
 - **Windows (Scoop):** `scoop bucket add ostatmenus https://github.com/hcilabsdev/scoop-ostatmenus && scoop install ostatmenus/openstatmenus`
 - **Linux (Homebrew / .deb / Tarball):** `brew install hcilabsdev/ostatmenus/ostatmenus`
+- **Android (Google Play Store):** https://play.google.com/store/apps/details?id=org.ostatmenus.store
 - **Cross-Platform CLI + TUI + MCP (Crates.io):** `cargo install ostat-app`
 - **Install Built-in Agent Skill:** `ostatmenus skills install`
 
