@@ -79,7 +79,7 @@ struct WatchDashboardView: View {
         }
     }
 
-    // MARK: Page 1 — Hero Triple Concentric Telemetry Rings
+    // MARK: Page 1 — Calm Precision Vitals Dial (Monochrome + Single Signature Accent)
 
     private var watchVitalsPage: some View {
         let t = engine.theme
@@ -87,64 +87,55 @@ struct WatchDashboardView: View {
         let memPct = engine.snapshot?.memory.used_pct ?? 0
         let batPct = engine.nativeBatteryPct
 
-        return VStack(spacing: 8) {
+        return VStack(spacing: 10) {
             HStack {
                 Text("OpenStatMenus")
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(t.accent)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(t.primaryText.opacity(0.9))
                 Spacer()
-                if engine.vpnActive {
-                    Text("🔒 VPN")
-                        .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
-                        .padding(.horizontal, 5).padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color(red: 0.22, green: 0.86, blue: 0.64).opacity(0.28)))
-                        .foregroundStyle(Color(red: 0.22, green: 0.88, blue: 0.64))
-                } else {
-                    Text(engine.thermalLabel)
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color(red: 0.32, green: 0.86, blue: 0.54))
-                }
+                Text(engine.thermalLabel)
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(engine.thermalFraction > 0.45 ? t.warning : t.secondaryText)
             }
             .padding(.horizontal, 6)
 
             ZStack {
-                // Outer Ring: CPU (Sapphire -> Rose)
+                // Single refined sapphire dial + whisper-quiet tonal inner rings (zero rainbow neon)
                 watchRing(
                     fraction: cpuPct / 100.0,
-                    size: 118,
-                    lineWidth: 10,
-                    gradient: [t.accent, Color(red: 0.61, green: 0.42, blue: 1.0), t.secondary]
+                    size: 116,
+                    lineWidth: 7,
+                    gradient: [t.accent, t.accent.opacity(0.82)]
                 )
-                // Middle Ring: Memory (Rose-Pink)
                 watchRing(
                     fraction: memPct / 100.0,
-                    size: 92,
-                    lineWidth: 9,
-                    gradient: [t.secondary, Color(red: 0.99, green: 0.72, blue: 0.30)]
+                    size: 94,
+                    lineWidth: 6,
+                    gradient: [Color.white.opacity(0.55), Color.white.opacity(0.38)]
                 )
-                // Inner Ring: Battery (Emerald)
                 watchRing(
                     fraction: batPct / 100.0,
-                    size: 68,
-                    lineWidth: 8,
-                    gradient: [Color(red: 0.25, green: 0.85, blue: 0.56), Color(red: 0.30, green: 0.84, blue: 0.78)]
+                    size: 74,
+                    lineWidth: 5,
+                    gradient: [Color.white.opacity(0.28), Color.white.opacity(0.18)]
                 )
 
-                VStack(spacing: 0) {
+                VStack(spacing: 1) {
                     Text(String(format: "%.0f%%", cpuPct))
-                        .font(.system(size: 17, weight: .bold, design: .monospaced))
+                        .font(.system(size: 22, weight: .light))
+                        .monospacedDigit()
                         .foregroundStyle(t.primaryText)
                     Text("CPU")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(t.secondaryText)
                 }
             }
-            .frame(height: 122)
+            .frame(height: 120)
 
             HStack(spacing: 6) {
                 watchMiniPill("CPU", String(format: "%.0f%%", cpuPct), t.accent)
-                watchMiniPill("MEM", String(format: "%.0f%%", memPct), t.secondary)
-                watchMiniPill("BAT", String(format: "%.0f%%", batPct), Color(red: 0.32, green: 0.86, blue: 0.54))
+                watchMiniPill("MEM", String(format: "%.0f%%", memPct), t.secondaryText)
+                watchMiniPill("BAT", String(format: "%.0f%%", batPct), t.secondaryText)
             }
         }
         .padding(.horizontal, 4)
@@ -525,7 +516,7 @@ struct WatchDashboardView: View {
     private func watchRing(fraction: Double, size: CGFloat, lineWidth: CGFloat, gradient: [Color]) -> some View {
         ZStack {
             Circle()
-                .stroke(Color.white.opacity(0.12), lineWidth: lineWidth)
+                .stroke(Color.white.opacity(0.08), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: CGFloat(max(0.02, min(1.0, fraction))))
                 .stroke(
@@ -539,19 +530,20 @@ struct WatchDashboardView: View {
     }
 
     private func watchMiniPill(_ k: String, _ v: String, _ tint: Color) -> some View {
-        VStack(spacing: 1) {
+        VStack(spacing: 2) {
             Text(k)
-                .font(.system(size: 8.5, weight: .bold))
+                .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(tint)
             Text(v)
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .font(.system(size: 12, weight: .medium))
+                .monospacedDigit()
                 .foregroundStyle(engine.theme.primaryText)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.white.opacity(engine.theme.isLight ? 0.55 : 0.08))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(engine.theme.isLight ? 0.55 : 0.06))
         )
     }
 

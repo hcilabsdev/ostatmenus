@@ -341,56 +341,40 @@ struct RootShellView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                         Text(engine.deviceName)
-                            .font(.system(size: 15, weight: .medium, design: .monospaced))
+                            .font(.system(size: 16, weight: .regular))
                             .foregroundStyle(engine.theme.secondaryText)
                             .lineLimit(1)
                     }
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
 
-                // Compact 2x2 Live Telemetry Glance (read-only, non-focusable)
-                if let s = engine.snapshot {
-                    let glanceCols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-                    LazyVGrid(columns: glanceCols, spacing: 10) {
-                        tvGlanceChip("CPU", String(format: "%.0f%%", s.cpu.total_pct), engine.theme.accent)
-                        tvGlanceChip("MEM", String(format: "%.0f%%", s.memory.used_pct), Color(red: 0.92, green: 0.40, blue: 0.62))
-                        if let vol = s.disks.volumes.first {
-                            tvGlanceChip("SSD", String(format: "%.0f%%", vol.used_pct), Color(red: 0.30, green: 0.84, blue: 0.64))
-                        }
-                        tvGlanceChip("NET", "↓\(OStatFmt.rate(s.network.total_rx_bytes_per_sec))", engine.theme.accent)
-                    }
-                }
-
-                // Large, Effortless Vertical Navigation List
+                // Effortless Apple TV+ style borderless vertical sidebar
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 10) {
+                    VStack(spacing: 6) {
                         ForEach(tvModules) { mod in
                             let active = selectedModule == mod
                             Button {
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                withAnimation(.easeOut(duration: 0.22)) {
                                     selectedModule = mod
                                 }
                             } label: {
                                 HStack(spacing: 16) {
                                     Image(systemName: mod.symbol)
-                                        .font(.system(size: 22, weight: .semibold))
-                                        .frame(width: 30, alignment: .center)
+                                        .font(.system(size: 21, weight: .medium))
+                                        .foregroundStyle(active ? engine.theme.primaryText : engine.theme.secondaryText)
+                                        .frame(width: 28, alignment: .center)
                                     Text(mod.rawValue)
-                                        .font(.system(size: 22, weight: active ? .bold : .semibold, design: .rounded))
+                                        .font(.system(size: 22, weight: active ? .semibold : .regular))
                                         .lineLimit(1)
                                     Spacer()
-                                    if active {
-                                        Circle()
-                                            .fill(Color.white)
-                                            .frame(width: 8, height: 8)
-                                    }
                                 }
-                                .foregroundStyle(active ? Color.white : engine.theme.primaryText.opacity(0.92))
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 15)
+                                .foregroundStyle(active ? engine.theme.primaryText : engine.theme.primaryText.opacity(0.76))
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 14)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 18, focusScale: 1.03))
+                            .buttonStyle(LiquidGlassFocusButtonStyle(active: active, accent: engine.theme.accent, cornerRadius: 16, focusScale: 1.02, borderlessInactive: true))
                             .tvGlassFocusClean()
                         }
                     }
@@ -398,21 +382,16 @@ struct RootShellView: View {
                     .padding(.horizontal, 4)
                 }
             }
-            .frame(width: 340)
+            .frame(width: 310)
             .focusSection()
 
             // Right Main Content Stage
             VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .center, spacing: 20) {
-                    HStack(spacing: 14) {
-                        Image(systemName: selectedModule.symbol)
-                            .font(.system(size: 32, weight: .bold))
-                            .foregroundStyle(engine.theme.accent)
-                        Text(selectedModule.rawValue)
-                            .font(.system(size: 38, weight: .bold, design: .rounded))
-                            .foregroundStyle(engine.theme.primaryText)
-                            .lineLimit(1)
-                    }
+                    Text(selectedModule.rawValue)
+                        .font(.system(size: 40, weight: .semibold))
+                        .foregroundStyle(engine.theme.primaryText)
+                        .lineLimit(1)
                     Spacer()
                     RangePillBar(engine: engine)
                 }
@@ -488,7 +467,7 @@ struct RootShellView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(engine.theme.accent)
                     Text(visionSettingsOpen ? "Settings" : (selectedHub == .overview ? "OpenStatMenus" : selectedHub.rawValue))
-                        .font(.system(size: 24, weight: .bold, design: .rounded))
+                        .font(.system(size: 24, weight: .semibold))
                 }
                 Spacer()
                 Button {

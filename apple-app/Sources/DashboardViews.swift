@@ -8,6 +8,7 @@ struct LiquidGlassFocusButtonStyle: ButtonStyle {
     var accent: Color
     var cornerRadius: CGFloat = 999
     var focusScale: CGFloat = 1.04
+    var borderlessInactive: Bool = false
 
     #if os(tvOS)
     @Environment(\.isFocused) private var isFocused
@@ -17,29 +18,30 @@ struct LiquidGlassFocusButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let fillColor: Color = {
+            if active {
+                return isFocused ? accent.opacity(0.96) : Color.white.opacity(0.14)
+            }
+            if isFocused { return Color.white.opacity(0.16) }
+            return borderlessInactive ? Color.clear : Color.white.opacity(0.07)
+        }()
+        let strokeColor: Color = {
+            if isFocused { return Color.white.opacity(0.85) }
+            if active { return Color.white.opacity(0.18) }
+            return borderlessInactive ? Color.clear : Color.white.opacity(0.08)
+        }()
+        let strokeW: CGFloat = isFocused ? 2.0 : 0.75
+        let scale: CGFloat = configuration.isPressed ? 0.98 : (isFocused ? focusScale : 1.0)
         return configuration.label
-            .background(
-                shape.fill(
-                    active
-                        ? (isFocused ? accent.opacity(0.96) : accent)
-                        : (isFocused ? accent.opacity(0.42) : Color.white.opacity(0.09))
-                )
-            )
-            .overlay(
-                shape.strokeBorder(
-                    isFocused
-                        ? Color.white
-                        : (active ? Color.white.opacity(0.36) : Color.white.opacity(0.14)),
-                    lineWidth: isFocused ? 3.0 : 1.0
-                )
-            )
+            .background(shape.fill(fillColor))
+            .overlay(shape.strokeBorder(strokeColor, lineWidth: strokeW))
             .shadow(
-                color: isFocused ? accent.opacity(0.65) : .clear,
-                radius: 16,
+                color: isFocused ? Color.black.opacity(0.35) : .clear,
+                radius: 14,
                 y: 4
             )
-            .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? focusScale : 1.0))
-            .animation(.spring(response: 0.22, dampingFraction: 0.80), value: isFocused)
+            .scaleEffect(scale)
+            .animation(.spring(response: 0.22, dampingFraction: 0.84), value: isFocused)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
@@ -526,60 +528,58 @@ struct AppleHubDetailView: View {
         let s = engine.snapshot
         let ins = s?.insights
         let score = ins?.health_score ?? 100
-        let healthCol: Color = score >= 80 ? t.positive : (score >= 58 ? t.warning : t.critical)
-        let thermCol: Color = engine.thermalFraction > 0.75 ? t.critical : (engine.thermalFraction > 0.45 ? t.warning : t.positive)
-        let batCol: Color = engine.nativeBatteryPct < 20 ? t.critical : t.positive
+        let isStrained = score < 70
+        let statusTint: Color = score >= 80 ? t.secondaryText : (score >= 58 ? t.warning : t.critical)
+        let thermTint: Color = engine.thermalFraction > 0.75 ? t.critical : (engine.thermalFraction > 0.45 ? t.warning : t.accent)
         let cpuSeries = engine.selectedRange == .live ? engine.cpuHistory : engine.rangeCpuSeries
         let netSeries = engine.selectedRange == .live ? engine.netHistory : engine.rangeNetSeries
         let mem = s?.memory
         let memTot = Double(max(1, mem?.total_bytes ?? 1))
         let memSegs: [(Double, Color)] = [
             (Double(mem?.app_bytes ?? 0) / memTot, t.accent),
-            (Double(mem?.wired_bytes ?? 0) / memTot, t.secondary),
-            (Double(mem?.compressed_bytes ?? 0) / memTot, t.warning),
-            (Double(mem?.cached_files_bytes ?? 0) / memTot, t.positive),
+            (Double(mem?.wired_bytes ?? 0) / memTot, t.accent.opacity(0.55)),
+            (Double(mem?.compressed_bytes ?? 0) / memTot, t.accent.opacity(0.28)),
         ]
         let vol = s?.disks.volumes.first
-        let primIface = s?.network.interfaces.first(where: { $0.is_primary }) ?? s?.network.interfaces.first
 
         return GeometryReader { geo in
             let wide = geo.size.width >= 760
-            let hPad: CGFloat = wide ? 24 : 16
-            let gap: CGFloat = wide ? 20 : 16
+            let hPad: CGFloat = wide ? 28 : 18
+            let gap: CGFloat = wide ? 18 : 14
 
             ScrollView {
                 VStack(spacing: gap) {
-                    // ROW 1: Calm Hero Summary Strip (3 equal-height cards on wide iPad, 1-col airy stack on compact iPhone)
+                    // ROW 1: Quiet Editorial Summary Strip (No rings, pure typographic poise)
                     if wide {
                         HStack(alignment: .top, spacing: gap) {
-                            overviewHealthHero(score: score, grade: ins?.grade ?? "Optimal", bottleneck: ins?.bottleneck ?? "Balanced", detail: ins?.findings.first?.title ?? "All subsystems balanced", tint: healthCol)
+                            overviewHealthHero(score: score, strained: isStrained, bottleneck: ins?.bottleneck ?? "Calm", detail: ins?.findings.first?.title ?? "Running smoothly", tint: statusTint)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            overviewPowerThermalHero(thermCol: thermCol, batCol: batCol, uptime: s?.cpu.uptime_secs ?? 0)
+                            overviewPowerThermalHero(thermCol: thermTint, uptime: s?.cpu.uptime_secs ?? 0)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                             overviewWeatherHero()
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                         .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        overviewHealthHero(score: score, grade: ins?.grade ?? "Optimal", bottleneck: ins?.bottleneck ?? "Balanced", detail: ins?.findings.first?.title ?? "All subsystems balanced", tint: healthCol)
-                        overviewPowerThermalHero(thermCol: thermCol, batCol: batCol, uptime: s?.cpu.uptime_secs ?? 0)
+                        overviewHealthHero(score: score, strained: isStrained, bottleneck: ins?.bottleneck ?? "Calm", detail: ins?.findings.first?.title ?? "Running smoothly", tint: statusTint)
+                        overviewPowerThermalHero(thermCol: thermTint, uptime: s?.cpu.uptime_secs ?? 0)
                         overviewWeatherHero()
                     }
 
-                    // ROW 2: Live Panoramic Charts (CPU & Cores + Network Traffic)
+                    // ROW 2: Smooth Minimalist Area Curves (CPU & Network)
                     if wide {
                         HStack(alignment: .top, spacing: gap) {
                             overviewCpuCard(s: s, series: cpuSeries)
                                 .frame(maxWidth: .infinity)
-                            overviewNetworkCard(s: s, series: netSeries, iface: primIface)
+                            overviewNetworkCard(s: s, series: netSeries)
                                 .frame(maxWidth: .infinity)
                         }
                     } else {
                         overviewCpuCard(s: s, series: cpuSeries)
-                        overviewNetworkCard(s: s, series: netSeries, iface: primIface)
+                        overviewNetworkCard(s: s, series: netSeries)
                     }
 
-                    // ROW 3: Memory & Storage
+                    // ROW 3: Quiet Tonal Capacity Cards (Memory & Storage)
                     if wide {
                         HStack(alignment: .top, spacing: gap) {
                             overviewMemoryCard(mem: mem, segs: memSegs)
@@ -593,40 +593,38 @@ struct AppleHubDetailView: View {
                     }
                 }
                 .padding(.horizontal, hPad)
-                .padding(.vertical, 16)
+                .padding(.vertical, 18)
                 .frame(maxWidth: 1120)
                 .frame(maxWidth: .infinity)
             }
         }
     }
 
-    private func overviewHealthHero(score: Int, grade: String, bottleneck: String, detail: String, tint: Color) -> some View {
+    private func overviewHealthHero(score: Int, strained: Bool, bottleneck: String, detail: String, tint: Color) -> some View {
         let t = engine.theme
         return Button { onNavigate(.system, 0) } label: {
-            GlassCard(theme: t, title: "System Health", trailing: grade) {
-                HStack(spacing: 16) {
-                    RingGauge(
-                        fraction: Double(score) / 100.0,
-                        lineWidth: 8,
-                        tint: tint,
-                        track: t.surfaceWell,
-                        valueText: "\(score)",
-                        label: "Score",
-                        textColor: t.primaryText
-                    )
-                    .frame(width: 76, height: 76)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(bottleneck)
-                            .font(.headline)
+            GlassCard(theme: t, title: "Status", trailing: strained ? "Attention" : "Calm") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("\(score)")
+                            .font(.system(size: 40, weight: .light))
+                            .monospacedDigit()
                             .foregroundStyle(t.primaryText)
+                        if strained {
+                            Circle()
+                                .fill(tint)
+                                .frame(width: 8, height: 8)
+                        }
+                        Text(strained ? bottleneck : "All clear")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(strained ? tint : t.secondaryText)
                             .lineLimit(1)
-                        Text(detail)
-                            .font(.subheadline)
-                            .foregroundStyle(t.secondaryText)
-                            .lineLimit(2)
                     }
-                    Spacer(minLength: 0)
+                    Text(strained ? detail : "All subsystems are running quietly.")
+                        .font(.footnote)
+                        .foregroundStyle(t.secondaryText)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -636,37 +634,31 @@ struct AppleHubDetailView: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    private func overviewPowerThermalHero(thermCol: Color, batCol: Color, uptime: UInt64) -> some View {
+    private func overviewPowerThermalHero(thermCol: Color, uptime: UInt64) -> some View {
         let t = engine.theme
         return Button { onNavigate(.system, 2) } label: {
-            GlassCard(theme: t, title: "Thermal & Power", trailing: engine.thermalLabel) {
-                HStack(spacing: 16) {
-                    RingGauge(
-                        fraction: max(0.05, engine.nativeBatteryPct / 100.0),
-                        lineWidth: 8,
-                        tint: batCol,
-                        track: t.surfaceWell,
-                        valueText: String(format: "%.0f%%", engine.nativeBatteryPct),
-                        label: engine.nativeBatteryCharging ? "Chg" : "Bat",
-                        textColor: t.primaryText
-                    )
-                    .frame(width: 76, height: 76)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(engine.thermalLabel)
-                            .font(.headline)
-                            .foregroundStyle(thermCol)
-                            .lineLimit(1)
-                        Text(engine.nativeBatteryCharging ? "Charging" : "On Battery")
-                            .font(.subheadline)
+            GlassCard(theme: t, title: "Battery & Thermal", trailing: engine.thermalLabel) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(String(format: "%.0f%%", engine.nativeBatteryPct))
+                            .font(.system(size: 40, weight: .light))
+                            .monospacedDigit()
                             .foregroundStyle(t.primaryText)
-                            .lineLimit(1)
-                        Text("Up \(OStatFmt.uptime(uptime))")
-                            .font(.caption.monospacedDigit())
+                        Text(engine.nativeBatteryCharging ? "Charging" : "On battery")
+                            .font(.subheadline)
                             .foregroundStyle(t.secondaryText)
                             .lineLimit(1)
                     }
-                    Spacer(minLength: 0)
+                    CalmThermalSteps(
+                        fraction: engine.thermalFraction,
+                        activeColor: engine.thermalFraction > 0.45 ? thermCol : t.accent.opacity(0.85),
+                        trackColor: t.surfaceWell
+                    )
+                    Text("Up \(OStatFmt.uptime(uptime))")
+                        .font(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(t.secondaryText)
+                        .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -681,26 +673,22 @@ struct AppleHubDetailView: View {
         let w = engine.weather
         return Button { onNavigate(.sky, 0) } label: {
             GlassCard(theme: t, title: w.available ? w.location : "Weather", trailing: Self.hmFormatter.string(from: Date())) {
-                HStack(spacing: 16) {
-                    ZStack {
-                        Circle()
-                            .fill(t.surfaceWell)
-                            .frame(width: 64, height: 64)
-                        Image(systemName: w.isDay ? "cloud.sun.fill" : "moon.stars.fill")
-                            .font(.title2)
-                            .foregroundStyle(w.isDay ? t.warning : t.accent)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 10) {
                         Text(w.available ? OStatFmt.temp(w.tempC, fahrenheit: engine.fahrenheit) : "--°")
-                            .font(.title.weight(.semibold).monospacedDigit())
+                            .font(.system(size: 40, weight: .light))
+                            .monospacedDigit()
                             .foregroundStyle(t.primaryText)
                             .lineLimit(1)
-                        Text(w.available ? "\(w.condition) · \(OStatFmt.temp(w.lowC, fahrenheit: engine.fahrenheit)) / \(OStatFmt.temp(w.highC, fahrenheit: engine.fahrenheit))" : "Tap for forecast")
-                            .font(.subheadline)
-                            .foregroundStyle(t.secondaryText)
-                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: w.isDay ? "sun.max.fill" : "moon.stars.fill")
+                            .font(.title2)
+                            .foregroundStyle(w.isDay ? t.warning : t.secondaryText)
                     }
-                    Spacer(minLength: 0)
+                    Text(w.available ? "\(w.condition) · H \(OStatFmt.temp(w.highC, fahrenheit: engine.fahrenheit))  L \(OStatFmt.temp(w.lowC, fahrenheit: engine.fahrenheit))" : "Tap for local forecast")
+                        .font(.footnote)
+                        .foregroundStyle(t.secondaryText)
+                        .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -712,68 +700,75 @@ struct AppleHubDetailView: View {
 
     private func overviewCpuCard(s: TelemetrySnapshot?, series: [(Double, Double)]) -> some View {
         let t = engine.theme
+        let total = s?.cpu.total_pct ?? 0
+        let totals = series.map { min(100.0, $0.0 + $0.1) }
         return GlassCard(
             theme: t,
-            title: "CPU & Cores",
-            trailing: s.map { String(format: "%.0f%% · %d cores", $0.cpu.total_pct, $0.cpu.logical_cores) } ?? "--"
+            title: "Processor",
+            trailing: s.map { "\($0.cpu.logical_cores) cores" } ?? ""
         ) {
-            RangePillBar(engine: engine)
-            StackedHistogramView(
-                series: series,
-                userColor: t.accent,
-                sysColor: t.secondary,
-                maxBars: 48
-            )
-            .frame(height: 112)
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(t.surfaceWell))
-
-            if let cpu = s?.cpu {
-                HStack {
-                    Text(String(format: "User %.1f%%", cpu.user_pct))
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(t.accent)
-                    Spacer()
-                    Text(String(format: "Sys %.1f%%", cpu.system_pct))
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(t.secondary)
-                    Spacer()
-                    Text(String(format: "Idle %.1f%%", cpu.idle_pct))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(t.secondaryText)
-                }
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(String(format: "%.0f%%", total))
+                    .font(.system(size: 38, weight: .light))
+                    .monospacedDigit()
+                    .foregroundStyle(t.primaryText)
+                Text(total > 80 ? "Busy" : (total > 45 ? "Active" : "Calm"))
+                    .font(.subheadline)
+                    .foregroundStyle(t.secondaryText)
+                Spacer()
             }
+
+            CalmAreaCurveView(
+                primary: totals,
+                maxValue: 100.0,
+                accent: t.accent,
+                maxPoints: 48
+            )
+            .frame(height: 104)
+
+            RangePillBar(engine: engine)
         }
     }
 
-    private func overviewNetworkCard(s: TelemetrySnapshot?, series: [(Double, Double)], iface: NetworkInterface?) -> some View {
+    private func overviewNetworkCard(s: TelemetrySnapshot?, series: [(Double, Double)]) -> some View {
         let t = engine.theme
         let rx = s?.network.total_rx_bytes_per_sec ?? 0
         let tx = s?.network.total_tx_bytes_per_sec ?? 0
         return Button { onNavigate(.network, 0) } label: {
             GlassCard(
                 theme: t,
-                title: "Network Traffic",
-                trailing: "↓\(OStatFmt.rate(rx))  ↑\(OStatFmt.rate(tx))"
+                title: "Network",
+                trailing: "↑ \(OStatFmt.rate(tx))"
             ) {
-                MirroredWaveformView(
-                    series: series,
-                    topColor: t.accent,
-                    bottomColor: t.secondary,
-                    maxBars: 48
-                )
-                .frame(height: 112)
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(t.surfaceWell))
-
-                HStack {
-                    Text("Total ↓ \(OStatFmt.bytes(iface?.total_rx_bytes ?? 0))")
-                        .font(.caption.monospacedDigit())
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(OStatFmt.rate(rx))
+                        .font(.system(size: 38, weight: .light))
+                        .monospacedDigit()
+                        .foregroundStyle(t.primaryText)
+                        .lineLimit(1)
+                    Text("down")
+                        .font(.subheadline)
                         .foregroundStyle(t.secondaryText)
                     Spacer()
-                    Text("Total ↑ \(OStatFmt.bytes(iface?.total_tx_bytes ?? 0))")
-                        .font(.caption.monospacedDigit())
+                }
+
+                CalmAreaCurveView(
+                    primary: series.map { $0.0 },
+                    secondary: series.map { $0.1 },
+                    accent: t.accent,
+                    secondaryTint: t.secondary.opacity(0.65),
+                    maxPoints: 48
+                )
+                .frame(height: 104)
+
+                HStack {
+                    Text("Download & Upload")
+                        .font(.footnote)
                         .foregroundStyle(t.secondaryText)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(t.secondaryText.opacity(0.7))
                 }
             }
         }
@@ -782,29 +777,38 @@ struct AppleHubDetailView: View {
 
     private func overviewMemoryCard(mem: MemoryStats?, segs: [(Double, Color)]) -> some View {
         let t = engine.theme
+        let usedPct = mem?.used_pct ?? 0
         return Button { onNavigate(.system, 1) } label: {
             GlassCard(
                 theme: t,
                 title: "Memory",
-                trailing: mem.map { "\(OStatFmt.bytes($0.used_bytes)) / \(OStatFmt.bytes($0.total_bytes))" } ?? "--"
+                trailing: String(format: "%.0f%%", usedPct)
             ) {
-                HStack(spacing: 18) {
-                    MultiSegmentRingView(
-                        segments: segs,
-                        lineWidth: 9,
-                        centerText: mem.map { String(format: "%.0f%%", $0.used_pct) } ?? "--",
-                        subtitle: mem?.pressure_level ?? "Normal",
-                        textColor: t.primaryText
-                    )
-                    .frame(width: 84, height: 84)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        overviewLegendRow("App", OStatFmt.bytes(mem?.app_bytes ?? 0), t.accent)
-                        overviewLegendRow("Wired", OStatFmt.bytes(mem?.wired_bytes ?? 0), t.secondary)
-                        overviewLegendRow("Compressed", OStatFmt.bytes(mem?.compressed_bytes ?? 0), t.warning)
-                        overviewLegendRow("Cached", OStatFmt.bytes(mem?.cached_files_bytes ?? 0), t.positive)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(OStatFmt.bytes(mem?.used_bytes ?? 0))
+                            .font(.system(size: 32, weight: .light))
+                            .monospacedDigit()
+                            .foregroundStyle(t.primaryText)
+                        Text("of \(OStatFmt.bytes(mem?.total_bytes ?? 0))")
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(t.secondaryText)
                     }
-                    Spacer(minLength: 0)
+
+                    CalmTonalBar(segments: segs, track: t.surfaceWell, height: 6)
+
+                    HStack {
+                        Text("Active \(OStatFmt.bytes(mem?.app_bytes ?? 0))")
+                            .font(.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(t.secondaryText)
+                        Spacer()
+                        Text("Available \(OStatFmt.bytes(mem?.free_bytes ?? 0))")
+                            .font(.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(t.secondaryText)
+                    }
                 }
             }
         }
@@ -820,52 +824,37 @@ struct AppleHubDetailView: View {
                 title: "Storage",
                 trailing: String(format: "%.0f%% used", pct)
             ) {
-                HStack(spacing: 18) {
-                    RingGauge(
-                        fraction: max(0.03, pct / 100.0),
-                        lineWidth: 9,
-                        tint: t.positive,
-                        track: t.surfaceWell,
-                        valueText: String(format: "%.0f%%", pct),
-                        label: "Used",
-                        textColor: t.primaryText
-                    )
-                    .frame(width: 84, height: 84)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("\(OStatFmt.bytes(vol?.free_bytes ?? 0)) Free")
-                            .font(.title3.weight(.semibold).monospacedDigit())
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(OStatFmt.bytes(vol?.free_bytes ?? 0))
+                            .font(.system(size: 32, weight: .light))
+                            .monospacedDigit()
                             .foregroundStyle(t.primaryText)
-                            .lineLimit(1)
-                        Text("\(OStatFmt.bytes(vol?.used_bytes ?? 0)) of \(OStatFmt.bytes(vol?.total_bytes ?? 0))")
-                            .font(.subheadline.monospacedDigit())
+                        Text("available")
+                            .font(.subheadline)
                             .foregroundStyle(t.secondaryText)
-                            .lineLimit(1)
-                        Text("Space Map · Speed Test →")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(t.accent)
-                            .lineLimit(1)
                     }
-                    Spacer(minLength: 0)
+
+                    CalmTonalBar(
+                        segments: [(max(0.02, pct / 100.0), t.accent)],
+                        track: t.surfaceWell,
+                        height: 6
+                    )
+
+                    HStack {
+                        Text("\(OStatFmt.bytes(vol?.used_bytes ?? 0)) of \(OStatFmt.bytes(vol?.total_bytes ?? 0))")
+                            .font(.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(t.secondaryText)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(t.secondaryText.opacity(0.7))
+                    }
                 }
             }
         }
         .buttonStyle(.plain)
-    }
-
-    private func overviewLegendRow(_ label: String, _ value: String, _ color: Color) -> some View {
-        HStack(spacing: 8) {
-            Circle().fill(color).frame(width: 8, height: 8)
-            Text(label)
-                .font(.subheadline)
-                .foregroundStyle(engine.theme.secondaryText)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Text(value)
-                .font(.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(engine.theme.primaryText)
-                .lineLimit(1)
-        }
     }
 }
 
@@ -1027,294 +1016,232 @@ struct ModuleDetailView: View {
         let netSeries = engine.selectedRange == .live ? engine.netHistory : engine.rangeNetSeries
         let mem = s?.memory
         let memTotal = Double(max(1, mem?.total_bytes ?? 1))
+        let t = engine.theme
         let appFrac = Double(mem?.app_bytes ?? 0) / memTotal
         let wiredFrac = Double(mem?.wired_bytes ?? 0) / memTotal
         let compFrac = Double(mem?.compressed_bytes ?? 0) / memTotal
-        let cacheFrac = Double(mem?.cached_files_bytes ?? 0) / memTotal
         let memSegs: [(Double, Color)] = [
-            (appFrac, engine.theme.accent),
-            (wiredFrac, engine.theme.secondary),
-            (compFrac, Color(red: 0.96, green: 0.80, blue: 0.28)),
-            (cacheFrac, Color(red: 0.28, green: 0.84, blue: 0.64)),
+            (appFrac, t.accent),
+            (wiredFrac, t.accent.opacity(0.55)),
+            (compFrac, t.accent.opacity(0.28)),
         ]
         let vol = s?.disks.volumes.first
-        let volUsedFrac = max(0.03, min(1.0, (vol?.used_pct ?? 0) / 100.0))
-        let primIface = s?.network.interfaces.first(where: { $0.is_primary }) ?? s?.network.interfaces.first
-        let thermTint: Color = engine.thermalFraction > 0.75 ? .red : (engine.thermalFraction > 0.45 ? .orange : Color(red: 0.32, green: 0.86, blue: 0.54))
-        let sunCol = Color(red: 0.99, green: 0.82, blue: 0.30)
+        let volUsedFrac = max(0.02, min(1.0, (vol?.used_pct ?? 0) / 100.0))
+        let isStrained = score < 70
+        let statusTint: Color = score >= 80 ? t.secondaryText : (score >= 58 ? t.warning : t.critical)
+        let thermTint: Color = engine.thermalFraction > 0.75 ? t.critical : (engine.thermalFraction > 0.45 ? t.warning : t.accent)
+        let cpuTotals = cpuSeries.map { min(100.0, $0.0 + $0.1) }
+        let cpuPct = s?.cpu.total_pct ?? 0
 
         return VStack(spacing: 18) {
-            // ROW 1: Compact Hero Telemetry Strip (Health · Thermal & Power · Weather & Clock)
+            // ROW 1: Quiet Editorial Hero Strip (No rings, pure Apple Weather / Health poise)
             HStack(spacing: 18) {
-                tvOverviewTile(title: "System Health", trailing: ins?.grade ?? "Optimal", target: .cpu, subTab: 2) {
-                    HStack(spacing: 16) {
-                        RingGauge(
-                            fraction: Double(score) / 100.0,
-                            lineWidth: 11,
-                            tint: healthTint,
-                            track: Color.white.opacity(0.10),
-                            valueText: "\(score)",
-                            label: "HEALTH",
-                            textColor: engine.theme.primaryText
-                        )
-                        .frame(width: wsp(96), height: wsp(96))
-
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(ins?.bottleneck ?? "Balanced")
-                                .font(.system(size: wsp(22), weight: .bold))
-                                .foregroundStyle(engine.theme.primaryText)
-                                .lineLimit(1)
-                            Text(ins?.findings.first?.title ?? "All subsystems balanced")
-                                .font(.system(size: wsp(16), weight: .medium))
-                                .foregroundStyle(engine.theme.secondaryText)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text("10-Step Triage →")
-                                .font(.system(size: wsp(15), weight: .bold))
-                                .foregroundStyle(engine.theme.accent)
+                tvOverviewTile(title: "Status", trailing: isStrained ? "Attention" : "Calm", target: .cpu, subTab: 2) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text("\(score)")
+                                .font(.system(size: wsp(52), weight: .light))
+                                .monospacedDigit()
+                                .foregroundStyle(t.primaryText)
+                            if isStrained {
+                                Circle().fill(statusTint).frame(width: 9, height: 9)
+                            }
+                            Text(isStrained ? (ins?.bottleneck ?? "Busy") : "All clear")
+                                .font(.system(size: wsp(19), weight: .medium))
+                                .foregroundStyle(isStrained ? statusTint : t.secondaryText)
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 0)
+                        Text(isStrained ? (ins?.findings.first?.title ?? "Elevated system load") : "All subsystems are running quietly.")
+                            .font(.system(size: wsp(16), weight: .regular))
+                            .foregroundStyle(t.secondaryText)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
                 tvOverviewTile(title: "Thermal", trailing: engine.thermalLabel, target: .thermal, subTab: 0) {
-                    HStack(spacing: 16) {
-                        RingGauge(
-                            fraction: max(0.08, engine.thermalFraction),
-                            lineWidth: 11,
-                            tint: thermTint,
-                            track: Color.white.opacity(0.10),
-                            valueText: String(format: "%.0f%%", engine.thermalFraction * 100),
-                            label: "THERM",
-                            textColor: engine.theme.primaryText
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(engine.thermalLabel)
+                            .font(.system(size: wsp(38), weight: .light))
+                            .foregroundStyle(engine.thermalFraction > 0.45 ? thermTint : t.primaryText)
+                            .lineLimit(1)
+                        CalmThermalSteps(
+                            fraction: engine.thermalFraction,
+                            activeColor: engine.thermalFraction > 0.45 ? thermTint : t.accent.opacity(0.85),
+                            trackColor: t.surfaceWell
                         )
-                        .frame(width: wsp(96), height: wsp(96))
-
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(engine.thermalLabel)
-                                .font(.system(size: wsp(22), weight: .bold))
-                                .foregroundStyle(thermTint)
-                                .lineLimit(1)
-                            Text(engine.metalGpuName)
-                                .font(.system(size: wsp(15), weight: .semibold))
-                                .foregroundStyle(engine.theme.secondaryText)
-                                .lineLimit(1)
-                            Text("Up \(OStatFmt.uptime(s?.cpu.uptime_secs ?? 0))")
-                                .font(.system(size: wsp(15), weight: .semibold, design: .monospaced))
-                                .foregroundStyle(engine.theme.primaryText)
-                                .lineLimit(1)
-                        }
                         Spacer(minLength: 0)
+                        Text("Up \(OStatFmt.uptime(s?.cpu.uptime_secs ?? 0))")
+                            .font(.system(size: wsp(16), weight: .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(t.secondaryText)
+                            .lineLimit(1)
                     }
                 }
 
                 tvOverviewTile(
-                    title: engine.weather.available ? engine.weather.location : "Environment",
-                    trailing: engine.snapshot?.astronomy.moon_phase_name ?? "Local",
+                    title: engine.weather.available ? engine.weather.location : "Weather",
+                    trailing: Self.tvHmFormatter.string(from: Date()),
                     target: .weather,
                     subTab: 0
                 ) {
-                    TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                        HStack(spacing: 16) {
-                            Image(systemName: engine.weather.isDay ? "sun.max.fill" : "moon.stars.fill")
-                                .font(.system(size: wsp(48)))
-                                .foregroundStyle(sunCol)
-                                .shadow(color: sunCol.opacity(0.35), radius: 10)
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                    Text(engine.weather.available ? OStatFmt.temp(engine.weather.tempC, fahrenheit: engine.fahrenheit) : "--")
-                                        .font(.system(size: wsp(38), weight: .bold, design: .rounded))
-                                        .foregroundStyle(engine.theme.primaryText)
-                                    Text(Self.tvHmFormatter.string(from: ctx.date))
-                                        .font(.system(size: wsp(22), weight: .bold, design: .monospaced))
-                                        .foregroundStyle(engine.theme.accent)
-                                }
-                                Text(engine.weather.available ? "\(engine.weather.condition) · H \(OStatFmt.temp(engine.weather.highC, fahrenheit: engine.fahrenheit)) / L \(OStatFmt.temp(engine.weather.lowC, fahrenheit: engine.fahrenheit))" : "Weather & Astronomy")
-                                    .font(.system(size: wsp(15), weight: .medium))
-                                    .foregroundStyle(engine.theme.secondaryText)
-                                    .lineLimit(1)
+                    TimelineView(.periodic(from: .now, by: 30)) { _ in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .center, spacing: 12) {
+                                Text(engine.weather.available ? OStatFmt.temp(engine.weather.tempC, fahrenheit: engine.fahrenheit) : "--°")
+                                    .font(.system(size: wsp(52), weight: .light))
+                                    .monospacedDigit()
+                                    .foregroundStyle(t.primaryText)
+                                Spacer(minLength: 0)
+                                Image(systemName: engine.weather.isDay ? "sun.max.fill" : "moon.stars.fill")
+                                    .font(.system(size: wsp(34)))
+                                    .foregroundStyle(engine.weather.isDay ? t.warning : t.secondaryText)
                             }
                             Spacer(minLength: 0)
+                            Text(engine.weather.available ? "\(engine.weather.condition) · H \(OStatFmt.temp(engine.weather.highC, fahrenheit: engine.fahrenheit))  L \(OStatFmt.temp(engine.weather.lowC, fahrenheit: engine.fahrenheit))" : "Local forecast")
+                                .font(.system(size: wsp(16), weight: .regular))
+                                .foregroundStyle(t.secondaryText)
+                                .lineLimit(1)
                         }
                     }
                 }
             }
-            .frame(height: wsp(180))
+            .frame(height: wsp(182))
             .ostatFocusSection()
 
-            // ROW 2: Wide Panoramic Live Waveforms (CPU & GPU · Network)
+            // ROW 2: Smooth Minimalist Live Area Curves (Processor & Network)
             HStack(spacing: 18) {
                 tvOverviewTile(
-                    title: "CPU & GPU",
-                    trailing: s.map { String(format: "%.0f%% · %d Cores", $0.cpu.total_pct, max($0.cpu.logical_cores, ProcessInfo.processInfo.activeProcessorCount)) } ?? "--",
+                    title: "Processor",
+                    trailing: s.map { "\(max($0.cpu.logical_cores, ProcessInfo.processInfo.activeProcessorCount)) cores" } ?? "",
                     target: .cpu,
                     subTab: 0
                 ) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 18) {
-                            statDot("User", String(format: "%.0f%%", s?.cpu.user_pct ?? 0), engine.theme.accent)
-                            statDot("Sys", String(format: "%.0f%%", s?.cpu.system_pct ?? 0), engine.theme.secondary)
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text(String(format: "%.0f%%", cpuPct))
+                                .font(.system(size: wsp(46), weight: .light))
+                                .monospacedDigit()
+                                .foregroundStyle(t.primaryText)
+                            Text(cpuPct > 80 ? "Busy" : (cpuPct > 45 ? "Active" : "Calm"))
+                                .font(.system(size: wsp(18), weight: .regular))
+                                .foregroundStyle(t.secondaryText)
                             Spacer()
-                            if let cpu = s?.cpu {
-                                Text(String(format: "Load %.2f · %.2f", cpu.load_1m, cpu.load_5m))
-                                    .font(.system(size: wsp(16), weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(engine.theme.secondaryText)
-                            }
                         }
 
-                        StackedHistogramView(
-                            series: cpuSeries,
-                            userColor: engine.theme.accent,
-                            sysColor: engine.theme.secondary,
-                            maxBars: 56
+                        CalmAreaCurveView(
+                            primary: cpuTotals,
+                            maxValue: 100.0,
+                            accent: t.accent,
+                            maxPoints: 56
                         )
                         .frame(maxHeight: .infinity)
-                        .padding(8)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.28)))
                     }
                 }
 
                 tvOverviewTile(
                     title: "Network",
-                    trailing: [primIface?.name, primIface?.ipv4].compactMap { $0 }.joined(separator: " · "),
+                    trailing: "↑ \(OStatFmt.rate(s?.network.total_tx_bytes_per_sec ?? 0))",
                     target: .network,
                     subTab: 0
                 ) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text("↓ \(OStatFmt.rate(s?.network.total_rx_bytes_per_sec ?? 0))")
-                                .font(.system(size: wsp(21), weight: .bold, design: .monospaced))
-                                .foregroundStyle(engine.theme.accent)
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(OStatFmt.rate(s?.network.total_rx_bytes_per_sec ?? 0))
+                                .font(.system(size: wsp(46), weight: .light))
+                                .monospacedDigit()
+                                .foregroundStyle(t.primaryText)
+                                .lineLimit(1)
+                            Text("down")
+                                .font(.system(size: wsp(18), weight: .regular))
+                                .foregroundStyle(t.secondaryText)
                             Spacer()
-                            if let prim = primIface {
-                                Text("↓ \(OStatFmt.bytes(prim.total_rx_bytes)) · ↑ \(OStatFmt.bytes(prim.total_tx_bytes))")
-                                    .font(.system(size: wsp(15), weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(engine.theme.secondaryText)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.78)
-                            }
-                            Spacer()
-                            Text("↑ \(OStatFmt.rate(s?.network.total_tx_bytes_per_sec ?? 0))")
-                                .font(.system(size: wsp(21), weight: .bold, design: .monospaced))
-                                .foregroundStyle(engine.theme.secondary)
                         }
 
-                        MirroredWaveformView(
-                            series: netSeries,
-                            topColor: engine.theme.accent,
-                            bottomColor: engine.theme.secondary,
-                            maxBars: 56
+                        CalmAreaCurveView(
+                            primary: netSeries.map { $0.0 },
+                            secondary: netSeries.map { $0.1 },
+                            accent: t.accent,
+                            secondaryTint: t.secondary.opacity(0.65),
+                            maxPoints: 56
                         )
                         .frame(maxHeight: .infinity)
-                        .padding(8)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.28)))
                     }
                 }
             }
             .frame(maxHeight: .infinity)
             .ostatFocusSection()
 
-            // ROW 3: Rich Memory & Storage Breakdowns with Full-Width Capacity Bars
+            // ROW 3: Serene Capacity Cards (Memory & Storage — Zero Duplicate Rings)
             HStack(spacing: 18) {
                 tvOverviewTile(
                     title: "Memory",
-                    trailing: mem.map { "\(OStatFmt.bytes($0.used_bytes)) / \(OStatFmt.bytes($0.total_bytes))" } ?? "--",
+                    trailing: mem.map { String(format: "%.0f%%", $0.used_pct) } ?? "--",
                     target: .memory,
                     subTab: 0
                 ) {
-                    VStack(spacing: 14) {
-                        HStack(spacing: 22) {
-                            MultiSegmentRingView(
-                                segments: memSegs,
-                                lineWidth: 13,
-                                centerText: mem.map { String(format: "%.0f%%", $0.used_pct) } ?? "--",
-                                subtitle: mem?.pressure_level ?? "Normal",
-                                textColor: engine.theme.primaryText
-                            )
-                            .frame(width: wsp(118), height: wsp(118))
-
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(spacing: 18) {
-                                    statDot("App", OStatFmt.bytes(mem?.app_bytes ?? 0), engine.theme.accent)
-                                    Spacer(minLength: 0)
-                                    statDot("Wired", OStatFmt.bytes(mem?.wired_bytes ?? 0), engine.theme.secondary)
-                                }
-                                HStack(spacing: 18) {
-                                    statDot("Comp", OStatFmt.bytes(mem?.compressed_bytes ?? 0), Color(red: 0.96, green: 0.80, blue: 0.28))
-                                    Spacer(minLength: 0)
-                                    statDot("Cache", OStatFmt.bytes(mem?.cached_files_bytes ?? 0), Color(red: 0.28, green: 0.84, blue: 0.64))
-                                }
-                                Text(mem.map { "Free / Available: \(OStatFmt.bytes($0.free_bytes)) · Page-ins \(String(format: "%.0f/s", $0.pageins_per_sec))" } ?? "")
-                                    .font(.system(size: wsp(15), weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(engine.theme.secondaryText)
-                                    .lineLimit(1)
-                            }
+                    VStack(alignment: .leading, spacing: 18) {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(OStatFmt.bytes(mem?.used_bytes ?? 0))
+                                .font(.system(size: wsp(40), weight: .light))
+                                .monospacedDigit()
+                                .foregroundStyle(t.primaryText)
+                            Text("of \(OStatFmt.bytes(mem?.total_bytes ?? 0))")
+                                .font(.system(size: wsp(19), weight: .regular))
+                                .monospacedDigit()
+                                .foregroundStyle(t.secondaryText)
                         }
 
-                        GeometryReader { geo in
-                            let w = geo.size.width
-                            HStack(spacing: 3) {
-                                RoundedRectangle(cornerRadius: 5).fill(engine.theme.accent).frame(width: max(6, w * CGFloat(appFrac)))
-                                RoundedRectangle(cornerRadius: 5).fill(engine.theme.secondary).frame(width: max(6, w * CGFloat(wiredFrac)))
-                                RoundedRectangle(cornerRadius: 5).fill(Color(red: 0.96, green: 0.80, blue: 0.28)).frame(width: max(6, w * CGFloat(compFrac)))
-                                RoundedRectangle(cornerRadius: 5).fill(Color(red: 0.28, green: 0.84, blue: 0.64)).frame(width: max(6, w * CGFloat(cacheFrac)))
-                                RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.10)).frame(maxWidth: .infinity)
-                            }
+                        CalmTonalBar(segments: memSegs, track: t.surfaceWell, height: 8)
+
+                        HStack {
+                            Text("Active \(OStatFmt.bytes(mem?.app_bytes ?? 0))")
+                                .font(.system(size: wsp(16), weight: .regular))
+                                .monospacedDigit()
+                                .foregroundStyle(t.secondaryText)
+                            Spacer()
+                            Text("Available \(OStatFmt.bytes(mem?.free_bytes ?? 0))")
+                                .font(.system(size: wsp(16), weight: .regular))
+                                .monospacedDigit()
+                                .foregroundStyle(t.secondaryText)
                         }
-                        .frame(height: 14)
                     }
                 }
 
                 tvOverviewTile(
                     title: "Storage",
-                    trailing: vol.map { "\($0.name) · \($0.fs_type)" } ?? "APFS",
+                    trailing: vol.map { String(format: "%.0f%% used", $0.used_pct) } ?? "",
                     target: .storage,
                     subTab: 0
                 ) {
-                    VStack(spacing: 14) {
-                        HStack(spacing: 22) {
-                            RingGauge(
-                                fraction: volUsedFrac,
-                                lineWidth: 13,
-                                tint: Color(red: 0.30, green: 0.84, blue: 0.64),
-                                track: Color.white.opacity(0.10),
-                                valueText: vol.map { String(format: "%.0f%%", $0.used_pct) } ?? "--",
-                                label: "USED",
-                                textColor: engine.theme.primaryText
-                            )
-                            .frame(width: wsp(118), height: wsp(118))
-
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text(vol.map { "\(OStatFmt.bytes($0.free_bytes)) Free" } ?? "--")
-                                    .font(.system(size: wsp(28), weight: .bold, design: .rounded))
-                                    .foregroundStyle(engine.theme.primaryText)
-                                    .lineLimit(1)
-                                Text(vol.map { "\(OStatFmt.bytes($0.used_bytes)) used of \(OStatFmt.bytes($0.total_bytes))" } ?? "")
-                                    .font(.system(size: wsp(16), weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(engine.theme.secondaryText)
-                                    .lineLimit(1)
-                                Text("Space Map · File Locks · Speed Test →")
-                                    .font(.system(size: wsp(15), weight: .bold))
-                                    .foregroundStyle(Color(red: 0.30, green: 0.84, blue: 0.64))
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: 18) {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(OStatFmt.bytes(vol?.free_bytes ?? 0))
+                                .font(.system(size: wsp(40), weight: .light))
+                                .monospacedDigit()
+                                .foregroundStyle(t.primaryText)
+                            Text("available")
+                                .font(.system(size: wsp(19), weight: .regular))
+                                .foregroundStyle(t.secondaryText)
                         }
 
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.10))
-                                Capsule()
-                                    .fill(LinearGradient(colors: [engine.theme.accent, Color(red: 0.30, green: 0.84, blue: 0.64)], startPoint: .leading, endPoint: .trailing))
-                                    .frame(width: max(12, geo.size.width * CGFloat(volUsedFrac)))
-                            }
+                        CalmTonalBar(segments: [(volUsedFrac, t.accent)], track: t.surfaceWell, height: 8)
+
+                        HStack {
+                            Text("\(OStatFmt.bytes(vol?.used_bytes ?? 0)) used of \(OStatFmt.bytes(vol?.total_bytes ?? 0))")
+                                .font(.system(size: wsp(16), weight: .regular))
+                                .monospacedDigit()
+                                .foregroundStyle(t.secondaryText)
+                            Spacer()
+                            Text("Explore")
+                                .font(.system(size: wsp(16), weight: .medium))
+                                .foregroundStyle(t.accent)
                         }
-                        .frame(height: 14)
                     }
                 }
             }
-            .frame(height: wsp(238))
+            .frame(height: wsp(206))
             .ostatFocusSection()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

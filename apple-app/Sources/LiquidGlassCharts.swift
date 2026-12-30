@@ -40,18 +40,18 @@ struct GlassCard<Content: View>: View {
                     if let title {
                         #if os(tvOS)
                         Text(title)
-                            .font(.system(size: 22, weight: .semibold, design: .rounded))
-                            .foregroundStyle(theme.primaryText)
+                            .font(.system(size: 19, weight: .medium))
+                            .foregroundStyle(theme.secondaryText)
                             .lineLimit(1)
                         #elseif os(visionOS)
                         Text(title)
-                            .font(.system(size: 16, weight: .semibold, design: .rounded))
-                            .foregroundStyle(theme.primaryText)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(theme.secondaryText)
                             .lineLimit(1)
                         #else
                         Text(title)
-                            .font(.headline)
-                            .foregroundStyle(theme.primaryText)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.secondaryText)
                             .lineLimit(1)
                         #endif
                     }
@@ -59,18 +59,21 @@ struct GlassCard<Content: View>: View {
                     if let trailing {
                         #if os(tvOS)
                         Text(trailing)
-                            .font(.system(size: 19, weight: .medium, design: .monospaced))
-                            .foregroundStyle(theme.secondaryText)
+                            .font(.system(size: 17, weight: .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.secondaryText.opacity(0.85))
                             .lineLimit(1)
                         #elseif os(visionOS)
                         Text(trailing)
-                            .font(.system(size: 14, weight: .medium, design: .monospaced))
-                            .foregroundStyle(theme.secondaryText)
+                            .font(.system(size: 13, weight: .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.secondaryText.opacity(0.85))
                             .lineLimit(1)
                         #else
                         Text(trailing)
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(theme.secondaryText)
+                            .font(.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.secondaryText.opacity(0.85))
                             .lineLimit(1)
                         #endif
                     }
@@ -86,15 +89,187 @@ struct GlassCard<Content: View>: View {
                     .fill(.ultraThinMaterial)
                     .overlay(
                         RoundedRectangle(cornerRadius: cornerR, style: .continuous)
-                            .fill(theme.cardFill.opacity(0.62))
+                            .fill(theme.cardFill.opacity(0.56))
                     )
                 #else
                 RoundedRectangle(cornerRadius: cornerR, style: .continuous)
                     .fill(theme.cardFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                            .strokeBorder(theme.cardBorder, lineWidth: 0.5)
+                    )
                 #endif
             }
         )
-        .shadow(color: theme.isLight ? Color.black.opacity(0.05) : .clear, radius: 10, y: 3)
+        .shadow(color: theme.isLight ? Color.black.opacity(0.04) : .clear, radius: 12, y: 4)
+    }
+}
+
+// MARK: - Smooth Minimal Area Curve (Apple Weather / Health Restraint)
+
+struct CalmAreaCurveView: View {
+    let primary: [Double]
+    var secondary: [Double]? = nil
+    var maxValue: Double? = nil
+    let accent: Color
+    var secondaryTint: Color = .secondary.opacity(0.45)
+    var maxPoints: Int = 48
+
+    private func smoothPath(points: [CGPoint]) -> Path {
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        guard points.count > 1 else { return path }
+        for i in 1..<points.count {
+            let prev = points[i - 1]
+            let curr = points[i]
+            let midX = (prev.x + curr.x) * 0.5
+            path.addCurve(
+                to: curr,
+                control1: CGPoint(x: midX, y: prev.y),
+                control2: CGPoint(x: midX, y: curr.y)
+            )
+        }
+        return path
+    }
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            guard w > 4, h > 4 else { return }
+
+            let pData = Array(primary.suffix(maxPoints))
+            let sData = secondary.map { Array($0.suffix(maxPoints)) }
+            let computedPeak = max(
+                1.0,
+                maxValue ?? max(pData.max() ?? 1.0, sData?.max() ?? 0.0) * 1.12
+            )
+
+            // Whisper-quiet horizontal baseline & midline
+            for frac in [0.5, 1.0] {
+                let y = h * frac - (frac == 1.0 ? 0.5 : 0)
+                var rule = Path()
+                rule.move(to: CGPoint(x: 0, y: y))
+                rule.addLine(to: CGPoint(x: w, y: y))
+                ctx.stroke(rule, with: .color(.primary.opacity(0.06)), lineWidth: 0.5)
+            }
+
+            func mapped(_ values: [Double]) -> [CGPoint] {
+                guard !values.isEmpty else { return [] }
+                let slots = max(2, min(maxPoints, values.count))
+                let step = w / CGFloat(slots - 1)
+                let offset = max(0, slots - values.count)
+                return values.enumerated().map { idx, v in
+                    let norm = max(0.0, min(1.0, v / computedPeak))
+                    let x = CGFloat(offset + idx) * step
+                    let y = h - CGFloat(norm) * (h - 6) - 3
+                    return CGPoint(x: x, y: y)
+                }
+            }
+
+            // Optional whisper-quiet secondary curve (e.g. upload)
+            if let sData, sData.count >= 2 {
+                let sPts = mapped(sData)
+                let sLine = smoothPath(points: sPts)
+                ctx.stroke(
+                    sLine,
+                    with: .color(secondaryTint),
+                    style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round)
+                )
+            }
+
+            // Primary silky area curve
+            let pPts = mapped(pData)
+            if pPts.count >= 2, let first = pPts.first, let last = pPts.last {
+                let strokePath = smoothPath(points: pPts)
+                var fillPath = strokePath
+                fillPath.addLine(to: CGPoint(x: last.x, y: h))
+                fillPath.addLine(to: CGPoint(x: first.x, y: h))
+                fillPath.closeSubpath()
+
+                ctx.fill(
+                    fillPath,
+                    with: .linearGradient(
+                        Gradient(colors: [accent.opacity(0.20), accent.opacity(0.0)]),
+                        startPoint: CGPoint(x: 0, y: 0),
+                        endPoint: CGPoint(x: 0, y: h)
+                    )
+                )
+                ctx.stroke(
+                    strokePath,
+                    with: .color(accent),
+                    style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
+                )
+
+                // Subtle glowing live endpoint dot
+                let dotR: CGFloat = 3.0
+                let dotRect = CGRect(x: last.x - dotR, y: last.y - dotR, width: dotR * 2, height: dotR * 2)
+                ctx.fill(Path(ellipseIn: dotRect), with: .color(accent))
+            } else if let only = pPts.first {
+                // Single-sample live state: calm flat baseline + live point
+                var flat = Path()
+                flat.move(to: CGPoint(x: 0, y: only.y))
+                flat.addLine(to: only)
+                ctx.stroke(flat, with: .color(accent.opacity(0.55)), lineWidth: 1.5)
+                let dotRect = CGRect(x: only.x - 3, y: only.y - 3, width: 6, height: 6)
+                ctx.fill(Path(ellipseIn: dotRect), with: .color(accent))
+            }
+        }
+    }
+}
+
+// MARK: - Minimal Tonal Capacity Bar (Monochrome Ramp — Zero Rainbow)
+
+struct CalmTonalBar: View {
+    let segments: [(Double, Color)]
+    let track: Color
+    var height: CGFloat = 6
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(track)
+                HStack(spacing: 1.5) {
+                    ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
+                        if seg.0 > 0.005 {
+                            Capsule()
+                                .fill(seg.1)
+                                .frame(width: max(4, w * CGFloat(min(1.0, seg.0))))
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .clipShape(Capsule())
+            }
+        }
+        .frame(height: height)
+    }
+}
+
+// MARK: - Quiet 4-Step Thermal Warmth Indicator (Replaces "% THERM" Ring)
+
+struct CalmThermalSteps: View {
+    let fraction: Double
+    let activeColor: Color
+    let trackColor: Color
+
+    private var activeSteps: Int {
+        if fraction >= 0.75 { return 4 }
+        if fraction >= 0.50 { return 3 }
+        if fraction >= 0.25 { return 2 }
+        return 1
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(1...4, id: \.self) { step in
+                Capsule()
+                    .fill(step <= activeSteps ? activeColor : trackColor)
+                    .frame(height: 5)
+            }
+        }
     }
 }
 

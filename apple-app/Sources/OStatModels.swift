@@ -738,95 +738,96 @@ enum OStatTheme: String, CaseIterable, Identifiable {
     var bgGradient: [Color] {
         switch self {
         case .liquidGlassDark:
-            return [Color(red: 0.055, green: 0.071, blue: 0.102), Color(red: 0.067, green: 0.086, blue: 0.125)]
+            return [Color(red: 0.039, green: 0.043, blue: 0.055), Color(red: 0.047, green: 0.051, blue: 0.067)]
         case .liquidGlassLight:
-            return [Color(red: 0.953, green: 0.965, blue: 0.984), Color(red: 0.965, green: 0.973, blue: 0.988)]
+            return [Color(red: 0.961, green: 0.961, blue: 0.969), Color(red: 0.961, green: 0.961, blue: 0.969)]
         case .midnightOled:
-            return [Color.black, Color(red: 0.020, green: 0.027, blue: 0.047)]
+            return [Color.black, Color(red: 0.016, green: 0.018, blue: 0.024)]
         case .nordFrost:
             return [Color(red: 0.106, green: 0.129, blue: 0.173), Color(red: 0.122, green: 0.149, blue: 0.200)]
         case .sunsetGlass:
-            return [Color(red: 0.114, green: 0.063, blue: 0.106), Color(red: 0.086, green: 0.055, blue: 0.125)]
+            return [Color(red: 0.102, green: 0.063, blue: 0.094), Color(red: 0.078, green: 0.051, blue: 0.106)]
         }
     }
 
     var accent: Color {
         switch self {
-        case .liquidGlassDark, .midnightOled: return Color(red: 0.478, green: 0.635, blue: 0.969)
-        case .liquidGlassLight: return Color(red: 0.169, green: 0.388, blue: 0.851)
+        case .liquidGlassDark, .midnightOled: return Color(red: 0.369, green: 0.573, blue: 0.953)
+        case .liquidGlassLight: return Color(red: 0.000, green: 0.400, blue: 0.800)
         case .nordFrost: return Color(red: 0.533, green: 0.753, blue: 0.816)
-        case .sunsetGlass: return Color(red: 0.941, green: 0.588, blue: 0.420)
+        case .sunsetGlass: return Color(red: 0.910, green: 0.573, blue: 0.420)
         }
     }
 
+    /// Quiet secondary telemetry series color (refined slate/silver — never loud hot-pink)
     var secondary: Color {
         switch self {
-        case .liquidGlassLight: return Color(red: 0.788, green: 0.294, blue: 0.498)
-        case .sunsetGlass: return Color(red: 0.902, green: 0.420, blue: 0.612)
-        case .nordFrost: return Color(red: 0.816, green: 0.478, blue: 0.510)
-        default: return Color(red: 0.898, green: 0.486, blue: 0.639)
+        case .liquidGlassLight: return Color(red: 0.451, green: 0.494, blue: 0.569)
+        case .sunsetGlass: return Color(red: 0.780, green: 0.612, blue: 0.720)
+        case .nordFrost: return Color(red: 0.620, green: 0.690, blue: 0.780)
+        default: return Color(red: 0.565, green: 0.612, blue: 0.706)
         }
     }
 
-    /// Calm borderless tonal card surface (replaces wireframe border soup)
+    /// Calm borderless tonal card surface (refined Apple obsidian & pure paper)
     var cardFill: Color {
         switch self {
         case .liquidGlassLight: return Color.white
-        case .midnightOled: return Color(red: 0.063, green: 0.075, blue: 0.110)
+        case .midnightOled: return Color(red: 0.059, green: 0.063, blue: 0.078)
         case .nordFrost: return Color(red: 0.149, green: 0.180, blue: 0.239)
-        case .sunsetGlass: return Color(red: 0.157, green: 0.098, blue: 0.153)
-        case .liquidGlassDark: return Color(red: 0.090, green: 0.114, blue: 0.157)
+        case .sunsetGlass: return Color(red: 0.149, green: 0.098, blue: 0.141)
+        case .liquidGlassDark: return Color(red: 0.082, green: 0.090, blue: 0.110)
         }
     }
 
-    /// Inset tonal well for charts, progress tracks, and sub-tiles (crisp in Light & Dark)
+    /// Inset tonal track & subtle pill well
     var surfaceWell: Color {
         switch self {
-        case .liquidGlassLight: return Color(red: 0.933, green: 0.949, blue: 0.973)
-        case .midnightOled: return Color(red: 0.039, green: 0.047, blue: 0.071)
-        case .nordFrost: return Color(red: 0.129, green: 0.161, blue: 0.212)
-        case .sunsetGlass: return Color(red: 0.114, green: 0.067, blue: 0.110)
-        case .liquidGlassDark: return Color(red: 0.071, green: 0.086, blue: 0.125)
+        case .liquidGlassLight: return Color(red: 0.925, green: 0.929, blue: 0.945)
+        case .midnightOled: return Color(red: 0.102, green: 0.110, blue: 0.133)
+        case .nordFrost: return Color(red: 0.196, green: 0.231, blue: 0.294)
+        case .sunsetGlass: return Color(red: 0.196, green: 0.137, blue: 0.188)
+        case .liquidGlassDark: return Color(red: 0.125, green: 0.137, blue: 0.165)
         }
     }
 
     /// Elevated chip / pill resting surface (zero white-alpha Light mode washout)
     var surfaceChip: Color {
         switch self {
-        case .liquidGlassLight: return Color(red: 0.902, green: 0.925, blue: 0.965)
-        case .midnightOled: return Color(red: 0.102, green: 0.118, blue: 0.169)
+        case .liquidGlassLight: return Color(red: 0.910, green: 0.918, blue: 0.937)
+        case .midnightOled: return Color(red: 0.118, green: 0.125, blue: 0.153)
         case .nordFrost: return Color(red: 0.204, green: 0.243, blue: 0.310)
-        case .sunsetGlass: return Color(red: 0.196, green: 0.118, blue: 0.184)
-        case .liquidGlassDark: return Color(red: 0.137, green: 0.165, blue: 0.227)
+        case .sunsetGlass: return Color(red: 0.212, green: 0.145, blue: 0.204)
+        case .liquidGlassDark: return Color(red: 0.145, green: 0.157, blue: 0.188)
         }
     }
 
     var cardBorder: Color {
-        isLight ? Color(red: 0.85, green: 0.88, blue: 0.93) : Color.white.opacity(0.08)
+        isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.06)
     }
 
     var primaryText: Color {
-        isLight ? Color(red: 0.082, green: 0.106, blue: 0.149) : Color(red: 0.949, green: 0.961, blue: 0.980)
+        isLight ? Color(red: 0.114, green: 0.114, blue: 0.122) : Color(red: 0.961, green: 0.961, blue: 0.969)
     }
 
     var secondaryText: Color {
-        isLight ? Color(red: 0.337, green: 0.388, blue: 0.478) : Color(red: 0.608, green: 0.659, blue: 0.749)
+        isLight ? Color(red: 0.431, green: 0.431, blue: 0.451) : Color(red: 0.557, green: 0.573, blue: 0.620)
     }
 
     var positive: Color {
-        isLight ? Color(red: 0.118, green: 0.557, blue: 0.392) : Color(red: 0.353, green: 0.831, blue: 0.651)
+        isLight ? Color(red: 0.157, green: 0.569, blue: 0.365) : Color(red: 0.302, green: 0.765, blue: 0.541)
     }
 
     var warning: Color {
-        isLight ? Color(red: 0.722, green: 0.463, blue: 0.039) : Color(red: 0.918, green: 0.722, blue: 0.369)
+        isLight ? Color(red: 0.749, green: 0.490, blue: 0.071) : Color(red: 0.898, green: 0.663, blue: 0.235)
     }
 
     var critical: Color {
-        isLight ? Color(red: 0.780, green: 0.212, blue: 0.322) : Color(red: 0.910, green: 0.435, blue: 0.533)
+        isLight ? Color(red: 0.800, green: 0.220, blue: 0.267) : Color(red: 0.898, green: 0.420, blue: 0.435)
     }
 
     var info: Color {
-        isLight ? Color(red: 0.114, green: 0.455, blue: 0.659) : Color(red: 0.420, green: 0.737, blue: 0.910)
+        isLight ? Color(red: 0.000, green: 0.447, blue: 0.745) : Color(red: 0.380, green: 0.690, blue: 0.902)
     }
 }
 
