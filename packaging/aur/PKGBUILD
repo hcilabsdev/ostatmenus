@@ -10,7 +10,7 @@ depends=('glibc' 'sqlite')
 makedepends=('cargo')
 optdepends=('gnome-shell: GNOME Shell 45-48 top bar & popover extension')
 source=("${pkgname}-${pkgver}.tar.gz::https://github.com/hcilabsdev/ostatmenus/releases/download/v${pkgver}/OpenStatMenus-v${pkgver}-linux-gnome-src.tar.gz")
-sha256sums=('92afa34cf3bfba5fe33239855a2df2b2cbe401385fb0aceb79becc63d67ac2d6')
+sha256sums=('930db752f6e79f4e96a344c6b17b5c0fbf919a82a4cc8a73f27568335ab8c220')
 
 build() {
   cd "OpenStatMenus-v${pkgver}"
