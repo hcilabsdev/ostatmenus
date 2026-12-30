@@ -84,32 +84,32 @@ enum class GlassTheme(
     val textSecondary: Color,
 ) {
     LiquidGlassDark(
-        "Calm Slate Dark", false,
-        Color(0xFF0E121A), Color(0xFF121622),
-        Color(0xFF7AA2F7), Color(0xFFE57CA3),
-        Color(0xFF171D28), Color(0x1FD6E6FF),
-        Color(0xFFF2F5FA), Color(0xFF9BA8BF),
+        "Calm Obsidian Dark", false,
+        Color(0xFF0A0B0E), Color(0xFF0C0D11),
+        Color(0xFF5E92F3), Color(0xFF909CB4),
+        Color(0xFF15171C), Color(0x0FFFFFFF),
+        Color(0xFFF5F5F7), Color(0xFF8E929E),
     ),
     LiquidGlassLight(
         "Calm Alabaster Light", true,
-        Color(0xFFF3F6FB), Color(0xFFF6F8FC),
-        Color(0xFF2B63D9), Color(0xFFC94B7F),
-        Color(0xFFFFFFFF), Color(0x1F1A2233),
-        Color(0xFF151B26), Color(0xFF56637A),
+        Color(0xFFF5F5F7), Color(0xFFF5F5F7),
+        Color(0xFF0066CC), Color(0xFF737E91),
+        Color(0xFFFFFFFF), Color(0x0D000000),
+        Color(0xFF1D1D1F), Color(0xFF6E6E73),
     ),
     DynamicSystem(
         "Material You (Dynamic)", false,
-        Color(0xFF111318), Color(0xFF151820),
-        Color(0xFF7AA2F7), Color(0xFFE57CA3),
-        Color(0xFF1C2029), Color(0x1FFFFFFF),
-        Color(0xFFF2F4F8), Color(0xFF9CA5B8),
+        Color(0xFF0A0B0E), Color(0xFF0C0D11),
+        Color(0xFF5E92F3), Color(0xFF909CB4),
+        Color(0xFF15171C), Color(0x0FFFFFFF),
+        Color(0xFFF5F5F7), Color(0xFF8E929E),
     ),
     MidnightOled(
         "Midnight OLED", false,
-        Color(0xFF000000), Color(0xFF05070C),
-        Color(0xFF7AA2F7), Color(0xFFE57CA3),
-        Color(0xFF10131C), Color(0x1CC8DCFF),
-        Color(0xFFF5F7FB), Color(0xFF95A2BA),
+        Color(0xFF000000), Color(0xFF040507),
+        Color(0xFF5E92F3), Color(0xFF8E99B0),
+        Color(0xFF0F1014), Color(0x0FFFFFFF),
+        Color(0xFFF5F5F7), Color(0xFF8E929E),
     ),
     NordFrost(
         "Nord Frost", false,
@@ -1372,51 +1372,47 @@ fun CpuGlassCard(
 ) {
     val ui = rememberUiTokens()
     val cs = MaterialTheme.colorScheme
-    GlassCardBox("CPU & Cores", "${t.cpuTotalPct.toInt()}% · ${t.cpuCores} cores", theme, modifier, onClick) {
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+    val total = t.cpuTotalPct
+    val statusWord = when {
+        total > 80.0 -> "Busy"
+        total > 45.0 -> "Active"
+        else -> "Calm"
+    }
+    GlassCardBox("Processor", "${t.cpuCores} cores", theme, modifier, onClick) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "${total.toInt()}%",
+                color = cs.onSurface,
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = FontWeight.Light,
+                    fontSize = 38.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1
+            )
+            Text(
+                statusWord,
+                color = cs.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.padding(bottom = 6.dp),
+                maxLines = 1
+            )
+        }
+        CalmAreaCurve(
+            primary = t.cpuSeries.map { (it.first + it.second).coerceIn(0.0, 100.0) },
+            maxValue = 100.0,
+            accent = cs.primary,
+            modifier = Modifier.fillMaxWidth().height(ui.chartHeight)
+        )
+        StudioSegmentTrack {
             listOf("Live", "1h", "24h", "7d", "30d").forEach { tf ->
-                FilterChip(
+                StudioFilterOption(
+                    label = tf,
                     selected = timeframe == tf,
                     onClick = { onTimeframe(tf) },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    label = { Text(tf, style = MaterialTheme.typography.labelLarge) }
+                    modifier = Modifier.weight(1f)
                 )
             }
-        }
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(ui.chartHeight)
-                .clip(RoundedCornerShape(14.dp))
-                .background(OStatPalette.wellBg())
-                .padding(10.dp)
-        ) {
-            val bars = 48
-            val slot = size.width / bars
-            val bw = max(2.5f, slot - 2.5f)
-            val data = t.cpuSeries.takeLast(bars)
-            val offset = max(0, bars - data.size)
-            data.forEachIndexed { idx, (u, s) ->
-                val x = (offset + idx) * slot
-                val uh = ((u.coerceIn(0.0, 100.0) / 100.0) * size.height).toFloat()
-                val sh = ((s.coerceIn(0.0, 100.0 - u) / 100.0) * size.height).toFloat()
-                if (uh > 1f) {
-                    drawRoundRect(cs.primary, Offset(x, size.height - uh), Size(bw, uh), CornerRadius(3f, 3f))
-                }
-                if (sh > 1f) {
-                    drawRoundRect(cs.secondary, Offset(x, size.height - uh - sh), Size(bw, sh), CornerRadius(3f, 3f))
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("User ${"%.1f".format(t.cpuUserPct)}%", color = cs.primary, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold), maxLines = 1, softWrap = false)
-            Spacer(Modifier.weight(1f))
-            Text("Sys ${"%.1f".format(t.cpuSysPct)}%", color = cs.secondary, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold), maxLines = 1, softWrap = false)
-            Spacer(Modifier.weight(1f))
-            Text("Up ${fmtUptime(t.uptimeSecs)}", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace), maxLines = 1, softWrap = false)
         }
     }
 }
@@ -1523,35 +1519,37 @@ fun StorageGlassCard(t: MobileTelemetry, theme: GlassTheme, onClick: (() -> Unit
 fun NetworkGlassCard(t: MobileTelemetry, theme: GlassTheme, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val ui = rememberUiTokens()
     val cs = MaterialTheme.colorScheme
-    val midLineCol = cs.outlineVariant
-    GlassCardBox("Network Traffic", "↓${fmtRate(t.netRxBps)}  ↑${fmtRate(t.netTxBps)}", theme, modifier, onClick) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(ui.chartHeight + 32.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(OStatPalette.wellBg())
-                .padding(10.dp)
-        ) {
-            val midY = size.height * 0.5f
-            drawLine(midLineCol, Offset(0f, midY), Offset(size.width, midY), 1.5f)
-            val data = t.netSeries.takeLast(48)
-            val peak = max(1024.0, data.flatMap { listOf(it.first, it.second) }.maxOrNull() ?: 1024.0)
-            val slot = size.width / 48f
-            val bw = max(2.5f, slot - 2.5f)
-            val offset = max(0, 48 - data.size)
-            data.forEachIndexed { idx, (rx, tx) ->
-                val x = (offset + idx) * slot
-                val rh = (min(1.0, rx / peak) * (midY - 2f)).toFloat()
-                val th = (min(1.0, tx / peak) * (midY - 2f)).toFloat()
-                if (rh > 1f) drawRoundRect(cs.primary, Offset(x, midY - rh), Size(bw, rh), CornerRadius(3f, 3f))
-                if (th > 1f) drawRoundRect(cs.secondary, Offset(x, midY + 1f), Size(bw, th), CornerRadius(3f, 3f))
-            }
+    GlassCardBox("Network", "↑ ${fmtRate(t.netTxBps)}", theme, modifier, onClick) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                fmtRate(t.netRxBps),
+                color = cs.onSurface,
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = FontWeight.Light,
+                    fontSize = 38.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1
+            )
+            Text(
+                "down",
+                color = cs.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.padding(bottom = 6.dp),
+                maxLines = 1
+            )
         }
-        Row(Modifier.fillMaxWidth()) {
-            Text("Total ↓ ${fmtBytes(t.netTotalRx)}", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace))
+        CalmAreaCurve(
+            primary = t.netSeries.map { it.first },
+            secondary = t.netSeries.map { it.second },
+            accent = cs.primary,
+            secondaryTint = cs.secondary.copy(alpha = 0.65f),
+            modifier = Modifier.fillMaxWidth().height(ui.chartHeight + 28.dp)
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Download & Upload", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
             Spacer(Modifier.weight(1f))
-            Text("Total ↑ ${fmtBytes(t.netTotalTx)}", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace))
+            Text("Session ↓ ${fmtBytes(t.netTotalRx)}", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
         }
     }
 }

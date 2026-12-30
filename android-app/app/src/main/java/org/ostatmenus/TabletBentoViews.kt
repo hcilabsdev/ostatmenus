@@ -181,57 +181,45 @@ fun OverviewBentoDashboard(
             }
         )
 
-        // ROW 3: Memory & Storage (spacious 2-col on Expanded, relaxed stack on Medium/Compact)
+        // ROW 3: Calm Tonal Capacity Cards (Memory & Storage — zero duplicate rings)
         BentoRow(
             left = {
+                val totD = max(1L, t.memTotalBytes).toDouble()
+                val memSegs = listOf(
+                    (t.memAppBytes / totD) to cs.primary,
+                    (t.memWiredBytes / totD) to cs.primary.copy(alpha = 0.55f),
+                    (t.memCompressedBytes / totD) to cs.primary.copy(alpha = 0.28f),
+                )
                 GlassCardBox(
                     title = "Memory",
-                    trailing = "${fmtBytesPublic(t.memUsedBytes)} / ${fmtBytesPublic(t.memTotalBytes)}",
+                    trailing = "${t.memPct.toInt()}%",
                     theme = theme,
                     onClick = { onOpenDestination(MainHub.System, 1) }
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        val memCol = when (t.memPressureLevel) {
-                            "Critical" -> critCol
-                            "Warning" -> warnCol
-                            else -> cs.primary
-                        }
-                        RingGaugeBox(t.memPct / 100.0, t.memPressureLevel, "${t.memPct.toInt()}%", memCol, theme, ui.ringMd)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            LegendMetric("App Memory", fmtBytesPublic(t.memAppBytes), cs.primary)
-                            LegendMetric("Page Cache", fmtBytesPublic(t.memCachedBytes), posCol)
-                            LegendMetric("Available", fmtBytesPublic(availMem), cs.onSurfaceVariant)
-                        }
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            fmtBytesPublic(t.memUsedBytes),
+                            color = cs.onSurface,
+                            style = MaterialTheme.typography.displaySmall.copy(
+                                fontWeight = FontWeight.Light,
+                                fontSize = 34.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1
+                        )
+                        Text(
+                            "of ${fmtBytesPublic(t.memTotalBytes)}",
+                            color = cs.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.padding(bottom = 5.dp),
+                            maxLines = 1
+                        )
                     }
-                    // Calm segmented usage bar
-                    val totD = max(1L, t.memTotalBytes).toDouble()
-                    val segs = listOf(
-                        t.memAppBytes to cs.primary,
-                        t.memWiredBytes to cs.secondary,
-                        t.memCachedBytes to posCol,
-                        t.memCompressedBytes to warnCol,
-                    ).filter { it.first > 0L }
-                    val segDen = max(totD, segs.sumOf { it.first }.toDouble())
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(OStatPalette.wellBg())
-                    ) {
-                        var x = 0f
-                        val usable = max(10f, size.width)
-                        segs.forEach { (b, c) ->
-                            val bw = max(4f, (b / segDen).toFloat() * usable - 3f)
-                            if (x + bw <= size.width) {
-                                drawRoundRect(c, Offset(x, 0f), Size(bw, size.height), CornerRadius(5f, 5f))
-                                x += bw + 3f
-                            }
-                        }
+                    CalmTonalBar(segments = memSegs)
+                    Row(Modifier.fillMaxWidth()) {
+                        Text("Active ${fmtBytesPublic(t.memAppBytes)}", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                        Spacer(Modifier.weight(1f))
+                        Text("Available ${fmtBytesPublic(availMem)}", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
                     }
                 }
             },
@@ -242,51 +230,30 @@ fun OverviewBentoDashboard(
                     theme = theme,
                     onClick = { onOpenDestination(MainHub.Storage, 0) }
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        RingGaugeBox(t.storagePct / 100.0, "Used", "${t.storagePct.toInt()}%", posCol, theme, ui.ringMd)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                "${fmtBytesPublic(t.storageFreeBytes)} Free",
-                                color = cs.onSurface,
-                                style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                "${fmtBytesPublic(t.storageUsedBytes)} of ${fmtBytesPublic(t.storageTotalBytes)}",
-                                color = cs.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                maxLines = 1
-                            )
-                            Text(
-                                "Space Map · Speed Test →",
-                                color = cs.primary,
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(OStatPalette.wellBg())
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth((t.storagePct / 100.0).toFloat().coerceIn(0.03f, 1f))
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(posCol)
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            fmtBytesPublic(t.storageFreeBytes),
+                            color = cs.onSurface,
+                            style = MaterialTheme.typography.displaySmall.copy(
+                                fontWeight = FontWeight.Light,
+                                fontSize = 34.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1
                         )
+                        Text(
+                            "available",
+                            color = cs.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(bottom = 5.dp),
+                            maxLines = 1
+                        )
+                    }
+                    CalmTonalBar(segments = listOf((t.storagePct / 100.0).coerceIn(0.02, 1.0) to cs.primary))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${fmtBytesPublic(t.storageUsedBytes)} of ${fmtBytesPublic(t.storageTotalBytes)}", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                        Spacer(Modifier.weight(1f))
+                        Text("Explore", color = cs.primary, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -305,36 +272,43 @@ private fun OverviewHeroHealthCard(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val strained = t.healthScore < 70
     GlassCardBox(
-        title = "System Health",
-        trailing = t.healthGrade,
+        title = "Status",
+        trailing = if (strained) "Attention" else "Calm",
         theme = theme,
         modifier = modifier.semantics(mergeDescendants = true) {},
         onClick = onClick
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            RingGaugeBox(t.healthScore / 100.0, "Score", "${t.healthScore}", healthCol, theme, 90)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    t.bottleneck,
-                    color = cs.onSurface,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    t.insights.firstOrNull()?.title ?: "All subsystems balanced",
-                    color = cs.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "${t.healthScore}",
+                color = cs.onSurface,
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = FontWeight.Light,
+                    fontSize = 40.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1
+            )
+            if (strained) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(healthCol))
             }
+            Text(
+                if (strained) t.bottleneck else "All clear",
+                color = if (strained) healthCol else cs.onSurfaceVariant,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+        Text(
+            if (strained) (t.insights.firstOrNull()?.title ?: "Elevated system load") else "All subsystems are running quietly.",
+            color = cs.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -349,47 +323,43 @@ private fun OverviewHeroPowerThermalCard(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val isWarm = t.thermalStatus != "Nominal" && t.thermalStatus != "Light"
     GlassCardBox(
-        title = "Thermal & Power",
+        title = "Battery & Thermal",
         trailing = t.thermalStatus,
         theme = theme,
         modifier = modifier.semantics(mergeDescendants = true) {},
         onClick = onClick
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            RingGaugeBox(
-                t.batteryPct / 100.0,
-                if (t.batteryCharging) "Chg" else "Bat",
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
                 "${t.batteryPct.toInt()}%",
-                batCol,
-                theme,
-                90
+                color = cs.onSurface,
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = FontWeight.Light,
+                    fontSize = 40.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1
             )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    t.thermalStatus,
-                    color = thermCol,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1
-                )
-                Text(
-                    "${fmtTempPublic(t.batteryTempC, fahrenheit)} · ${t.batteryHealthLabel}",
-                    color = cs.onSurface,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                    maxLines = 1
-                )
-                Text(
-                    "Up ${fmtUptimePublic(t.uptimeSecs)}",
-                    color = cs.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                    maxLines = 1
-                )
-            }
+            Text(
+                if (t.batteryCharging) "Charging" else "On battery",
+                color = cs.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(bottom = 6.dp),
+                maxLines = 1
+            )
         }
+        CalmThermalSteps(
+            thermalStatus = t.thermalStatus,
+            activeColor = if (isWarm) thermCol else cs.primary.copy(alpha = 0.85f)
+        )
+        Text(
+            "${fmtTempPublic(t.batteryTempC, fahrenheit)} · Up ${fmtUptimePublic(t.uptimeSecs)}",
+            color = cs.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            maxLines = 1
+        )
     }
 }
 
@@ -414,43 +384,34 @@ private fun OverviewHeroWeatherCard(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = weatherIconVector(w.weatherCode, w.isDay),
-                    contentDescription = w.condition,
-                    tint = tint,
-                    modifier = Modifier.size(34.dp)
-                )
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    if (w.available) fmtTempPublic(w.tempC, fahrenheit) else "--°",
-                    color = cs.onSurface,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    maxLines = 1
-                )
-                Text(
-                    if (w.available) "${w.condition} · ${fmtTempPublic(w.lowC, fahrenheit)} / ${fmtTempPublic(w.highC, fahrenheit)}"
-                    else "Syncing forecast…",
-                    color = cs.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                if (w.available) fmtTempPublic(w.tempC, fahrenheit) else "--°",
+                color = cs.onSurface,
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = FontWeight.Light,
+                    fontSize = 40.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1
+            )
+            Icon(
+                imageVector = weatherIconVector(w.weatherCode, w.isDay),
+                contentDescription = w.condition,
+                tint = tint,
+                modifier = Modifier.size(30.dp)
+            )
         }
+        Text(
+            if (w.available) "${w.condition} · H ${fmtTempPublic(w.highC, fahrenheit)}  L ${fmtTempPublic(w.lowC, fahrenheit)}"
+            else "Local forecast",
+            color = cs.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

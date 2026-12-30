@@ -3724,45 +3724,57 @@ fun AndroidDiskSpeedTestSection(theme: GlassTheme) {
         rightWeight = 1.05f,
         left = {
             GlassCardBox(
-                "DISK SPEED TEST · STORAGE BENCHMARK",
+                "Disk Speed Test",
                 if (running) "${progress?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${progress?.optString("phase", "")}" else (result?.optString("grade")?.let { "Grade $it" } ?: "Ready"),
                 theme
             ) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    volumes.forEachIndexed { idx, (lbl, _) ->
-                        OStatPillChip(
-                            label = lbl,
-                            selected = volIdx == idx,
-                            onClick = { volIdx = idx }
+                // 1. Target Drive
+                StudioStepGroup("Target Drive") {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        volumes.forEachIndexed { idx, (lbl, _) ->
+                            OStatPillChip(
+                                label = lbl,
+                                selected = volIdx == idx,
+                                onClick = { volIdx = idx }
+                            )
+                        }
+                    }
+                }
+                // 2. Job / Workload
+                StudioStepGroup("Workload") {
+                    StudioSegmentTrack {
+                        listOf("sequential" to "Sequential", "random" to "Random 4K", "mixed" to "Mixed").forEach { (k, lbl) ->
+                            StudioFilterOption(
+                                label = lbl,
+                                selected = mode == k,
+                                onClick = { mode = k },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+                // 2b. Transfer Size & Cache
+                StudioStepGroup("Transfer Size & Cache") {
+                    StudioSegmentTrack {
+                        listOf(64, 128, 256, 512).forEach { sz ->
+                            StudioFilterOption(
+                                label = "${sz} MB",
+                                selected = sizeMb == sz,
+                                onClick = { sizeMb = sz },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        StudioFilterOption(
+                            label = if (directIo) "Direct" else "Cached",
+                            selected = directIo,
+                            onClick = { directIo = !directIo }
                         )
                     }
                 }
-                OStatSegmentedBar(
-                    items = listOf(0 to "Seq 1MB", 1 to "Rand 4K", 2 to "Mixed 70/30"),
-                    selectedId = when (mode) { "random" -> 1; "mixed" -> 2; else -> 0 },
-                    onSelect = { mode = when (it) { 1 -> "random"; 2 -> "mixed"; else -> "sequential" } }
-                )
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    listOf(64, 128, 256, 512).forEach { sz ->
-                        OStatPillChip(
-                            label = "${sz}M",
-                            selected = sizeMb == sz,
-                            onClick = { sizeMb = sz }
-                        )
-                    }
-                    OStatPillChip(
-                        label = if (directIo) "Sync ✓" else "Cached",
-                        selected = directIo,
-                        accentColor = readCol,
-                        onClick = { directIo = !directIo }
-                    )
-                }
-                OStatActionButton(
-                    label = if (running) "■ Stop Speed Test (${progress?.optDouble("pct", 0.0)?.toInt() ?: 0}%)" else "▶ Start Disk Speed Test",
+                // 3. Primary Run Action
+                StudioRunButton(
+                    label = if (running) "Stop Test (${progress?.optDouble("pct", 0.0)?.toInt() ?: 0}%)" else "▶ Run Disk Speed Test",
+                    isRunning = running,
                     onClick = {
                         if (running) {
                             OStatBridge.safeDiskBenchCancel()
@@ -3786,10 +3798,7 @@ fun AndroidDiskSpeedTestSection(theme: GlassTheme) {
                                 running = false
                             }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = if (running) OStatPalette.critical() else readCol,
-                    contentColor = Color(0xFF061A12)
+                    }
                 )
             }
             val fmts = result?.optJSONArray("formats")
@@ -3933,93 +3942,111 @@ fun AndroidUnifiedSpeedStudio(
                 else (if (isLan) "$host:$port" else (speedJson?.optString("server")?.takeIf { it.isNotBlank() } ?: "Cloudflare 4x TCP · 8s")),
                 theme
             ) {
-                OStatSegmentedBar(
-                    items = listOf(0 to "Internet", 1 to "LAN / iPerf3"),
-                    selectedId = testMode,
-                    onSelect = { idx ->
-                        testMode = idx
-                        if (idx == 1 && host == "127.0.0.1" && !gatewayIp.isNullOrBlank()) host = gatewayIp
-                    }
-                )
-
-                if (isLan) {
-                    Spacer(Modifier.height(4.dp))
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OStatPillChip(
-                            label = "Self-Test (Local)",
-                            selected = host == "127.0.0.1",
-                            onClick = {
-                                host = "127.0.0.1"
-                                if (!serverOn) {
-                                    scope.launch {
-                                        val r = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_server_start", port.ifEmpty { "5201" }) }
-                                        serverOn = r?.let { runCatching { JSONObject(it).optBoolean("running", true) }.getOrDefault(true) } ?: true
-                                    }
-                                }
-                            }
-                        )
-                        if (!gatewayIp.isNullOrBlank()) {
-                            OStatPillChip(
-                                label = "GW $gatewayIp",
-                                selected = host == gatewayIp,
-                                onClick = { host = gatewayIp }
-                            )
-                        }
-                        lanHostIps.forEach { (nm, ip) ->
-                            OStatPillChip(
-                                label = nm.take(16),
-                                selected = host == ip,
-                                onClick = { host = ip }
-                            )
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = host,
-                            onValueChange = { host = it },
-                            singleLine = true,
-                            placeholder = { Text("Host / LAN IP", fontSize = ui.captionSp) },
-                            textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = ui.bodySp, fontFamily = FontFamily.Monospace),
+                // 1. Target
+                StudioStepGroup("Target") {
+                    StudioSegmentTrack {
+                        StudioFilterOption(
+                            label = "Internet",
+                            selected = testMode == 0,
+                            onClick = { testMode = 0 },
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedTextField(
-                            value = port,
-                            onValueChange = { port = it.filter { c -> c.isDigit() }.take(5) },
-                            singleLine = true,
-                            textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = ui.bodySp, fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.width(if (ui.isTablet) 84.dp else 68.dp)
-                        )
-                        OStatPillChip(
-                            label = if (serverOn) "● Srv" else "Host Srv",
-                            selected = serverOn,
-                            accentColor = dlCol,
+                        StudioFilterOption(
+                            label = "LAN / iPerf3",
+                            selected = testMode == 1,
                             onClick = {
-                                val stop = serverOn
-                                scope.launch {
-                                    val raw = withContext(Dispatchers.IO) {
-                                        OStatBridge.safeNetAnalyzerJson(if (stop) "iperf3_server_stop" else "iperf3_server_start", port.ifEmpty { "5201" })
-                                    }
-                                    serverOn = raw?.let { runCatching { JSONObject(it).optBoolean("running", !stop) }.getOrDefault(!stop) } ?: !stop
-                                }
-                            }
+                                testMode = 1
+                                if (host == "127.0.0.1" && !gatewayIp.isNullOrBlank()) host = gatewayIp
+                            },
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                    if (serverOn) {
-                        Text("Peer iPerf3 Server listening on :${port.ifEmpty { "5201" }} (compatible with iperf3 -c)", color = dlCol, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace))
-                    }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("both" to "Both ↓↑", "download" to "-R Rev ↓", "upload" to "↑ Send").forEach { (mk, ml) ->
-                            OStatPillChip(label = ml, selected = iperfMode == mk, onClick = { iperfMode = mk })
+                }
+
+                if (isLan) {
+                    StudioStepGroup("LAN Peer") {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OStatPillChip(
+                                label = "Self-Test",
+                                selected = host == "127.0.0.1",
+                                onClick = {
+                                    host = "127.0.0.1"
+                                    if (!serverOn) {
+                                        scope.launch {
+                                            val r = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_server_start", port.ifEmpty { "5201" }) }
+                                            serverOn = r?.let { runCatching { JSONObject(it).optBoolean("running", true) }.getOrDefault(true) } ?: true
+                                        }
+                                    }
+                                }
+                            )
+                            if (!gatewayIp.isNullOrBlank()) {
+                                OStatPillChip(
+                                    label = "Gateway $gatewayIp",
+                                    selected = host == gatewayIp,
+                                    onClick = { host = gatewayIp }
+                                )
+                            }
+                            lanHostIps.forEach { (nm, ip) ->
+                                OStatPillChip(
+                                    label = nm.take(16),
+                                    selected = host == ip,
+                                    onClick = { host = ip }
+                                )
+                            }
                         }
-                        listOf(1, 2, 4).forEach { p ->
-                            OStatPillChip(label = "${p}P", selected = parallel == p, onClick = { parallel = p })
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = host,
+                                onValueChange = { host = it },
+                                singleLine = true,
+                                placeholder = { Text("Host or LAN IP", fontSize = ui.captionSp) },
+                                textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = ui.bodySp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = port,
+                                onValueChange = { port = it.filter { c -> c.isDigit() }.take(5) },
+                                singleLine = true,
+                                textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = ui.bodySp),
+                                modifier = Modifier.width(if (ui.isTablet) 84.dp else 68.dp)
+                            )
+                            OStatPillChip(
+                                label = if (serverOn) "Server On" else "Host",
+                                selected = serverOn,
+                                onClick = {
+                                    val stop = serverOn
+                                    scope.launch {
+                                        val raw = withContext(Dispatchers.IO) {
+                                            OStatBridge.safeNetAnalyzerJson(if (stop) "iperf3_server_stop" else "iperf3_server_start", port.ifEmpty { "5201" })
+                                        }
+                                        serverOn = raw?.let { runCatching { JSONObject(it).optBoolean("running", !stop) }.getOrDefault(!stop) } ?: !stop
+                                    }
+                                }
+                            )
+                        }
+                        if (serverOn) {
+                            Text("Listening on :${port.ifEmpty { "5201" }}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    // 2. Job / Direction & Streams
+                    StudioStepGroup("Direction & Streams") {
+                        StudioSegmentTrack {
+                            listOf("both" to "Both", "download" to "Download", "upload" to "Upload").forEach { (mk, ml) ->
+                                StudioFilterOption(label = ml, selected = iperfMode == mk, onClick = { iperfMode = mk }, modifier = Modifier.weight(1f))
+                            }
+                            listOf(1, 2, 4).forEach { p ->
+                                StudioFilterOption(label = "${p}×", selected = parallel == p, onClick = { parallel = p })
+                            }
                         }
                     }
                 }
 
-                OStatActionButton(
-                    label = if (isRunning) (if (isLan) "■ Stop iPerf3 (${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${iperfProg?.optString("phase", "")})" else "■ Stop Speed Test (${internetProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${internetProg?.optString("phase", "starting")})")
-                    else (if (isLan) "⚡ Start iPerf3 Speed Test" else "▶ Start Internet Speed Test"),
+                // 3. Primary Run Action
+                StudioRunButton(
+                    label = if (isRunning) (if (isLan) "Stop iPerf3 (${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}%)" else "Stop Test (${internetProg?.optDouble("pct", 0.0)?.toInt() ?: 0}%)")
+                    else (if (isLan) "▶ Run LAN Speed Test" else "▶ Run Internet Speed Test"),
+                    isRunning = isRunning,
                     onClick = {
                         if (isLan) {
                             if (isRunningIperf) {
@@ -4050,10 +4077,7 @@ fun AndroidUnifiedSpeedStudio(
                                 onRunInternet()
                             }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = if (isRunning) OStatPalette.critical() else dlCol,
-                    contentColor = if (isRunning) Color.White else Color(0xFF061A12)
+                    }
                 )
                 if (activeError != null) {
                     Text(activeError, color = Color(0xFFFAAD42), fontSize = ui.captionSp)
@@ -4708,16 +4732,32 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
         else -> "CPU · MEM · GPU"
     }
 
-    GlassCardBox("COMPUTE BENCHMARK", trailing, theme) {
-        Column(verticalArrangement = Arrangement.spacedBy(if (ui.isTablet) 14.dp else 10.dp)) {
-            Text(
-                "On-demand Single-Core CPU, Multi-Core CPU, STREAM Memory Bandwidth/Latency, and FP32 Compute workloads.",
-                color = theme.textSecondary,
-                fontSize = ui.bodySp,
-            )
+    GlassCardBox("Compute Benchmark", trailing, theme) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            StudioStepGroup("Target Device") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("${Build.MANUFACTURER} ${Build.MODEL}", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
+                    Text("${Runtime.getRuntime().availableProcessors()} cores", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            StudioStepGroup("Workload Suite") {
+                Text(
+                    "Single-Core CPU · Multi-Core CPU · Memory Bandwidth · FP32 Compute",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
 
-            OStatActionButton(
-                label = if (running) "■ Stop Benchmark" else if (result == null) "▶ Run Compute Benchmark" else "▶ Re-Run Compute Benchmark",
+            StudioRunButton(
+                label = if (running) "Stop Benchmark" else if (result == null) "▶ Run Compute Benchmark" else "▶ Re-Run Compute Benchmark",
+                isRunning = running,
                 onClick = {
                     if (running) {
                         OStatBridge.safeSysBenchCancel()
@@ -4741,10 +4781,7 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
                             }
                         }
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                containerColor = if (running) OStatPalette.critical() else MaterialTheme.colorScheme.primary,
-                contentColor = if (running) Color.White else MaterialTheme.colorScheme.onPrimary
+                }
             )
 
             if (running) {

@@ -2,18 +2,26 @@ package org.ostatmenus
 
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -89,25 +97,25 @@ fun rememberOStatColorScheme(theme: GlassTheme): ColorScheme {
             val canvas = theme.bgTop
             val card = theme.cardBg
             val well = when (theme) {
-                GlassTheme.MidnightOled -> Color(0xFF0A0C12)
+                GlassTheme.MidnightOled -> Color(0xFF14161D)
                 GlassTheme.NordFrost -> Color(0xFF212936)
                 GlassTheme.SunsetGlass -> Color(0xFF1D111C)
-                else -> Color(0xFF121620)
+                else -> Color(0xFF1E2129)
             }
             val high = when (theme) {
-                GlassTheme.MidnightOled -> Color(0xFF1A1E2B)
+                GlassTheme.MidnightOled -> Color(0xFF1C1F29)
                 GlassTheme.NordFrost -> Color(0xFF343E4F)
                 GlassTheme.SunsetGlass -> Color(0xFF321E2F)
-                else -> Color(0xFF232A3A)
+                else -> Color(0xFF252832)
             }
             darkColorScheme(
                 primary = theme.accent,
-                onPrimary = Color(0xFF081226),
-                primaryContainer = theme.accent.copy(alpha = 0.22f),
+                onPrimary = Color.White,
+                primaryContainer = theme.accent.copy(alpha = 0.20f),
                 onPrimaryContainer = Color(0xFFDCE7FF),
                 secondary = theme.secondary,
-                onSecondary = Color(0xFF260A16),
-                secondaryContainer = theme.accent.copy(alpha = 0.22f),
+                onSecondary = Color.White,
+                secondaryContainer = theme.accent.copy(alpha = 0.16f),
                 onSecondaryContainer = Color(0xFFDCE7FF),
                 background = canvas,
                 onBackground = theme.textPrimary,
@@ -525,7 +533,7 @@ fun OStatSegmentedBar(
 }
 
 /**
- * Accessible 48dp Material 3 Pill Chip with TalkBack role & selected state.
+ * Quiet neutral Filter Pill Chip (visually distinct from solid-accent Primary Action Buttons).
  */
 @Composable
 fun OStatPillChip(
@@ -539,25 +547,297 @@ fun OStatPillChip(
     Surface(
         onClick = onClick,
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = 44.dp)
             .semantics {
                 this.role = Role.Tab
                 this.selected = selected
             },
-        shape = RoundedCornerShape(99.dp),
-        color = if (selected) accentColor.copy(alpha = 0.22f) else cs.surfaceContainerHigh,
-        border = if (selected) BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)) else null
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) cs.surfaceContainerHighest else cs.surfaceContainerLow,
+        border = if (selected) BorderStroke(1.dp, cs.outline.copy(alpha = 0.45f)) else null
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = label,
-                color = if (selected) accentColor else cs.onSurface,
-                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) cs.onSurface else cs.onSurfaceVariant,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                ),
                 maxLines = 1,
                 softWrap = false
+            )
+        }
+    }
+}
+
+/**
+ * Quiet labeled step wrapper for Studio Target & Job selectors (Target -> Job -> Action).
+ */
+@Composable
+fun StudioStepGroup(
+    label: String,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1
+        )
+        content()
+    }
+}
+
+/**
+ * Recessed tonal segmented track holding quiet neutral filter options (never solid accent).
+ */
+@Composable
+fun StudioSegmentTrack(
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(cs.surfaceContainerLow)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
+
+@Composable
+fun StudioFilterOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val isLight = cs.background.red > 0.5f
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .semantics {
+                this.role = Role.Tab
+                this.selected = selected
+            },
+        shape = RoundedCornerShape(9.dp),
+        color = if (selected) (if (isLight) Color.White else Color.White.copy(alpha = 0.14f)) else Color.Transparent,
+        tonalElevation = if (selected && isLight) 1.dp else 0.dp
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                color = if (selected) cs.onSurface else cs.onSurfaceVariant,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Unmistakable solid-accent Primary Run Action Button, separated from selectors by a hairline rule.
+ */
+@Composable
+fun StudioRunButton(
+    label: String,
+    isRunning: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant)
+        Button(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+            shape = RoundedCornerShape(99.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (isRunning) OStatPalette.critical() else cs.primary,
+                contentColor = Color.White
+            ),
+            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 13.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+/**
+ * Smooth minimalist Bezier area curve (Apple Weather / Health restraint — zero blocky bars).
+ */
+@Composable
+fun CalmAreaCurve(
+    primary: List<Double>,
+    modifier: Modifier = Modifier,
+    secondary: List<Double>? = null,
+    maxValue: Double? = null,
+    accent: Color = MaterialTheme.colorScheme.primary,
+    secondaryTint: Color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f),
+    maxPoints: Int = 48,
+) {
+    val ruleCol = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w < 4f || h < 4f) return@Canvas
+
+        val pData = primary.takeLast(maxPoints)
+        val sData = secondary?.takeLast(maxPoints)
+        val peak = maxOf(
+            1.0,
+            maxValue ?: (maxOf(pData.maxOrNull() ?: 1.0, sData?.maxOrNull() ?: 0.0) * 1.12)
+        )
+
+        drawLine(ruleCol, Offset(0f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = 1f)
+        drawLine(ruleCol, Offset(0f, h - 1f), Offset(w, h - 1f), strokeWidth = 1f)
+
+        fun mapPoints(vals: List<Double>): List<Offset> {
+            if (vals.isEmpty()) return emptyList()
+            val slots = maxOf(2, minOf(maxPoints, vals.size))
+            val step = w / (slots - 1).toFloat()
+            val offset = maxOf(0, slots - vals.size)
+            return vals.mapIndexed { idx, v ->
+                val norm = (v / peak).coerceIn(0.0, 1.0).toFloat()
+                val x = (offset + idx) * step
+                val y = h - norm * (h - 10f) - 5f
+                Offset(x, y)
+            }
+        }
+
+        fun smoothPath(pts: List<Offset>): Path {
+            val path = Path()
+            if (pts.isEmpty()) return path
+            path.moveTo(pts.first().x, pts.first().y)
+            for (i in 1 until pts.size) {
+                val prev = pts[i - 1]
+                val curr = pts[i]
+                val midX = (prev.x + curr.x) * 0.5f
+                path.cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
+            }
+            return path
+        }
+
+        if (sData != null && sData.size >= 2) {
+            val sPts = mapPoints(sData)
+            drawPath(
+                smoothPath(sPts),
+                color = secondaryTint,
+                style = Stroke(width = 3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+
+        val pPts = mapPoints(pData)
+        if (pPts.size >= 2) {
+            val linePath = smoothPath(pPts)
+            val fillPath = Path().apply {
+                addPath(linePath)
+                lineTo(pPts.last().x, h)
+                lineTo(pPts.first().x, h)
+                close()
+            }
+            drawPath(
+                fillPath,
+                brush = Brush.verticalGradient(listOf(accent.copy(alpha = 0.20f), Color.Transparent))
+            )
+            drawPath(
+                linePath,
+                color = accent,
+                style = Stroke(width = 4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawCircle(accent, radius = 5.5f, center = pPts.last())
+        } else if (pPts.size == 1) {
+            val pt = pPts.first()
+            drawLine(accent.copy(alpha = 0.55f), Offset(0f, pt.y), pt, strokeWidth = 3f)
+            drawCircle(accent, radius = 5.5f, center = pt)
+        }
+    }
+}
+
+@Composable
+fun CalmTonalBar(
+    segments: List<Pair<Double, Color>>,
+    modifier: Modifier = Modifier,
+) {
+    val track = MaterialTheme.colorScheme.surfaceContainerLow
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(7.dp)
+            .clip(RoundedCornerShape(99.dp))
+            .background(track),
+        horizontalArrangement = Arrangement.spacedBy(1.5.dp)
+    ) {
+        val totalFrac = segments.sumOf { it.first }.coerceAtMost(1.0)
+        segments.forEach { (frac, col) ->
+            val f = frac.toFloat().coerceIn(0f, 1f)
+            if (f > 0.006f) {
+                Box(
+                    Modifier
+                        .weight(f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(col)
+                )
+            }
+        }
+        val rem = (1.0 - totalFrac).toFloat()
+        if (rem > 0.005f) {
+            Spacer(Modifier.weight(rem))
+        }
+    }
+}
+
+@Composable
+fun CalmThermalSteps(
+    thermalStatus: String,
+    activeColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val track = MaterialTheme.colorScheme.surfaceContainerLow
+    val steps = when (thermalStatus) {
+        "Critical", "Severe", "Emergency" -> 4
+        "Moderate", "Serious" -> 3
+        "Light", "Fair" -> 2
+        else -> 1
+    }
+    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (i in 1..4) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(if (i <= steps) activeColor else track)
             )
         }
     }

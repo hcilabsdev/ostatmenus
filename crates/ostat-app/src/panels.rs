@@ -354,7 +354,11 @@ fn draw_pill_button(
         pal.pill_bg
     };
     let fg = if active {
-        Rgba(1.0, 1.0, 1.0, 1.0)
+        if pal.is_light {
+            pal.text_primary
+        } else {
+            Rgba(1.0, 1.0, 1.0, 1.0)
+        }
     } else {
         pal.text_secondary
     };
@@ -363,16 +367,16 @@ fn draw_pill_button(
         rect.origin.y,
         rect.size.width,
         rect.size.height,
-        rect.size.height * 0.5,
+        7.0,
         bg,
     );
-    if is_hov && !active {
+    if active || is_hov {
         c.stroke_rounded_rect(
             rect.origin.x,
             rect.origin.y,
             rect.size.width,
             rect.size.height,
-            rect.size.height * 0.5,
+            7.0,
             0.75,
             pal.border,
         );
@@ -639,6 +643,42 @@ fn draw_process_card(
         c.draw_text_right(val, x + w - 12.0, ry, 10.2, true, true, pal.text_primary);
     }
     card_h
+}
+
+/// Draws an unmistakable solid-accent Primary Action button (visually distinct from quiet filter/tab pills).
+fn draw_primary_action_button(
+    c: &Canvas,
+    hits: &mut Vec<HitRegion>,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    rect: CGRect,
+    label: &str,
+    action: UiAction,
+) {
+    let is_hov = hovered(ui, rect);
+    let bg = if pal.is_light {
+        if is_hov { Rgba(0.000, 0.320, 0.660, 1.0) } else { Rgba(0.000, 0.400, 0.800, 1.0) }
+    } else {
+        if is_hov { Rgba(0.200, 0.450, 0.960, 1.0) } else { Rgba(0.145, 0.388, 0.922, 0.98) }
+    };
+    c.fill_rounded_rect(
+        rect.origin.x,
+        rect.origin.y,
+        rect.size.width,
+        rect.size.height,
+        rect.size.height * 0.5,
+        bg,
+    );
+    c.draw_text_center(
+        label,
+        rect.origin.x + rect.size.width * 0.5,
+        rect.origin.y + rect.size.height * 0.27,
+        9.6,
+        false,
+        true,
+        Rgba(1.0, 1.0, 1.0, 1.0),
+    );
+    hits.push(HitRegion { rect, action });
 }
 
 /// Draws a crimson/coral Stop/Cancel action pill button for active scans & benchmarks.
@@ -1820,7 +1860,7 @@ fn render_disk_bench_panel(
 ) -> Option<RenderedPanel> {
     let dprog = ostat_core::disk_bench::disk_bench_progress();
     let running = ui.busy_disk_bench || dprog.running;
-    let cfg_h = 116.0;
+    let cfg_h = 152.0;
     let gauges_h = if running { 172.0 } else { 142.0 };
     let matrix_h = 138.0;
     let h = 12.0 + tab_bar_h + 6.0 + cfg_h + 8.0 + gauges_h + 8.0 + matrix_h + 12.0 + 38.0;
@@ -1833,38 +1873,17 @@ fn render_disk_bench_panel(
     draw_disk_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
-    // 1. Target Volume + Characteristics Card (Disk Speed Test controls)
-    c.draw_glass_card(10.0, y - cfg_h, w - 20.0, cfg_h, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text("DISK SPEED TEST · STORAGE BENCHMARK", 22.0, y - 17.0, 9.2, true, pal.accent);
-    if running {
-        draw_danger_pill_button(
-            &c,
-            &mut hits,
-            ui,
-            pal,
-            CGRect::new(w - 94.0, y - 23.0, 74.0, 19.0),
-            "■ Stop",
-            UiAction::CancelDiskBench,
-        );
-    } else {
-        draw_pill_button(
-            &c,
-            &mut hits,
-            ui,
-            pal,
-            CGRect::new(w - 94.0, y - 23.0, 74.0, 19.0),
-            "▶ Start",
-            true,
-            UiAction::RunDiskBench,
-        );
-    }
+    // 1. Target Drive -> Workload -> Size -> Primary Run Action (clean top-to-bottom studio flow)
+    c.draw_glass_card(10.0, y - cfg_h, w - 20.0, cfg_h, 12.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("Disk Speed Test", 22.0, y - 18.0, 10.2, true, pal.text_primary);
+    c.draw_text_right("Target · Job · Run", w - 22.0, y - 18.0, 8.2, false, false, pal.text_muted);
 
-    // Volume picker row
+    // Step 1: Target Drive
     let vols: Vec<&ostat_core::disks::DiskVolume> = snap.disks.volumes.iter().take(3).collect();
     let v_count = vols.len().max(1);
     let vw = (w - 40.0 - (v_count.saturating_sub(1) as f64) * 4.0) / v_count as f64;
     if vols.is_empty() {
-        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, y - 47.0, vw, 18.5), "Root (/)", true, UiAction::SelectDiskBenchVolume(0));
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, y - 46.0, vw, 19.0), "Root (/)", true, UiAction::SelectDiskBenchVolume(0));
     } else {
         for (idx, v) in vols.iter().enumerate() {
             let lbl = trunc_label(&v.name, 15);
@@ -1873,7 +1892,7 @@ fn render_disk_bench_panel(
                 &mut hits,
                 ui,
                 pal,
-                CGRect::new(20.0 + idx as f64 * (vw + 4.0), y - 47.0, vw, 18.5),
+                CGRect::new(20.0 + idx as f64 * (vw + 4.0), y - 46.0, vw, 19.0),
                 &lbl,
                 ui.disk_bench_vol_idx == idx,
                 UiAction::SelectDiskBenchVolume(idx),
@@ -1881,7 +1900,7 @@ fn render_disk_bench_panel(
         }
     }
 
-    // Workload Mode row: Sequential | Random 4K | Mixed 70/30
+    // Step 2: Workload Mode (Sequential | Random 4K | Mixed)
     let mw = (w - 40.0 - 8.0) / 3.0;
     for (idx, lbl) in [(0, "Sequential 1M"), (1, "Random 4K"), (2, "Mixed 70/30")] {
         draw_pill_button(
@@ -1889,14 +1908,14 @@ fn render_disk_bench_panel(
             &mut hits,
             ui,
             pal,
-            CGRect::new(20.0 + idx as f64 * (mw + 4.0), y - 72.0, mw, 18.5),
+            CGRect::new(20.0 + idx as f64 * (mw + 4.0), y - 71.0, mw, 19.0),
             lbl,
             ui.disk_bench_mode == idx,
             UiAction::SelectDiskBenchMode(idx),
         );
     }
 
-    // Size & Direct I/O row
+    // Step 2b: Transfer Size & Direct I/O
     let sw = (w - 40.0 - 12.0) / 4.0;
     for (idx, lbl) in [(0, "64 MB"), (1, "256 MB"), (2, "1 GB")] {
         draw_pill_button(
@@ -1904,7 +1923,7 @@ fn render_disk_bench_panel(
             &mut hits,
             ui,
             pal,
-            CGRect::new(20.0 + idx as f64 * (sw + 4.0), y - 98.0, sw, 18.5),
+            CGRect::new(20.0 + idx as f64 * (sw + 4.0), y - 96.0, sw, 19.0),
             lbl,
             ui.disk_bench_size_idx == idx,
             UiAction::SelectDiskBenchSize(idx),
@@ -1915,11 +1934,37 @@ fn render_disk_bench_panel(
         &mut hits,
         ui,
         pal,
-        CGRect::new(20.0 + 3.0 * (sw + 4.0), y - 98.0, sw, 18.5),
-        if ui.disk_bench_direct_io { "NoCache ✓" } else { "Cached" },
+        CGRect::new(20.0 + 3.0 * (sw + 4.0), y - 96.0, sw, 19.0),
+        if ui.disk_bench_direct_io { "Direct I/O" } else { "Cached" },
         ui.disk_bench_direct_io,
         UiAction::ToggleDiskBenchDirectIo,
     );
+
+    // Subtle hairline separator before Primary Run Action
+    c.fill_rect(20.0, y - 107.0, w - 40.0, 0.75, pal.border);
+
+    // Step 3: Unmistakable Primary Action Button (full width, solid accent)
+    if running {
+        draw_danger_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(20.0, y - 140.0, w - 40.0, 24.0),
+            "■ Stop Disk Speed Test",
+            UiAction::CancelDiskBench,
+        );
+    } else {
+        draw_primary_action_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(20.0, y - 140.0, w - 40.0, 24.0),
+            "▶ Run Disk Speed Test",
+            UiAction::RunDiskBench,
+        );
+    }
     y -= cfg_h + 8.0;
 
     // 2. Dual Speedometer Gauges Card (LIVE during run + completed summary!)
@@ -4042,9 +4087,9 @@ fn render_network_info_panel(
         draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(181.0, sy, 32.0, 18.0), &format!("{}P", ui.iperf3_streams.max(1)), false, UiAction::SelectIperf3Streams(next_streams));
         draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(216.0, sy, 54.0, 18.0), if ui.iperf3_server_on { "● Srv" } else { "Host" }, ui.iperf3_server_on, UiAction::ToggleIperf3Server);
         if iperf_running {
-            draw_danger_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 94.0, sy, 74.0, 18.0), "■ Stop", UiAction::CancelIperf3);
+            draw_danger_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 94.0, sy, 74.0, 19.0), "■ Stop", UiAction::CancelIperf3);
         } else {
-            draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 94.0, sy, 74.0, 18.0), "⚡ Run", true, UiAction::RunIperf3);
+            draw_primary_action_button(&c, &mut hits, ui, pal, CGRect::new(w - 94.0, sy, 74.0, 19.0), "▶ Run", UiAction::RunIperf3);
         }
         sy -= 10.0;
     } else {
@@ -4055,9 +4100,9 @@ fn render_network_info_panel(
         };
         c.draw_mono(&lat_txt, 22.0, sy + 4.0, 8.3, false, pal.text_secondary);
         if internet_running {
-            draw_danger_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 106.0, sy, 86.0, 18.5), "■ Stop", UiAction::CancelSpeedTest);
+            draw_danger_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 106.0, sy, 86.0, 19.5), "■ Stop", UiAction::CancelSpeedTest);
         } else {
-            draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 106.0, sy, 86.0, 18.5), "▶ Run Test", true, UiAction::RunSpeedTest);
+            draw_primary_action_button(&c, &mut hits, ui, pal, CGRect::new(w - 106.0, sy, 86.0, 19.5), "▶ Run Test", UiAction::RunSpeedTest);
         }
         sy -= 10.0;
     }

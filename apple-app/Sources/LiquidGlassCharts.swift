@@ -273,6 +273,142 @@ struct CalmThermalSteps: View {
     }
 }
 
+// MARK: - Studio Workflow Primitives (Target -> Job -> Action Visual Grammar)
+
+/// Quiet labeled step wrapper for Target and Job selectors (never competes with primary Run CTA).
+struct StudioStepGroup<Content: View>: View {
+    let label: String
+    let theme: OStatTheme
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            #if os(tvOS)
+            Text(label)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(theme.secondaryText)
+            #elseif os(visionOS)
+            Text(label)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(theme.secondaryText)
+            #else
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(theme.secondaryText)
+            #endif
+            content()
+        }
+    }
+}
+
+/// Recessed tonal track holding quiet neutral filter/selector options.
+struct StudioSegmentTrack<Content: View>: View {
+    let theme: OStatTheme
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 4) {
+            content()
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(theme.surfaceWell)
+        )
+    }
+}
+
+/// Quiet neutral filter option inside a StudioSegmentTrack (elevated neutral pill when selected — NEVER solid accent).
+struct StudioFilterOption: View {
+    let label: String
+    let selected: Bool
+    let theme: OStatTheme
+    var fullWidth: Bool = true
+    let action: () -> Void
+
+    var body: some View {
+        #if os(tvOS)
+        let fontSize: CGFloat = 15
+        let vPad: CGFloat = 10
+        let hPad: CGFloat = 14
+        #elseif os(visionOS)
+        let fontSize: CGFloat = 13
+        let vPad: CGFloat = 8
+        let hPad: CGFloat = 12
+        #else
+        let fontSize: CGFloat = 13
+        let vPad: CGFloat = 8
+        let hPad: CGFloat = 10
+        #endif
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: fontSize, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? theme.primaryText : theme.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+                .padding(.horizontal, hPad)
+                .padding(.vertical, vPad)
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(selected ? (theme.isLight ? Color.white : Color.white.opacity(0.14)) : Color.clear)
+                )
+                .shadow(color: selected && theme.isLight ? Color.black.opacity(0.06) : .clear, radius: 4, y: 1)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Unmistakable solid-accent primary action button (visually separated from quiet Target/Job selectors).
+struct StudioRunButton: View {
+    let title: String
+    let runningTitle: String
+    let isRunning: Bool
+    var icon: String = "play.fill"
+    let theme: OStatTheme
+    let action: () -> Void
+
+    var body: some View {
+        #if os(tvOS)
+        let fontSize: CGFloat = 19
+        let vPad: CGFloat = 15
+        #elseif os(visionOS)
+        let fontSize: CGFloat = 15
+        let vPad: CGFloat = 12
+        #else
+        let fontSize: CGFloat = 15
+        let vPad: CGFloat = 13
+        #endif
+        VStack(spacing: 12) {
+            Rectangle()
+                .fill(theme.cardBorder)
+                .frame(height: 0.5)
+            Button(action: action) {
+                HStack(spacing: 9) {
+                    if isRunning {
+                        ProgressView().controlSize(.small).tint(.white)
+                    } else {
+                        Image(systemName: icon)
+                            .font(.system(size: fontSize - 2, weight: .semibold))
+                    }
+                    Text(isRunning ? runningTitle : title)
+                        .font(.system(size: fontSize, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .foregroundStyle(Color.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, vPad)
+                .background(
+                    Capsule().fill(isRunning ? theme.critical : theme.accent)
+                )
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.top, 4)
+    }
+}
+
 // MARK: - Glowing Ring Gauge
 
 struct RingGauge: View {

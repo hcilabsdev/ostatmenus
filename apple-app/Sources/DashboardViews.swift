@@ -2535,50 +2535,55 @@ struct ModuleDetailView: View {
                     trailing: running ? "Running" : (res != nil ? "Grade \(res!.grade)" : "Ready")
                 ) {
                     VStack(alignment: .leading, spacing: 14) {
-                        Button {
+                        StudioStepGroup(label: "Target Device", theme: t) {
+                            HStack {
+                                Text(engine.deviceName)
+                                    .font(.system(size: wsp(16), weight: .semibold))
+                                    .foregroundStyle(t.primaryText)
+                                Spacer()
+                                Text("\(ProcessInfo.processInfo.activeProcessorCount) cores · Metal")
+                                    .font(.system(size: wsp(14), weight: .regular))
+                                    .foregroundStyle(t.secondaryText)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(t.surfaceWell))
+                        }
+
+                        StudioStepGroup(label: "Workload Suite", theme: t) {
+                            Text("Single-Core CPU · Multi-Core CPU · Memory Bandwidth · Metal GPU")
+                                .font(.system(size: wsp(15), weight: .regular))
+                                .foregroundStyle(t.secondaryText)
+                        }
+
+                        StudioRunButton(
+                            title: res == nil ? "Run Compute Benchmark" : "Re-Run Compute Benchmark",
+                            runningTitle: "Stop Benchmark",
+                            isRunning: running,
+                            icon: "play.fill",
+                            theme: t
+                        ) {
                             if running {
                                 engine.cancelSystemBenchmark()
                             } else {
                                 engine.runSystemBenchmark()
                             }
-                        } label: {
-                            HStack(spacing: 10) {
-                                if running {
-                                    ProgressView().tint(.white)
-                                    Text("Stop Benchmark")
-                                        .font(.system(size: wsp(22), weight: .bold))
-                                } else {
-                                    Image(systemName: "play.fill")
-                                        .font(.system(size: wsp(20), weight: .bold))
-                                    Text(res == nil ? "Run Performance Benchmark" : "Re-Run Benchmark")
-                                        .font(.system(size: wsp(22), weight: .bold))
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .background(Capsule().fill(running ? Color(red: 0.92, green: 0.30, blue: 0.42) : t.accent))
-                            .foregroundStyle(.white)
                         }
-                        .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
-                        .ostatFocusSection()
 
                         if running, let p = prog {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
-                                    Text(p.subtest.isEmpty ? p.phase.uppercased() : p.subtest)
-                                        .font(.system(size: wsp(16), weight: .bold, design: .monospaced))
+                                    Text(p.subtest.isEmpty ? p.phase.capitalized : p.subtest)
+                                        .font(.system(size: wsp(15), weight: .medium))
                                         .foregroundStyle(t.accent)
                                     Spacer()
                                     Text(String(format: "%.0f%%", p.pct))
-                                        .font(.system(size: wsp(16), weight: .bold, design: .monospaced))
+                                        .font(.system(size: wsp(15), weight: .medium))
+                                        .monospacedDigit()
                                 }
                                 ProgressView(value: p.pct, total: 100.0)
                                     .tint(t.accent)
                             }
-                        } else if res == nil {
-                            Text("Runs Single-Core CPU, Multi-Core CPU, STREAM Memory Bandwidth & Latency, and Native Metal GPU Compute workloads.")
-                                .font(.system(size: wsp(17), weight: .medium))
-                                .foregroundStyle(t.secondaryText)
                         }
                     }
                 }
@@ -2696,62 +2701,43 @@ struct ModuleDetailView: View {
             GlassCard(
                 theme: t,
                 title: "Compute Benchmark",
-                trailing: running ? "Running" : (res != nil ? "Grade \(res!.grade)" : "On-Demand")
+                trailing: running ? "Running" : (res != nil ? "Grade \(res!.grade)" : "Ready")
             ) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Deterministic Single-Core CPU, Multi-Core CPU, STREAM Memory Bandwidth & Latency, and Native Metal GPU Compute workloads.")
-                        #if os(tvOS) || os(visionOS)
-                        .font(.system(size: wsp(18), weight: .medium))
-                        #else
-                        .font(.system(size: 11.5, weight: .medium))
-                        #endif
-                        .foregroundStyle(t.secondaryText)
+                VStack(alignment: .leading, spacing: 14) {
+                    StudioStepGroup(label: "Target Device", theme: t) {
+                        HStack {
+                            Text(engine.deviceName)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(t.primaryText)
+                            Spacer()
+                            Text("\(ProcessInfo.processInfo.activeProcessorCount) cores · Metal")
+                                .font(.footnote)
+                                .foregroundStyle(t.secondaryText)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(t.surfaceWell))
+                    }
 
-                    Button {
+                    StudioStepGroup(label: "Workload Suite", theme: t) {
+                        Text("Single-Core CPU · Multi-Core CPU · Memory Bandwidth · Metal GPU")
+                            .font(.footnote)
+                            .foregroundStyle(t.secondaryText)
+                    }
+
+                    StudioRunButton(
+                        title: res == nil ? "Run Compute Benchmark" : "Re-Run Compute Benchmark",
+                        runningTitle: "Stop Benchmark",
+                        isRunning: running,
+                        icon: "play.fill",
+                        theme: t
+                    ) {
                         if running {
                             engine.cancelSystemBenchmark()
                         } else {
                             engine.runSystemBenchmark()
                         }
-                    } label: {
-                        HStack(spacing: 10) {
-                            if running {
-                                ProgressView().controlSize(.small).tint(.white)
-                                Text("Stop Benchmark")
-                                    #if os(tvOS) || os(visionOS)
-                                    .font(.system(size: wsp(23), weight: .bold))
-                                    #else
-                                    .font(.system(size: 13.5, weight: .bold))
-                                    #endif
-                                    .lineLimit(1)
-                            } else {
-                                Image(systemName: "play.fill")
-                                    #if os(tvOS) || os(visionOS)
-                                    .font(.system(size: wsp(21), weight: .bold))
-                                    #else
-                                    .font(.system(size: 12, weight: .bold))
-                                    #endif
-                                Text(res == nil ? "Run Performance Benchmark" : "Re-Run Performance Benchmark")
-                                    #if os(tvOS) || os(visionOS)
-                                    .font(.system(size: wsp(23), weight: .bold))
-                                    #else
-                                    .font(.system(size: 13.5, weight: .bold))
-                                    #endif
-                                    .lineLimit(1)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        #if os(tvOS) || os(visionOS)
-                        .padding(.vertical, 18)
-                        #else
-                        .padding(.vertical, 11)
-                        #endif
-                        .background(
-                            Capsule().fill(running ? Color(red: 0.92, green: 0.30, blue: 0.42) : t.accent)
-                        )
-                        .foregroundStyle(.white)
                     }
-                    .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
 
                     if running, let p = prog {
                         VStack(alignment: .leading, spacing: 5) {
@@ -2987,69 +2973,62 @@ struct ModuleDetailView: View {
                     title: "Disk Speed Test",
                     trailing: engine.isRunningDiskBench ? "\(Int(prog?.pct ?? 0))% \(prog?.phase ?? "")" : (res.map { "Grade \($0.grade)" } ?? "Ready")
                 ) {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        // 1. Target Drive
                         if !vols.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(Array(vols.enumerated()), id: \.offset) { idx, v in
-                                        let active = benchVolIdx == idx
-                                        Button { benchVolIdx = idx } label: {
-                                            Text("\(v.name) (\(OStatFmt.bytes(v.free_bytes)) free)")
-                                                .font(.system(size: wsp(16), weight: .semibold))
-                                                .padding(.horizontal, 14)
-                                                .padding(.vertical, 9)
-                                                .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
-                                                .foregroundStyle(active ? Color.white : engine.theme.primaryText)
-                                                .fixedSize(horizontal: true, vertical: false)
+                            StudioStepGroup(label: "Target Drive", theme: engine.theme) {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    StudioSegmentTrack(theme: engine.theme) {
+                                        ForEach(Array(vols.enumerated()), id: \.offset) { idx, v in
+                                            StudioFilterOption(
+                                                label: "\(v.name) · \(OStatFmt.bytes(v.free_bytes)) free",
+                                                selected: benchVolIdx == idx,
+                                                theme: engine.theme,
+                                                fullWidth: false
+                                            ) { benchVolIdx = idx }
                                         }
-                                        .ostatButtonStyle()
                                     }
                                 }
-                                .padding(.vertical, 2)
                             }
                         }
 
-                        HStack(spacing: 8) {
-                            ForEach([("sequential", "Seq 1MB"), ("random", "Rand 4K"), ("mixed", "Mixed 70/30")], id: \.0) { key, lbl in
-                                let active = benchMode == key
-                                Button { benchMode = key } label: {
-                                    Text(lbl)
-                                        .font(.system(size: wsp(16), weight: .bold))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 10)
-                                        .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
-                                        .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                        // 2. Job / Workload
+                        StudioStepGroup(label: "Workload", theme: engine.theme) {
+                            StudioSegmentTrack(theme: engine.theme) {
+                                ForEach([("sequential", "Sequential 1 MB"), ("random", "Random 4K"), ("mixed", "Mixed 70/30")], id: \.0) { key, lbl in
+                                    StudioFilterOption(label: lbl, selected: benchMode == key, theme: engine.theme) {
+                                        benchMode = key
+                                    }
                                 }
-                                .ostatButtonStyle()
                             }
                         }
 
-                        HStack(spacing: 8) {
-                            ForEach([64, 128, 256, 512], id: \.self) { sz in
-                                let active = benchSizeMb == sz
-                                Button { benchSizeMb = sz } label: {
-                                    Text("\(sz)M")
-                                        .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 9)
-                                        .background(Capsule().fill(active ? engine.theme.accent.opacity(0.88) : Color.white.opacity(0.08)))
-                                        .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                        // 2b. Transfer Size & Cache Policy
+                        StudioStepGroup(label: "Transfer Size & Cache", theme: engine.theme) {
+                            HStack(spacing: 8) {
+                                StudioSegmentTrack(theme: engine.theme) {
+                                    ForEach([64, 128, 256, 512], id: \.self) { sz in
+                                        StudioFilterOption(label: "\(sz) MB", selected: benchSizeMb == sz, theme: engine.theme) {
+                                            benchSizeMb = sz
+                                        }
+                                    }
                                 }
-                                .ostatButtonStyle()
+                                StudioSegmentTrack(theme: engine.theme) {
+                                    StudioFilterOption(label: benchDirectIo ? "Direct I/O" : "Cached", selected: benchDirectIo, theme: engine.theme, fullWidth: false) {
+                                        benchDirectIo.toggle()
+                                    }
+                                }
                             }
-                            Button { benchDirectIo.toggle() } label: {
-                                Text(benchDirectIo ? "NoCache ✓" : "Cached")
-                                    .font(.system(size: wsp(15), weight: .bold))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 9)
-                                    .background(Capsule().fill(benchDirectIo ? readCol.opacity(0.25) : Color.white.opacity(0.08)))
-                                    .foregroundStyle(benchDirectIo ? readCol : engine.theme.secondaryText)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
-                            .ostatButtonStyle()
                         }
 
-                        Button {
+                        // 3. Primary Run Action (unmistakably distinct from selectors above)
+                        StudioRunButton(
+                            title: "Run Disk Speed Test",
+                            runningTitle: "Stop Test (\(Int(prog?.pct ?? 0))%)",
+                            isRunning: engine.isRunningDiskBench,
+                            icon: "play.fill",
+                            theme: engine.theme
+                        ) {
                             if engine.isRunningDiskBench {
                                 engine.cancelDiskSpeedTest()
                             } else {
@@ -3062,23 +3041,11 @@ struct ModuleDetailView: View {
                                     directIo: benchDirectIo
                                 )
                             }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: engine.isRunningDiskBench ? "stop.fill" : "play.fill")
-                                    .font(.system(size: wsp(19), weight: .bold))
-                                Text(engine.isRunningDiskBench ? "Stop Test (\(Int(prog?.pct ?? 0))%)" : "Start Disk Speed Test")
-                                    .font(.system(size: wsp(19), weight: .bold))
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(Capsule().fill(engine.isRunningDiskBench ? Color(red: 0.96, green: 0.36, blue: 0.48) : Color(red: 0.14, green: 0.68, blue: 0.42)))
-                            .foregroundStyle(Color.white)
                         }
-                        .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
 
                         if engine.isRunningDiskBench, let p = prog {
                             ProgressView(value: p.pct, total: 100.0)
-                                .tint(p.phase == "writing" ? writeCol : readCol)
+                                .tint(engine.theme.accent)
                         }
                     }
                 }
@@ -3195,72 +3162,65 @@ struct ModuleDetailView: View {
         return VStack(spacing: 14) {
             GlassCard(
                 theme: engine.theme,
-                title: "Disk Speed Test · Storage Benchmark",
+                title: "Disk Speed Test",
                 trailing: engine.isRunningDiskBench ? "\(Int(prog?.pct ?? 0))% \(prog?.phase ?? "")" : (res.map { "Grade \($0.grade)" } ?? "Ready")
             ) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 14) {
+                    // 1. Target Drive
                     if !vols.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(Array(vols.enumerated()), id: \.offset) { idx, v in
-                                    let active = benchVolIdx == idx
-                                    Button { benchVolIdx = idx } label: {
-                                        Text("\(v.name) (\(OStatFmt.bytes(v.free_bytes)) free)")
-                                            .font(.system(size: btnFont, weight: .semibold))
-                                            .padding(.horizontal, 16)
-                                            .padding(.vertical, vPad)
-                                            .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
-                                            .foregroundStyle(active ? Color.white : engine.theme.primaryText)
-                                            .fixedSize(horizontal: true, vertical: false)
+                        StudioStepGroup(label: "Target Drive", theme: engine.theme) {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                StudioSegmentTrack(theme: engine.theme) {
+                                    ForEach(Array(vols.enumerated()), id: \.offset) { idx, v in
+                                        StudioFilterOption(
+                                            label: "\(v.name) · \(OStatFmt.bytes(v.free_bytes)) free",
+                                            selected: benchVolIdx == idx,
+                                            theme: engine.theme,
+                                            fullWidth: false
+                                        ) { benchVolIdx = idx }
                                     }
-                                    .ostatButtonStyle()
                                 }
                             }
-                            .padding(.vertical, 4)
                         }
                     }
 
-                    HStack(spacing: 10) {
-                        ForEach([("sequential", "Seq 1MB"), ("random", "Rand 4K"), ("mixed", "Mixed 70/30")], id: \.0) { key, lbl in
-                            let active = benchMode == key
-                            Button { benchMode = key } label: {
-                                Text(lbl)
-                                    .font(.system(size: btnFont, weight: .semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, vPad)
-                                    .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
-                                    .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                    // 2. Job / Workload
+                    StudioStepGroup(label: "Workload", theme: engine.theme) {
+                        StudioSegmentTrack(theme: engine.theme) {
+                            ForEach([("sequential", "Sequential"), ("random", "Random 4K"), ("mixed", "Mixed")], id: \.0) { key, lbl in
+                                StudioFilterOption(label: lbl, selected: benchMode == key, theme: engine.theme) {
+                                    benchMode = key
+                                }
                             }
-                            .ostatButtonStyle()
                         }
                     }
 
-                    HStack(spacing: 10) {
-                        ForEach([64, 128, 256, 512], id: \.self) { sz in
-                            let active = benchSizeMb == sz
-                            Button { benchSizeMb = sz } label: {
-                                Text("\(sz) MB")
-                                    .font(.system(size: smallFont, weight: .semibold, design: .monospaced))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, vPad)
-                                    .background(Capsule().fill(active ? engine.theme.accent.opacity(0.88) : Color.white.opacity(0.08)))
-                                    .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                    // 2b. Transfer Size & Cache Policy
+                    StudioStepGroup(label: "Transfer Size & Cache", theme: engine.theme) {
+                        HStack(spacing: 8) {
+                            StudioSegmentTrack(theme: engine.theme) {
+                                ForEach([64, 128, 256, 512], id: \.self) { sz in
+                                    StudioFilterOption(label: "\(sz) MB", selected: benchSizeMb == sz, theme: engine.theme) {
+                                        benchSizeMb = sz
+                                    }
+                                }
                             }
-                            .ostatButtonStyle()
+                            StudioSegmentTrack(theme: engine.theme) {
+                                StudioFilterOption(label: benchDirectIo ? "Direct" : "Cached", selected: benchDirectIo, theme: engine.theme, fullWidth: false) {
+                                    benchDirectIo.toggle()
+                                }
+                            }
                         }
-                        Button { benchDirectIo.toggle() } label: {
-                            Text(benchDirectIo ? "NoCache ✓" : "Cached")
-                                .font(.system(size: smallFont, weight: .bold))
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, vPad)
-                                .background(Capsule().fill(benchDirectIo ? readCol.opacity(0.25) : Color.white.opacity(0.08)))
-                                .foregroundStyle(benchDirectIo ? readCol : engine.theme.secondaryText)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .ostatButtonStyle()
                     }
 
-                    Button {
+                    // 3. Primary Run Action
+                    StudioRunButton(
+                        title: "Run Disk Speed Test",
+                        runningTitle: "Stop Test (\(Int(prog?.pct ?? 0))%)",
+                        isRunning: engine.isRunningDiskBench,
+                        icon: "play.fill",
+                        theme: engine.theme
+                    ) {
                         if engine.isRunningDiskBench {
                             engine.cancelDiskSpeedTest()
                         } else {
@@ -3273,23 +3233,11 @@ struct ModuleDetailView: View {
                                 directIo: benchDirectIo
                             )
                         }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: engine.isRunningDiskBench ? "stop.fill" : "play.fill")
-                                .font(.system(size: ctaFont, weight: .bold))
-                            Text(engine.isRunningDiskBench ? "Stop Speed Test (\(Int(prog?.pct ?? 0))%)" : "Start Disk Speed Test")
-                                .font(.system(size: ctaFont, weight: .bold))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, ctaVPad)
-                        .background(Capsule().fill(engine.isRunningDiskBench ? Color(red: 0.96, green: 0.36, blue: 0.48) : Color(red: 0.14, green: 0.68, blue: 0.42)))
-                        .foregroundStyle(Color.white)
                     }
-                    .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
 
                     if engine.isRunningDiskBench, let p = prog {
                         ProgressView(value: p.pct, total: 100.0)
-                            .tint(p.phase == "writing" ? writeCol : readCol)
+                            .tint(engine.theme.accent)
                     }
                 }
             }
@@ -6094,25 +6042,153 @@ struct ModuleDetailView: View {
         }
         HStack(alignment: .top, spacing: 22) {
             // Left Column: Compact Target Input + Tool Switcher + Context Options + History
-            GlassCard(
-                theme: engine.theme,
-                title: "Network Query Tools",
-                trailing: engine.isRunningNetTool ? "Running…" : "On-Demand"
-            ) {
-                VStack(alignment: .leading, spacing: 14) {
-                    // Target Host + Start/Stop CTA
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: wsp(19), weight: .semibold))
-                            .foregroundStyle(engine.theme.secondaryText)
-                        OStatTextField(
-                            placeholder: "Domain Name or IP Address",
-                            text: $netToolHost,
-                            theme: engine.theme,
-                            fontSize: 19,
-                            onSubmitAction: runActiveTool
-                        )
-                        Button {
+                GlassCard(
+                    theme: engine.theme,
+                    title: "Network Diagnostics",
+                    trailing: engine.isRunningNetTool ? "Running…" : "On-Demand"
+                ) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        // 1. Target Host
+                        StudioStepGroup(label: "Target Host", theme: engine.theme) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "globe")
+                                    .font(.system(size: wsp(17), weight: .medium))
+                                    .foregroundStyle(engine.theme.secondaryText)
+                                OStatTextField(
+                                    placeholder: "Domain name or IP address",
+                                    text: $netToolHost,
+                                    theme: engine.theme,
+                                    fontSize: 18,
+                                    onSubmitAction: runActiveTool
+                                )
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(engine.theme.surfaceWell))
+                        }
+
+                        // 2. Diagnostic Job
+                        StudioStepGroup(label: "Diagnostic Job", theme: engine.theme) {
+                            StudioSegmentTrack(theme: engine.theme) {
+                                ForEach(toolKinds, id: \.0) { idx, lbl in
+                                    StudioFilterOption(label: lbl, selected: netToolKind == idx, theme: engine.theme) {
+                                        netToolKind = idx
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2b. Job Options (quiet neutral selectors)
+                        if netToolKind == 0 {
+                            StudioStepGroup(label: "Ping Options", theme: engine.theme) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    StudioSegmentTrack(theme: engine.theme) {
+                                        ForEach(["ICMP", "TCP", "UDP"], id: \.self) { pr in
+                                            StudioFilterOption(label: pr, selected: pingProtocol == pr, theme: engine.theme) {
+                                                if !engine.isRunningPing { pingProtocol = pr }
+                                            }
+                                        }
+                                    }
+                                    StudioSegmentTrack(theme: engine.theme) {
+                                        ForEach([(4, "4×"), (10, "10×"), (20, "20×"), (0, "Live")], id: \.0) { c, l in
+                                            StudioFilterOption(label: l, selected: pingCount == c, theme: engine.theme) {
+                                                if !engine.isRunningPing { pingCount = c }
+                                            }
+                                        }
+                                    }
+                                    StudioSegmentTrack(theme: engine.theme) {
+                                        ForEach([(200, "0.2s"), (500, "0.5s"), (1000, "1s")], id: \.0) { ms, l in
+                                            StudioFilterOption(label: l, selected: pingIntervalMs == ms, theme: engine.theme) {
+                                                if !engine.isRunningPing { pingIntervalMs = ms }
+                                            }
+                                        }
+                                        if pingProtocol == "ICMP" {
+                                            StudioFilterOption(label: pingDf ? "DF On" : "DF Off", selected: pingDf, theme: engine.theme) {
+                                                if !engine.isRunningPing { pingDf.toggle() }
+                                            }
+                                        } else {
+                                            ForEach([443, 80, 53], id: \.self) { pt in
+                                                StudioFilterOption(label: ":\(pt)", selected: pingPort == pt, theme: engine.theme) {
+                                                    if !engine.isRunningPing { pingPort = pt }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if netToolKind == 2 {
+                            StudioStepGroup(label: "Port Range", theme: engine.theme) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    StudioSegmentTrack(theme: engine.theme) {
+                                        ForEach([("common", "Common (44)"), ("all", "All 65,535 Ports")], id: \.0) { mode, lbl in
+                                            StudioFilterOption(label: lbl, selected: portScanMode == mode, theme: engine.theme) {
+                                                if !engine.isScanningPorts { portScanMode = mode }
+                                            }
+                                        }
+                                    }
+                                    if engine.isScanningPorts {
+                                        let tot = max(1, engine.portScanTotal)
+                                        let frac = min(1.0, max(0.02, Double(engine.portScanDone) / Double(tot)))
+                                        ProgressView(value: frac, total: 1.0)
+                                            .tint(engine.theme.accent)
+                                        HStack {
+                                            Text("Port \(engine.portScanCurrent > 0 ? engine.portScanCurrent : engine.portScanDone) / \(tot)")
+                                                .font(.system(size: wsp(14), weight: .regular))
+                                                .monospacedDigit()
+                                            Spacer()
+                                            Text("\(Int(frac * 100))% · \(engine.portScanLiveOpen.count) open")
+                                                .font(.system(size: wsp(14), weight: .medium))
+                                                .monospacedDigit()
+                                                .foregroundStyle(engine.theme.accent)
+                                        }
+                                    }
+                                }
+                            }
+                        } else if netToolKind == 4 {
+                            StudioStepGroup(label: "DNS Record & Resolver", theme: engine.theme) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    let row1 = ["ALL", "A", "AAAA", "MX", "NS", "TXT"]
+                                    let row2 = ["CNAME", "SOA", "CAA", "PTR", "SRV"]
+                                    StudioSegmentTrack(theme: engine.theme) {
+                                        ForEach(row1, id: \.self) { rt in
+                                            StudioFilterOption(label: rt, selected: dnsRecordType == rt, theme: engine.theme) {
+                                                dnsRecordType = rt
+                                            }
+                                        }
+                                    }
+                                    StudioSegmentTrack(theme: engine.theme) {
+                                        ForEach(row2, id: \.self) { rt in
+                                            StudioFilterOption(label: rt, selected: dnsRecordType == rt, theme: engine.theme) {
+                                                dnsRecordType = rt
+                                            }
+                                        }
+                                    }
+                                    OStatTextField(placeholder: "Resolver (System / 1.1.1.1)", text: $dnsServerInput, theme: engine.theme, fontSize: 16, onSubmitAction: runActiveTool)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(engine.theme.surfaceWell))
+                                }
+                            }
+                        }
+
+                        // 3. Primary Run Action (cleanly after Target & Job)
+                        let isBusy = (netToolKind == 0 && engine.isRunningPing) || (netToolKind == 2 && engine.isScanningPorts)
+                        let jobTitle: String = {
+                            switch netToolKind {
+                            case 0: return "Run Ping"
+                            case 1: return "Run Traceroute"
+                            case 2: return "Scan Open Ports"
+                            case 3: return "Run Whois Lookup"
+                            default: return "Run DNS Lookup"
+                            }
+                        }()
+                        StudioRunButton(
+                            title: jobTitle,
+                            runningTitle: "Stop",
+                            isRunning: isBusy || engine.isRunningNetTool,
+                            icon: "play.fill",
+                            theme: engine.theme
+                        ) {
                             if netToolKind == 0 && engine.isRunningPing {
                                 engine.cancelPing()
                             } else if netToolKind == 2 && engine.isScanningPorts {
@@ -6120,182 +6196,7 @@ struct ModuleDetailView: View {
                             } else {
                                 runActiveTool()
                             }
-                        } label: {
-                            let isBusy = (netToolKind == 0 && engine.isRunningPing) || (netToolKind == 2 && engine.isScanningPorts)
-                            Text(isBusy ? "Stop" : (engine.isRunningNetTool ? "…" : "Start"))
-                                .font(.system(size: wsp(18), weight: .bold))
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 10)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .background(Capsule().fill(isBusy ? Color.red.opacity(0.85) : engine.theme.accent))
-                                .foregroundStyle(.white)
                         }
-                        .ostatButtonStyle()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.08)))
-                    .ostatFocusSection()
-
-                    // Tool Switcher
-                    HStack(spacing: 6) {
-                        ForEach(toolKinds, id: \.0) { idx, lbl in
-                            let active = netToolKind == idx
-                            Button {
-                                netToolKind = idx
-                            } label: {
-                                Text(lbl)
-                                    .font(.system(size: wsp(16), weight: .bold))
-                                    .padding(.vertical, 10)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                                    .frame(maxWidth: .infinity)
-                                    .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
-                                    .foregroundStyle(active ? Color.white : engine.theme.primaryText)
-                            }
-                            .ostatButtonStyle()
-                        }
-                    }
-                    .ostatFocusSection()
-
-                    // Tool-Specific Controls
-                    if netToolKind == 0 {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 8) {
-                                ForEach(["ICMP", "TCP", "UDP"], id: \.self) { pr in
-                                    let act = pingProtocol == pr
-                                    Button { if !engine.isRunningPing { pingProtocol = pr } } label: {
-                                        Text(pr)
-                                            .font(.system(size: wsp(16), weight: .bold))
-                                            .padding(.vertical, 9)
-                                            .frame(maxWidth: .infinity)
-                                            .background(Capsule().fill(act ? engine.theme.accent : Color.white.opacity(0.08)))
-                                            .foregroundStyle(act ? .white : engine.theme.primaryText)
-                                    }.ostatButtonStyle()
-                                }
-                            }
-                            HStack(spacing: 6) {
-                                ForEach([(4, "4x"), (10, "10x"), (20, "20x"), (0, "∞ Live")], id: \.0) { c, l in
-                                    let act = pingCount == c
-                                    Button { if !engine.isRunningPing { pingCount = c } } label: {
-                                        Text(l)
-                                            .font(.system(size: wsp(15), weight: .bold))
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 8)
-                                            .background(Capsule().fill(act ? Color(red: 0.14, green: 0.68, blue: 0.42) : Color.white.opacity(0.08)))
-                                            .foregroundStyle(act ? .white : engine.theme.primaryText)
-                                    }.ostatButtonStyle()
-                                }
-                            }
-                            HStack(spacing: 6) {
-                                ForEach([(200, "0.2s"), (500, "0.5s"), (1000, "1s")], id: \.0) { ms, l in
-                                    let act = pingIntervalMs == ms
-                                    Button { if !engine.isRunningPing { pingIntervalMs = ms } } label: {
-                                        Text(l)
-                                            .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 8)
-                                            .background(Capsule().fill(act ? engine.theme.accent.opacity(0.36) : Color.white.opacity(0.08)))
-                                            .foregroundStyle(act ? Color.white : engine.theme.primaryText)
-                                    }.ostatButtonStyle()
-                                }
-                                if pingProtocol == "ICMP" {
-                                    Button { if !engine.isRunningPing { pingDf.toggle() } } label: {
-                                        Text(pingDf ? "DF ON" : "DF OFF")
-                                            .font(.system(size: wsp(15), weight: .bold))
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 8)
-                                            .background(Capsule().fill(pingDf ? Color.orange.opacity(0.32) : Color.white.opacity(0.08)))
-                                            .foregroundStyle(pingDf ? .orange : engine.theme.primaryText)
-                                    }.ostatButtonStyle()
-                                } else {
-                                    ForEach([443, 80, 53], id: \.self) { pt in
-                                        let act = pingPort == pt
-                                        Button { if !engine.isRunningPing { pingPort = pt } } label: {
-                                            Text(":\(pt)")
-                                                .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 8)
-                                                .background(Capsule().fill(act ? engine.theme.accent.opacity(0.32) : Color.white.opacity(0.08)))
-                                                .foregroundStyle(act ? .white : engine.theme.primaryText)
-                                        }.ostatButtonStyle()
-                                    }
-                                }
-                            }
-                        }
-                    } else if netToolKind == 2 {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 8) {
-                                ForEach([("common", "Common (44)"), ("all", "All 65,535 Ports")], id: \.0) { mode, lbl in
-                                    let act = portScanMode == mode
-                                    Button { if !engine.isScanningPorts { portScanMode = mode } } label: {
-                                        Text(lbl)
-                                            .font(.system(size: wsp(16), weight: .bold))
-                                            .lineLimit(1)
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 10)
-                                            .background(Capsule().fill(act ? engine.theme.accent : Color.white.opacity(0.08)))
-                                            .foregroundStyle(act ? .white : engine.theme.primaryText)
-                                    }.ostatButtonStyle()
-                                }
-                            }
-                            if engine.isScanningPorts {
-                                let tot = max(1, engine.portScanTotal)
-                                let frac = min(1.0, max(0.02, Double(engine.portScanDone) / Double(tot)))
-                                ProgressView(value: frac, total: 1.0)
-                                    .tint(Color(red: 0.28, green: 0.86, blue: 0.56))
-                                HStack {
-                                    Text("Port \(engine.portScanCurrent > 0 ? engine.portScanCurrent : engine.portScanDone) / \(tot)")
-                                        .font(.system(size: wsp(15), weight: .semibold, design: .monospaced))
-                                    Spacer()
-                                    Text("\(Int(frac * 100))% · \(engine.portScanLiveOpen.count) open")
-                                        .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
-                                        .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
-                                }
-                            }
-                        }
-                    } else if netToolKind == 4 {
-                        VStack(alignment: .leading, spacing: 10) {
-                            let row1 = ["ALL", "A", "AAAA", "MX", "NS", "TXT"]
-                            let row2 = ["CNAME", "SOA", "CAA", "PTR", "SRV"]
-                            HStack(spacing: 6) {
-                                ForEach(row1, id: \.self) { rt in
-                                    let active = dnsRecordType == rt
-                                    Button { dnsRecordType = rt } label: {
-                                        Text(rt)
-                                            .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 8)
-                                            .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
-                                            .foregroundStyle(active ? .white : engine.theme.primaryText)
-                                    }.ostatButtonStyle()
-                                }
-                            }
-                            HStack(spacing: 6) {
-                                ForEach(row2, id: \.self) { rt in
-                                    let active = dnsRecordType == rt
-                                    Button { dnsRecordType = rt } label: {
-                                        Text(rt)
-                                            .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 8)
-                                            .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
-                                            .foregroundStyle(active ? .white : engine.theme.primaryText)
-                                    }.ostatButtonStyle()
-                                }
-                            }
-                            HStack(spacing: 10) {
-                                Text("DNS Server")
-                                    .font(.system(size: wsp(16), weight: .semibold))
-                                    .foregroundStyle(engine.theme.secondaryText)
-                                OStatTextField(placeholder: "System / 1.1.1.1", text: $dnsServerInput, theme: engine.theme, fontSize: 17, onSubmitAction: runActiveTool)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
-                            }
-                        }
-                    }
 
                     // Quick History & Preset Targets
                     Divider().opacity(0.16)
@@ -6653,249 +6554,156 @@ struct ModuleDetailView: View {
         #else
         VStack(spacing: 14) {
             GlassCard(theme: engine.theme, title: "Network Query Tools", trailing: engine.isRunningNetTool ? "Running…" : "On-Demand") {
-                VStack(spacing: 10) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(engine.theme.secondaryText)
-                        TextField("Domain Name or IP Address", text: $netToolHost)
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            #endif
-                            .font(.system(size: 14, design: .monospaced))
-                            .submitLabel(.go)
-                            .onSubmit {
-                                let pSpec = "\(pingCount)|\(pingProtocol)|\(pingIntervalMs)|\(pingPayload)|\(pingDf ? 1 : 0)|\(pingPort)"
-                                engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode, pingSpec: pSpec)
-                            }
-                        Button {
-                            let pSpec = "\(pingCount)|\(pingProtocol)|\(pingIntervalMs)|\(pingPayload)|\(pingDf ? 1 : 0)|\(pingPort)"
-                            engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode, pingSpec: pSpec)
-                        } label: {
-                            Text(engine.isRunningNetTool ? "…" : "Start")
-                                .font(.system(size: 12.5, weight: .bold))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .background(Capsule().fill(engine.theme.accent))
-                                .foregroundStyle(.white)
+                VStack(alignment: .leading, spacing: 14) {
+                    // 1. Target Host
+                    StudioStepGroup(label: "Target Host", theme: engine.theme) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "globe")
+                                .foregroundStyle(engine.theme.secondaryText)
+                            TextField("Domain name or IP address", text: $netToolHost)
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                #endif
+                                .font(.subheadline.monospacedDigit())
+                                .submitLabel(.go)
+                                .onSubmit {
+                                    let pSpec = "\(pingCount)|\(pingProtocol)|\(pingIntervalMs)|\(pingPayload)|\(pingDf ? 1 : 0)|\(pingPort)"
+                                    engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode, pingSpec: pSpec)
+                                }
                         }
-                        .ostatButtonStyle()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(engine.theme.surfaceWell))
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.08)))
 
-                    HStack(spacing: 8) {
-                        ForEach(toolKinds, id: \.0) { idx, lbl in
-                            let active = netToolKind == idx
-                            Button {
-                                netToolKind = idx
-                            } label: {
-                                Text(lbl)
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .padding(.vertical, 7)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.82)
-                                    .frame(maxWidth: .infinity)
-                                    .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
-                                    .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                    // 2. Diagnostic Job
+                    StudioStepGroup(label: "Diagnostic Job", theme: engine.theme) {
+                        StudioSegmentTrack(theme: engine.theme) {
+                            ForEach(toolKinds, id: \.0) { idx, lbl in
+                                StudioFilterOption(label: lbl, selected: netToolKind == idx, theme: engine.theme) {
+                                    netToolKind = idx
+                                }
                             }
-                            .ostatButtonStyle()
                         }
                     }
 
-                    // Pro Ping Controls when Ping tool selected
+                    // 2b. Job Options (quiet neutral selectors)
                     if netToolKind == 0 {
-                        VStack(spacing: 10) {
-                            HStack(spacing: 8) {
-                                ForEach(["ICMP", "TCP", "UDP"], id: \.self) { pr in
-                                    let act = pingProtocol == pr
-                                    Button {
-                                        if !engine.isRunningPing { pingProtocol = pr }
-                                    } label: {
-                                        Text(pr)
-                                            .font(.system(size: 11.5, weight: .bold))
-                                            .padding(.vertical, 6)
-                                            .frame(maxWidth: .infinity)
-                                            .background(Capsule().fill(act ? engine.theme.accent : Color.white.opacity(0.08)))
-                                            .foregroundStyle(act ? .white : engine.theme.primaryText)
-                                    }.ostatButtonStyle()
-                                }
-                            }
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach([(4, "4x"), (10, "10x"), (20, "20x"), (0, "∞ Live")], id: \.0) { c, l in
-                                        let act = pingCount == c
-                                        Button { if !engine.isRunningPing { pingCount = c } } label: {
-                                            Text(l)
-                                                .font(.system(size: 10.5, weight: .bold))
-                                                .padding(.horizontal, 9).padding(.vertical, 4)
-                                                .background(Capsule().fill(act ? Color(red: 0.14, green: 0.68, blue: 0.42) : Color.white.opacity(0.08)))
-                                                .foregroundStyle(act ? .white : engine.theme.primaryText)
-                                        }.ostatButtonStyle()
+                        StudioStepGroup(label: "Ping Options", theme: engine.theme) {
+                            VStack(spacing: 8) {
+                                StudioSegmentTrack(theme: engine.theme) {
+                                    ForEach(["ICMP", "TCP", "UDP"], id: \.self) { pr in
+                                        StudioFilterOption(label: pr, selected: pingProtocol == pr, theme: engine.theme) {
+                                            if !engine.isRunningPing { pingProtocol = pr }
+                                        }
                                     }
+                                }
+                                StudioSegmentTrack(theme: engine.theme) {
+                                    ForEach([(4, "4×"), (10, "10×"), (20, "20×"), (0, "Live")], id: \.0) { c, l in
+                                        StudioFilterOption(label: l, selected: pingCount == c, theme: engine.theme) {
+                                            if !engine.isRunningPing { pingCount = c }
+                                        }
+                                    }
+                                }
+                                StudioSegmentTrack(theme: engine.theme) {
                                     ForEach([(200, "0.2s"), (500, "0.5s"), (1000, "1s")], id: \.0) { ms, l in
-                                        let act = pingIntervalMs == ms
-                                        Button { if !engine.isRunningPing { pingIntervalMs = ms } } label: {
-                                            Text(l)
-                                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                                .background(Capsule().fill(act ? engine.theme.accent.opacity(0.32) : Color.white.opacity(0.08)))
-                                                .foregroundStyle(act ? Color.white : engine.theme.primaryText)
-                                        }.ostatButtonStyle()
+                                        StudioFilterOption(label: l, selected: pingIntervalMs == ms, theme: engine.theme) {
+                                            if !engine.isRunningPing { pingIntervalMs = ms }
+                                        }
                                     }
-                                }
-                                .padding(.vertical, 4)
-                            }
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 5) {
                                     if pingProtocol == "ICMP" {
-                                        ForEach([(56, "56B"), (512, "512B"), (1472, "1472B MTU")], id: \.0) { sz, l in
-                                            let act = pingPayload == sz
-                                            Button { if !engine.isRunningPing { pingPayload = sz } } label: {
-                                                Text(l)
-                                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                                    .padding(.horizontal, 8).padding(.vertical, 4)
-                                                    .background(Capsule().fill(act ? engine.theme.accent.opacity(0.26) : Color.white.opacity(0.06)))
-                                                    .foregroundStyle(act ? engine.theme.accent : engine.theme.secondaryText)
-                                            }.ostatButtonStyle()
+                                        StudioFilterOption(label: pingDf ? "DF On" : "DF Off", selected: pingDf, theme: engine.theme) {
+                                            if !engine.isRunningPing { pingDf.toggle() }
                                         }
-                                        Button { if !engine.isRunningPing { pingDf.toggle() } } label: {
-                                            Text(pingDf ? "DF: ON" : "DF: OFF")
-                                                .font(.system(size: 10.5, weight: .bold))
-                                                .padding(.horizontal, 9).padding(.vertical, 4)
-                                                .background(Capsule().fill(pingDf ? Color.orange.opacity(0.28) : Color.white.opacity(0.06)))
-                                                .foregroundStyle(pingDf ? .orange : engine.theme.secondaryText)
-                                        }.ostatButtonStyle()
                                     } else {
-                                        ForEach([443, 80, 53, 22, 8080], id: \.self) { pt in
-                                            let act = pingPort == pt
-                                            Button { if !engine.isRunningPing { pingPort = pt } } label: {
-                                                Text(":\(pt)")
-                                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                                    .padding(.horizontal, 9).padding(.vertical, 4)
-                                                    .background(Capsule().fill(act ? engine.theme.accent.opacity(0.26) : Color.white.opacity(0.06)))
-                                                    .foregroundStyle(act ? engine.theme.accent : engine.theme.secondaryText)
-                                            }.ostatButtonStyle()
-                                        }
-                                    }
-                                    if engine.isRunningPing {
-                                        Button { engine.cancelPing() } label: {
-                                            Text("Stop")
-                                                .font(.system(size: 10.5, weight: .bold))
-                                                .padding(.horizontal, 10).padding(.vertical, 4)
-                                                .background(Capsule().fill(Color.red.opacity(0.85)))
-                                                .foregroundStyle(.white)
-                                        }.ostatButtonStyle()
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Port Scan Range Selector & Live Progress Bar when Ports tool selected
-                    if netToolKind == 2 {
-                        HStack(spacing: 8) {
-                            ForEach([("common", "Common (44)"), ("all", "All 65,535 Ports")], id: \.0) { mode, lbl in
-                                let act = portScanMode == mode
-                                Button {
-                                    if !engine.isScanningPorts { portScanMode = mode }
-                                } label: {
-                                    Text(lbl)
-                                        .font(.system(size: 11.5, weight: .bold))
-                                        .lineLimit(1)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 7)
-                                        .background(Capsule().fill(act ? engine.theme.accent : Color.white.opacity(0.08)))
-                                        .foregroundStyle(act ? .white : engine.theme.primaryText)
-                                }.ostatButtonStyle()
-                            }
-                        }
-                        if engine.isScanningPorts {
-                            let tot = max(1, engine.portScanTotal)
-                            let frac = min(1.0, max(0.02, Double(engine.portScanDone) / Double(tot)))
-                            VStack(alignment: .leading, spacing: 6) {
-                                GeometryReader { geo in
-                                    ZStack(alignment: .leading) {
-                                        Capsule().fill(Color.white.opacity(0.12))
-                                        Capsule()
-                                            .fill(LinearGradient(colors: [.orange, Color(red: 0.22, green: 0.78, blue: 0.48)], startPoint: .leading, endPoint: .trailing))
-                                            .frame(width: max(8, geo.size.width * frac))
-                                            .animation(.easeOut(duration: 0.14), value: frac)
-                                    }
-                                }.frame(height: 6)
-                                HStack {
-                                    Text("Port \(engine.portScanCurrent > 0 ? engine.portScanCurrent : engine.portScanDone) / \(tot)")
-                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(engine.theme.primaryText)
-                                    Spacer()
-                                    Text("\(Int(frac * 100))% · \(engine.portScanLiveOpen.count) open")
-                                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
-                                    Button {
-                                        engine.cancelPortScan()
-                                    } label: {
-                                        Text("Stop")
-                                            .font(.caption2.bold())
-                                            .padding(.horizontal, 8).padding(.vertical, 3)
-                                            .background(Capsule().fill(Color.red.opacity(0.85)))
-                                            .foregroundStyle(.white)
-                                    }.ostatButtonStyle()
-                                }
-                                if !engine.portScanLiveOpen.isEmpty {
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(spacing: 5) {
-                                            ForEach(engine.portScanLiveOpen.suffix(12)) { sp in
-                                                Text(":\(sp.port) \(sp.service)")
-                                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                                    .padding(.horizontal, 7).padding(.vertical, 3)
-                                                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(red: 0.22, green: 0.78, blue: 0.48).opacity(0.20)))
-                                                    .foregroundStyle(Color(red: 0.28, green: 0.86, blue: 0.56))
+                                        ForEach([443, 80, 53], id: \.self) { pt in
+                                            StudioFilterOption(label: ":\(pt)", selected: pingPort == pt, theme: engine.theme) {
+                                                if !engine.isRunningPing { pingPort = pt }
                                             }
                                         }
                                     }
                                 }
                             }
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
                         }
                     }
 
-                    // DNS Record Type Selector when DNS tool selected
-                    if netToolKind == 4 {
-                        let rtypes = ["ALL", "A", "AAAA", "CAA", "CNAME", "MX", "NS", "PTR", "SOA", "SRV", "TXT"]
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 5) {
-                                ForEach(rtypes, id: \.self) { rt in
-                                    let active = dnsRecordType == rt
-                                    Button {
-                                        dnsRecordType = rt
-                                    } label: {
-                                        Text(rt)
-                                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 5)
-                                            .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
-                                            .foregroundStyle(active ? .white : engine.theme.primaryText)
+                    if netToolKind == 2 {
+                        StudioStepGroup(label: "Port Range", theme: engine.theme) {
+                            VStack(spacing: 8) {
+                                StudioSegmentTrack(theme: engine.theme) {
+                                    ForEach([("common", "Common (44)"), ("all", "All 65,535 Ports")], id: \.0) { mode, lbl in
+                                        StudioFilterOption(label: lbl, selected: portScanMode == mode, theme: engine.theme) {
+                                            if !engine.isScanningPorts { portScanMode = mode }
+                                        }
                                     }
-                                    .ostatButtonStyle()
+                                }
+                                if engine.isScanningPorts {
+                                    let tot = max(1, engine.portScanTotal)
+                                    let frac = min(1.0, max(0.02, Double(engine.portScanDone) / Double(tot)))
+                                    ProgressView(value: frac, total: 1.0)
+                                        .tint(engine.theme.accent)
+                                    HStack {
+                                        Text("Port \(engine.portScanCurrent > 0 ? engine.portScanCurrent : engine.portScanDone) / \(tot)")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(engine.theme.secondaryText)
+                                        Spacer()
+                                        Text("\(Int(frac * 100))% · \(engine.portScanLiveOpen.count) open")
+                                            .font(.caption.weight(.medium).monospacedDigit())
+                                            .foregroundStyle(engine.theme.accent)
+                                    }
                                 }
                             }
                         }
-                        HStack(spacing: 8) {
-                            Text("DNS Server")
-                                .font(.caption)
-                                .foregroundStyle(engine.theme.secondaryText)
-                            TextField("System / 1.1.1.1", text: $dnsServerInput)
-                                #if os(iOS)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                #endif
-                                .font(.caption.monospaced())
-                                .padding(.horizontal, 8).padding(.vertical, 5)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.07)))
+                    }
+
+                    if netToolKind == 4 {
+                        StudioStepGroup(label: "DNS Record & Resolver", theme: engine.theme) {
+                            VStack(spacing: 8) {
+                                let rtypes = ["ALL", "A", "AAAA", "CAA", "CNAME", "MX", "NS", "PTR", "SOA", "SRV", "TXT"]
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    StudioSegmentTrack(theme: engine.theme) {
+                                        ForEach(rtypes, id: \.self) { rt in
+                                            StudioFilterOption(label: rt, selected: dnsRecordType == rt, theme: engine.theme, fullWidth: false) {
+                                                dnsRecordType = rt
+                                            }
+                                        }
+                                    }
+                                }
+                                TextField("Resolver (System / 1.1.1.1)", text: $dnsServerInput)
+                                    .font(.subheadline.monospacedDigit())
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 9)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(engine.theme.surfaceWell))
+                            }
+                        }
+                    }
+
+                    // 3. Primary Run Action (unmistakably distinct from Target & Job selectors)
+                    let isBusyMob = (netToolKind == 0 && engine.isRunningPing) || (netToolKind == 2 && engine.isScanningPorts)
+                    let mobJobTitle: String = {
+                        switch netToolKind {
+                        case 0: return "Run Ping"
+                        case 1: return "Run Traceroute"
+                        case 2: return "Scan Open Ports"
+                        case 3: return "Run Whois Lookup"
+                        default: return "Run DNS Lookup"
+                        }
+                    }()
+                    StudioRunButton(
+                        title: mobJobTitle,
+                        runningTitle: "Stop",
+                        isRunning: isBusyMob || engine.isRunningNetTool,
+                        icon: "play.fill",
+                        theme: engine.theme
+                    ) {
+                        if netToolKind == 0 && engine.isRunningPing {
+                            engine.cancelPing()
+                        } else if netToolKind == 2 && engine.isScanningPorts {
+                            engine.cancelPortScan()
+                        } else {
+                            let pSpec = "\(pingCount)|\(pingProtocol)|\(pingIntervalMs)|\(pingPayload)|\(pingDf ? 1 : 0)|\(pingPort)"
+                            engine.runNetDiagnosticTool(kind: netToolKind, host: netToolHost, dnsType: dnsRecordType, dnsServer: dnsServerInput, portMode: portScanMode, pingSpec: pSpec)
                         }
                     }
 
@@ -7211,126 +7019,101 @@ struct ModuleDetailView: View {
             VStack(spacing: 16) {
                 GlassCard(
                     theme: engine.theme,
-                    title: isLan ? "LAN / iPerf3" : "Internet Speed",
+                    title: isLan ? "LAN Speed Test" : "Internet Speed Test",
                     trailing: isRunning
                         ? (isLan
                             ? "\(Int(ipProg?.pct ?? 0))% \(ipProg?.phase.capitalized ?? "")"
                             : "\(Int(spProg?.pct ?? 0))% \(spProg?.phase.capitalized ?? "Testing")")
-                        : (isLan ? "\(iperfHost):\(iperfPort)" : (st?.server ?? "Cloudflare 4x · 8s"))
+                        : (isLan ? "\(iperfHost):\(iperfPort)" : (st?.server ?? "Cloudflare"))
                 ) {
-                    VStack(alignment: .leading, spacing: 11) {
-                        // Segmented Switcher: Internet vs LAN / iPerf3
-                        HStack(spacing: 10) {
-                            ForEach([(0, "Internet", "globe"), (1, "LAN / iPerf3", "bolt.horizontal.fill")], id: \.0) { idx, lbl, icon in
-                                let active = speedTestMode == idx
-                                Button { speedTestMode = idx } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: icon)
-                                            .font(.system(size: wsp(16), weight: .bold))
-                                        Text(lbl)
-                                            .font(.system(size: wsp(17), weight: .bold))
-                                            .lineLimit(1)
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
-                                    .foregroundStyle(active ? Color.white : engine.theme.primaryText)
+                    VStack(alignment: .leading, spacing: 14) {
+                        // 1. Target Scope (Quiet neutral segmented track)
+                        StudioStepGroup(label: "Target", theme: engine.theme) {
+                            StudioSegmentTrack(theme: engine.theme) {
+                                StudioFilterOption(label: "Internet", selected: speedTestMode == 0, theme: engine.theme) {
+                                    speedTestMode = 0
                                 }
-                                .ostatButtonStyle()
+                                StudioFilterOption(label: "LAN / iPerf3", selected: speedTestMode == 1, theme: engine.theme) {
+                                    speedTestMode = 1
+                                }
                             }
                         }
 
                         if isLan {
-                            // Quick-pick LAN targets (16pt legible pills)
-                            ScrollView(.horizontal, showsIndicators: false) {
+                            StudioStepGroup(label: "LAN Peer", theme: engine.theme) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        StudioSegmentTrack(theme: engine.theme) {
+                                            StudioFilterOption(label: "Self-Test", selected: iperfHost == "127.0.0.1", theme: engine.theme, fullWidth: false) {
+                                                iperfHost = "127.0.0.1"
+                                                if !srvOn { engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201) }
+                                            }
+                                            if let gw = gwIp, !gw.isEmpty {
+                                                StudioFilterOption(label: "Gateway \(gw)", selected: iperfHost == gw, theme: engine.theme, fullWidth: false) {
+                                                    iperfHost = gw
+                                                }
+                                            }
+                                            ForEach((engine.lanScan?.hosts ?? []).filter { !$0.is_self && $0.ip != gwIp }.prefix(4)) { h in
+                                                StudioFilterOption(label: h.hostname ?? h.ip, selected: iperfHost == h.ip, theme: engine.theme, fullWidth: false) {
+                                                    iperfHost = h.ip
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    HStack(spacing: 8) {
+                                        OStatTextField(placeholder: "Host or LAN IP", text: $iperfHost, theme: engine.theme, fontSize: 16)
+                                            .padding(.horizontal, 12).padding(.vertical, 8)
+                                            .background(RoundedRectangle(cornerRadius: 10).fill(engine.theme.surfaceWell))
+                                        OStatTextField(placeholder: "5201", text: $iperfPort, theme: engine.theme, fontSize: 16)
+                                            .frame(width: 116)
+                                            .padding(.horizontal, 8).padding(.vertical, 8)
+                                            .background(RoundedRectangle(cornerRadius: 10).fill(engine.theme.surfaceWell))
+                                        StudioSegmentTrack(theme: engine.theme) {
+                                            StudioFilterOption(label: srvOn ? "Server On" : "Host Server", selected: srvOn, theme: engine.theme, fullWidth: false) {
+                                                engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201)
+                                            }
+                                        }
+                                    }
+
+                                    if srvOn {
+                                        Text("Listening at \(myLanIp):\(engine.iperf3Server?.port ?? 5201)")
+                                            .font(.system(size: wsp(13), weight: .regular))
+                                            .monospacedDigit()
+                                            .foregroundStyle(engine.theme.secondaryText)
+                                    }
+                                }
+                            }
+
+                            // 2. Job Parameters (Direction & Parallel Streams)
+                            StudioStepGroup(label: "Direction & Streams", theme: engine.theme) {
                                 HStack(spacing: 8) {
-                                    Button {
-                                        iperfHost = "127.0.0.1"
-                                        if !srvOn { engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201) }
-                                    } label: {
-                                        Text("Self-Test")
-                                            .font(.system(size: wsp(15), weight: .bold))
-                                            .padding(.horizontal, 13).padding(.vertical, 8)
-                                            .background(Capsule().fill(iperfHost == "127.0.0.1" ? engine.theme.accent.opacity(0.36) : Color.white.opacity(0.08)))
-                                            .foregroundStyle(engine.theme.primaryText)
-                                    }.ostatButtonStyle()
-                                    if let gw = gwIp, !gw.isEmpty {
-                                        Button { iperfHost = gw } label: {
-                                            Text("GW \(gw)")
-                                                .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
-                                                .padding(.horizontal, 13).padding(.vertical, 8)
-                                                .background(Capsule().fill(iperfHost == gw ? engine.theme.accent.opacity(0.36) : Color.white.opacity(0.08)))
-                                                .foregroundStyle(engine.theme.primaryText)
-                                        }.ostatButtonStyle()
+                                    StudioSegmentTrack(theme: engine.theme) {
+                                        ForEach([("both", "Both"), ("download", "Download"), ("upload", "Upload")], id: \.0) { mk, ml in
+                                            StudioFilterOption(label: ml, selected: iperfMode == mk, theme: engine.theme) {
+                                                iperfMode = mk
+                                            }
+                                        }
                                     }
-                                    ForEach((engine.lanScan?.hosts ?? []).filter { !$0.is_self && $0.ip != gwIp }.prefix(4)) { h in
-                                        Button { iperfHost = h.ip } label: {
-                                            Text(h.hostname ?? h.ip)
-                                                .font(.system(size: wsp(15), weight: .semibold))
-                                                .padding(.horizontal, 13).padding(.vertical, 8)
-                                                .background(Capsule().fill(iperfHost == h.ip ? engine.theme.accent.opacity(0.36) : Color.white.opacity(0.08)))
-                                                .foregroundStyle(engine.theme.primaryText)
-                                        }.ostatButtonStyle()
+                                    StudioSegmentTrack(theme: engine.theme) {
+                                        ForEach([1, 2, 4], id: \.self) { p in
+                                            StudioFilterOption(label: "\(p)×", selected: iperfParallel == p, theme: engine.theme, fullWidth: false) {
+                                                iperfParallel = p
+                                            }
+                                        }
                                     }
-                                }
-                                .padding(.vertical, 2)
-                            }
-
-                            // Host + Port + Peer Server toggle (high-contrast OStatTextField!)
-                            HStack(spacing: 8) {
-                                OStatTextField(placeholder: "Host / LAN IP", text: $iperfHost, theme: engine.theme, fontSize: 17)
-                                    .padding(.horizontal, 10).padding(.vertical, 7)
-                                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
-                                OStatTextField(placeholder: "5201", text: $iperfPort, theme: engine.theme, fontSize: 17)
-                                    .frame(width: 136)
-                                    .padding(.horizontal, 8).padding(.vertical, 7)
-                                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
-                                Button {
-                                    engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201)
-                                } label: {
-                                    Text(srvOn ? "● Srv ON" : "Host Srv")
-                                        .font(.system(size: wsp(15), weight: .bold))
-                                        .padding(.horizontal, 14).padding(.vertical, 9)
-                                        .background(Capsule().fill(srvOn ? dlCol.opacity(0.28) : Color.white.opacity(0.11)))
-                                        .foregroundStyle(srvOn ? dlCol : engine.theme.primaryText)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }.ostatButtonStyle()
-                            }
-
-                            if srvOn {
-                                Text("Server listening at \(myLanIp):\(engine.iperf3Server?.port ?? 5201)")
-                                    .font(.system(size: wsp(14), weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(dlCol)
-                            }
-
-                            // Clean, legible Direction & Stream rows (NO tiny 10.5pt pills!)
-                            HStack(spacing: 8) {
-                                ForEach([("both", "Both ↓↑"), ("download", "-R Rev ↓"), ("upload", "↑ Send")], id: \.0) { mk, ml in
-                                    let active = iperfMode == mk
-                                    Button { iperfMode = mk } label: {
-                                        Text(ml)
-                                            .font(.system(size: wsp(15), weight: .bold))
-                                            .lineLimit(1)
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 9)
-                                            .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
-                                            .foregroundStyle(active ? Color.white : engine.theme.primaryText)
-                                    }.ostatButtonStyle()
-                                }
-                                ForEach([1, 2, 4], id: \.self) { p in
-                                    Button { iperfParallel = p } label: {
-                                        Text("\(p)P")
-                                            .font(.system(size: wsp(15), weight: .bold, design: .monospaced))
-                                            .padding(.horizontal, 12).padding(.vertical, 9)
-                                            .background(Capsule().fill(iperfParallel == p ? engine.theme.accent.opacity(0.85) : Color.white.opacity(0.08)))
-                                            .foregroundStyle(iperfParallel == p ? Color.white : engine.theme.primaryText)
-                                    }.ostatButtonStyle()
                                 }
                             }
                         }
 
-                        // Compact, proportional Start / Stop CTA
-                        Button {
+                        // 3. Primary Run Action
+                        StudioRunButton(
+                            title: isLan ? "Run LAN Speed Test" : "Run Internet Speed Test",
+                            runningTitle: isLan ? "Stop iPerf3 (\(Int(ipProg?.pct ?? 0))%)" : "Stop Test (\(Int(spProg?.pct ?? 0))%)",
+                            isRunning: isRunning,
+                            icon: "play.fill",
+                            theme: engine.theme
+                        ) {
                             if isLan {
                                 if engine.isRunningIperf3 {
                                     engine.cancelIperf3Test()
@@ -7350,37 +7133,14 @@ struct ModuleDetailView: View {
                                     engine.runInternetSpeedTest()
                                 }
                             }
-                        } label: {
-                            HStack(spacing: 8) {
-                                if isRunning {
-                                    ProgressView().controlSize(.mini).tint(.white)
-                                } else {
-                                    Image(systemName: isLan ? "bolt.horizontal.fill" : "play.fill")
-                                        .font(.system(size: wsp(18), weight: .bold))
-                                }
-                                Text(
-                                    isRunning
-                                        ? (isLan
-                                            ? "Stop iPerf3 (\(Int(ipProg?.pct ?? 0))%)"
-                                            : "Stop Test (\(Int(spProg?.pct ?? 0))%)")
-                                        : (isLan ? "Start iPerf3 Test" : "Start Internet Speed Test")
-                                )
-                                .font(.system(size: wsp(18), weight: .bold))
-                                .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Capsule().fill(isRunning ? ulCol : Color(red: 0.14, green: 0.68, blue: 0.42)))
-                            .foregroundStyle(.white)
                         }
-                        .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
 
                         if isLan && engine.isRunningIperf3, let p = ipProg {
                             ProgressView(value: p.pct, total: 100.0)
-                                .tint(p.phase == "upload" ? ulCol : dlCol)
+                                .tint(engine.theme.accent)
                         } else if !isLan && engine.isRunningSpeedTest {
                             ProgressView(value: spProg?.pct ?? 2.0, total: 100.0)
-                                .tint(spProg?.phase == "upload" ? ulCol : dlCol)
+                                .tint(engine.theme.accent)
                         }
 
                         if let err = activeError {
@@ -7477,145 +7237,104 @@ struct ModuleDetailView: View {
                         : "\(Int(spProg?.pct ?? 0))% \(spProg?.phase.capitalized ?? "Testing")")
                     : (isLan ? "\(iperfHost):\(iperfPort)" : (st?.server ?? "Cloudflare 4x · 8s"))
             ) {
-                VStack(alignment: .leading, spacing: 10) {
-                    // Segmented Switcher: Internet vs LAN / iPerf3
-                    HStack(spacing: 10) {
-                        ForEach([(0, "Internet", "globe"), (1, "LAN / iPerf3", "bolt.horizontal.fill")], id: \.0) { idx, title, icon in
-                            let active = speedTestMode == idx
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.18)) { speedTestMode = idx }
-                                if idx == 1 && iperfHost == "127.0.0.1", let gw = gwIp, !gw.isEmpty {
+                VStack(alignment: .leading, spacing: 14) {
+                    // 1. Target Scope
+                    StudioStepGroup(label: "Target", theme: engine.theme) {
+                        StudioSegmentTrack(theme: engine.theme) {
+                            StudioFilterOption(label: "Internet", selected: speedTestMode == 0, theme: engine.theme) {
+                                withAnimation(.easeInOut(duration: 0.18)) { speedTestMode = 0 }
+                            }
+                            StudioFilterOption(label: "LAN / iPerf3", selected: speedTestMode == 1, theme: engine.theme) {
+                                withAnimation(.easeInOut(duration: 0.18)) { speedTestMode = 1 }
+                                if iperfHost == "127.0.0.1", let gw = gwIp, !gw.isEmpty {
                                     iperfHost = gw
                                 }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    #if os(tvOS) || os(visionOS)
-                                    Image(systemName: icon).font(.system(size: wsp(19), weight: .bold))
-                                    Text(title).font(.system(size: wsp(20), weight: .bold)).lineLimit(1)
-                                    #else
-                                    Image(systemName: icon).font(.system(size: 11, weight: .bold))
-                                    Text(title).font(.system(size: 12.5, weight: .bold)).lineLimit(1)
-                                    #endif
-                                }
-                                .frame(maxWidth: .infinity)
-                                #if os(tvOS) || os(visionOS)
-                                .padding(.vertical, 14)
-                                #else
-                                .padding(.vertical, 8)
-                                #endif
-                                .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(engine.theme.isLight ? 0.35 : 0.08)))
-                                .foregroundStyle(active ? Color.white : engine.theme.primaryText)
                             }
-                            .ostatButtonStyle()
                         }
                     }
 
                     if isLan {
-                        // Quick-pick LAN targets (Self-Test, Gateway, Discovered LAN hosts)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                Button {
-                                    iperfHost = "127.0.0.1"
-                                    if !srvOn { engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201) }
-                                } label: {
-                                    Text("Self-Test (Local)")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .padding(.horizontal, 9).padding(.vertical, 5)
-                                        .background(Capsule().fill(iperfHost == "127.0.0.1" ? engine.theme.accent.opacity(0.30) : Color.white.opacity(0.08)))
+                        StudioStepGroup(label: "LAN Peer", theme: engine.theme) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    StudioSegmentTrack(theme: engine.theme) {
+                                        StudioFilterOption(label: "Self-Test", selected: iperfHost == "127.0.0.1", theme: engine.theme, fullWidth: false) {
+                                            iperfHost = "127.0.0.1"
+                                            if !srvOn { engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201) }
+                                        }
+                                        if let gw = gwIp, !gw.isEmpty {
+                                            StudioFilterOption(label: "Gateway \(gw)", selected: iperfHost == gw, theme: engine.theme, fullWidth: false) {
+                                                iperfHost = gw
+                                            }
+                                        }
+                                        ForEach((engine.lanScan?.hosts ?? []).filter { !$0.is_self && $0.ip != gwIp }.prefix(5)) { h in
+                                            StudioFilterOption(label: h.hostname ?? h.ip, selected: iperfHost == h.ip, theme: engine.theme, fullWidth: false) {
+                                                iperfHost = h.ip
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HStack(spacing: 8) {
+                                    TextField("Host or LAN IP", text: $iperfHost)
+                                        .textFieldStyle(.plain)
+                                        .font(.subheadline.monospacedDigit())
+                                        .padding(.horizontal, 12).padding(.vertical, 9)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(engine.theme.surfaceWell))
                                         .foregroundStyle(engine.theme.primaryText)
-                                }.ostatButtonStyle()
-                                if let gw = gwIp, !gw.isEmpty {
-                                    Button { iperfHost = gw } label: {
-                                        Text("Gateway \(gw)")
-                                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                            .padding(.horizontal, 9).padding(.vertical, 5)
-                                            .background(Capsule().fill(iperfHost == gw ? engine.theme.accent.opacity(0.30) : Color.white.opacity(0.08)))
-                                            .foregroundStyle(engine.theme.primaryText)
-                                    }.ostatButtonStyle()
+                                    TextField("5201", text: $iperfPort)
+                                        .textFieldStyle(.plain)
+                                        .font(.subheadline.monospacedDigit())
+                                        .frame(width: 64)
+                                        .padding(.horizontal, 8).padding(.vertical, 9)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(engine.theme.surfaceWell))
+                                        .foregroundStyle(engine.theme.primaryText)
+                                    StudioSegmentTrack(theme: engine.theme) {
+                                        StudioFilterOption(label: srvOn ? "Server On" : "Host", selected: srvOn, theme: engine.theme, fullWidth: false) {
+                                            engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201)
+                                        }
+                                    }
                                 }
-                                ForEach((engine.lanScan?.hosts ?? []).filter { !$0.is_self && $0.ip != gwIp }.prefix(5)) { h in
-                                    Button { iperfHost = h.ip } label: {
-                                        Text(h.hostname ?? h.ip)
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .padding(.horizontal, 9).padding(.vertical, 5)
-                                            .background(Capsule().fill(iperfHost == h.ip ? engine.theme.accent.opacity(0.30) : Color.white.opacity(0.08)))
-                                            .foregroundStyle(engine.theme.primaryText)
-                                    }.ostatButtonStyle()
+
+                                if srvOn {
+                                    Text("Listening at \(myLanIp):\(engine.iperf3Server?.port ?? 5201)")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(engine.theme.secondaryText)
                                 }
                             }
                         }
 
-                        // Host + Port + Peer Server toggle
-                        HStack(spacing: 6) {
-                            #if os(tvOS) || os(visionOS)
-                            OStatTextField(placeholder: "Host / LAN IP", text: $iperfHost, theme: engine.theme, fontSize: 18)
-                            OStatTextField(placeholder: "5201", text: $iperfPort, theme: engine.theme, fontSize: 18)
-                                .frame(width: 110)
-                            #else
-                            TextField("Host / LAN IP", text: $iperfHost)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 12.5, design: .monospaced))
-                                .padding(.horizontal, 10).padding(.vertical, 7)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
-                                .foregroundStyle(engine.theme.primaryText)
-                            TextField("5201", text: $iperfPort)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 12.5, design: .monospaced))
-                                .frame(width: 54)
-                                .padding(.horizontal, 7).padding(.vertical, 7)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
-                                .foregroundStyle(engine.theme.primaryText)
-                            #endif
-                            Button {
-                                engine.toggleIperf3PeerServer(port: Int(iperfPort) ?? 5201)
-                            } label: {
-                                Text(srvOn ? "● Srv ON" : "Host Srv")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .padding(.horizontal, 10).padding(.vertical, 7)
-                                    .background(Capsule().fill(srvOn ? dlCol.opacity(0.28) : Color.white.opacity(0.10)))
-                                    .foregroundStyle(srvOn ? dlCol : engine.theme.primaryText)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }.ostatButtonStyle()
-                        }
-
-                        if srvOn {
-                            Text("Peer iPerf3 Server active at \(myLanIp):\(engine.iperf3Server?.port ?? 5201) · ready for `iperf3 -c \(myLanIp)`")
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(dlCol)
-                        }
-
-                        // Direction (Both | -R Reverse | ↑ Send) + Parallel Streams (1P/2P/4P)
-                        HStack(spacing: 5) {
-                            ForEach([("both", "Both ↓↑"), ("download", "-R Rev ↓"), ("upload", "↑ Send")], id: \.0) { mk, ml in
-                                let active = iperfMode == mk
-                                Button { iperfMode = mk } label: {
-                                    Text(ml)
-                                        .font(.system(size: 10.5, weight: .bold))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.horizontal, 4)
-                                        .padding(.vertical, 6)
-                                        .background(Capsule().fill(active ? engine.theme.accent : Color.white.opacity(0.08)))
-                                        .foregroundStyle(active ? Color.white : engine.theme.primaryText)
-                                }.ostatButtonStyle()
-                            }
-                            ForEach([1, 2, 4], id: \.self) { p in
-                                Button { iperfParallel = p } label: {
-                                    Text("\(p)P")
-                                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                        .padding(.horizontal, 7).padding(.vertical, 6)
-                                        .background(Capsule().fill(iperfParallel == p ? engine.theme.accent.opacity(0.8) : Color.white.opacity(0.08)))
-                                        .foregroundStyle(iperfParallel == p ? Color.white : engine.theme.primaryText)
-                                }.ostatButtonStyle()
+                        // 2. Job Parameters (Direction & Parallel Streams)
+                        StudioStepGroup(label: "Direction & Streams", theme: engine.theme) {
+                            HStack(spacing: 8) {
+                                StudioSegmentTrack(theme: engine.theme) {
+                                    ForEach([("both", "Both"), ("download", "Download"), ("upload", "Upload")], id: \.0) { mk, ml in
+                                        StudioFilterOption(label: ml, selected: iperfMode == mk, theme: engine.theme) {
+                                            iperfMode = mk
+                                        }
+                                    }
+                                }
+                                StudioSegmentTrack(theme: engine.theme) {
+                                    ForEach([1, 2, 4], id: \.self) { p in
+                                        StudioFilterOption(label: "\(p)×", selected: iperfParallel == p, theme: engine.theme, fullWidth: false) {
+                                            iperfParallel = p
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // Unified Primary Start / Stop Action Button
-                    Button {
+                    // 3. Primary Run Action
+                    StudioRunButton(
+                        title: isLan ? "Run LAN Speed Test" : "Run Internet Speed Test",
+                        runningTitle: isLan
+                            ? "Stop iPerf3 (\(Int(ipProg?.pct ?? 0))%)"
+                            : "Stop Test (\(Int(spProg?.pct ?? 0))%)",
+                        isRunning: isRunning,
+                        icon: "play.fill",
+                        theme: engine.theme
+                    ) {
                         if isLan {
                             if engine.isRunningIperf3 {
                                 engine.cancelIperf3Test()
@@ -7635,49 +7354,14 @@ struct ModuleDetailView: View {
                                 engine.runInternetSpeedTest()
                             }
                         }
-                    } label: {
-                        HStack(spacing: 10) {
-                            if isRunning {
-                                ProgressView().controlSize(.mini).tint(.white)
-                            } else {
-                                #if os(tvOS) || os(visionOS)
-                                Image(systemName: isLan ? "bolt.horizontal.fill" : "play.fill").font(.system(size: wsp(22), weight: .bold))
-                                #else
-                                Image(systemName: isLan ? "bolt.horizontal.fill" : "play.fill").font(.system(size: 12, weight: .bold))
-                                #endif
-                            }
-                            Text(
-                                isRunning
-                                    ? (isLan
-                                        ? "Stop iPerf3 (\(Int(ipProg?.pct ?? 0))% · \(ipProg?.phase.capitalized ?? ""))"
-                                        : "Stop Speed Test (\(Int(spProg?.pct ?? 0))% · \(spProg?.phase.capitalized ?? "Starting"))")
-                                    : (isLan ? "Start iPerf3 Speed Test" : "Start Internet Speed Test")
-                            )
-                            #if os(tvOS) || os(visionOS)
-                            .font(.system(size: wsp(23), weight: .bold))
-                            #else
-                            .font(.system(size: 13, weight: .bold))
-                            #endif
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                        }
-                        .frame(maxWidth: .infinity)
-                        #if os(tvOS) || os(visionOS)
-                        .padding(.vertical, 18)
-                        #else
-                        .padding(.vertical, 10)
-                        #endif
-                        .background(Capsule().fill(isRunning ? ulCol : Color(red: 0.14, green: 0.68, blue: 0.42)))
-                        .foregroundStyle(.white)
                     }
-                    .ostatButtonStyle(cornerRadius: 999, focusScale: 1.02)
 
                     if isLan && engine.isRunningIperf3, let p = ipProg {
                         ProgressView(value: p.pct, total: 100.0)
-                            .tint(p.phase == "upload" ? ulCol : dlCol)
+                            .tint(engine.theme.accent)
                     } else if !isLan && engine.isRunningSpeedTest {
                         ProgressView(value: spProg?.pct ?? 2.0, total: 100.0)
-                            .tint(spProg?.phase == "upload" ? ulCol : dlCol)
+                            .tint(engine.theme.accent)
                     }
 
                     if let err = activeError {
