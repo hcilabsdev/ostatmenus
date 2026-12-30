@@ -158,7 +158,14 @@ pub fn render_settings_window(
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
 
-    // Base translucent Liquid Glass inspector canvas (lets native NSGlassEffectView glow through!)
+    // Base Liquid Glass inspector canvas (translucent on macOS over NSGlassEffectView; opaque Obsidian/Paper on Windows)
+    #[cfg(target_os = "windows")]
+    let base_tint = if pal.is_light {
+        Rgba(0.95, 0.96, 0.98, 1.0)
+    } else {
+        Rgba(0.055, 0.062, 0.082, 1.0)
+    };
+    #[cfg(not(target_os = "windows"))]
     let base_tint = if pal.is_light {
         Rgba(0.95, 0.97, 1.00, 0.28)
     } else {
@@ -168,8 +175,15 @@ pub fn render_settings_window(
     c.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 16.0, 1.0, pal.border);
     c.line(18.0, h - 1.0, w - 18.0, h - 1.0, 1.0, pal.specular);
 
-    // Pane 1: Translucent Glass Left Icon Rail (58pt wide)
+    // Pane 1: Left Icon Rail (58pt wide)
     let rail_w = 58.0;
+    #[cfg(target_os = "windows")]
+    let rail_bg = if pal.is_light {
+        Rgba(0.90, 0.92, 0.95, 1.0)
+    } else {
+        Rgba(0.038, 0.043, 0.058, 1.0)
+    };
+    #[cfg(not(target_os = "windows"))]
     let rail_bg = if pal.is_light {
         Rgba(0.88, 0.91, 0.97, 0.36)
     } else {
@@ -254,9 +268,20 @@ fn draw_module_studio_page(
     h: f64,
     tab: usize,
 ) {
-    // Pane 2: Center Translucent Sapphire Liquid Glass Preview Stage
+    // Pane 2: Center Calm Sapphire Preview Stage
     let stage_w = 378.0;
     let sx = rail_w;
+    #[cfg(target_os = "windows")]
+    c.fill_rounded_gradient_v(
+        sx,
+        0.0,
+        stage_w,
+        h,
+        0.0,
+        Rgba(0.095, 0.125, 0.205, 1.0),
+        Rgba(0.055, 0.072, 0.125, 1.0),
+    );
+    #[cfg(not(target_os = "windows"))]
     c.fill_rounded_gradient_v(
         sx,
         0.0,

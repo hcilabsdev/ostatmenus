@@ -1,7 +1,7 @@
 {
   "name": "openstatmenus",
   "displayName": "OpenStatMenus",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Pure-Rust system telemetry, 10-step First-5-Minutes USE triage playbook, port & file lock tracing, storage treemap, Network Analyzer, and hardware benchmarks via local MCP.",
   "author": {
     "name": "OpenStatMenus Contributors",

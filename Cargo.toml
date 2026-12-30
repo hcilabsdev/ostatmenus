@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.3.3"
 edition = "2021"
 license = "Apache-2.0"
 description = "Multi-OS (macOS, Linux/GNOME, Windows 11, Apple, Android) free open-source pure-Rust Liquid Glass system monitor"
@@ -22,5 +22,5 @@ libc = "0.2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 chrono = { version = "0.4", features = ["clock", "serde"] }
-ostat-core = { path = "crates/ostat-core", version = "0.3.2" }
-ostat-history = { path = "crates/ostat-history", version = "0.3.2" }
+ostat-core = { path = "crates/ostat-core", version = "0.3.3" }
+ostat-history = { path = "crates/ostat-history", version = "0.3.3" }

@@ -1,6 +1,6 @@
 # Maintainer: OpenStatMenus Contributors <https://github.com/hcilabsdev/ostatmenus>
 pkgname=openstatmenus
-pkgver=0.3.2
+pkgver=0.3.3
 pkgrel=1
 pkgdesc="Pure-Rust system monitor, triage playbook, network analyzer, benchmarks & MCP server"
 arch=('x86_64' 'aarch64')

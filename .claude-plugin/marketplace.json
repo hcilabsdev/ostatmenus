@@ -6,14 +6,14 @@
   },
   "metadata": {
     "description": "Official OpenStatMenus Claude Code plugin marketplace — pure-Rust system diagnostics MCP server and SRE triage skills.",
-    "version": "0.3.2"
+    "version": "0.3.3"
   },
   "plugins": [
     {
       "name": "openstatmenus",
       "source": "./",
       "description": "Pure-Rust system monitor, First-5-Minutes USE triage playbook, port/file lock inspector, storage treemap, Network Analyzer, benchmarks & privacy-first MCP server.",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "category": "monitoring",
       "tags": ["telemetry", "triage", "networking", "benchmarks", "mcp", "rust"]
     }

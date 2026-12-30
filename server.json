@@ -3,7 +3,7 @@
   "name": "io.github.hcilabsdev/openstatmenus",
   "title": "OpenStatMenus",
   "description": "Pure-Rust system monitor, 10-step USE triage, network analyzer, storage treemap & benchmarks MCP.",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "repository": {
     "url": "https://github.com/hcilabsdev/ostatmenus",
     "source": "github"
@@ -12,7 +12,7 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.2/OpenStatMenus-v0.3.2-macos-arm64.mcpb",
+      "identifier": "https://github.com/hcilabsdev/ostatmenus/releases/download/v0.3.3/OpenStatMenus-v0.3.3-macos-arm64.mcpb",
       "fileSha256": "cdfeb2aa0b312383975a767f2eff0f7807b72e20783ef45022d755283f536589",
       "transport": {
         "type": "stdio"

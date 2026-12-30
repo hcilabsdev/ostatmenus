@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-VERSION="${1:-0.3.2}"
+VERSION="${1:-0.3.3}"
 ARCH="${2:-$(dpkg --print-architecture 2>/dev/null || echo arm64)}"
 BIN="${3:-$ROOT/target/release/ostatmenus}"
 STAGE="/tmp/ostat-deb-${VERSION}-${ARCH}"

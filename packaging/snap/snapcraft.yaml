@@ -1,6 +1,6 @@
 name: openstatmenus
 base: core24
-version: '0.3.2'
+version: '0.3.3'
 summary: Pure-Rust system monitor, triage playbook, network analyzer & MCP server
 description: |
   OpenStatMenus is a clean-room, Apache 2.0, pure-Rust system monitor featuring a
