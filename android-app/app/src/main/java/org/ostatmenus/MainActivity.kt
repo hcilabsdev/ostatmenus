@@ -201,14 +201,38 @@ data class MobileTelemetry(
     val rustEngineActive: Boolean = false,
 )
 
+data class WeatherHour(
+    val hourLabel: String,
+    val tempC: Double,
+    val weatherCode: Int,
+)
+
+data class WeatherDay(
+    val dayLabel: String,
+    val weatherCode: Int,
+    val highC: Double,
+    val lowC: Double,
+    val precipPct: Int,
+)
+
 data class WeatherState(
     val available: Boolean = false,
     val city: String = "Local",
     val tempC: Double = 0.0,
+    val feelsLikeC: Double = 0.0,
     val condition: String = "Loading...",
+    val weatherCode: Int = 0,
+    val isDay: Boolean = true,
     val highC: Double = 0.0,
     val lowC: Double = 0.0,
     val humidity: Int = 0,
+    val windKmh: Double = 0.0,
+    val pressureHpa: Double = 1013.0,
+    val uvIndexMax: Double = 0.0,
+    val sunrise: String = "",
+    val sunset: String = "",
+    val hourly: List<WeatherHour> = emptyList(),
+    val daily: List<WeatherDay> = emptyList(),
 )
 
 enum class NavTab(val title: String) {
@@ -251,9 +275,39 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun OStatMenusAndroidApp(activity: ComponentActivity) {
     val context: Context = activity
-    var theme by remember { mutableStateOf(GlassTheme.LiquidGlassDark) }
+    val initialTheme = remember {
+        if (BuildConfig.DEBUG) {
+            when (activity.intent?.getStringExtra("audit_theme")?.lowercase()) {
+                "light" -> GlassTheme.LiquidGlassLight
+                "oled" -> GlassTheme.MidnightOled
+                "nord" -> GlassTheme.NordFrost
+                "sunset" -> GlassTheme.SunsetGlass
+                else -> GlassTheme.LiquidGlassDark
+            }
+        } else GlassTheme.LiquidGlassDark
+    }
+    val initialTab = remember {
+        if (BuildConfig.DEBUG) {
+            when (activity.intent?.getStringExtra("audit_tab")?.lowercase()) {
+                "cpu" -> NavTab.Cpu
+                "memory", "mem" -> NavTab.Memory
+                "storage", "ssd" -> NavTab.Storage
+                "network", "net" -> NavTab.Network
+                "thermal" -> NavTab.Thermal
+                "power", "battery" -> NavTab.Power
+                "weather" -> NavTab.Weather
+                "sky", "astro", "astronomy" -> NavTab.Astronomy
+                "settings" -> NavTab.Settings
+                else -> NavTab.Overview
+            }
+        } else NavTab.Overview
+    }
+    val auditSubTab = remember {
+        if (BuildConfig.DEBUG) activity.intent?.getIntExtra("audit_subtab", 0) ?: 0 else 0
+    }
+    var theme by remember { mutableStateOf(initialTheme) }
     var fahrenheit by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf(NavTab.Overview) }
+    var tab by remember { mutableStateOf(initialTab) }
     var timeframe by remember { mutableStateOf("Live") }
     var telemetry by remember { mutableStateOf(MobileTelemetry()) }
     var weather by remember { mutableStateOf(WeatherState()) }
@@ -581,388 +635,408 @@ fun OStatMenusAndroidApp(activity: ComponentActivity) {
         AndroidPowerTelemetry.detectAndroidVpn(ctx)
     }
 
-    val statusStrip: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(99.dp))
-                .background(theme.cardBg)
-                .border(1.dp, theme.border, RoundedCornerShape(99.dp))
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            TickerChip("CPU", "${telemetry.cpuTotalPct.toInt()}%", tab == NavTab.Cpu, theme) { tab = NavTab.Cpu }
-            TickerChip("MEM", "${telemetry.memPct.toInt()}%", tab == NavTab.Memory, theme) { tab = NavTab.Memory }
-            TickerChip("SSD", "${telemetry.storagePct.toInt()}%", tab == NavTab.Storage, theme) { tab = NavTab.Storage }
-            TickerChip("NET", "↓${fmtRate(telemetry.netRxBps)}", tab == NavTab.Network, theme) { tab = NavTab.Network }
-            if (vpnStatus.active) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(Color(0xFF2AD996).copy(alpha = 0.22f))
-                        .border(1.dp, Color(0xFF2AD996).copy(alpha = 0.55f), RoundedCornerShape(99.dp))
-                        .clickable { tab = NavTab.Network }
-                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        "🔒 VPN · ${(vpnStatus.ifaceName ?: "ON").uppercase()}",
-                        color = Color(0xFF2AD996),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+    CompositionLocalProvider(LocalIsTablet provides isTablet) {
+        val ui = rememberUiTokens()
+
+        val statusStrip: @Composable () -> Unit = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(theme.cardBg)
+                    .border(1.dp, theme.border, RoundedCornerShape(99.dp))
+                    .then(if (isTablet && screenWidthDp >= 900) Modifier else Modifier.horizontalScroll(rememberScrollState()))
+                    .padding(horizontal = if (isTablet) 14.dp else 10.dp, vertical = if (isTablet) 7.dp else 6.dp),
+                horizontalArrangement = if (isTablet && screenWidthDp >= 900) Arrangement.SpaceEvenly else Arrangement.spacedBy(if (isTablet) 10.dp else 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TickerChip("CPU", "${telemetry.cpuTotalPct.toInt()}%", tab == NavTab.Cpu, theme) { tab = NavTab.Cpu }
+                TickerChip("MEM", "${telemetry.memPct.toInt()}%", tab == NavTab.Memory, theme) { tab = NavTab.Memory }
+                TickerChip("SSD", "${telemetry.storagePct.toInt()}%", tab == NavTab.Storage, theme) { tab = NavTab.Storage }
+                TickerChip("NET", "↓${fmtRate(telemetry.netRxBps)}", tab == NavTab.Network, theme) { tab = NavTab.Network }
+                if (vpnStatus.active) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color(0xFF2AD996).copy(alpha = 0.22f))
+                            .border(1.dp, Color(0xFF2AD996).copy(alpha = 0.55f), RoundedCornerShape(99.dp))
+                            .clickable { tab = NavTab.Network }
+                            .padding(horizontal = if (isTablet) 12.dp else 9.dp, vertical = if (isTablet) 6.dp else 4.dp)
+                    ) {
+                        Text(
+                            "🔒 VPN · ${(vpnStatus.ifaceName ?: "ON").uppercase()}",
+                            color = Color(0xFF2AD996),
+                            fontSize = if (isTablet) 12.5.sp else 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
-            }
-            TickerChip("BAT", "${telemetry.batteryPct.toInt()}%", tab == NavTab.Power, theme) { tab = NavTab.Power }
-            if (weather.available) {
-                TickerChip(weather.city, fmtTemp(weather.tempC, fahrenheit), tab == NavTab.Weather, theme) { tab = NavTab.Weather }
+                TickerChip("BAT", "${telemetry.batteryPct.toInt()}%", tab == NavTab.Power, theme) { tab = NavTab.Power }
+                if (weather.available) {
+                    TickerChip(weather.city, fmtTemp(weather.tempC, fahrenheit), tab == NavTab.Weather, theme) { tab = NavTab.Weather }
+                }
+                if (isTablet) {
+                    TickerChip("TIME", SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()), tab == NavTab.Astronomy, theme) { tab = NavTab.Astronomy }
+                }
             }
         }
-    }
 
-    val mainContent: @Composable () -> Unit = {
-        when (tab) {
-            NavTab.Overview -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(overviewCols),
-                    contentPadding = PaddingValues(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item { InsightsGlassCard(telemetry, theme) }
-                    item { FirstFiveMinutesTriageCard(theme) }
-                    item { CpuGlassCard(telemetry, theme, timeframe, { timeframe = it }) { tab = NavTab.Cpu } }
-                    item { MemoryGlassCard(telemetry, theme) { tab = NavTab.Memory } }
-                    item { StorageGlassCard(telemetry, theme) { tab = NavTab.Storage } }
-                    item { NetworkGlassCard(telemetry, theme) { tab = NavTab.Network } }
-                    item { ThermalPowerGlassCard(telemetry, theme, fahrenheit) { tab = NavTab.Power } }
-                    item { WeatherAstroGlassCard(telemetry, weather, theme, fahrenheit) { tab = NavTab.Weather } }
+        val mainContent: @Composable () -> Unit = {
+            when (tab) {
+                NavTab.Overview -> {
+                    OverviewBentoDashboard(
+                        t = telemetry,
+                        w = weather,
+                        theme = theme,
+                        fahrenheit = fahrenheit,
+                        timeframe = timeframe,
+                        onTimeframe = { timeframe = it },
+                        onNavigate = { tab = it }
+                    )
                 }
-            }
-            NavTab.Settings -> {
-                if (isTablet) {
-                    Row(
+                NavTab.Cpu -> {
+                    CpuBentoSection(
+                        t = telemetry,
+                        theme = theme,
+                        timeframe = timeframe,
+                        onTimeframe = { timeframe = it },
+                        initialSubTab = if (initialTab == NavTab.Cpu) auditSubTab else 0
+                    )
+                }
+                NavTab.Memory -> {
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(ui.sectionGap)
                     ) {
-                        Box(Modifier.weight(1f)) {
-                            GlassCardBox("LIQUID GLASS THEME", theme.label, theme) {
-                                GlassTheme.entries.forEach { th ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { theme = th }
-                                            .padding(vertical = 8.dp, horizontal = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(Modifier.size(12.dp).clip(CircleShape).background(th.accent))
-                                        Spacer(Modifier.width(6.dp))
-                                        Box(Modifier.size(12.dp).clip(CircleShape).background(th.secondary))
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(th.label, color = theme.textPrimary, fontSize = 14.sp)
-                                        Spacer(Modifier.weight(1f))
-                                        if (theme == th) {
-                                            Text("✓", color = theme.accent, fontWeight = FontWeight.Bold)
+                        AndroidMemorySection(telemetry, theme)
+                    }
+                }
+                NavTab.Storage -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(ui.sectionGap)
+                    ) {
+                        AndroidStorageSection(
+                            t = telemetry,
+                            theme = theme,
+                            initialSubTab = if (initialTab == NavTab.Storage) auditSubTab else 0
+                        )
+                    }
+                }
+                NavTab.Network -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(ui.sectionGap)
+                    ) {
+                        AndroidNetworkSection(
+                            t = telemetry,
+                            theme = theme,
+                            initialSubTab = if (initialTab == NavTab.Network) auditSubTab else 0
+                        )
+                    }
+                }
+                NavTab.Thermal -> {
+                    ThermalBentoSection(telemetry, theme, fahrenheit)
+                }
+                NavTab.Power -> {
+                    PowerBentoSection(telemetry, theme, fahrenheit)
+                }
+                NavTab.Weather -> {
+                    WeatherBentoSection(telemetry, weather, theme, fahrenheit)
+                }
+                NavTab.Astronomy -> {
+                    AstronomyBentoSection(telemetry, weather, theme)
+                }
+                NavTab.Settings -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(ui.sectionGap)
+                    ) {
+                        BentoRow(
+                            leftWeight = 1f,
+                            rightWeight = 1f,
+                            left = {
+                                GlassCardBox("LIQUID GLASS THEME", theme.label, theme) {
+                                    GlassTheme.entries.forEach { th ->
+                                        val isActive = theme == th
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(
+                                                    if (isActive) theme.accent.copy(alpha = if (theme.isLight) 0.16f else 0.24f)
+                                                    else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.04f)
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (isActive) theme.accent else Color.Transparent,
+                                                    RoundedCornerShape(14.dp)
+                                                )
+                                                .clickable { theme = th }
+                                                .padding(vertical = if (isTablet) 13.dp else 10.dp, horizontal = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(Modifier.size(if (isTablet) 16.dp else 13.dp).clip(CircleShape).background(th.accent))
+                                            Spacer(Modifier.width(7.dp))
+                                            Box(Modifier.size(if (isTablet) 16.dp else 13.dp).clip(CircleShape).background(th.secondary))
+                                            Spacer(Modifier.width(12.dp))
+                                            Text(
+                                                th.label,
+                                                color = theme.textPrimary,
+                                                fontSize = if (isTablet) 16.sp else 14.sp,
+                                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                            Spacer(Modifier.weight(1f))
+                                            if (isActive) {
+                                                Text("✓", color = theme.accent, fontSize = if (isTablet) 18.sp else 15.sp, fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (BuildConfig.IS_POWER_EDITION) {
-                                PowerPrivilegesCard(theme)
-                            }
-                            GlassCardBox("PREFERENCES", "Apache-2.0", theme) {
-                                LanguageSelectorRow(theme)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Use Fahrenheit (°F)", color = theme.textPrimary, fontSize = 14.sp)
-                                    Spacer(Modifier.weight(1f))
-                                    Switch(checked = fahrenheit, onCheckedChange = { fahrenheit = it })
+                                GlassCardBox("LANGUAGE", "13 Locales", theme) {
+                                    LanguageSelectorRow(theme, showLabel = false)
                                 }
-                                InfoRow("Edition", "${BuildConfig.EDITION_NAME} Edition (${if (BuildConfig.IS_POWER_EDITION) "Sideload / Direct" else "Google Play"})", theme)
-                                InfoRow("Rust JNI Core", if (telemetry.rustEngineActive) "Active (ostat_mobile)" else "Android Native", theme)
-                                InfoRow("Device", "${Build.MANUFACTURER} ${Build.MODEL}", theme)
-                                InfoRow("Android", "API ${Build.VERSION.SDK_INT} (${Build.VERSION.RELEASE})", theme)
-                            }
-                        }
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (BuildConfig.IS_POWER_EDITION) {
-                            PowerPrivilegesCard(theme)
-                        }
-                        GlassCardBox("LIQUID GLASS THEME", theme.label, theme) {
-                            GlassTheme.entries.forEach { th ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { theme = th }
-                                        .padding(vertical = 8.dp, horizontal = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(Modifier.size(12.dp).clip(CircleShape).background(th.accent))
-                                    Spacer(Modifier.width(6.dp))
-                                    Box(Modifier.size(12.dp).clip(CircleShape).background(th.secondary))
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(th.label, color = theme.textPrimary, fontSize = 14.sp)
-                                    Spacer(Modifier.weight(1f))
-                                    if (theme == th) {
-                                        Text("✓", color = theme.accent, fontWeight = FontWeight.Bold)
+                            },
+                            right = {
+                                if (BuildConfig.IS_POWER_EDITION) {
+                                    PowerPrivilegesCard(theme)
+                                }
+                                GlassCardBox("UNITS & SYSTEM", "v${BuildConfig.VERSION_NAME} · Apache-2.0", theme) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Temperature Scale", color = theme.textPrimary, fontSize = if (isTablet) 16.sp else 14.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                if (fahrenheit) "Display temperatures in Fahrenheit (°F)" else "Display temperatures in Celsius (°C)",
+                                                color = theme.textSecondary,
+                                                fontSize = ui.captionSp
+                                            )
+                                        }
+                                        Switch(checked = fahrenheit, onCheckedChange = { fahrenheit = it })
                                     }
+                                    InfoRow("Edition", "${BuildConfig.EDITION_NAME} Edition (${if (BuildConfig.IS_POWER_EDITION) "Sideload / Direct" else "Google Play"})", theme)
+                                    InfoRow("Rust JNI Core", if (telemetry.rustEngineActive) "Active (ostat_mobile)" else "Android Native", theme)
+                                    InfoRow("Device", "${Build.MANUFACTURER} ${Build.MODEL}", theme)
+                                    InfoRow("Android", "API ${Build.VERSION.SDK_INT} (${Build.VERSION.RELEASE})", theme)
+                                    InfoRow("Display Canvas", "${cfg.screenWidthDp} × ${cfg.screenHeightDp} dp (${if (isTablet) "Tablet Bento" else "Compact"})", theme)
+                                    InfoRow("License", "Apache-2.0 Open Source", theme)
+                                }
+                                GlassCardBox("PRIVACY & ARCHITECTURE", "Zero Tracking", theme) {
+                                    InfoRow("Analytics / Ads", "None (0% Trackers)", theme)
+                                    InfoRow("Telemetry Engine", "100% On-Device Rust Core", theme)
+                                    InfoRow("Publisher", "HCI Labs LLC", theme)
                                 }
                             }
-                        }
-                        GlassCardBox("PREFERENCES", "Apache-2.0", theme) {
-                            LanguageSelectorRow(theme)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Use Fahrenheit (°F)", color = theme.textPrimary, fontSize = 14.sp)
-                                Spacer(Modifier.weight(1f))
-                                Switch(checked = fahrenheit, onCheckedChange = { fahrenheit = it })
-                            }
-                            InfoRow("Edition", "${BuildConfig.EDITION_NAME} Edition (${if (BuildConfig.IS_POWER_EDITION) "Sideload / Direct" else "Google Play"})", theme)
-                                InfoRow("Rust JNI Core", if (telemetry.rustEngineActive) "Active (ostat_mobile)" else "Android Native", theme)
-                            InfoRow("Device", "${Build.MANUFACTURER} ${Build.MODEL}", theme)
-                            InfoRow("Android", "API ${Build.VERSION.SDK_INT} (${Build.VERSION.RELEASE})", theme)
-                        }
-                    }
-                }
-            }
-            NavTab.Cpu -> {
-                if (isTablet) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            CpuGlassCard(telemetry, theme, timeframe, { timeframe = it })
-                            PerCoreGlassCard(telemetry, theme)
-                            SystemBenchmarkGlassCard(theme)
-                            FirstFiveMinutesTriageCard(theme)
-                        }
-                        Box(Modifier.weight(0.9f)) {
-                            ActivityMonitorGlassCard(telemetry, theme)
-                        }
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CpuGlassCard(telemetry, theme, timeframe, { timeframe = it })
-                        PerCoreGlassCard(telemetry, theme)
-                        SystemBenchmarkGlassCard(theme)
-                        FirstFiveMinutesTriageCard(theme)
-                        ActivityMonitorGlassCard(telemetry, theme)
-                    }
-                }
-            }
-            else -> {
-                Column(
-                    modifier = Modifier
-                        .verticalScroll(rememberScrollState())
-                        .padding(14.dp)
-                        .widthIn(max = 760.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    when (tab) {
-                        NavTab.Memory -> AndroidMemorySection(telemetry, theme)
-                        NavTab.Storage -> AndroidStorageSection(telemetry, theme)
-                        NavTab.Network -> AndroidNetworkSection(telemetry, theme)
-                        NavTab.Thermal, NavTab.Power -> ThermalPowerGlassCard(telemetry, theme, fahrenheit)
-                        NavTab.Weather, NavTab.Astronomy -> WeatherAstroGlassCard(telemetry, weather, theme, fahrenheit)
-                        else -> CpuGlassCard(telemetry, theme, timeframe, { timeframe = it })
+                        )
                     }
                 }
             }
         }
-    }
 
-    if (isTablet) {
-        // Pixel Tablet / Large-Screen Split-Sidebar Liquid Glass Layout
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(theme.bgTop, theme.bgBot)))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Left Persistent Liquid Glass Sidebar
+        if (isTablet) {
+            // Pixel Tablet / Large-Screen Split-Sidebar Liquid Glass Bento Layout
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(theme.bgTop, theme.bgBot)))
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Left Persistent Liquid Glass Sidebar with crisp Material Icons
+                Column(
+                    modifier = Modifier
+                        .width(248.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(theme.cardBg)
+                        .border(1.dp, theme.border, RoundedCornerShape(24.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        "OpenStatMenus",
+                        color = theme.textPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                    Text(
+                        "${Build.MODEL} · v${BuildConfig.VERSION_NAME}",
+                        color = theme.textSecondary,
+                        fontSize = 12.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        NavTab.entries.forEach { item ->
+                            val active = tab == item
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (active) theme.accent else Color.Transparent)
+                                    .clickable { tab = item }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = item.icon(),
+                                    contentDescription = item.title,
+                                    tint = if (active) Color.White else theme.accent.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    item.title,
+                                    color = if (active) Color.White else theme.textPrimary.copy(alpha = 0.82f),
+                                    fontSize = 15.5.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF47D6A3).copy(alpha = 0.12f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF47D6A3)))
+                        Text(
+                            if (telemetry.rustEngineActive) "Rust JNI Core" else "Android Native",
+                            color = Color(0xFF47D6A3),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+
+                // Right Primary Telemetry Workspace
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            tab.title,
+                            color = theme.textPrimary,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.width(18.dp))
+                        Box(Modifier.weight(1f)) { statusStrip() }
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        mainContent()
+                    }
+                }
+            }
+        } else {
+            // Phone Compact Liquid Glass Layout
             Column(
                 modifier = Modifier
-                    .width(216.dp)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(theme.cardBg)
-                    .border(1.dp, theme.border, RoundedCornerShape(22.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(theme.bgTop, theme.bgBot)))
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
             ) {
-                Text(
-                    "OpenStatMenus",
-                    color = theme.textPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-                Text(
-                    Build.MODEL,
-                    color = theme.textSecondary,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-                Spacer(Modifier.height(10.dp))
-                Column(
-                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "OpenStatMenus",
+                        color = theme.textPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        Build.MODEL,
+                        color = theme.textSecondary,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+
+                Box(modifier = Modifier.padding(horizontal = 12.dp)) { statusStrip() }
+
+                Spacer(Modifier.height(8.dp))
+
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    mainContent()
+                }
+
+                // Bottom Liquid Glass Navigation Pill
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(theme.cardBg)
+                        .border(1.dp, theme.border, RoundedCornerShape(99.dp))
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     NavTab.entries.forEach { item ->
                         val active = tab == item
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(99.dp))
                                 .background(if (active) theme.accent else Color.Transparent)
                                 .clickable { tab = item }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                .padding(horizontal = 13.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Box(
-                                Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (active) Color.White else theme.accent.copy(alpha = 0.7f))
+                            Icon(
+                                imageVector = item.icon(),
+                                contentDescription = item.title,
+                                tint = if (active) Color.White else theme.textSecondary,
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 item.title,
                                 color = if (active) Color.White else theme.textSecondary,
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                             )
                         }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    if (telemetry.rustEngineActive) "● Rust JNI Core" else "● Android Native",
-                    color = Color(0xFF47D6A3),
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-
-            // Right Primary Telemetry Workspace
-            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        tab.title,
-                        color = theme.textPrimary,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Box(Modifier.weight(1f)) { statusStrip() }
-                }
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    mainContent()
-                }
-            }
-        }
-    } else {
-        // Phone Compact Liquid Glass Layout
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(theme.bgTop, theme.bgBot)))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "OpenStatMenus",
-                    color = theme.textPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    Build.MODEL,
-                    color = theme.textSecondary,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-
-            Box(modifier = Modifier.padding(horizontal = 12.dp)) { statusStrip() }
-
-            Spacer(Modifier.height(10.dp))
-
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                mainContent()
-            }
-
-            // Bottom Liquid Glass Navigation Pill
-            Row(
-                modifier = Modifier
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(theme.cardBg)
-                    .border(1.dp, theme.border, RoundedCornerShape(99.dp))
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                NavTab.entries.forEach { item ->
-                    val active = tab == item
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (active) theme.accent else Color.Transparent)
-                            .clickable { tab = item }
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            item.title,
-                            color = if (active) Color.White else theme.textSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                        )
                     }
                 }
             }
@@ -1304,18 +1378,21 @@ fun GlassCardBox(
     title: String,
     trailing: String,
     theme: GlassTheme,
+    modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val baseMod = Modifier
+    val ui = rememberUiTokens()
+    val shape = RoundedCornerShape(ui.cardRadius)
+    val baseMod = modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(18.dp))
+        .clip(shape)
         .background(theme.cardBg)
-        .border(1.dp, theme.border, RoundedCornerShape(18.dp))
+        .border(1.dp, theme.border, shape)
     val clickMod = if (onClick != null) baseMod.clickable(onClick = onClick) else baseMod
     Column(
-        modifier = clickMod.padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = clickMod.padding(ui.cardPad),
+        verticalArrangement = Arrangement.spacedBy(ui.cardGap)
     ) {
         Row(
             Modifier.fillMaxWidth(),
@@ -1325,9 +1402,9 @@ fun GlassCardBox(
             Text(
                 title,
                 color = theme.accent,
-                fontSize = 11.sp,
+                fontSize = ui.headerSp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp,
+                letterSpacing = if (ui.isTablet) 1.0.sp else 0.8.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -1335,7 +1412,7 @@ fun GlassCardBox(
             Text(
                 trailing,
                 color = theme.textPrimary,
-                fontSize = 11.5.sp,
+                fontSize = ui.trailingSp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
@@ -1348,6 +1425,7 @@ fun GlassCardBox(
 
 @Composable
 fun TickerChip(label: String, value: String, active: Boolean, theme: GlassTheme, onClick: () -> Unit) {
+    val isTablet = LocalIsTablet.current
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(99.dp))
@@ -1357,28 +1435,33 @@ fun TickerChip(label: String, value: String, active: Boolean, theme: GlassTheme,
             )
             .border(1.dp, if (active) theme.accent else Color.Transparent, RoundedCornerShape(99.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 4.dp),
+            .padding(horizontal = if (isTablet) 13.dp else 9.dp, vertical = if (isTablet) 6.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (isTablet) 6.dp else 4.dp)
     ) {
-        Text(label, color = theme.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-        Text(value, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+        Text(label, color = theme.textSecondary, fontSize = if (isTablet) 12.sp else 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Text(value, color = theme.textPrimary, fontSize = if (isTablet) 13.sp else 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
 fun RingGaugeBox(frac: Double, label: String, value: String, tint: Color, theme: GlassTheme, sizeDp: Int = 72) {
-    Box(modifier = Modifier.size(sizeDp.dp), contentAlignment = Alignment.Center) {
+    val isTablet = LocalIsTablet.current
+    val effSize = if (isTablet && sizeDp == 72) 104 else sizeDp
+    val strokeDp = (effSize * 0.105f).coerceIn(5.5f, 14f)
+    val valueSp = (effSize * 0.21f).coerceIn(12f, 28f)
+    val labelSp = (effSize * 0.115f).coerceIn(8.5f, 14f)
+    Box(modifier = Modifier.size(effSize.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val stroke = Stroke(width = (if (sizeDp >= 64) 7 else 6).dp.toPx(), cap = StrokeCap.Round)
+            val stroke = Stroke(width = strokeDp.dp.toPx(), cap = StrokeCap.Round)
             val track = if (theme.isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.12f)
             drawArc(track, 0f, 360f, false, style = stroke)
             drawArc(tint, -90f, (frac.coerceIn(0.0, 1.0) * 360.0).toFloat(), false, style = stroke)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, color = theme.textPrimary, fontSize = (if (sizeDp >= 64) 13 else 12).sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1)
+            Text(value, color = theme.textPrimary, fontSize = valueSp.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1)
             if (label.isNotEmpty()) {
-                Text(label, color = theme.textSecondary, fontSize = 9.sp, maxLines = 1)
+                Text(label, color = theme.textSecondary, fontSize = labelSp.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
     }
@@ -1390,10 +1473,12 @@ fun CpuGlassCard(
     theme: GlassTheme,
     timeframe: String = "Live",
     onTimeframe: (String) -> Unit = {},
+    modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
-    GlassCardBox("CPU & CORES", "${t.cpuTotalPct.toInt()}% · ${t.cpuCores} Cores", theme, onClick) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val ui = rememberUiTokens()
+    GlassCardBox("CPU & CORES", "${t.cpuTotalPct.toInt()}% · ${t.cpuCores} Cores", theme, modifier, onClick) {
+        Row(horizontalArrangement = Arrangement.spacedBy(if (ui.isTablet) 8.dp else 6.dp)) {
             listOf("Live", "1h", "24h", "7d", "30d").forEach { tf ->
                 val active = timeframe == tf
                 Box(
@@ -1404,12 +1489,12 @@ fun CpuGlassCard(
                             else if (theme.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.08f)
                         )
                         .clickable { onTimeframe(tf) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .padding(horizontal = if (ui.isTablet) 13.dp else 10.dp, vertical = if (ui.isTablet) 6.dp else 4.dp)
                 ) {
                     Text(
                         tf,
                         color = if (active) Color.White else theme.textSecondary,
-                        fontSize = 10.sp,
+                        fontSize = if (ui.isTablet) 12.5.sp else 10.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                     )
                 }
@@ -1418,10 +1503,10 @@ fun CpuGlassCard(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(82.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .height(if (ui.isTablet) 118.dp else 82.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(Color.Black.copy(alpha = if (theme.isLight) 0.06f else 0.28f))
-                .padding(6.dp)
+                .padding(if (ui.isTablet) 8.dp else 6.dp)
         ) {
             val bars = 48
             val slot = size.width / bars
@@ -1433,25 +1518,26 @@ fun CpuGlassCard(
                 val uh = ((u.coerceIn(0.0, 100.0) / 100.0) * size.height).toFloat()
                 val sh = ((s.coerceIn(0.0, 100.0 - u) / 100.0) * size.height).toFloat()
                 if (uh > 1f) {
-                    drawRoundRect(theme.accent, Offset(x, size.height - uh), Size(bw, uh), CornerRadius(2f, 2f))
+                    drawRoundRect(theme.accent, Offset(x, size.height - uh), Size(bw, uh), CornerRadius(3f, 3f))
                 }
                 if (sh > 1f) {
-                    drawRoundRect(theme.secondary, Offset(x, size.height - uh - sh), Size(bw, sh), CornerRadius(2f, 2f))
+                    drawRoundRect(theme.secondary, Offset(x, size.height - uh - sh), Size(bw, sh), CornerRadius(3f, 3f))
                 }
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("● User ${"%.1f".format(t.cpuUserPct)}%", color = theme.accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+            Text("● User ${"%.1f".format(t.cpuUserPct)}%", color = theme.accent, fontSize = ui.captionSp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
             Spacer(Modifier.weight(1f))
-            Text("● Sys ${"%.1f".format(t.cpuSysPct)}%", color = theme.secondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+            Text("● Sys ${"%.1f".format(t.cpuSysPct)}%", color = theme.secondary, fontSize = ui.captionSp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
             Spacer(Modifier.weight(1f))
-            Text("Up ${fmtUptime(t.uptimeSecs)}", color = theme.textSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+            Text("Up ${fmtUptime(t.uptimeSecs)}", color = theme.textSecondary, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
         }
     }
 }
 
 @Composable
 fun PerCoreGlassCard(t: MobileTelemetry, theme: GlassTheme) {
+    val ui = rememberUiTokens()
     val values = if (t.coreValues.isNotEmpty()) t.coreValues else List(t.cpuCores) { t.cpuTotalPct }
     val cols = when {
         values.size <= 4 -> 2
@@ -1461,7 +1547,7 @@ fun PerCoreGlassCard(t: MobileTelemetry, theme: GlassTheme) {
     GlassCardBox("PER-CORE ACTIVITY", "${values.size} Cores", theme) {
         values.withIndex().toList().chunked(cols).forEach { rowItems ->
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(vertical = if (ui.isTablet) 4.dp else 2.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 rowItems.forEach { (idx, pct) ->
@@ -1472,7 +1558,7 @@ fun PerCoreGlassCard(t: MobileTelemetry, theme: GlassTheme) {
                         value = "${pct.toInt()}%",
                         tint = tint,
                         theme = theme,
-                        sizeDp = 64
+                        sizeDp = if (ui.isTablet) 90 else 64
                     )
                 }
             }
@@ -1520,7 +1606,7 @@ fun InsightsGlassCard(t: MobileTelemetry, theme: GlassTheme) {
 
 @Composable
 fun MemoryGlassCard(t: MobileTelemetry, theme: GlassTheme, onClick: (() -> Unit)? = null) {
-    GlassCardBox("MEMORY", "${fmtBytes(t.memUsedBytes)} / ${fmtBytes(t.memTotalBytes)}", theme, onClick) {
+    GlassCardBox("MEMORY", "${fmtBytes(t.memUsedBytes)} / ${fmtBytes(t.memTotalBytes)}", theme, onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             RingGaugeBox(t.memPct / 100.0, "RAM", "${t.memPct.toInt()}%", theme.accent, theme)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1534,7 +1620,7 @@ fun MemoryGlassCard(t: MobileTelemetry, theme: GlassTheme, onClick: (() -> Unit)
 
 @Composable
 fun StorageGlassCard(t: MobileTelemetry, theme: GlassTheme, onClick: (() -> Unit)? = null) {
-    GlassCardBox("STORAGE", "${t.storagePct.toInt()}% Used", theme, onClick) {
+    GlassCardBox("STORAGE", "${t.storagePct.toInt()}% Used", theme, onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             RingGaugeBox(t.storagePct / 100.0, "SSD", "${t.storagePct.toInt()}%", Color(0xFF47D6A3), theme)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1547,15 +1633,16 @@ fun StorageGlassCard(t: MobileTelemetry, theme: GlassTheme, onClick: (() -> Unit
 }
 
 @Composable
-fun NetworkGlassCard(t: MobileTelemetry, theme: GlassTheme, onClick: (() -> Unit)? = null) {
-    GlassCardBox("NETWORK", "↓${fmtRate(t.netRxBps)}  ↑${fmtRate(t.netTxBps)}", theme, onClick) {
+fun NetworkGlassCard(t: MobileTelemetry, theme: GlassTheme, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val ui = rememberUiTokens()
+    GlassCardBox("NETWORK", "↓${fmtRate(t.netRxBps)}  ↑${fmtRate(t.netTxBps)}", theme, modifier, onClick) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(70.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .height(if (ui.isTablet) 144.dp else 72.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(Color.Black.copy(alpha = if (theme.isLight) 0.06f else 0.28f))
-                .padding(6.dp)
+                .padding(if (ui.isTablet) 8.dp else 6.dp)
         ) {
             val midY = size.height * 0.5f
             drawLine(Color.White.copy(alpha = 0.16f), Offset(0f, midY), Offset(size.width, midY), 1f)
@@ -1568,21 +1655,21 @@ fun NetworkGlassCard(t: MobileTelemetry, theme: GlassTheme, onClick: (() -> Unit
                 val x = (offset + idx) * slot
                 val rh = (min(1.0, rx / peak) * (midY - 2f)).toFloat()
                 val th = (min(1.0, tx / peak) * (midY - 2f)).toFloat()
-                if (rh > 1f) drawRoundRect(theme.accent, Offset(x, midY - rh), Size(bw, rh), CornerRadius(2f, 2f))
-                if (th > 1f) drawRoundRect(theme.secondary, Offset(x, midY + 1f), Size(bw, th), CornerRadius(2f, 2f))
+                if (rh > 1f) drawRoundRect(theme.accent, Offset(x, midY - rh), Size(bw, rh), CornerRadius(3f, 3f))
+                if (th > 1f) drawRoundRect(theme.secondary, Offset(x, midY + 1f), Size(bw, th), CornerRadius(3f, 3f))
             }
         }
         Row(Modifier.fillMaxWidth()) {
-            Text("Total ↓ ${fmtBytes(t.netTotalRx)}", color = theme.textSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Text("Total ↓ ${fmtBytes(t.netTotalRx)}", color = theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
             Spacer(Modifier.weight(1f))
-            Text("Total ↑ ${fmtBytes(t.netTotalTx)}", color = theme.textSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Text("Total ↑ ${fmtBytes(t.netTotalTx)}", color = theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
         }
     }
 }
 
 @Composable
 fun ThermalPowerGlassCard(t: MobileTelemetry, theme: GlassTheme, fahrenheit: Boolean, onClick: (() -> Unit)? = null) {
-    GlassCardBox("POWER & THERMAL", "${t.thermalStatus} · ${fmtTemp(t.batteryTempC, fahrenheit)}", theme, onClick) {
+    GlassCardBox("POWER & THERMAL", "${t.thermalStatus} · ${fmtTemp(t.batteryTempC, fahrenheit)}", theme, onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             RingGaugeBox(
                 t.batteryPct / 100.0,
@@ -1607,7 +1694,7 @@ fun ThermalPowerGlassCard(t: MobileTelemetry, theme: GlassTheme, fahrenheit: Boo
 
 @Composable
 fun WeatherAstroGlassCard(t: MobileTelemetry, w: WeatherState, theme: GlassTheme, fahrenheit: Boolean, onClick: (() -> Unit)? = null) {
-    GlassCardBox("WEATHER & SKY", "${w.city} · ${t.moonName}", theme, onClick) {
+    GlassCardBox("WEATHER & SKY", "${w.city} · ${t.moonName}", theme, onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Canvas(Modifier.size(52.dp)) {
                 val r = size.minDimension * 0.45f
@@ -1642,23 +1729,24 @@ fun WeatherAstroGlassCard(t: MobileTelemetry, w: WeatherState, theme: GlassTheme
 
 @Composable
 fun InfoRow(k: String, v: String, theme: GlassTheme) {
+    val ui = rememberUiTokens()
     Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxWidth().padding(vertical = if (ui.isTablet) 2.5.dp else 0.5.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top
     ) {
         Text(
             k,
             color = theme.textSecondary,
-            fontSize = 11.sp,
+            fontSize = ui.bodySp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 165.dp)
+            modifier = Modifier.widthIn(max = if (ui.isTablet) 260.dp else 165.dp)
         )
         Text(
             v,
             color = theme.textPrimary,
-            fontSize = 11.sp,
+            fontSize = ui.valueSp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
             textAlign = TextAlign.End,
@@ -1703,30 +1791,81 @@ private fun fetchAndroidWeather(): WeatherState {
         val lat = ipObj.optDouble("latitude", 37.323)
         val lon = ipObj.optDouble("longitude", -122.032)
 
-        val wUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"
+        val wUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,surface_pressure,weather_code,is_day" +
+            "&hourly=temperature_2m,weather_code&forecast_hours=10" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset&forecast_days=5&timezone=auto"
         val wConn = URL(wUrl).openConnection() as HttpURLConnection
         wConn.connectTimeout = 5000; wConn.readTimeout = 5000
         val root = JSONObject(wConn.inputStream.bufferedReader().readText())
         val cur = root.getJSONObject("current")
         val daily = root.getJSONObject("daily")
+        val hourly = root.optJSONObject("hourly")
         val code = cur.optInt("weather_code", 0)
-        val cond = when (code) {
-            0 -> "Clear Sky"
-            1, 2 -> "Partly Cloudy"
-            3 -> "Overcast"
-            in 51..67, in 80..82 -> "Rain"
-            in 71..77 -> "Snow"
-            in 95..99 -> "Thunderstorm"
-            else -> "Cloudy"
+        val isDay = cur.optInt("is_day", 1) == 1
+
+        val hourList = mutableListOf<WeatherHour>()
+        if (hourly != null) {
+            val hTimes = hourly.optJSONArray("time")
+            val hTemps = hourly.optJSONArray("temperature_2m")
+            val hCodes = hourly.optJSONArray("weather_code")
+            val count = min(8, hTimes?.length() ?: 0)
+            for (i in 0 until count) {
+                val rawT = hTimes?.optString(i, "") ?: ""
+                val lbl = rawT.substringAfter("T", rawT).take(5)
+                hourList.add(
+                    WeatherHour(
+                        hourLabel = if (i == 0) "Now" else lbl,
+                        tempC = hTemps?.optDouble(i, 0.0) ?: 0.0,
+                        weatherCode = hCodes?.optInt(i, code) ?: code
+                    )
+                )
+            }
         }
+
+        val dayList = mutableListOf<WeatherDay>()
+        val dTimes = daily.optJSONArray("time")
+        val dCodes = daily.optJSONArray("weather_code")
+        val dMax = daily.optJSONArray("temperature_2m_max")
+        val dMin = daily.optJSONArray("temperature_2m_min")
+        val dPrecip = daily.optJSONArray("precipitation_probability_max")
+        val parseFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val dayFmt = SimpleDateFormat("EEE", Locale.getDefault())
+        val dCount = min(5, dTimes?.length() ?: 0)
+        for (i in 0 until dCount) {
+            val ds = dTimes?.optString(i, "") ?: ""
+            val lbl = if (i == 0) "Today" else runCatching { dayFmt.format(parseFmt.parse(ds)!!) }.getOrDefault(ds.takeLast(5))
+            dayList.add(
+                WeatherDay(
+                    dayLabel = lbl,
+                    weatherCode = dCodes?.optInt(i, code) ?: code,
+                    highC = dMax?.optDouble(i, 0.0) ?: 0.0,
+                    lowC = dMin?.optDouble(i, 0.0) ?: 0.0,
+                    precipPct = dPrecip?.optInt(i, 0) ?: 0
+                )
+            )
+        }
+
+        val riseRaw = daily.optJSONArray("sunrise")?.optString(0, "") ?: ""
+        val setRaw = daily.optJSONArray("sunset")?.optString(0, "") ?: ""
         WeatherState(
             available = true,
             city = city,
             tempC = cur.optDouble("temperature_2m", 0.0),
-            condition = cond,
-            highC = daily.getJSONArray("temperature_2m_max").optDouble(0, 0.0),
-            lowC = daily.getJSONArray("temperature_2m_min").optDouble(0, 0.0),
+            feelsLikeC = cur.optDouble("apparent_temperature", cur.optDouble("temperature_2m", 0.0)),
+            condition = weatherCodeToLabel(code),
+            weatherCode = code,
+            isDay = isDay,
+            highC = dMax?.optDouble(0, 0.0) ?: 0.0,
+            lowC = dMin?.optDouble(0, 0.0) ?: 0.0,
             humidity = cur.optInt("relative_humidity_2m", 0),
+            windKmh = cur.optDouble("wind_speed_10m", 0.0),
+            pressureHpa = cur.optDouble("surface_pressure", 1013.0),
+            uvIndexMax = daily.optJSONArray("uv_index_max")?.optDouble(0, 0.0) ?: 0.0,
+            sunrise = riseRaw.substringAfter("T", ""),
+            sunset = setRaw.substringAfter("T", ""),
+            hourly = hourList,
+            daily = dayList,
         )
     } catch (_: Throwable) {
         WeatherState()
@@ -1734,7 +1873,8 @@ private fun fetchAndroidWeather(): WeatherState {
 }
 
 @Composable
-private fun LanguageSelectorRow(theme: GlassTheme) {
+private fun LanguageSelectorRow(theme: GlassTheme, showLabel: Boolean = true) {
+    val ui = rememberUiTokens()
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("ostatmenus", Context.MODE_PRIVATE) }
     val langs = remember {
@@ -1757,28 +1897,30 @@ private fun LanguageSelectorRow(theme: GlassTheme) {
             }
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(activeLabel, color = theme.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (showLabel) {
+            Text(activeLabel, color = theme.textPrimary, fontSize = ui.bodySp, fontWeight = FontWeight.SemiBold)
+        }
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             langs.forEach { (code, name) ->
                 val isSel = selected == code
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(99.dp))
-                        .background(if (isSel) theme.accent else Color.White.copy(alpha = 0.08f))
+                        .background(if (isSel) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
                         .clickable {
                             selected = code
                             prefs.edit().putString("language", code).apply()
                         }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
                 ) {
                     Text(
                         name,
                         color = if (isSel) Color.White else theme.textPrimary,
-                        fontSize = 11.5.sp,
+                        fontSize = ui.buttonSp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         softWrap = false

@@ -144,12 +144,13 @@ fun GeoRouteMapCanvas(
     }
 
     val activePin = pins.firstOrNull { it.id == selectedId } ?: pins.last()
+    val isTablet = LocalIsTablet.current
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (isTablet) 10.dp else 6.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(188.dp)
+                .height(if (isTablet) 256.dp else 188.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(
                     Brush.verticalGradient(
@@ -255,7 +256,7 @@ fun GeoRouteMapCanvas(
                 Text(
                     if (globalView) "⊕ Focus" else "🌐 World",
                     color = Color.White,
-                    fontSize = 10.sp,
+                    fontSize = if (isTablet) 12.5.sp else 10.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false
@@ -267,8 +268,8 @@ fun GeoRouteMapCanvas(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.52f))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .padding(horizontal = if (isTablet) 14.dp else 10.dp, vertical = if (isTablet) 9.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -276,7 +277,7 @@ fun GeoRouteMapCanvas(
                     Text(
                         activePin.label,
                         color = Color.White,
-                        fontSize = 10.5.sp,
+                        fontSize = if (isTablet) 13.5.sp else 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -284,7 +285,7 @@ fun GeoRouteMapCanvas(
                     Text(
                         "${activePin.subtitle} · ${formatGpsCoord(activePin.lat, activePin.lon)}",
                         color = Color(0xFFB8CEFA),
-                        fontSize = 9.5.sp,
+                        fontSize = if (isTablet) 12.sp else 9.5.sp,
                         fontFamily = FontFamily.Monospace,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -301,9 +302,9 @@ fun GeoRouteMapCanvas(
                                 ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             }
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = if (isTablet) 12.dp else 8.dp, vertical = if (isTablet) 6.dp else 4.dp)
                 ) {
-                    Text("Maps ↗", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text("Maps ↗", color = Color.White, fontSize = if (isTablet) 12.sp else 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
         }

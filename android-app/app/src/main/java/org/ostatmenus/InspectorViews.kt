@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -314,12 +315,13 @@ private fun tagColor(tag: String, theme: GlassTheme): Color = when (tag) {
 
 @Composable
 fun StorageBreakdownCard(br: StorageBreakdownData, theme: GlassTheme, onOpenSpaceMap: () -> Unit) {
+    val ui = rememberUiTokens()
     GlassCardBox("STORAGE BREAKDOWN", "${fmtBytesPublic(br.usedBytes)} used", theme) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(16.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .height(if (ui.isTablet) 22.dp else 16.dp)
+                .clip(RoundedCornerShape(8.dp))
                 .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.10f))
         ) {
             var x = 2f
@@ -331,20 +333,20 @@ fun StorageBreakdownCard(br: StorageBreakdownData, theme: GlassTheme, onOpenSpac
                         color = catColor(c.label),
                         topLeft = Offset(x, 2f),
                         size = Size(bw, max(4f, size.height - 4f)),
-                        cornerRadius = CornerRadius(4f, 4f)
+                        cornerRadius = CornerRadius(5f, 5f)
                     )
                     x += bw + 2f
                 }
             }
         }
         br.categories.chunked(2).forEach { pair ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = if (ui.isTablet) 3.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 pair.forEach { cat ->
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(catColor(cat.label)))
-                        Spacer(Modifier.width(6.dp))
-                        Text(cat.label, color = theme.textPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text(fmtBytesPublic(cat.bytes), color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        Box(Modifier.size(if (ui.isTablet) 10.dp else 8.dp).clip(CircleShape).background(catColor(cat.label)))
+                        Spacer(Modifier.width(8.dp))
+                        Text(cat.label, color = theme.textPrimary, fontSize = ui.bodySp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(fmtBytesPublic(cat.bytes), color = theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                     }
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -353,16 +355,16 @@ fun StorageBreakdownCard(br: StorageBreakdownData, theme: GlassTheme, onOpenSpac
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(theme.accent.copy(alpha = 0.16f))
+                .clip(RoundedCornerShape(12.dp))
+                .background(theme.accent.copy(alpha = 0.18f))
                 .clickable(onClick = onOpenSpaceMap)
-                .padding(horizontal = 12.dp, vertical = 9.dp)
+                .padding(horizontal = 14.dp, vertical = if (ui.isTablet) 12.dp else 9.dp)
         ) {
             Text(
                 "Open Deep Storage Treemap (On-Demand) →",
                 color = theme.accent,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = ui.buttonSp,
+                fontWeight = FontWeight.Bold,
             )
         }
     }
@@ -375,6 +377,7 @@ fun SankeyDiagramCanvas(
     emptyMsg: String,
     allowDetailDialog: Boolean = true,
 ) {
+    val ui = rememberUiTokens()
     var selectedNode by remember(flows) { mutableStateOf<String?>(null) }
     var showDetail by remember { mutableStateOf(false) }
     val leftTotals = remember(flows) {
@@ -394,27 +397,27 @@ fun SankeyDiagramCanvas(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(140.dp)
+                .height(if (ui.isTablet) 220.dp else 140.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color.Black.copy(alpha = if (theme.isLight) 0.05f else 0.25f))
-                .padding(14.dp),
+                .padding(18.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text(emptyMsg, color = theme.textSecondary, fontSize = 12.sp)
+            Text(emptyMsg, color = theme.textSecondary, fontSize = ui.bodySp)
         }
         return
     }
 
     val nodeCols = listOf(theme.accent, Color(0xFF47DB8F), Color(0xFFB875FA), Color(0xFFFAAD42), theme.secondary, Color(0xFF4DD1E6))
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (ui.isTablet) 10.dp else 8.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (allowDetailDialog) 216.dp else 310.dp)
+                .height(if (allowDetailDialog) (if (ui.isTablet) 280.dp else 216.dp) else 340.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color.Black.copy(alpha = if (theme.isLight) 0.05f else 0.28f))
                 .then(if (allowDetailDialog) Modifier.clickable { showDetail = true } else Modifier)
-                .padding(8.dp)
+                .padding(if (ui.isTablet) 12.dp else 8.dp)
         ) {
             Row(Modifier.fillMaxSize()) {
                 // Left Process Labels
@@ -428,11 +431,11 @@ fun SankeyDiagramCanvas(
                         Text(
                             name,
                             color = theme.textPrimary.copy(alpha = if (dim) 0.4f else 0.96f),
-                            fontSize = 10.sp,
+                            fontSize = if (ui.isTablet) 12.5.sp else 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(end = 6.dp)
+                            modifier = Modifier.padding(end = 8.dp)
                         )
                     }
                 }
@@ -527,12 +530,12 @@ fun SankeyDiagramCanvas(
                         Text(
                             name,
                             color = theme.textPrimary.copy(alpha = if (dim) 0.4f else 0.96f),
-                            fontSize = 9.5.sp,
+                            fontSize = if (ui.isTablet) 12.sp else 9.5.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 6.dp)
+                            modifier = Modifier.padding(start = 8.dp)
                         )
                     }
                 }
@@ -834,8 +837,9 @@ private fun PortScanLiveProgressBox(
 }
 
 @Composable
-fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
-    var subTab by remember { mutableIntStateOf(0) } // 0 Traffic, 1 Info, 2 LAN, 3 Tools, 4 Speed, 5 Ports
+fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: Int = 0) {
+    val ui = rememberUiTokens()
+    var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab.coerceIn(0, 5)) } // 0 Traffic, 1 Info, 2 LAN, 3 Tools, 4 Speed, 5 Ports
     var trafficSankeyMode by remember { mutableIntStateOf(0) } // 0 Hosts (Default), 1 Interfaces (Boot), 2 Live Rate, 3 Top Apps (24h)
     var hostTrafficFlows by remember { mutableStateOf<List<FlowRibbon>>(emptyList()) }
     var hostTrafficSource by remember { mutableStateOf("Active Hosts") }
@@ -1239,7 +1243,12 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
         AndroidPowerTelemetry.detectAndroidVpn(ctx)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LaunchedEffect(initialSubTab) {
+        if (initialSubTab == 1 && netInfoJson == null) runNetInfo()
+        if (initialSubTab == 5 && inspector == null) runInspect()
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(ui.sectionGap)) {
         if (vpnStatus.active) {
             Row(
                 modifier = Modifier
@@ -1247,16 +1256,16 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF1EB87D).copy(alpha = if (theme.isLight) 0.16f else 0.18f))
                     .border(1.dp, Color(0xFF2AD996).copy(alpha = 0.50f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .padding(horizontal = 14.dp, vertical = if (ui.isTablet) 12.dp else 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("🔒", fontSize = 16.sp)
+                Text("🔒", fontSize = if (ui.isTablet) 20.sp else 16.sp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         "VPN ACTIVE · ${vpnStatus.protocol ?: "VPN"} (${vpnStatus.ifaceName ?: "tun0"})",
                         color = Color(0xFF2AD996),
-                        fontSize = 11.sp,
+                        fontSize = ui.bodySp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1264,7 +1273,7 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     Text(
                         "${vpnStatus.ipv4?.let { "Tunnel $it · " } ?: ""}WAN IP, DNS, Ping, Route & Speed traverse VPN; LAN uses physical Wi-Fi.",
                         color = theme.textSecondary,
-                        fontSize = 10.sp,
+                        fontSize = ui.captionSp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1272,31 +1281,34 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
             }
         }
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Modifier
+                .fillMaxWidth()
+                .then(if (!ui.isTablet) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+            horizontalArrangement = Arrangement.spacedBy(if (ui.isTablet) 8.dp else 6.dp)
         ) {
             listOf(0 to "Traffic", 1 to "Info", 2 to "LAN", 3 to "Tools", 4 to "Speed", 5 to "Ports").forEach { (idx, lbl) ->
                 val active = subTab == idx
                 Box(
                     modifier = Modifier
+                        .then(if (ui.isTablet) Modifier.weight(1f) else Modifier)
                         .clip(RoundedCornerShape(99.dp))
                         .background(if (active) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
+                        .border(1.dp, if (active) theme.accent else theme.border.copy(alpha = 0.35f), RoundedCornerShape(99.dp))
                         .clickable {
                             subTab = idx
                             if (idx == 1 && netInfoJson == null) runNetInfo()
                             if (idx == 5 && inspector == null) runInspect()
                         }
-                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                        .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
         }
 
         when (subTab) {
             0 -> {
-                NetworkGlassCard(t, theme)
                 LaunchedEffect(trafficSankeyMode, privGen, lanJson, netInfoJson, hostTrafficRefreshGen) {
                     if (trafficSankeyMode == 0) {
                         val (hf, src) = withContext(Dispatchers.IO) {
@@ -1324,292 +1336,322 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                         else -> appTrafficFlows
                     }
                 }
-                GlassCardBox(
-                    "TRAFFIC FLOW SANKEY",
-                    when (trafficSankeyMode) {
-                        0 -> hostTrafficSource
-                        1 -> "Boot Volume"
-                        2 -> "↓${fmtNetRate(t.netRxBps)} · ↑${fmtNetRate(t.netTxBps)}"
-                        else -> "24h Per-App"
+                BentoRow(
+                    leftWeight = 0.95f,
+                    rightWeight = 1.05f,
+                    left = {
+                        NetworkGlassCard(t, theme)
+                        GlassCardBox("THROUGHPUT & SOCKETS", "Live Counters", theme) {
+                            InfoRow("Download Rate", fmtNetRate(t.netRxBps), theme)
+                            InfoRow("Upload Rate", fmtNetRate(t.netTxBps), theme)
+                            InfoRow("Received Since Boot", fmtNetBytes(t.netTotalRx), theme)
+                            InfoRow("Sent Since Boot", fmtNetBytes(t.netTotalTx), theme)
+                            InfoRow("TCP Sockets", "${t.tcpEstablished} established · ${t.tcpListen} listen", theme)
+                            InfoRow("UDP Sockets", "${t.udpSockets} active", theme)
+                        }
                     },
-                    theme
-                ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        listOf(0 to "Hosts", 1 to "Ifaces", 2 to "Live", 3 to "Apps").forEach { (m, l) ->
-                            val act = trafficSankeyMode == m
-                            Box(
-                                Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
-                                    .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
-                                    .clickable { trafficSankeyMode = m }
-                                    .padding(vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                        }
-                        if (trafficSankeyMode == 0) {
-                            Box(
-                                Modifier.clip(RoundedCornerShape(99.dp))
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .clickable { hostTrafficRefreshGen++ }
-                                    .padding(horizontal = 9.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) { Text("↻", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                        }
-                    }
-                    if (trafficSankeyMode == 0 && BuildConfig.IS_POWER_EDITION && PowerPrivilegeBridge.activeBackend() == EscalationBackend.NONE) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(theme.accent.copy(alpha = 0.14f))
-                                .clickable {
-                                    if (PowerPrivilegeBridge.isShizukuRunning()) {
-                                        PowerPrivilegeBridge.requestEscalation(ctx)
-                                    } else {
-                                        hostTrafficRefreshGen++
+                    right = {
+                        GlassCardBox(
+                            "TRAFFIC FLOW SANKEY",
+                            when (trafficSankeyMode) {
+                                0 -> hostTrafficSource
+                                1 -> "Boot Volume"
+                                2 -> "↓${fmtNetRate(t.netRxBps)} · ↑${fmtNetRate(t.netTxBps)}"
+                                else -> "24h Per-App"
+                            },
+                            theme
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                listOf(0 to "Hosts", 1 to "Ifaces", 2 to "Live", 3 to "Apps").forEach { (m, l) ->
+                                    val act = trafficSankeyMode == m
+                                    Box(
+                                        Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
+                                            .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
+                                            .clickable { trafficSankeyMode = m }
+                                            .padding(vertical = if (ui.isTablet) 8.dp else 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                }
+                                if (trafficSankeyMode == 0) {
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(99.dp))
+                                            .background(Color.White.copy(alpha = 0.10f))
+                                            .clickable { hostTrafficRefreshGen++ }
+                                            .padding(horizontal = 11.dp, vertical = if (ui.isTablet) 8.dp else 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) { Text("↻", color = theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold) }
+                                }
+                            }
+                            if (trafficSankeyMode == 0 && BuildConfig.IS_POWER_EDITION && PowerPrivilegeBridge.activeBackend() == EscalationBackend.NONE) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(theme.accent.copy(alpha = 0.14f))
+                                        .clickable {
+                                            if (PowerPrivilegeBridge.isShizukuRunning()) {
+                                                PowerPrivilegeBridge.requestEscalation(ctx)
+                                            } else {
+                                                hostTrafficRefreshGen++
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        if (PowerPrivilegeBridge.isShizukuRunning()) {
+                                            "Authorize Shizuku for Live App → Remote Host Flows →"
+                                        } else {
+                                            "Tip: Enable Shizuku / Root in Settings for Per-App Remote Hosts"
+                                        },
+                                        color = theme.accent,
+                                        fontSize = ui.captionSp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (trafficSankeyMode == 3 && BuildConfig.IS_POWER_EDITION && !AndroidPowerTelemetry.hasUsageAccess(ctx)) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFFFAAD42).copy(alpha = 0.16f))
+                                        .clickable { AndroidPowerTelemetry.openUsageAccessSettings(ctx) }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        "Unlock Per-App Traffic Flow (Usage Access) →",
+                                        color = Color(0xFFFAAD42),
+                                        fontSize = ui.captionSp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            SankeyDiagramCanvas(
+                                flows = trafficFlows,
+                                theme = theme,
+                                emptyMsg = when (trafficSankeyMode) {
+                                    0 -> "Scanning active network hosts…"
+                                    3 -> "Grant Usage Access in Power Edition to map 24h per-app Download / Upload ribbons."
+                                    else -> "Waiting for active network traffic…"
+                                }
+                            )
+                            if (trafficSankeyMode == 0) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    listOf(
+                                        Color(0xFF47DB8F) to "HTTPS",
+                                        theme.accent to "TCP / LAN",
+                                        Color(0xFFA88AFA) to "DNS",
+                                        Color(0xFFFAB342) to "UDP"
+                                    ).forEach { (c, lbl) ->
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Box(Modifier.size(8.dp).clip(CircleShape).background(c))
+                                            Text(lbl, color = theme.textSecondary, fontSize = ui.captionSp, maxLines = 1, softWrap = false)
+                                        }
                                     }
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                if (PowerPrivilegeBridge.isShizukuRunning()) {
-                                    "Authorize Shizuku for Live App → Remote Host Flows →"
-                                } else {
-                                    "Tip: Enable Shizuku / Root in Settings for Per-App Remote Hosts"
-                                },
-                                color = theme.accent,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    if (trafficSankeyMode == 3 && BuildConfig.IS_POWER_EDITION && !AndroidPowerTelemetry.hasUsageAccess(ctx)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFFAAD42).copy(alpha = 0.16f))
-                                .clickable { AndroidPowerTelemetry.openUsageAccessSettings(ctx) }
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                "Unlock Per-App Traffic Flow (Usage Access) →",
-                                color = Color(0xFFFAAD42),
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    SankeyDiagramCanvas(
-                        flows = trafficFlows,
-                        theme = theme,
-                        emptyMsg = when (trafficSankeyMode) {
-                            0 -> "Scanning active network hosts…"
-                            3 -> "Grant Usage Access in Power Edition to map 24h per-app Download / Upload ribbons."
-                            else -> "Waiting for active network traffic…"
-                        }
-                    )
-                    if (trafficSankeyMode == 0) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            listOf(
-                                Color(0xFF47DB8F) to "HTTPS",
-                                theme.accent to "TCP / LAN",
-                                Color(0xFFA88AFA) to "DNS",
-                                Color(0xFFFAB342) to "UDP"
-                            ).forEach { (c, lbl) ->
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Box(Modifier.size(7.dp).clip(CircleShape).background(c))
-                                    Text(lbl, color = theme.textSecondary, fontSize = 9.5.sp, maxLines = 1, softWrap = false)
+                            } else {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Box(Modifier.size(8.dp).clip(CircleShape).background(theme.accent))
+                                        Text("↓ Download (RX)", color = theme.textSecondary, fontSize = ui.captionSp)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Box(Modifier.size(8.dp).clip(CircleShape).background(theme.secondary))
+                                        Text("↑ Upload (TX)", color = theme.textSecondary, fontSize = ui.captionSp)
+                                    }
                                 }
                             }
                         }
-                    } else {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(theme.accent))
-                                Text("↓ Download (RX)", color = theme.textSecondary, fontSize = 10.sp)
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(theme.secondary))
-                                Text("↑ Upload (TX)", color = theme.textSecondary, fontSize = 10.sp)
-                            }
-                        }
                     }
-                }
+                )
             }
             1 -> {
                 val conn = netInfoJson?.optJSONObject("connection")
                 val wifi = netInfoJson?.optJSONObject("wifi")
                 val sim = netInfoJson?.optJSONObject("data_sim")
-                GlassCardBox("CONNECTION", netInfoJson?.optString("timestamp") ?: "On-Demand", theme) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent)
-                                .clickable { runNetInfo(fetchExt = true) }.padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) { Text(if (busy) "Loading…" else "↻ Refresh & Ext IP", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                        Box(
-                            Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
-                                .clickable { toolKind = 5; toolInput = wifi?.optString("bssid")?.takeIf { it.isNotBlank() } ?: "00:00:5e:00:53:01"; subTab = 3; runTool() }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) { Text("MAC", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                        Box(
-                            Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
-                                .clickable { toolKind = 6; toolInput = (wifi?.optString("ipv4")?.takeIf { it.isNotBlank() } ?: "198.51.100.10") + "/24"; subTab = 3; runTool() }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) { Text("IP Calc", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                        Box(
-                            Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
-                                .clickable {
-                                    val rep = OStatBridge.safeNetAnalyzerJson("report")?.let { runCatching { JSONObject(it).optString("report") }.getOrNull() } ?: ""
-                                    if (rep.isNotBlank()) {
-                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, rep)
+                BentoRow(
+                    leftWeight = 1f,
+                    rightWeight = 1f,
+                    left = {
+                        GlassCardBox("CONNECTION", netInfoJson?.optString("timestamp") ?: "On-Demand", theme) {
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(99.dp)).background(theme.accent)
+                                        .clickable { runNetInfo(fetchExt = true) }.padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
+                                ) { Text(if (busy) "Loading…" else "↻ Refresh & Ext IP", color = Color.White, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
+                                        .clickable { toolKind = 5; toolInput = wifi?.optString("bssid")?.takeIf { it.isNotBlank() } ?: "00:00:5e:00:53:01"; subTab = 3; runTool() }
+                                        .padding(horizontal = 12.dp, vertical = ui.pillPadV)
+                                ) { Text("MAC", color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
+                                        .clickable { toolKind = 6; toolInput = (wifi?.optString("ipv4")?.takeIf { it.isNotBlank() } ?: "198.51.100.10") + "/24"; subTab = 3; runTool() }
+                                        .padding(horizontal = 12.dp, vertical = ui.pillPadV)
+                                ) { Text("IP Calc", color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(99.dp)).background(Color.White.copy(alpha = 0.12f))
+                                        .clickable {
+                                            val rep = OStatBridge.safeNetAnalyzerJson("report")?.let { runCatching { JSONObject(it).optString("report") }.getOrNull() } ?: ""
+                                            if (rep.isNotBlank()) {
+                                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_TEXT, rep)
+                                                }
+                                                ctx.startActivity(Intent.createChooser(sendIntent, "Share Network Report"))
+                                            }
                                         }
-                                        ctx.startActivity(Intent.createChooser(sendIntent, "Share Network Report"))
+                                        .padding(horizontal = 12.dp, vertical = ui.pillPadV)
+                                ) { Text("Share", color = theme.accent, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                            }
+                            if (conn != null) {
+                                val dns4 = (0 until (conn.optJSONArray("dns_servers_v4")?.length() ?: 0))
+                                    .mapNotNull { conn.optJSONArray("dns_servers_v4")?.optString(it) }.joinToString(", ").ifBlank { "N/A" }
+                                val ext4 = conn.optClean("external_ipv4")
+                                val ext6 = conn.optClean("external_ipv6")
+                                InfoRow("Default Gateway IP", conn.optClean("default_gateway_v4").ifBlank { "N/A" }, theme)
+                                InfoRow("DNS Server IP", dns4, theme)
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("External IPv4", color = theme.textSecondary, fontSize = ui.bodySp)
+                                    Spacer(Modifier.weight(1f))
+                                    if (ext4.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .background(theme.accent.copy(alpha = 0.20f))
+                                                .clickable { runPublicIpGeo(ext4) }
+                                                .padding(horizontal = 11.dp, vertical = 5.dp)
+                                        ) {
+                                            Text(
+                                                if (loadingGeo) "$ext4 · Locating…" else "$ext4 📍",
+                                                color = theme.accent,
+                                                fontSize = ui.captionSp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = FontFamily.Monospace,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .background(Color.White.copy(alpha = 0.10f))
+                                                .clickable {
+                                                    runNetInfo(fetchExt = true)
+                                                    runPublicIpGeo("")
+                                                }
+                                                .padding(horizontal = 11.dp, vertical = 5.dp)
+                                        ) {
+                                            Text("Tap to Fetch & Locate 📍", color = theme.accent, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                        }
                                     }
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) { Text("Share", color = theme.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                    }
-                    if (conn != null) {
-                        val dns4 = (0 until (conn.optJSONArray("dns_servers_v4")?.length() ?: 0))
-                            .mapNotNull { conn.optJSONArray("dns_servers_v4")?.optString(it) }.joinToString(", ").ifBlank { "N/A" }
-                        val ext4 = conn.optClean("external_ipv4")
-                        val ext6 = conn.optClean("external_ipv6")
-                        InfoRow("Default Gateway IP", conn.optClean("default_gateway_v4").ifBlank { "N/A" }, theme)
-                        InfoRow("DNS Server IP", dns4, theme)
-                        // Clickable External IPv4 -> opens Public IP Geo / GPS Map card!
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("External IPv4", color = theme.textSecondary, fontSize = 11.sp)
-                            Spacer(Modifier.weight(1f))
-                            if (ext4.isNotBlank()) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(99.dp))
-                                        .background(theme.accent.copy(alpha = 0.20f))
-                                        .clickable { runPublicIpGeo(ext4) }
-                                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        if (loadingGeo) "$ext4 · Locating…" else "$ext4 📍",
-                                        color = theme.accent,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                if (ext6.isNotBlank()) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text("External IPv6", color = theme.textSecondary, fontSize = ui.bodySp)
+                                        Spacer(Modifier.weight(1f))
+                                        Text(
+                                            "$ext6 📍",
+                                            color = theme.accent,
+                                            fontSize = ui.captionSp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.clickable { runPublicIpGeo(ext6) }
+                                        )
+                                    }
                                 }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(99.dp))
-                                        .background(Color.White.copy(alpha = 0.10f))
-                                        .clickable {
-                                            runNetInfo(fetchExt = true)
-                                            runPublicIpGeo("")
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                                ) {
-                                    Text("Tap to Fetch & Locate 📍", color = theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                                }
+                                InfoRow("Gateway IPv6", conn.optClean("default_gateway_v6").ifBlank { "N/A" }, theme)
+                                InfoRow("HTTP Proxy", conn.optClean("http_proxy").ifBlank { "N/A" }, theme)
                             }
                         }
-                        if (ext6.isNotBlank()) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("External IPv6", color = theme.textSecondary, fontSize = 11.sp)
-                                Spacer(Modifier.weight(1f))
-                                Text(
-                                    "$ext6 📍",
-                                    color = theme.accent,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable { runPublicIpGeo(ext6) }
-                                )
+                        publicIpGeoJson?.let { geo ->
+                            val gIp = geo.optClean("ip")
+                            val gHost = geo.optClean("hostname")
+                            val gCity = geo.optClean("city")
+                            val gRegion = geo.optClean("region")
+                            val gCountry = geo.optClean("country")
+                            val gCc = geo.optClean("country_code")
+                            val gIsp = geo.optClean("isp")
+                            val gAsn = geo.optClean("asn")
+                            val gTz = geo.optClean("timezone")
+                            val locStr = listOf(gCity, gRegion, gCc.ifBlank { gCountry }).filter { it.isNotBlank() }.joinToString(", ")
+                            GlassCardBox("PUBLIC IP · GPS & REVERSE DNS", gIp.ifBlank { "GeoIP" }, theme) {
+                                if (!geo.isNull("lat") && !geo.isNull("lon")) {
+                                    val lat = geo.optDouble("lat")
+                                    val lon = geo.optDouble("lon")
+                                    GeoRouteMapCanvas(
+                                        pins = listOf(
+                                            GeoMapPin(
+                                                id = gIp,
+                                                label = gHost.ifBlank { gIp },
+                                                subtitle = locStr.ifBlank { gIsp.ifBlank { gIp } },
+                                                lat = lat,
+                                                lon = lon
+                                            )
+                                        ),
+                                        selectedId = gIp,
+                                        theme = theme
+                                    )
+                                    InfoRow("Coordinates", formatGpsCoord(lat, lon), theme)
+                                }
+                                if (gHost.isNotBlank()) InfoRow("Reverse DNS", gHost, theme)
+                                if (locStr.isNotBlank()) InfoRow("Location", locStr, theme)
+                                if (gIsp.isNotBlank()) InfoRow("ISP", gIsp, theme)
+                                if (gAsn.isNotBlank()) InfoRow("ASN", gAsn, theme)
+                                if (gTz.isNotBlank()) InfoRow("Timezone", gTz, theme)
+                                val err = geo.optClean("error")
+                                if (err.isNotBlank()) Text(err, color = Color(0xFFFAAD42), fontSize = ui.captionSp)
                             }
                         }
-                        InfoRow("Gateway IPv6", conn.optClean("default_gateway_v6").ifBlank { "N/A" }, theme)
-                        InfoRow("HTTP Proxy", conn.optClean("http_proxy").ifBlank { "N/A" }, theme)
-                    }
-                }
-                // Public IP Geolocation & GPS Map Card (opened by clicking External IP!)
-                publicIpGeoJson?.let { geo ->
-                    val gIp = geo.optClean("ip")
-                    val gHost = geo.optClean("hostname")
-                    val gCity = geo.optClean("city")
-                    val gRegion = geo.optClean("region")
-                    val gCountry = geo.optClean("country")
-                    val gCc = geo.optClean("country_code")
-                    val gIsp = geo.optClean("isp")
-                    val gAsn = geo.optClean("asn")
-                    val gTz = geo.optClean("timezone")
-                    val locStr = listOf(gCity, gRegion, gCc.ifBlank { gCountry }).filter { it.isNotBlank() }.joinToString(", ")
-                    GlassCardBox("PUBLIC IP · GPS & REVERSE DNS", gIp.ifBlank { "GeoIP" }, theme) {
-                        if (!geo.isNull("lat") && !geo.isNull("lon")) {
-                            val lat = geo.optDouble("lat")
-                            val lon = geo.optDouble("lon")
-                            GeoRouteMapCanvas(
-                                pins = listOf(
-                                    GeoMapPin(
-                                        id = gIp,
-                                        label = gHost.ifBlank { gIp },
-                                        subtitle = locStr.ifBlank { gIsp.ifBlank { gIp } },
-                                        lat = lat,
-                                        lon = lon
-                                    )
-                                ),
-                                selectedId = gIp,
-                                theme = theme
-                            )
-                            InfoRow("Coordinates", formatGpsCoord(lat, lon), theme)
+                    },
+                    right = {
+                        if (wifi != null) {
+                            GlassCardBox("WI-FI INFORMATION", wifi.optClean("interface").ifBlank { "wlan0" }, theme) {
+                                InfoRow("Connected", if (wifi.optBoolean("connected")) "Yes" else "No", theme)
+                                InfoRow("IP Address", wifi.optClean("ipv4").ifBlank { "N/A" }, theme)
+                                InfoRow("Subnet Mask", wifi.optClean("subnet_mask").ifBlank { "N/A" }, theme)
+                                val v6s = wifi.optJSONArray("ipv6_addresses")
+                                if (v6s != null && v6s.length() > 0) {
+                                    InfoRow("IPv6", v6s.optString(0), theme)
+                                }
+                                InfoRow("Received Since Boot", fmtNetBytes(wifi.optLong("rx_since_boot_bytes")), theme)
+                                InfoRow("Sent Since Boot", fmtNetBytes(wifi.optLong("tx_since_boot_bytes")), theme)
+                            }
                         }
-                        if (gHost.isNotBlank()) InfoRow("Reverse DNS", gHost, theme)
-                        if (locStr.isNotBlank()) InfoRow("Location", locStr, theme)
-                        if (gIsp.isNotBlank()) InfoRow("ISP", gIsp, theme)
-                        if (gAsn.isNotBlank()) InfoRow("ASN", gAsn, theme)
-                        if (gTz.isNotBlank()) InfoRow("Timezone", gTz, theme)
-                        val err = geo.optClean("error")
-                        if (err.isNotBlank()) Text(err, color = Color(0xFFFAAD42), fontSize = 10.sp)
-                    }
-                }
-                if (wifi != null) {
-                    GlassCardBox("WI-FI INFORMATION", wifi.optClean("interface").ifBlank { "wlan0" }, theme) {
-                        InfoRow("Connected", if (wifi.optBoolean("connected")) "Yes" else "No", theme)
-                        InfoRow("IP Address", wifi.optClean("ipv4").ifBlank { "N/A" }, theme)
-                        InfoRow("Subnet Mask", wifi.optClean("subnet_mask").ifBlank { "N/A" }, theme)
-                        val v6s = wifi.optJSONArray("ipv6_addresses")
-                        if (v6s != null && v6s.length() > 0) {
-                            InfoRow("IPv6", v6s.optString(0), theme)
+                        if (sim != null) {
+                            GlassCardBox("DATA SIM INFORMATION", sim.optClean("network_type").ifBlank { sim.optClean("interface").ifBlank { "rmnet" } }, theme) {
+                                InfoRow("Connected", if (sim.optBoolean("connected")) "Yes" else "No", theme)
+                                val nt = sim.optClean("network_type")
+                                if (nt.isNotBlank()) InfoRow("Network Type", nt, theme)
+                                InfoRow("IP Address", sim.optClean("ipv4").ifBlank { "N/A" }, theme)
+                                InfoRow("Received Since Boot", fmtNetBytes(sim.optLong("rx_since_boot_bytes")), theme)
+                                InfoRow("Sent Since Boot", fmtNetBytes(sim.optLong("tx_since_boot_bytes")), theme)
+                            }
+                        } else {
+                            GlassCardBox("INTERFACE SUMMARY", "Live Link", theme) {
+                                InfoRow("VPN Tunnel", if (vpnStatus.active) "${vpnStatus.protocol ?: "Active"} (${vpnStatus.ifaceName ?: "tun0"})" else "Not Active", theme)
+                                InfoRow("Total Received", fmtNetBytes(t.netTotalRx), theme)
+                                InfoRow("Total Transmitted", fmtNetBytes(t.netTotalTx), theme)
+                                InfoRow("Active Sockets", "TCP ${t.tcpEstablished} · UDP ${t.udpSockets}", theme)
+                            }
                         }
-                        InfoRow("Received Since Boot", fmtNetBytes(wifi.optLong("rx_since_boot_bytes")), theme)
-                        InfoRow("Sent Since Boot", fmtNetBytes(wifi.optLong("tx_since_boot_bytes")), theme)
                     }
-                }
-                if (sim != null) {
-                    GlassCardBox("DATA SIM INFORMATION", sim.optClean("network_type").ifBlank { sim.optClean("interface").ifBlank { "rmnet" } }, theme) {
-                        InfoRow("Connected", if (sim.optBoolean("connected")) "Yes" else "No", theme)
-                        val nt = sim.optClean("network_type")
-                        if (nt.isNotBlank()) InfoRow("Network Type", nt, theme)
-                        InfoRow("IP Address", sim.optClean("ipv4").ifBlank { "N/A" }, theme)
-                        InfoRow("Received Since Boot", fmtNetBytes(sim.optLong("rx_since_boot_bytes")), theme)
-                        InfoRow("Sent Since Boot", fmtNetBytes(sim.optLong("tx_since_boot_bytes")), theme)
-                    }
-                }
+                )
             }
             2 -> {
                 val pct = if (lanTotal > 0) ((lanDone * 100) / lanTotal).coerceIn(0, 100) else 0
@@ -1618,25 +1660,25 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     if (lanScanning) "$pct% · ${"%.1f".format(lanElapsedMs / 1000.0)}s" else "0% idle",
                     theme
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         listOf(0 to "Hosts", 1 to "Bonjour", 2 to "UPnP").forEach { (m, l) ->
                             val act = lanMode == m
                             Box(
                                 Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
                                     .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
-                                    .clickable { if (!lanScanning) lanMode = m }.padding(vertical = 7.dp),
+                                    .clickable { if (!lanScanning) lanMode = m }.padding(vertical = ui.pillPadV),
                                 contentAlignment = Alignment.Center
-                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         }
                         Box(
                             Modifier.clip(RoundedCornerShape(99.dp))
                                 .background(if (lanScanning) Color(0xFFE55365) else Color(0xFF38C77A))
-                                .clickable { runLan() }.padding(horizontal = 12.dp, vertical = 7.dp)
+                                .clickable { runLan() }.padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
                         ) {
                             Text(
                                 if (lanScanning) "■ Stop" else "↻ Scan",
                                 color = Color.White,
-                                fontSize = 11.sp,
+                                fontSize = ui.buttonSp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 softWrap = false
@@ -1654,19 +1696,19 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                 Text(
                                     "Auto (/24) or CIDR / range (e.g. 10.0.0.0/24, 192.168.1.1-50)",
                                     color = theme.textSecondary,
-                                    fontSize = 11.sp
+                                    fontSize = ui.bodySp
                                 )
                             },
                             textStyle = LocalTextStyle.current.copy(
                                 color = theme.textPrimary,
-                                fontSize = 12.sp,
+                                fontSize = ui.valueSp,
                                 fontFamily = FontFamily.Monospace
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             listOf(
                                 "Auto" to "",
@@ -1681,12 +1723,12 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                         .clip(RoundedCornerShape(99.dp))
                                         .background(if (active) theme.accent.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f))
                                         .clickable { lanSubnet = valStr }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                                        .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
                                 ) {
                                     Text(
                                         lbl,
                                         color = if (active) theme.accent else theme.textPrimary,
-                                        fontSize = 10.5.sp,
+                                        fontSize = ui.captionSp,
                                         fontWeight = FontWeight.SemiBold,
                                         fontFamily = FontFamily.Monospace,
                                         maxLines = 1,
@@ -2070,7 +2112,25 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                     }
                                 }
                             } else if (!lanScanning) {
-                                Text("Tap Scan to sweep your local /24 subnet.", color = theme.textSecondary, fontSize = 11.sp)
+                                Text("Tap Scan to sweep your local /24 subnet, discover active hosts, resolve hostnames & OUI vendors, and probe common services.", color = theme.textSecondary, fontSize = ui.bodySp)
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    listOf(
+                                        Triple("G", "Gateway", Color(0xFFE55365)),
+                                        Triple("S", "Self", Color(0xFFFAAD42)),
+                                        Triple("W", "Web", Color(0xFF28B5D9)),
+                                        Triple("B", "Bonjour", Color(0xFFB87A3D)),
+                                        Triple("P", "Reachable", Color(0xFF38C77A)),
+                                    ).forEach { (code, name, col) ->
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            LanCapBadge(code, col)
+                                            Text(name, color = theme.textSecondary, fontSize = ui.captionSp, maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
                             }
                         }
                         1 -> {
@@ -2449,38 +2509,44 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
             }
             3 -> {
                 GlassCardBox("NETWORK QUERY TOOLS", if (busy) "Running…" else "On-Demand", theme) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().then(if (!ui.isTablet) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+                        horizontalArrangement = Arrangement.spacedBy(if (ui.isTablet) 8.dp else 5.dp)
+                    ) {
                         listOf(0 to "Ping", 1 to "Route", 2 to "Ports", 3 to "Whois", 4 to "DNS", 5 to "MAC", 6 to "IP Calc").forEach { (k, l) ->
                             val act = toolKind == k
                             Box(
-                                Modifier.clip(RoundedCornerShape(99.dp))
+                                Modifier
+                                    .then(if (ui.isTablet) Modifier.weight(1f) else Modifier)
+                                    .clip(RoundedCornerShape(99.dp))
                                     .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
                                     .clickable {
                                         toolKind = k
                                         if (k == 5 && !toolInput.contains(":")) toolInput = "00:00:5e:00:53:01"
                                         if (k == 6 && !toolInput.contains("/")) toolInput = "198.51.100.10/24"
-                                    }.padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
+                                    }.padding(horizontal = ui.pillPadH, vertical = ui.pillPadV),
+                                contentAlignment = Alignment.Center
+                            ) { Text(l, color = if (act) Color.White else theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = toolInput,
                             onValueChange = { toolInput = it },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
-                            textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                            textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontFamily = FontFamily.Monospace, fontSize = ui.valueSp)
                         )
                         val isStoppable = (toolKind == 0 && pingRunning) || (toolKind == 2 && hostScanningIp != null)
                         Box(
                             Modifier.clip(RoundedCornerShape(99.dp))
                                 .background(if (isStoppable) Color(0xFFE55365) else theme.accent)
-                                .clickable { runTool() }.padding(horizontal = 14.dp, vertical = 10.dp)
+                                .clickable { runTool() }.padding(horizontal = if (ui.isTablet) 24.dp else 14.dp, vertical = if (ui.isTablet) 14.dp else 10.dp)
                         ) {
                             Text(
-                                if (isStoppable) "■ Stop" else if (busy) "…" else "Run",
+                                if (isStoppable) "■ Stop" else if (busy) "…" else "▶ Run",
                                 color = Color.White,
-                                fontSize = 12.sp,
+                                fontSize = ui.buttonSp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 softWrap = false
@@ -2489,28 +2555,28 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                     }
                     // Pro Ping Controls (Protocol, Count/Continuous, Interval, Payload/DF or Port)
                     if (toolKind == 0) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("ICMP", "TCP", "UDP").forEach { pr ->
                                     val act = pingProto == pr
                                     Box(
                                         Modifier.weight(1f).clip(RoundedCornerShape(99.dp))
                                             .background(if (act) theme.accent else Color.White.copy(alpha = 0.08f))
                                             .clickable { if (!pingRunning) pingProto = pr }
-                                            .padding(vertical = 5.dp),
+                                            .padding(vertical = ui.pillPadV),
                                         contentAlignment = Alignment.Center
-                                    ) { Text(pr, color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                    ) { Text(pr, color = if (act) Color.White else theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                                 }
                             }
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 listOf(4 to "4x", 10 to "10x", 20 to "20x", 0 to "∞ Live").forEach { (c, l) ->
                                     val act = pingCount == c
                                     Box(
                                         Modifier.clip(RoundedCornerShape(99.dp))
                                             .background(if (act) Color(0xFF38C77A) else Color.White.copy(alpha = 0.08f))
                                             .clickable { if (!pingRunning) pingCount = c }
-                                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                                    ) { Text(l, color = if (act) Color.White else theme.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                            .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
+                                    ) { Text(l, color = if (act) Color.White else theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                                 }
                                 listOf(200 to "0.2s", 500 to "0.5s", 1000 to "1s").forEach { (ms, l) ->
                                     val act = pingIntervalMs == ms
@@ -2518,11 +2584,11 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                         Modifier.clip(RoundedCornerShape(99.dp))
                                             .background(if (act) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
                                             .clickable { if (!pingRunning) pingIntervalMs = ms }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    ) { Text(l, color = if (act) theme.accent else theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                            .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
+                                    ) { Text(l, color = if (act) theme.accent else theme.textSecondary, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                                 }
                             }
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (pingProto == "ICMP") {
                                     listOf(56 to "56B", 512 to "512B", 1472 to "1472B MTU").forEach { (sz, l) ->
                                         val act = pingPayload == sz
@@ -2530,15 +2596,15 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                             Modifier.clip(RoundedCornerShape(99.dp))
                                                 .background(if (act) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
                                                 .clickable { if (!pingRunning) pingPayload = sz }
-                                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                        ) { Text(l, color = if (act) theme.accent else theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
+                                        ) { Text(l, color = if (act) theme.accent else theme.textSecondary, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                                     }
                                     Box(
                                         Modifier.clip(RoundedCornerShape(99.dp))
                                             .background(if (pingDf) Color(0xFFFAAD42).copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
                                             .clickable { if (!pingRunning) pingDf = !pingDf }
-                                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                                    ) { Text(if (pingDf) "DF: ON" else "DF: OFF", color = if (pingDf) Color(0xFFFAAD42) else theme.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                            .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
+                                    ) { Text(if (pingDf) "DF: ON" else "DF: OFF", color = if (pingDf) Color(0xFFFAAD42) else theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                                 } else {
                                     listOf(443, 80, 53, 22, 8080).forEach { pt ->
                                         val act = pingPort == pt
@@ -2546,9 +2612,29 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                                             Modifier.clip(RoundedCornerShape(99.dp))
                                                 .background(if (act) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
                                                 .clickable { if (!pingRunning) pingPort = pt }
-                                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                                        ) { Text(":$pt", color = if (act) theme.accent else theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                                .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
+                                        ) { Text(":$pt", color = if (act) theme.accent else theme.textSecondary, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                                     }
+                                }
+                            }
+                        }
+                    }
+                    // Quick target presets when idle
+                    if (toolOutJson == null && toolKind in listOf(0, 1, 2, 3, 4)) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Quick Targets:", color = theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold)
+                            listOf("1.1.1.1", "8.8.8.8", "cloudflare.com", "github.com").forEach { target ->
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(99.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .clickable { toolInput = target; runTool() }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(target, color = theme.accent, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -2900,71 +2986,101 @@ fun AndroidNetworkSection(t: MobileTelemetry, theme: GlassTheme) {
                 )
             }
             else -> {
-                GlassCardBox(
-                    "OPEN PORTS · ON-DEMAND",
-                    inspector?.let { "${it.scanMs} ms · $portsSource" } ?: "Idle",
-                    theme
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            inspector?.let { "${it.totalListening} LISTEN · ${it.totalActive} ACTIVE" } ?: "Zero idle polling",
-                            color = theme.textPrimary,
-                            fontSize = 11.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (BuildConfig.IS_POWER_EDITION) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(Color(0xFFFAAD42).copy(alpha = 0.22f))
-                                    .clickable { runInspect(elevated = true) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text("⚡ Escalate", color = Color(0xFFFAAD42), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(theme.accent)
-                                .clickable { runInspect(elevated = false) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                BentoRow(
+                    leftWeight = 1.1f,
+                    rightWeight = 0.9f,
+                    left = {
+                        GlassCardBox(
+                            "OPEN PORTS · ON-DEMAND",
+                            inspector?.let { "${it.scanMs} ms · $portsSource" } ?: "Idle",
+                            theme
                         ) {
-                            Text(if (busy) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
-                    }
-                    portsEscMsg?.let { msg ->
-                        Text(msg, color = Color(0xFFFAAD42), fontSize = 10.sp)
-                    }
-                    SankeyDiagramCanvas(
-                        flows = inspector?.portFlows ?: emptyList(),
-                        theme = theme,
-                        emptyMsg = if (inspector != null) {
-                            if (BuildConfig.IS_POWER_EDITION) {
-                                "Android SELinux restricts /proc/net/tcp. Tap ⚡ Escalate (Shizuku or Root) to view all device ports."
-                            } else {
-                                "Android SELinux restricts /proc/net/tcp for non-root apps (0 app sockets open)."
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    inspector?.let { "${it.totalListening} LISTEN · ${it.totalActive} ACTIVE" } ?: "Zero idle polling",
+                                    color = theme.textPrimary,
+                                    fontSize = ui.bodySp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (BuildConfig.IS_POWER_EDITION) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(Color(0xFFFAAD42).copy(alpha = 0.22f))
+                                            .clickable { runInspect(elevated = true) }
+                                            .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
+                                    ) {
+                                        Text("⚡ Escalate", color = Color(0xFFFAAD42), fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(theme.accent)
+                                        .clickable { runInspect(elevated = false) }
+                                        .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
+                                ) {
+                                    Text(if (busy) "Scanning…" else "↻ Scan", color = Color.White, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
                             }
-                        } else {
-                            "Tap Scan to map open sockets & processes."
+                            portsEscMsg?.let { msg ->
+                                Text(msg, color = Color(0xFFFAAD42), fontSize = ui.captionSp)
+                            }
+                            SankeyDiagramCanvas(
+                                flows = inspector?.portFlows ?: emptyList(),
+                                theme = theme,
+                                emptyMsg = if (inspector != null) {
+                                    if (BuildConfig.IS_POWER_EDITION) {
+                                        "Android SELinux restricts /proc/net/tcp. Tap ⚡ Escalate (Shizuku or Root) to view all device ports."
+                                    } else {
+                                        "Android SELinux restricts /proc/net/tcp for non-root apps (0 app sockets open)."
+                                    }
+                                } else {
+                                    "Tap Scan to map open sockets & processes."
+                                }
+                            )
                         }
-                    )
-                    inspector?.ports?.take(16)?.forEach { p ->
-                        InfoRow(":${p.port} ${p.protocol} · ${p.process}", p.state, theme)
+                    },
+                    right = {
+                        GlassCardBox(
+                            "SOCKET TABLE",
+                            "${inspector?.ports?.size ?: 0} entries",
+                            theme
+                        ) {
+                            val list = inspector?.ports ?: emptyList()
+                            if (list.isEmpty()) {
+                                InfoRow("Inspection Scope", portsSource, theme)
+                                InfoRow("Listening Ports", "${inspector?.totalListening ?: 0}", theme)
+                                InfoRow("Active Connections", "${inspector?.totalActive ?: 0}", theme)
+                                Text(
+                                    if (BuildConfig.IS_POWER_EDITION)
+                                        "Tap ⚡ Escalate via Shizuku or Root to inspect device-wide listening & established sockets."
+                                    else
+                                        "Google Play Store Edition runs cleanly inside the Android sandbox and inspects only app-visible sockets.",
+                                    color = theme.textSecondary,
+                                    fontSize = ui.bodySp
+                                )
+                            } else {
+                                list.take(20).forEach { p ->
+                                    InfoRow(":${p.port} ${p.protocol} · ${p.process}", p.state, theme)
+                                }
+                            }
+                        }
                     }
-                }
+                )
             }
         }
     }
 }
 
 @Composable
-fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
-    var subTab by remember { mutableIntStateOf(0) }
+fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme, initialSubTab: Int = 0) {
+    val ui = rememberUiTokens()
+    var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab.coerceIn(0, 3)) }
     var breakdown by remember { mutableStateOf<StorageBreakdownData?>(null) }
     var spaceMap by remember { mutableStateOf<SpaceMapData?>(null) }
     var selectedTile by remember { mutableStateOf<TreemapTile?>(null) }
@@ -3044,420 +3160,505 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LaunchedEffect(initialSubTab) {
+        if (initialSubTab == 1 && spaceMap == null) scanSpace()
+        if (initialSubTab == 2 && inspector == null) scanLocks()
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(ui.sectionGap)) {
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Modifier
+                .fillMaxWidth()
+                .then(if (!ui.isTablet) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+            horizontalArrangement = Arrangement.spacedBy(if (ui.isTablet) 10.dp else 6.dp)
         ) {
             listOf(0 to "Overview", 1 to "Space Map", 2 to "File Locks", 3 to "Speed Test").forEach { (idx, lbl) ->
                 val active = subTab == idx
                 Box(
                     modifier = Modifier
+                        .then(if (ui.isTablet) Modifier.weight(1f) else Modifier)
                         .clip(RoundedCornerShape(99.dp))
                         .background(if (active) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
+                        .border(1.dp, if (active) theme.accent else theme.border.copy(alpha = 0.35f), RoundedCornerShape(99.dp))
                         .clickable {
                             subTab = idx
                             if (idx == 1 && spaceMap == null) scanSpace()
                             if (idx == 2 && inspector == null) scanLocks()
                         }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
         }
 
         when (subTab) {
             0 -> {
-                StorageGlassCard(t, theme)
-                breakdown?.let { br ->
-                    StorageBreakdownCard(br, theme) {
-                        subTab = 1
-                        if (spaceMap == null) scanSpace()
+                BentoRow(
+                    leftWeight = 1f,
+                    rightWeight = 1f,
+                    left = {
+                        StorageGlassCard(t, theme)
+                        GlassCardBox("STORAGE HEALTH", "${BuildConfig.EDITION_NAME} Ed.", theme) {
+                            InfoRow("Filesystem", "UFS / F2FS Encrypted", theme)
+                            InfoRow("Status", "Healthy", theme)
+                            InfoRow("Mode", if (BuildConfig.IS_POWER_EDITION) "Power (Direct / Sideload)" else "Store (Google Play)", theme)
+                            InfoRow("Free Capacity", fmtBytesPublic(t.storageFreeBytes), theme)
+                        }
+                    },
+                    right = {
+                        val br = breakdown
+                        if (br != null) {
+                            StorageBreakdownCard(br, theme) {
+                                subTab = 1
+                                if (spaceMap == null) scanSpace()
+                            }
+                        } else {
+                            GlassCardBox("STORAGE BREAKDOWN", "Analyzing…", theme) {
+                                Text("Computing storage category breakdown…", color = theme.textSecondary, fontSize = ui.bodySp)
+                            }
+                        }
                     }
-                }
-                GlassCardBox("STORAGE HEALTH", "${BuildConfig.EDITION_NAME} Ed.", theme) {
-                    InfoRow("Filesystem", "UFS / F2FS Encrypted", theme)
-                    InfoRow("Status", "Healthy", theme)
-                    InfoRow("Mode", if (BuildConfig.IS_POWER_EDITION) "Power (Direct / Sideload)" else "Store (Google Play)", theme)
-                }
+                )
             }
             1 -> {
-                GlassCardBox(
-                    "SPACE MAP · ON-DEMAND",
-                    spaceMap?.let { "${it.scanMs} ms · 0% idle" } ?: "Idle",
-                    theme
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (navStack.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(Color.White.copy(alpha = 0.12f))
-                                    .clickable {
-                                        val prev = navStack.last()
-                                        navStack = navStack.dropLast(1)
-                                        scanSpace(prev, false)
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text("↑ Up", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Text(
-                            spaceMap?.let { "${fmtBytesPublic(it.totalBytes)} · ${it.totalFiles} files" } ?: "Tap Scan",
-                            color = theme.textPrimary,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(theme.accent)
-                                .clickable { scanSpace(spaceMap?.rootPath ?: "", false) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                BentoRow(
+                    leftWeight = 1.25f,
+                    rightWeight = 0.75f,
+                    left = {
+                        GlassCardBox(
+                            "SPACE MAP · ON-DEMAND",
+                            spaceMap?.let { "${it.scanMs} ms · 0% idle" } ?: "Idle",
+                            theme
                         ) {
-                            Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
-                    }
-
-                    // Root selector & Power Edition All Files Access elevation pill
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (BuildConfig.IS_POWER_EDITION && !hasAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(Color(0xFFFAAD42).copy(alpha = 0.22f))
-                                    .clickable {
-                                        runCatching {
-                                            val intent = Intent(
-                                                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                                Uri.parse("package:${ctx.packageName}")
-                                            )
-                                            ctx.startActivity(intent)
-                                        }.onFailure {
-                                            runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
-                                        }
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text("Unlock Full /sdcard →", color = Color(0xFFFAAD42), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                            }
-                        }
-                        if (hasAllFiles) {
-                            val act = spaceMap?.rootPath?.startsWith("/storage/emulated/0") == true
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(if (act) theme.accent else Color.White.copy(alpha = 0.10f))
-                                    .clickable { scanSpace("/storage/emulated/0", false) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) { Text("Internal", color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                        }
-                        listOf("/system" to "System", "/product" to "Product", ctx.dataDir.absolutePath to "App Data").forEach { (path, lbl) ->
-                            val act = spaceMap?.rootPath == path
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(if (act) theme.accent else Color.White.copy(alpha = 0.10f))
-                                    .clickable { scanSpace(path, false) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) { Text(lbl, color = if (act) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                        }
-                    }
-
-                    var copiedToast by remember { mutableStateOf<String?>(null) }
-                    fun copyPath(p: String) {
-                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("path", p))
-                        copiedToast = "Copied"
-                    }
-                    fun openContainingFolderInFiles(path: String, isDir: Boolean) {
-                        val dirPath = if (isDir) path else (File(path).parent ?: path)
-                        val extRoot = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
-                        val rel = when {
-                            dirPath == extRoot || dirPath == "/storage/emulated/0" -> ""
-                            dirPath.startsWith("$extRoot/") -> dirPath.removePrefix("$extRoot/")
-                            dirPath.startsWith("/storage/emulated/0/") -> dirPath.removePrefix("/storage/emulated/0/")
-                            else -> null
-                        }
-                        if (rel != null) {
-                            val docId = "primary:$rel"
-                            val docUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
-                            val opened = runCatching {
-                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                ctx.startActivity(intent)
-                                true
-                            }.getOrDefault(false)
-                            if (opened) return
-
-                            val openedTree = runCatching {
-                                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                        putExtra(DocumentsContract.EXTRA_INITIAL_URI, docUri)
-                                    }
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                ctx.startActivity(intent)
-                                true
-                            }.getOrDefault(false)
-                            if (openedTree) return
-                        }
-                        // Fallback for system/sandboxed dirs: open DocumentsUI or copy path
-                        val fallbackOk = runCatching {
-                            val docUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:")
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            ctx.startActivity(intent)
-                            true
-                        }.getOrDefault(false)
-                        if (!fallbackOk) copyPath(dirPath)
-                    }
-
-                    spaceMap?.rootPath?.takeIf { it.isNotBlank() }?.let { rp ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                rp,
-                                color = theme.textSecondary,
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(Color(0xFF42DB8F).copy(alpha = 0.22f))
-                                    .clickable { openContainingFolderInFiles(rp, true) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text("Open Files", color = Color(0xFF42DB8F), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .clickable { copyPath(rp) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(copiedToast ?: "Copy", color = theme.textPrimary, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                            }
-                        }
-                    }
-
-                    // Selected Tile Inspector Banner ABOVE the treemap
-                    selectedTile?.let { sel ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = if (theme.isLight) 0.45f else 0.10f))
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(sel.name, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-                            Text(
-                                "${fmtBytesPublic(sel.bytes)} · ${"%.1f".format(sel.pct)}% · ${sel.category}",
-                                color = theme.accent,
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                            Text(
-                                sel.path,
-                                color = theme.textSecondary,
-                                fontSize = 9.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (sel.isDir) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (navStack.isNotEmpty()) {
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(99.dp))
-                                            .background(theme.accent)
-                                            .clickable { scanSpace(sel.path, true) }
+                                            .background(Color.White.copy(alpha = 0.12f))
+                                            .clickable {
+                                                val prev = navStack.last()
+                                                navStack = navStack.dropLast(1)
+                                                scanSpace(prev, false)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                                    ) {
+                                        Text("↑ Up", color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Text(
+                                    spaceMap?.let { "${fmtBytesPublic(it.totalBytes)} · ${it.totalFiles} files" } ?: "Tap Scan",
+                                    color = theme.textPrimary,
+                                    fontSize = ui.bodySp,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(theme.accent)
+                                        .clickable { scanSpace(spaceMap?.rootPath ?: "", false) }
+                                        .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
+                                ) {
+                                    Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                            }
+
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (BuildConfig.IS_POWER_EDITION && !hasAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(Color(0xFFFAAD42).copy(alpha = 0.22f))
+                                            .clickable {
+                                                runCatching {
+                                                    val intent = Intent(
+                                                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                        Uri.parse("package:${ctx.packageName}")
+                                                    )
+                                                    ctx.startActivity(intent)
+                                                }.onFailure {
+                                                    runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("Unlock Full /sdcard →", color = Color(0xFFFAAD42), fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    }
+                                }
+                                if (hasAllFiles) {
+                                    val act = spaceMap?.rootPath?.startsWith("/storage/emulated/0") == true
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(if (act) theme.accent else Color.White.copy(alpha = 0.10f))
+                                            .clickable { scanSpace("/storage/emulated/0", false) }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) { Text("Internal", color = if (act) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                }
+                                listOf("/system" to "System", "/product" to "Product", ctx.dataDir.absolutePath to "App Data").forEach { (path, lbl) ->
+                                    val act = spaceMap?.rootPath == path
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(if (act) theme.accent else Color.White.copy(alpha = 0.10f))
+                                            .clickable { scanSpace(path, false) }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) { Text(lbl, color = if (act) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                                }
+                            }
+
+                            var copiedToast by remember { mutableStateOf<String?>(null) }
+                            fun copyPath(p: String) {
+                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("path", p))
+                                copiedToast = "Copied"
+                            }
+                            fun openContainingFolderInFiles(path: String, isDir: Boolean) {
+                                val dirPath = if (isDir) path else (File(path).parent ?: path)
+                                val extRoot = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
+                                val rel = when {
+                                    dirPath == extRoot || dirPath == "/storage/emulated/0" -> ""
+                                    dirPath.startsWith("$extRoot/") -> dirPath.removePrefix("$extRoot/")
+                                    dirPath.startsWith("/storage/emulated/0/") -> dirPath.removePrefix("/storage/emulated/0/")
+                                    else -> null
+                                }
+                                if (rel != null) {
+                                    val docId = "primary:$rel"
+                                    val docUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
+                                    val opened = runCatching {
+                                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        ctx.startActivity(intent)
+                                        true
+                                    }.getOrDefault(false)
+                                    if (opened) return
+
+                                    val openedTree = runCatching {
+                                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                                putExtra(DocumentsContract.EXTRA_INITIAL_URI, docUri)
+                                            }
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        ctx.startActivity(intent)
+                                        true
+                                    }.getOrDefault(false)
+                                    if (openedTree) return
+                                }
+                                val fallbackOk = runCatching {
+                                    val docUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:")
+                                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    ctx.startActivity(intent)
+                                    true
+                                }.getOrDefault(false)
+                                if (!fallbackOk) copyPath(dirPath)
+                            }
+
+                            spaceMap?.rootPath?.takeIf { it.isNotBlank() }?.let { rp ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        rp,
+                                        color = theme.textSecondary,
+                                        fontSize = ui.captionSp,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(Color(0xFF42DB8F).copy(alpha = 0.22f))
+                                            .clickable { openContainingFolderInFiles(rp, true) }
                                             .padding(horizontal = 10.dp, vertical = 5.dp)
                                     ) {
-                                        Text("▸ Drill In", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                        Text("Open Files", color = Color(0xFF42DB8F), fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(Color.White.copy(alpha = 0.10f))
+                                            .clickable { copyPath(rp) }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(copiedToast ?: "Copy", color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                     }
                                 }
-                                Box(
+                            }
+
+                            selectedTile?.let { sel ->
+                                Column(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(99.dp))
-                                        .background(Color(0xFF42DB8F).copy(alpha = 0.24f))
-                                        .clickable { openContainingFolderInFiles(sel.path, sel.isDir) }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = if (theme.isLight) 0.45f else 0.10f))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text("Open Files", color = Color(0xFF42DB8F), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    Text(sel.name, color = theme.textPrimary, fontSize = ui.bodySp, fontWeight = FontWeight.Bold, maxLines = 2)
+                                    Text(
+                                        "${fmtBytesPublic(sel.bytes)} · ${"%.1f".format(sel.pct)}% · ${sel.category}",
+                                        color = theme.accent,
+                                        fontSize = ui.captionSp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                    Text(
+                                        sel.path,
+                                        color = theme.textSecondary,
+                                        fontSize = ui.captionSp,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (sel.isDir) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(99.dp))
+                                                    .background(theme.accent)
+                                                    .clickable { scanSpace(sel.path, true) }
+                                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text("▸ Drill In", color = Color.White, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .background(Color(0xFF42DB8F).copy(alpha = 0.24f))
+                                                .clickable { openContainingFolderInFiles(sel.path, sel.isDir) }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Open Files", color = Color(0xFF42DB8F), fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .background(Color.White.copy(alpha = 0.12f))
+                                                .clickable { copyPath(sel.path) }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Copy Path", color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                        }
+                                    }
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(99.dp))
-                                        .background(Color.White.copy(alpha = 0.12f))
-                                        .clickable { copyPath(sel.path) }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                ) {
-                                    Text("Copy Path", color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+
+                            val tiles = spaceMap?.rects ?: emptyList()
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(if (ui.isTablet) 360.dp else 230.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.Black.copy(alpha = if (theme.isLight) 0.08f else 0.34f))
+                                    .pointerInput(tiles) {
+                                        detectTapGestures { pos ->
+                                            val nx = pos.x / max(1f, size.width.toFloat())
+                                            val ny = pos.y / max(1f, size.height.toFloat())
+                                            val hit = tiles.firstOrNull {
+                                                nx >= it.x && nx <= it.x + it.w && ny >= it.y && ny <= it.y + it.h
+                                            }
+                                            if (hit != null && selectedTile?.path == hit.path) {
+                                                openContainingFolderInFiles(hit.path, hit.isDir)
+                                            } else {
+                                                selectedTile = hit
+                                            }
+                                        }
+                                    }
+                            ) {
+                                tiles.forEach { r ->
+                                    val rx = (r.x * size.width).toFloat() + 2f
+                                    val ry = (r.y * size.height).toFloat() + 2f
+                                    val rw = max(3f, (r.w * size.width).toFloat() - 4f)
+                                    val rh = max(3f, (r.h * size.height).toFloat() - 4f)
+                                    val base = catColor(r.category)
+                                    val isSel = selectedTile?.path == r.path && selectedTile?.bytes == r.bytes
+                                    drawRoundRect(
+                                        brush = Brush.linearGradient(
+                                            listOf(base.copy(alpha = if (isSel) 0.98f else 0.84f), base.copy(alpha = 0.50f)),
+                                            start = Offset(rx, ry),
+                                            end = Offset(rx + rw, ry + rh)
+                                        ),
+                                        topLeft = Offset(rx, ry),
+                                        size = Size(rw, rh),
+                                        cornerRadius = CornerRadius(6f, 6f)
+                                    )
+                                    drawRoundRect(
+                                        color = if (isSel) Color.White else Color.White.copy(alpha = 0.25f),
+                                        topLeft = Offset(rx, ry),
+                                        size = Size(rw, rh),
+                                        cornerRadius = CornerRadius(6f, 6f),
+                                        style = Stroke(if (isSel) 3f else 1f)
+                                    )
+                                    if (rw >= 135f && rh >= 58f) {
+                                        val nc = drawContext.canvas.nativeCanvas
+                                        val titlePaint = android.graphics.Paint().apply {
+                                            color = android.graphics.Color.WHITE
+                                            textSize = if (rw >= 220f) 28f else 22f
+                                            isAntiAlias = true
+                                            typeface = android.graphics.Typeface.DEFAULT_BOLD
+                                        }
+                                        val subPaint = android.graphics.Paint().apply {
+                                            color = android.graphics.Color.argb(215, 240, 246, 255)
+                                            textSize = if (rw >= 220f) 22f else 18f
+                                            isAntiAlias = true
+                                            typeface = android.graphics.Typeface.MONOSPACE
+                                        }
+                                        val maxChars = max(4, ((rw - 24f) / (titlePaint.textSize * 0.6f)).toInt())
+                                        val labelTxt = if (r.name.length > maxChars) r.name.take(maxChars - 1) + "…" else r.name
+                                        nc.drawText(labelTxt, rx + 14f, ry + titlePaint.textSize + 10f, titlePaint)
+                                        if (rh >= 86f) {
+                                            nc.drawText(fmtBytesPublic(r.bytes), rx + 14f, ry + titlePaint.textSize + subPaint.textSize + 18f, subPaint)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    right = {
+                        GlassCardBox(
+                            "LARGEST ITEMS",
+                            spaceMap?.let { "${it.largest.size} entries" } ?: "Tap Scan",
+                            theme
+                        ) {
+                            val largest = spaceMap?.largest ?: emptyList()
+                            if (largest.isEmpty()) {
+                                Text("Tap Scan to inspect the largest folders and files on this volume.", color = theme.textSecondary, fontSize = ui.bodySp)
+                            } else {
+                                largest.take(12).forEach { it ->
+                                    InfoRow("${if (it.isDir) "▸ " else ""}${it.name}", fmtBytesPublic(it.bytes), theme)
                                 }
                             }
                         }
                     }
-
-                    val tiles = spaceMap?.rects ?: emptyList()
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(230.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.Black.copy(alpha = if (theme.isLight) 0.08f else 0.34f))
-                            .pointerInput(tiles) {
-                                detectTapGestures { pos ->
-                                    val nx = pos.x / max(1f, size.width.toFloat())
-                                    val ny = pos.y / max(1f, size.height.toFloat())
-                                    val hit = tiles.firstOrNull {
-                                        nx >= it.x && nx <= it.x + it.w && ny >= it.y && ny <= it.y + it.h
-                                    }
-                                    if (hit != null && selectedTile?.path == hit.path) {
-                                        openContainingFolderInFiles(hit.path, hit.isDir)
-                                    } else {
-                                        selectedTile = hit
-                                    }
-                                }
-                            }
-                    ) {
-                        tiles.forEach { r ->
-                            val rx = (r.x * size.width).toFloat() + 2f
-                            val ry = (r.y * size.height).toFloat() + 2f
-                            val rw = max(3f, (r.w * size.width).toFloat() - 4f)
-                            val rh = max(3f, (r.h * size.height).toFloat() - 4f)
-                            val base = catColor(r.category)
-                            val isSel = selectedTile?.path == r.path && selectedTile?.bytes == r.bytes
-                            drawRoundRect(
-                                brush = Brush.linearGradient(
-                                    listOf(base.copy(alpha = if (isSel) 0.98f else 0.84f), base.copy(alpha = 0.50f)),
-                                    start = Offset(rx, ry),
-                                    end = Offset(rx + rw, ry + rh)
-                                ),
-                                topLeft = Offset(rx, ry),
-                                size = Size(rw, rh),
-                                cornerRadius = CornerRadius(6f, 6f)
-                            )
-                            drawRoundRect(
-                                color = if (isSel) Color.White else Color.White.copy(alpha = 0.25f),
-                                topLeft = Offset(rx, ry),
-                                size = Size(rw, rh),
-                                cornerRadius = CornerRadius(6f, 6f),
-                                style = Stroke(if (isSel) 3f else 1f)
-                            )
-                        }
-                    }
-
-                    spaceMap?.largest?.take(8)?.forEach { it ->
-                        InfoRow("${if (it.isDir) "▸ " else ""}${it.name}", fmtBytesPublic(it.bytes), theme)
-                    }
-                }
+                )
             }
             2 -> {
-                GlassCardBox(
-                    "FILE LOCKS · ON-DEMAND",
-                    inspector?.let { "${it.scanMs} ms · $locksSource" } ?: "Idle",
-                    theme
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            inspector?.let { "${it.totalLocked} LOCKS · ${it.totalOpenWrite} FDS" } ?: "Zero idle polling",
-                            color = theme.textPrimary,
-                            fontSize = 11.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (BuildConfig.IS_POWER_EDITION) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(Color(0xFFFAAD42).copy(alpha = 0.22f))
-                                    .clickable { scanLocks(elevated = true) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text("⚡ Escalate", color = Color(0xFFFAAD42), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(theme.accent)
-                                .clickable { scanLocks(elevated = false) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                BentoRow(
+                    leftWeight = 1.1f,
+                    rightWeight = 0.9f,
+                    left = {
+                        GlassCardBox(
+                            "FILE LOCKS · ON-DEMAND",
+                            inspector?.let { "${it.scanMs} ms · $locksSource" } ?: "Idle",
+                            theme
                         ) {
-                            Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
-                    }
-                    if (BuildConfig.IS_POWER_EDITION && PowerPrivilegeBridge.activeBackend() == EscalationBackend.NONE) {
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (!hasAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    inspector?.let { "${it.totalLocked} LOCKS · ${it.totalOpenWrite} FDS" } ?: "Zero idle polling",
+                                    color = theme.textPrimary,
+                                    fontSize = ui.bodySp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (BuildConfig.IS_POWER_EDITION) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(Color(0xFFFAAD42).copy(alpha = 0.22f))
+                                            .clickable { scanLocks(elevated = true) }
+                                            .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
+                                    ) {
+                                        Text("⚡ Escalate", color = Color(0xFFFAAD42), fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(99.dp))
-                                        .background(Color(0xFFFAAD42).copy(alpha = 0.16f))
-                                        .clickable { AndroidPowerTelemetry.openAllFilesSettings(ctx) }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        .background(theme.accent)
+                                        .clickable { scanLocks(elevated = false) }
+                                        .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
                                 ) {
-                                    Text("Unlock /sdcard Locks →", color = Color(0xFFFAAD42), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    Text(if (scanning) "Scanning…" else "↻ Scan", color = Color.White, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(theme.accent.copy(alpha = 0.16f))
-                                    .clickable { PowerPrivilegeBridge.openShizukuPage(ctx) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
+                            if (BuildConfig.IS_POWER_EDITION && PowerPrivilegeBridge.activeBackend() == EscalationBackend.NONE) {
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (!hasAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .background(Color(0xFFFAAD42).copy(alpha = 0.16f))
+                                                .clickable { AndroidPowerTelemetry.openAllFilesSettings(ctx) }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Unlock /sdcard Locks →", color = Color(0xFFFAAD42), fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(theme.accent.copy(alpha = 0.16f))
+                                            .clickable { PowerPrivilegeBridge.openShizukuPage(ctx) }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            if (PowerPrivilegeBridge.isShizukuRunning()) "Authorize Shizuku →" else "Setup Shizuku (No Root) →",
+                                            color = theme.accent,
+                                            fontSize = ui.captionSp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                            locksEscMsg?.let { msg ->
+                                Text(msg, color = Color(0xFFFAAD42), fontSize = ui.captionSp)
+                            }
+                            SankeyDiagramCanvas(
+                                flows = inspector?.fileFlows ?: emptyList(),
+                                theme = theme,
+                                emptyMsg = "Tap Scan to map locked & open files visible in this scope."
+                            )
+                        }
+                    },
+                    right = {
+                        GlassCardBox(
+                            "OPEN & LOCKED DESCRIPTORS",
+                            "${inspector?.files?.size ?: 0} files",
+                            theme
+                        ) {
+                            val flist = inspector?.files ?: emptyList()
+                            if (flist.isEmpty()) {
+                                InfoRow("Inspection Scope", locksSource, theme)
+                                InfoRow("Active Locks", "${inspector?.totalLocked ?: 0}", theme)
+                                InfoRow("Open Write FDs", "${inspector?.totalOpenWrite ?: 0}", theme)
                                 Text(
-                                    if (PowerPrivilegeBridge.isShizukuRunning()) "Authorize Shizuku →" else "Setup Shizuku (No Root) →",
-                                    color = theme.accent,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    "On-demand inspection uses zero background polling.",
+                                    color = theme.textSecondary,
+                                    fontSize = ui.bodySp
                                 )
+                            } else {
+                                flist.take(18).forEach { f ->
+                                    InfoRow("${f.process} · ${f.shortName}", if (f.isLocked) "LOCK" else f.access, theme)
+                                }
                             }
                         }
                     }
-                    locksEscMsg?.let { msg ->
-                        Text(msg, color = Color(0xFFFAAD42), fontSize = 10.sp)
-                    }
-                    SankeyDiagramCanvas(
-                        flows = inspector?.fileFlows ?: emptyList(),
-                        theme = theme,
-                        emptyMsg = "Tap Scan (or ⚡ Escalate for Root/Shizuku) to map locked & open files."
-                    )
-                    inspector?.files?.take(16)?.forEach { f ->
-                        InfoRow("${f.process} · ${f.shortName}", if (f.isLocked) "LOCK" else f.access, theme)
-                    }
-                }
+                )
             }
             3 -> {
                 AndroidDiskSpeedTestSection(theme)
@@ -3468,6 +3669,7 @@ fun AndroidStorageSection(t: MobileTelemetry, theme: GlassTheme) {
 
 @Composable
 fun FirstFiveMinutesTriageCard(theme: GlassTheme) {
+    val ui = rememberUiTokens()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var report by remember { mutableStateOf<JSONObject?>(null) }
@@ -3484,13 +3686,13 @@ fun FirstFiveMinutesTriageCard(theme: GlassTheme) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     report?.optString("primary_bottleneck", "Netflix 10-Step USE Triage") ?: "Netflix 10-Step USE Triage",
                     color = theme.textPrimary,
-                    fontSize = 13.sp,
+                    fontSize = if (ui.isTablet) 18.sp else 13.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -3499,7 +3701,7 @@ fun FirstFiveMinutesTriageCard(theme: GlassTheme) {
                     report?.optString("summary", "")?.takeIf { it.isNotBlank() }
                         ?: "Runs uptime, dmesg, vmstat, mpstat, pidstat, iostat, free, sar & top cleanly on demand.",
                     color = theme.textSecondary,
-                    fontSize = 11.sp,
+                    fontSize = ui.bodySp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -3517,12 +3719,12 @@ fun FirstFiveMinutesTriageCard(theme: GlassTheme) {
                             running = false
                         }
                     }
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
             ) {
                 Text(
                     if (running) "Running…" else if (report == null) "▶ Run 60s" else "↻ Re-run",
                     color = Color.White,
-                    fontSize = 11.sp,
+                    fontSize = ui.buttonSp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false
@@ -3531,7 +3733,46 @@ fun FirstFiveMinutesTriageCard(theme: GlassTheme) {
         }
 
         val checks = report?.optJSONArray("checks")
-        if (checks != null) {
+        if (checks == null) {
+            val previewSteps = listOf(
+                "1. uptime" to "Load averages & saturation",
+                "2. dmesg" to "Kernel & thermal events",
+                "3. vmstat" to "Run queue & context switches",
+                "4. mpstat" to "Per-core CPU imbalance",
+                "5. pidstat" to "Top CPU-burning tasks",
+                "6. iostat" to "Storage queue & latency",
+                "7. free -m" to "RAM, buffers & ZRAM swap",
+                "8. sar -n DEV" to "Interface throughput & drops",
+                "9. sar -n TCP" to "TCP sockets & retransmits",
+                "10. top" to "Combined bottleneck verdict",
+            )
+            Spacer(Modifier.height(4.dp))
+            val cols = if (ui.isTablet) 2 else 1
+            previewSteps.chunked(cols).forEach { rowPair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rowPair.forEach { (cmdName, desc) ->
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.05f))
+                                .padding(horizontal = 12.dp, vertical = if (ui.isTablet) 10.dp else 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                Modifier.clip(RoundedCornerShape(6.dp)).background(theme.accent.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) { Text("READY", color = theme.accent, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+                            Column(Modifier.weight(1f)) {
+                                Text(cmdName, color = theme.textPrimary, fontSize = ui.bodySp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1)
+                                Text(desc, color = theme.textSecondary, fontSize = ui.captionSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (rowPair.size == 1 && cols == 2) Spacer(Modifier.weight(1f))
+                }
+            }
+        } else {
             Spacer(Modifier.height(6.dp))
             for (i in 0 until checks.length()) {
                 val chk = checks.optJSONObject(i) ?: continue
@@ -3552,26 +3793,26 @@ fun FirstFiveMinutesTriageCard(theme: GlassTheme) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 3.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(Color.White.copy(alpha = if (isOpen) 0.09f else 0.04f))
                         .clickable { expandedStep = if (isOpen) -1 else step }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .padding(horizontal = 12.dp, vertical = if (ui.isTablet) 10.dp else 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(badgeCol.copy(alpha = 0.2f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
-                            Text(status, color = badgeCol, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                            Text(status, color = badgeCol, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text("$step. $cmd", color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1)
-                            Text(headline, color = theme.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("$step. $cmd", color = theme.textPrimary, fontSize = ui.bodySp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1)
+                            Text(headline, color = theme.textSecondary, fontSize = ui.captionSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Text(if (isOpen) "▲" else "▼", color = theme.textSecondary, fontSize = 10.sp)
+                        Text(if (isOpen) "▲" else "▼", color = theme.textSecondary, fontSize = ui.captionSp)
                     }
                     if (isOpen) {
                         val mets = chk.optJSONArray("metrics")
@@ -3582,10 +3823,10 @@ fun FirstFiveMinutesTriageCard(theme: GlassTheme) {
                             }
                         }
                         if (insight.isNotBlank()) {
-                            Text(insight, color = theme.accent, fontSize = 11.sp)
+                            Text(insight, color = theme.accent, fontSize = ui.bodySp)
                         }
                         if (scopeNote != null) {
-                            Text("Scope: $scopeNote", color = theme.textSecondary, fontSize = 10.sp)
+                            Text("Scope: $scopeNote", color = theme.textSecondary, fontSize = ui.captionSp)
                         }
                     }
                 }
@@ -3596,6 +3837,7 @@ fun FirstFiveMinutesTriageCard(theme: GlassTheme) {
 
 @Composable
 fun AndroidDiskSpeedTestSection(theme: GlassTheme) {
+    val ui = rememberUiTokens()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val volumes = remember { AndroidPowerTelemetry.listWritableBenchVolumes(ctx) }
@@ -3613,146 +3855,146 @@ fun AndroidDiskSpeedTestSection(theme: GlassTheme) {
     val liveRead = if (running) (progress?.optDouble("current_read_mb_s", 0.0) ?: 0.0) else (result?.optDouble("read_mb_s", 0.0) ?: 0.0)
     val maxGauge = if (mode == "random") 400.0 else 3000.0
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        GlassCardBox(
-            "DISK SPEED TEST · STORAGE BENCHMARK",
-            if (running) "${progress?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${progress?.optString("phase", "")}" else (result?.optString("grade")?.let { "Grade $it" } ?: "Ready"),
-            theme
-        ) {
-            // Volume selector
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                volumes.forEachIndexed { idx, (lbl, _) ->
-                    val active = volIdx == idx
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
-                            .clickable { volIdx = idx }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+    BentoRow(
+        leftWeight = 0.95f,
+        rightWeight = 1.05f,
+        left = {
+            GlassCardBox(
+                "DISK SPEED TEST · STORAGE BENCHMARK",
+                if (running) "${progress?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${progress?.optString("phase", "")}" else (result?.optString("grade")?.let { "Grade $it" } ?: "Ready"),
+                theme
+            ) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    volumes.forEachIndexed { idx, (lbl, _) ->
+                        val active = volIdx == idx
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
+                                .clickable { volIdx = idx }
+                                .padding(horizontal = ui.pillPadH, vertical = ui.pillPadV)
+                        ) {
+                            Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
-            }
-            Spacer(Modifier.height(6.dp))
-            // Mode selector
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("sequential" to "Seq 1MB", "random" to "Rand 4K", "mixed" to "Mixed 70/30").forEach { (mk, ml) ->
-                    val active = mode == mk
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
-                            .clickable { mode = mk }
-                            .padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(ml, color = if (active) Color.White else theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("sequential" to "Seq 1MB", "random" to "Rand 4K", "mixed" to "Mixed 70/30").forEach { (mk, ml) ->
+                        val active = mode == mk
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
+                                .clickable { mode = mk }
+                                .padding(vertical = ui.pillPadV),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(ml, color = if (active) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
-            }
-            Spacer(Modifier.height(6.dp))
-            // Size + Direct I/O selector
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(64, 128, 256, 512).forEach { sz ->
-                    val active = sizeMb == sz
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(64, 128, 256, 512).forEach { sz ->
+                        val active = sizeMb == sz
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (active) theme.accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.07f))
+                                .clickable { sizeMb = sz }
+                                .padding(vertical = ui.pillPadV),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("${sz}M", color = if (active) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        }
+                    }
                     Box(
                         modifier = Modifier
-                            .weight(1f)
                             .clip(RoundedCornerShape(99.dp))
-                            .background(if (active) theme.accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.07f))
-                            .clickable { sizeMb = sz }
-                            .padding(vertical = 6.dp),
-                        contentAlignment = Alignment.Center
+                            .background(if (directIo) readCol.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
+                            .clickable { directIo = !directIo }
+                            .padding(horizontal = 12.dp, vertical = ui.pillPadV)
                     ) {
-                        Text("${sz}M", color = if (active) Color.White else theme.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Text(if (directIo) "Sync ✓" else "Cached", color = if (directIo) readCol else theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
                 Box(
                     modifier = Modifier
+                        .fillMaxWidth()
                         .clip(RoundedCornerShape(99.dp))
-                        .background(if (directIo) readCol.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
-                        .clickable { directIo = !directIo }
-                        .padding(horizontal = 9.dp, vertical = 6.dp)
-                ) {
-                    Text(if (directIo) "Sync ✓" else "Cached", color = if (directIo) readCol else theme.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            // Start / Stop button
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(if (running) Color(0xFFF55C7A) else readCol)
-                    .clickable {
-                        if (running) {
-                            OStatBridge.safeDiskBenchCancel()
-                        } else {
-                            running = true
-                            val targetPath = volumes.getOrNull(volIdx)?.second ?: ctx.cacheDir.absolutePath
-                            val blk = when (mode) { "random" -> 4; "mixed" -> 64; else -> 1024 }
-                            val pollJob = scope.launch {
-                                while (running) {
-                                    delay(120)
-                                    val pStr = withContext(Dispatchers.IO) { OStatBridge.safeDiskBenchProgressJson() }
-                                    if (pStr != null) progress = runCatching { JSONObject(pStr) }.getOrNull()
+                        .background(if (running) Color(0xFFF55C7A) else readCol)
+                        .clickable {
+                            if (running) {
+                                OStatBridge.safeDiskBenchCancel()
+                            } else {
+                                running = true
+                                val targetPath = volumes.getOrNull(volIdx)?.second ?: ctx.cacheDir.absolutePath
+                                val blk = when (mode) { "random" -> 4; "mixed" -> 64; else -> 1024 }
+                                val pollJob = scope.launch {
+                                    while (running) {
+                                        delay(120)
+                                        val pStr = withContext(Dispatchers.IO) { OStatBridge.safeDiskBenchProgressJson() }
+                                        if (pStr != null) progress = runCatching { JSONObject(pStr) }.getOrNull()
+                                    }
                                 }
-                            }
-                            scope.launch {
-                                val raw = withContext(Dispatchers.IO) {
-                                    OStatBridge.safeDiskBenchJson(targetPath, mode, sizeMb, blk, directIo)
+                                scope.launch {
+                                    val raw = withContext(Dispatchers.IO) {
+                                        OStatBridge.safeDiskBenchJson(targetPath, mode, sizeMb, blk, directIo)
+                                    }
+                                    pollJob.cancel()
+                                    if (raw != null) result = runCatching { JSONObject(raw) }.getOrNull()
+                                    running = false
                                 }
-                                pollJob.cancel()
-                                if (raw != null) result = runCatching { JSONObject(raw) }.getOrNull()
-                                running = false
                             }
                         }
-                    }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    if (running) "■ Stop Speed Test (${progress?.optDouble("pct", 0.0)?.toInt() ?: 0}%)" else "▶ Start Disk Speed Test",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                        .padding(vertical = if (ui.isTablet) 14.dp else 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (running) "■ Stop Speed Test (${progress?.optDouble("pct", 0.0)?.toInt() ?: 0}%)" else "▶ Start Disk Speed Test",
+                        color = Color.White,
+                        fontSize = if (ui.isTablet) 15.sp else 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
-        }
-
-        GlassCardBox("WRITE & READ SPEEDOMETERS", result?.optString("grade")?.let { "Grade $it" } ?: "MB/s", theme) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                RingGaugeBox((liveWrite / maxGauge).coerceIn(0.03, 1.0), "WRITE MB/s", "%.0f".format(liveWrite), writeCol, theme, 114)
-                RingGaugeBox((liveRead / maxGauge).coerceIn(0.03, 1.0), "READ MB/s", "%.0f".format(liveRead), readCol, theme, 114)
-            }
-            result?.let { res ->
-                Spacer(Modifier.height(6.dp))
-                InfoRow("Write / Read IOPS", "${"%.0f".format(res.optDouble("write_iops", 0.0))} · ${"%.0f".format(res.optDouble("read_iops", 0.0))}", theme)
-                InfoRow("Latency (avg / p95)", "${"%.2f".format(res.optDouble("read_latency_ms", 0.0))} ms · ${"%.2f".format(res.optDouble("p95_latency_ms", 0.0))} ms", theme)
-                val err = res.optString("error", "").takeIf { it.isNotBlank() && it != "null" }
-                if (err != null) Text(err, color = Color(0xFFF55C7A), fontSize = 11.sp)
-            }
-        }
-
-        val fmts = result?.optJSONArray("formats")
-        if (fmts != null && fmts.length() > 0) {
-            GlassCardBox("WILL IT WORK? · PRO VIDEO MATRIX", "W · R", theme) {
-                for (i in 0 until fmts.length()) {
-                    val f = fmts.optJSONObject(i) ?: continue
-                    val wOk = f.optBoolean("write_ok", false)
-                    val rOk = f.optBoolean("read_ok", false)
-                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(f.optString("label"), color = theme.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (wOk) "✓ W" else "✕ W", color = if (wOk) readCol else Color(0xFFF55C7A), fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                        Spacer(Modifier.width(12.dp))
-                        Text(if (rOk) "✓ R" else "✕ R", color = if (rOk) readCol else Color(0xFFF55C7A), fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+            val fmts = result?.optJSONArray("formats")
+            if (fmts != null && fmts.length() > 0) {
+                GlassCardBox("WILL IT WORK? · PRO VIDEO MATRIX", "W · R", theme) {
+                    for (i in 0 until fmts.length()) {
+                        val f = fmts.optJSONObject(i) ?: continue
+                        val wOk = f.optBoolean("write_ok", false)
+                        val rOk = f.optBoolean("read_ok", false)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(f.optString("label"), color = theme.textPrimary, fontSize = ui.bodySp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (wOk) "✓ W" else "✕ W", color = if (wOk) readCol else Color(0xFFF55C7A), fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                            Spacer(Modifier.width(14.dp))
+                            Text(if (rOk) "✓ R" else "✕ R", color = if (rOk) readCol else Color(0xFFF55C7A), fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        }
                     }
                 }
             }
+        },
+        right = {
+            GlassCardBox("WRITE & READ SPEEDOMETERS", result?.optString("grade")?.let { "Grade $it" } ?: "MB/s", theme) {
+                Row(Modifier.fillMaxWidth().padding(vertical = if (ui.isTablet) 10.dp else 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    RingGaugeBox((liveWrite / maxGauge).coerceIn(0.03, 1.0), "WRITE MB/s", "%.0f".format(liveWrite), writeCol, theme, ui.ringSpeed)
+                    RingGaugeBox((liveRead / maxGauge).coerceIn(0.03, 1.0), "READ MB/s", "%.0f".format(liveRead), readCol, theme, ui.ringSpeed)
+                }
+                val res = result
+                if (res != null) {
+                    InfoRow("Write / Read IOPS", "${"%.0f".format(res.optDouble("write_iops", 0.0))} · ${"%.0f".format(res.optDouble("read_iops", 0.0))}", theme)
+                    InfoRow("Latency (avg / p95)", "${"%.2f".format(res.optDouble("read_latency_ms", 0.0))} ms · ${"%.2f".format(res.optDouble("p95_latency_ms", 0.0))} ms", theme)
+                    val err = res.optString("error", "").takeIf { it.isNotBlank() && it != "null" }
+                    if (err != null) Text(err, color = Color(0xFFF55C7A), fontSize = ui.captionSp)
+                } else {
+                    InfoRow("Block Size", "${when (mode) { "random" -> 4; "mixed" -> 64; else -> 1024 }} KB ($mode)", theme)
+                    InfoRow("Payload", "$sizeMb MB · ${if (directIo) "fsync / Direct" else "OS Page Cache"}", theme)
+                }
+            }
         }
-    }
+    )
 }
 
 @Composable
@@ -3844,243 +4086,244 @@ fun AndroidUnifiedSpeedStudio(
     } else {
         speedJson?.optString("error", "")?.takeIf { it.isNotBlank() && it != "null" }
     }
+    val ui = rememberUiTokens()
     val gaugeScale = max(if (isLan) 1000.0 else 500.0, max(activeDlMbps ?: 0.0, activeUlMbps ?: 0.0) * 1.15)
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 1. Unified Mode Switcher & Test Controls
-        GlassCardBox(
-            if (isLan) "SPEED TEST · LAN / IPERF3" else "SPEED TEST · INTERNET",
-            if (isRunning) (if (isLan) "${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${iperfProg?.optString("phase", "")}" else "${internetProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${internetProg?.optString("phase", "testing")}")
-            else (if (isLan) "$host:$port" else (speedJson?.optString("server")?.takeIf { it.isNotBlank() } ?: "Cloudflare 4x TCP · 8s")),
-            theme
-        ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0 to "🌐 Internet", 1 to "⚡ LAN / iPerf3").forEach { (idx, lbl) ->
-                    val active = testMode == idx
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (active) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
-                            .clickable {
-                                testMode = idx
-                                if (idx == 1 && host == "127.0.0.1" && !gatewayIp.isNullOrBlank()) host = gatewayIp
-                            }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-
-            if (isLan) {
-                Spacer(Modifier.height(6.dp))
-                // Quick-pick LAN targets
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (host == "127.0.0.1") theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
-                            .clickable {
-                                host = "127.0.0.1"
-                                if (!serverOn) {
-                                    scope.launch {
-                                        val r = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_server_start", port.ifEmpty { "5201" }) }
-                                        serverOn = r?.let { runCatching { JSONObject(it).optBoolean("running", true) }.getOrDefault(true) } ?: true
-                                    }
-                                }
-                            }
-                            .padding(horizontal = 9.dp, vertical = 5.dp)
-                    ) { Text("Self-Test (Local)", color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                    if (!gatewayIp.isNullOrBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(if (host == gatewayIp) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
-                                .clickable { host = gatewayIp }
-                                .padding(horizontal = 9.dp, vertical = 5.dp)
-                        ) { Text("GW $gatewayIp", color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false) }
-                    }
-                    lanHostIps.forEach { (nm, ip) ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(if (host == ip) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
-                                .clickable { host = ip }
-                                .padding(horizontal = 9.dp, vertical = 5.dp)
-                        ) { Text(nm.take(16), color = theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = host,
-                        onValueChange = { host = it },
-                        singleLine = true,
-                        placeholder = { Text("Host / LAN IP", fontSize = 11.sp) },
-                        textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = port,
-                        onValueChange = { port = it.filter { c -> c.isDigit() }.take(5) },
-                        singleLine = true,
-                        textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.width(68.dp)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (serverOn) dlCol.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.10f))
-                            .clickable {
-                                val stop = serverOn
-                                scope.launch {
-                                    val raw = withContext(Dispatchers.IO) {
-                                        OStatBridge.safeNetAnalyzerJson(if (stop) "iperf3_server_stop" else "iperf3_server_start", port.ifEmpty { "5201" })
-                                    }
-                                    serverOn = raw?.let { runCatching { JSONObject(it).optBoolean("running", !stop) }.getOrDefault(!stop) } ?: !stop
-                                }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 10.dp)
-                    ) { Text(if (serverOn) "● Srv" else "Host Srv", color = if (serverOn) dlCol else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                }
-                if (serverOn) {
-                    Text("Peer iPerf3 Server listening on :${port.ifEmpty { "5201" }} (compatible with iperf3 -c)", color = dlCol, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf("both" to "Both ↓↑", "download" to "-R Rev ↓", "upload" to "↑ Send").forEach { (mk, ml) ->
-                        val active = iperfMode == mk
+    BentoRow(
+        leftWeight = 1f,
+        rightWeight = 1f,
+        left = {
+            // 1. Unified Mode Switcher & Test Controls
+            GlassCardBox(
+                if (isLan) "SPEED TEST · LAN / IPERF3" else "SPEED TEST · INTERNET",
+                if (isRunning) (if (isLan) "${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${iperfProg?.optString("phase", "")}" else "${internetProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% ${internetProg?.optString("phase", "testing")}")
+                else (if (isLan) "$host:$port" else (speedJson?.optString("server")?.takeIf { it.isNotBlank() } ?: "Cloudflare 4x TCP · 8s")),
+                theme
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0 to "🌐 Internet", 1 to "⚡ LAN / iPerf3").forEach { (idx, lbl) ->
+                        val active = testMode == idx
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(99.dp))
-                                .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
-                                .clickable { iperfMode = mk }
-                                .padding(vertical = 6.dp),
+                                .background(if (active) theme.accent else Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.08f))
+                                .clickable {
+                                    testMode = idx
+                                    if (idx == 1 && host == "127.0.0.1" && !gatewayIp.isNullOrBlank()) host = gatewayIp
+                                }
+                                .padding(vertical = ui.pillPadV),
                             contentAlignment = Alignment.Center
-                        ) { Text(ml, color = if (active) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                        ) {
+                            Text(lbl, color = if (active) Color.White else theme.textPrimary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
                     }
-                    listOf(1, 2, 4).forEach { p ->
-                        val active = parallel == p
+                }
+
+                if (isLan) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(99.dp))
-                                .background(if (active) theme.accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f))
-                                .clickable { parallel = p }
-                                .padding(horizontal = 9.dp, vertical = 6.dp)
-                        ) { Text("${p}P", color = if (active) Color.White else theme.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+                                .background(if (host == "127.0.0.1") theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
+                                .clickable {
+                                    host = "127.0.0.1"
+                                    if (!serverOn) {
+                                        scope.launch {
+                                            val r = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_server_start", port.ifEmpty { "5201" }) }
+                                            serverOn = r?.let { runCatching { JSONObject(it).optBoolean("running", true) }.getOrDefault(true) } ?: true
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) { Text("Self-Test (Local)", color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                        if (!gatewayIp.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (host == gatewayIp) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
+                                    .clickable { host = gatewayIp }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                            ) { Text("GW $gatewayIp", color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false) }
+                        }
+                        lanHostIps.forEach { (nm, ip) ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (host == ip) theme.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
+                                    .clickable { host = ip }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                            ) { Text(nm.take(16), color = theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                        }
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = host,
+                            onValueChange = { host = it },
+                            singleLine = true,
+                            placeholder = { Text("Host / LAN IP", fontSize = ui.captionSp) },
+                            textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontSize = ui.bodySp, fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = port,
+                            onValueChange = { port = it.filter { c -> c.isDigit() }.take(5) },
+                            singleLine = true,
+                            textStyle = LocalTextStyle.current.copy(color = theme.textPrimary, fontSize = ui.bodySp, fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.width(if (ui.isTablet) 84.dp else 68.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (serverOn) dlCol.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.10f))
+                                .clickable {
+                                    val stop = serverOn
+                                    scope.launch {
+                                        val raw = withContext(Dispatchers.IO) {
+                                            OStatBridge.safeNetAnalyzerJson(if (stop) "iperf3_server_stop" else "iperf3_server_start", port.ifEmpty { "5201" })
+                                        }
+                                        serverOn = raw?.let { runCatching { JSONObject(it).optBoolean("running", !stop) }.getOrDefault(!stop) } ?: !stop
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 12.dp)
+                        ) { Text(if (serverOn) "● Srv" else "Host Srv", color = if (serverOn) dlCol else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                    }
+                    if (serverOn) {
+                        Text("Peer iPerf3 Server listening on :${port.ifEmpty { "5201" }} (compatible with iperf3 -c)", color = dlCol, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("both" to "Both ↓↑", "download" to "-R Rev ↓", "upload" to "↑ Send").forEach { (mk, ml) ->
+                            val active = iperfMode == mk
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
+                                    .clickable { iperfMode = mk }
+                                    .padding(vertical = ui.pillPadV),
+                                contentAlignment = Alignment.Center
+                            ) { Text(ml, color = if (active) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                        }
+                        listOf(1, 2, 4).forEach { p ->
+                            val active = parallel == p
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (active) theme.accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f))
+                                    .clickable { parallel = p }
+                                    .padding(horizontal = 11.dp, vertical = ui.pillPadV)
+                            ) { Text("${p}P", color = if (active) Color.White else theme.textPrimary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (isRunning) ulCol else dlCol)
+                        .clickable {
+                            if (isLan) {
+                                if (isRunningIperf) {
+                                    scope.launch(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_cancel") }
+                                } else {
+                                    isRunningIperf = true
+                                    iperfProg = null
+                                    val pollJob = scope.launch {
+                                        while (isRunningIperf) {
+                                            delay(180)
+                                            val pStr = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_progress") }
+                                            if (pStr != null) iperfProg = runCatching { JSONObject(pStr) }.getOrNull()
+                                        }
+                                    }
+                                    scope.launch {
+                                        val raw = withContext(Dispatchers.IO) {
+                                            OStatBridge.safeNetAnalyzerJson("iperf3", host.trim().ifEmpty { "127.0.0.1" }, "4|$parallel|$iperfMode", port.ifEmpty { "5201" })
+                                        }
+                                        pollJob.cancel()
+                                        if (raw != null) iperfRes = runCatching { JSONObject(raw) }.getOrNull()
+                                        isRunningIperf = false
+                                    }
+                                }
+                            } else {
+                                if (isRunningInternet) {
+                                    scope.launch(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("speed_cancel") }
+                                } else {
+                                    onRunInternet()
+                                }
+                            }
+                        }
+                        .padding(vertical = if (ui.isTablet) 14.dp else 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (isRunning) (if (isLan) "■ Stop iPerf3 (${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${iperfProg?.optString("phase", "")})" else "■ Stop Speed Test (${internetProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${internetProg?.optString("phase", "starting")})")
+                        else (if (isLan) "⚡ Start iPerf3 Speed Test" else "▶ Start Internet Speed Test"),
+                        color = Color.White,
+                        fontSize = if (ui.isTablet) 15.sp else 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                if (activeError != null) {
+                    Text(activeError, color = Color(0xFFFAAD42), fontSize = ui.captionSp)
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(if (isRunning) ulCol else dlCol)
-                    .clickable {
-                        if (isLan) {
-                            if (isRunningIperf) {
-                                scope.launch(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_cancel") }
-                            } else {
-                                isRunningIperf = true
-                                iperfProg = null
-                                val pollJob = scope.launch {
-                                    while (isRunningIperf) {
-                                        delay(180)
-                                        val pStr = withContext(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("iperf3_progress") }
-                                        if (pStr != null) iperfProg = runCatching { JSONObject(pStr) }.getOrNull()
-                                    }
-                                }
-                                scope.launch {
-                                    val raw = withContext(Dispatchers.IO) {
-                                        OStatBridge.safeNetAnalyzerJson("iperf3", host.trim().ifEmpty { "127.0.0.1" }, "4|$parallel|$iperfMode", port.ifEmpty { "5201" })
-                                    }
-                                    pollJob.cancel()
-                                    if (raw != null) iperfRes = runCatching { JSONObject(raw) }.getOrNull()
-                                    isRunningIperf = false
-                                }
-                            }
-                        } else {
-                            if (isRunningInternet) {
-                                scope.launch(Dispatchers.IO) { OStatBridge.safeNetAnalyzerJson("speed_cancel") }
-                            } else {
-                                onRunInternet()
-                            }
-                        }
-                    }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center
+            // 2. Unified Live Dual Speedometer Ring Gauges
+            GlassCardBox(
+                if (isLan) "LAN / IPERF3 SPEEDOMETERS" else "INTERNET SPEEDOMETERS",
+                "Grade $activeGrade",
+                theme
             ) {
-                Text(
-                    if (isRunning) (if (isLan) "■ Stop iPerf3 (${iperfProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${iperfProg?.optString("phase", "")})" else "■ Stop Speed Test (${internetProg?.optDouble("pct", 0.0)?.toInt() ?: 0}% · ${internetProg?.optString("phase", "starting")})")
-                    else (if (isLan) "⚡ Start iPerf3 Speed Test" else "▶ Start Internet Speed Test"),
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                Row(Modifier.fillMaxWidth().padding(vertical = if (ui.isTablet) 8.dp else 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    RingGaugeBox(
+                        ((activeDlMbps ?: 0.0) / gaugeScale).coerceIn(0.03, 1.0),
+                        "↓ DOWN Mbps",
+                        activeDlMbps?.let { if (it >= 100) "%.0f".format(it) else "%.1f".format(it) } ?: "—",
+                        dlCol,
+                        theme,
+                        ui.ringSpeed
+                    )
+                    RingGaugeBox(
+                        ((activeUlMbps ?: 0.0) / gaugeScale).coerceIn(0.03, 1.0),
+                        "↑ UP Mbps",
+                        activeUlMbps?.let { if (it >= 100) "%.0f".format(it) else "%.1f".format(it) } ?: "—",
+                        ulCol,
+                        theme,
+                        ui.ringSpeed
+                    )
+                }
+                InfoRow("Latency", activeLatency?.let { "%.1f ms".format(it) } ?: "—", theme)
+                if (isLan) {
+                    val xb = (if (isRunningIperf) iperfProg else iperfRes)?.optLong("bytes_transferred", 0L) ?: 0L
+                    InfoRow("Streams · Data", "${parallel}P · ${fmtBytesPublic(xb)}", theme)
+                } else {
+                    val jit = if (speedJson != null && !speedJson.isNull("jitter_ms")) "%.1f ms".format(speedJson.optDouble("jitter_ms")) else "—"
+                    InfoRow("Jitter · Grade", "$jit · $activeGrade", theme)
+                }
             }
-            if (activeError != null) {
-                Text(activeError, color = Color(0xFFFAAD42), fontSize = 11.sp)
-            }
+        },
+        right = {
+            // 3. Unified Live Updating Gradient Area Throughput Charts
+            SpeedThroughputChartCard(
+                title = if (isLan) "IPERF3 DOWNLOAD THROUGHPUT" else "INTERNET DOWNLOAD THROUGHPUT",
+                mbps = activeDlMbps,
+                samples = activeDlSamples,
+                tint = dlCol,
+                theme = theme,
+            )
+            SpeedThroughputChartCard(
+                title = if (isLan) "IPERF3 UPLOAD THROUGHPUT" else "INTERNET UPLOAD THROUGHPUT",
+                mbps = activeUlMbps,
+                samples = activeUlSamples,
+                tint = ulCol,
+                theme = theme,
+            )
         }
-
-        // 2. Unified Live Dual Speedometer Ring Gauges
-        GlassCardBox(
-            if (isLan) "LAN / IPERF3 SPEEDOMETERS" else "INTERNET SPEEDOMETERS",
-            "Grade $activeGrade",
-            theme
-        ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                RingGaugeBox(
-                    ((activeDlMbps ?: 0.0) / gaugeScale).coerceIn(0.03, 1.0),
-                    "↓ DOWN Mbps",
-                    activeDlMbps?.let { if (it >= 100) "%.0f".format(it) else "%.1f".format(it) } ?: "—",
-                    dlCol,
-                    theme,
-                    116
-                )
-                RingGaugeBox(
-                    ((activeUlMbps ?: 0.0) / gaugeScale).coerceIn(0.03, 1.0),
-                    "↑ UP Mbps",
-                    activeUlMbps?.let { if (it >= 100) "%.0f".format(it) else "%.1f".format(it) } ?: "—",
-                    ulCol,
-                    theme,
-                    116
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            InfoRow("Latency", activeLatency?.let { "%.1f ms".format(it) } ?: "—", theme)
-            if (isLan) {
-                val xb = (if (isRunningIperf) iperfProg else iperfRes)?.optLong("bytes_transferred", 0L) ?: 0L
-                InfoRow("Streams · Data", "${parallel}P · ${fmtBytesPublic(xb)}", theme)
-            } else {
-                val jit = if (speedJson != null && !speedJson.isNull("jitter_ms")) "%.1f ms".format(speedJson.optDouble("jitter_ms")) else "—"
-                InfoRow("Jitter · Grade", "$jit · $activeGrade", theme)
-            }
-        }
-
-        // 3. Unified Live Updating Gradient Area Throughput Charts
-        SpeedThroughputChartCard(
-            title = if (isLan) "IPERF3 DOWNLOAD THROUGHPUT" else "INTERNET DOWNLOAD THROUGHPUT",
-            mbps = activeDlMbps,
-            samples = activeDlSamples,
-            tint = dlCol,
-            theme = theme,
-        )
-        SpeedThroughputChartCard(
-            title = if (isLan) "IPERF3 UPLOAD THROUGHPUT" else "INTERNET UPLOAD THROUGHPUT",
-            mbps = activeUlMbps,
-            samples = activeUlSamples,
-            tint = ulCol,
-            theme = theme,
-        )
-    }
+    )
 }
 
 @Composable
@@ -4091,6 +4334,7 @@ fun SpeedThroughputChartCard(
     tint: Color,
     theme: GlassTheme,
 ) {
+    val ui = rememberUiTokens()
     val peak = samples.maxOrNull() ?: 0.0
     GlassCardBox(
         title,
@@ -4101,13 +4345,13 @@ fun SpeedThroughputChartCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(92.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .height(if (ui.isTablet) 148.dp else 92.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(Color.Black.copy(alpha = if (theme.isLight) 0.05f else 0.25f)),
             contentAlignment = Alignment.Center
         ) {
             if (samples.size >= 2) {
-                Canvas(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 6.dp)) {
+                Canvas(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 8.dp)) {
                     val w = size.width
                     val h = size.height
                     for (g in 1..3) {
@@ -4132,26 +4376,26 @@ fun SpeedThroughputChartCard(
                     area.lineTo(w, h)
                     area.close()
                     drawPath(area, Brush.verticalGradient(listOf(tint.copy(alpha = 0.36f), tint.copy(alpha = 0.02f))))
-                    drawPath(stroke, tint, style = Stroke(width = 2.4.dp.toPx()))
+                    drawPath(stroke, tint, style = Stroke(width = 2.6.dp.toPx()))
                     val ly = h * (1f - (samples.last() / mx).coerceIn(0.0, 1.0).toFloat())
-                    drawCircle(tint, radius = 4.dp.toPx(), center = Offset(w, ly))
+                    drawCircle(tint, radius = 4.5.dp.toPx(), center = Offset(w, ly))
                 }
             } else {
-                Text("Start test above to plot live throughput samples", color = theme.textSecondary, fontSize = 11.sp)
+                Text("Start test to plot live throughput samples", color = theme.textSecondary, fontSize = ui.bodySp)
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
                 mbps?.let { "Avg %.1f Mbps".format(it) } ?: "0 Mbps",
                 color = tint,
-                fontSize = 11.sp,
+                fontSize = ui.captionSp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace
             )
             Text(
                 if (peak > 0) "Peak %.1f Mbps · %s".format(peak, fmtNetRate((mbps ?: 0.0) * 125_000.0)) else "0 B/s",
                 color = theme.textSecondary,
-                fontSize = 11.sp,
+                fontSize = ui.captionSp,
                 fontFamily = FontFamily.Monospace
             )
         }
@@ -4180,6 +4424,7 @@ private fun fmtCpuTimeSec(secs: Double): String {
 
 @Composable
 fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
+    val ui = rememberUiTokens()
     val ctx = LocalContext.current
     var sortIdx by remember { mutableIntStateOf(0) } // 0 = CPU/Act, 1 = Size, 2 = Threads/State, 3 = Time
     val isUsageMode = t.processMode == "usage"
@@ -4244,7 +4489,7 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
                 Text(msg, color = Color(0xFFFAAD42), fontSize = 10.sp)
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val labels = if (isUsageMode) {
                 listOf(0 to "Activity", 1 to "Size", 2 to "State", 3 to "FG Time")
             } else {
@@ -4258,10 +4503,10 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
                         .clip(RoundedCornerShape(99.dp))
                         .background(if (active) theme.accent else Color.White.copy(alpha = 0.08f))
                         .clickable { sortIdx = idx }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = ui.pillPadV),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(lbl, color = if (active) Color.White else theme.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text(lbl, color = if (active) Color.White else theme.textSecondary, fontSize = ui.buttonSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -4269,41 +4514,44 @@ fun ActivityMonitorGlassCard(t: MobileTelemetry, theme: GlassTheme) {
             Text(
                 "Process table reflects processes visible to the app sandbox.",
                 color = theme.textSecondary,
-                fontSize = 11.sp
+                fontSize = ui.bodySp
             )
         } else {
-            Row(Modifier.fillMaxWidth()) {
+            val colCpuW = if (ui.isTablet) 76.dp else 46.dp
+            val colSizeW = if (ui.isTablet) 96.dp else 66.dp
+            val colTimeW = if (ui.isTablet) 76.dp else 48.dp
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                 Text(
                     if (isUsageMode) "APP (UID · STATE)" else "PROCESS (PID · THR)",
-                    color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
+                    color = theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
                 )
                 Text(
                     if (isUsageMode) "ACT%" else "CPU%",
-                    color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(46.dp)
+                    color = theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(colCpuW)
                 )
-                Text("SIZE", color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(66.dp))
+                Text("SIZE", color = theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(colSizeW))
                 Text(
                     if (isUsageMode) "FG" else "TIME",
-                    color = theme.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(48.dp)
+                    color = theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.width(colTimeW)
                 )
             }
             sorted.take(20).forEach { p ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = if (ui.isTablet) 5.dp else 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(p.name, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(p.name, color = theme.textPrimary, fontSize = ui.bodySp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val sub = if (isUsageMode && !p.name.contains("(Live)")) {
                             "UID ${p.pid} · ${p.state}"
                         } else {
                             "PID ${p.pid} · ${p.threads}t · ${p.state}"
                         }
-                        Text(sub, color = theme.textSecondary, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+                        Text(sub, color = theme.textSecondary, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace, maxLines = 1)
                     }
-                    Text("${"%.1f".format(p.cpuPct)}%", color = if (p.cpuPct >= 20.0) Color(0xFFFAAD42) else theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(46.dp))
-                    Text(if (p.memoryBytes > 0L) fmtBytesPublic(p.memoryBytes) else "—", color = theme.textPrimary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(66.dp))
-                    Text(fmtCpuTimeSec(p.cpuTimeSecs), color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(48.dp))
+                    Text("${"%.1f".format(p.cpuPct)}%", color = if (p.cpuPct >= 20.0) Color(0xFFFAAD42) else theme.accent, fontSize = ui.valueSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(colCpuW))
+                    Text(if (p.memoryBytes > 0L) fmtBytesPublic(p.memoryBytes) else "—", color = theme.textPrimary, fontSize = ui.valueSp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(colSizeW))
+                    Text(fmtCpuTimeSec(p.cpuTimeSecs), color = theme.textSecondary, fontSize = ui.valueSp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false, modifier = Modifier.width(colTimeW))
                 }
             }
         }
@@ -4397,6 +4645,7 @@ fun PowerPrivilegesCard(theme: GlassTheme) {
 
 @Composable
 fun AndroidMemorySection(t: MobileTelemetry, theme: GlassTheme) {
+    val ui = rememberUiTokens()
     val ctx = LocalContext.current
     val total = max(1L, t.memTotalBytes).toDouble()
     val avail = max(0L, t.memTotalBytes - t.memUsedBytes)
@@ -4407,264 +4656,269 @@ fun AndroidMemorySection(t: MobileTelemetry, theme: GlassTheme) {
     }
     var memEscMsg by remember { mutableStateOf<String?>(null) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 1. Overview Ring + Composition Bar + Live Memory History
-        GlassCardBox("MEMORY & PRESSURE", "${t.memPct.toInt()}% · ${t.memPressureLevel}", theme) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                RingGaugeBox(
-                    frac = t.memPct / 100.0,
-                    label = "RAM",
-                    value = "${t.memPct.toInt()}%",
-                    tint = pressColor,
-                    theme = theme,
-                    sizeDp = 76
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
-                    InfoRow("Used / Total", "${fmtBytesPublic(t.memUsedBytes)} / ${fmtBytesPublic(t.memTotalBytes)}", theme)
-                    InfoRow("Available", fmtBytesPublic(avail), theme)
-                    InfoRow("Pressure", "${"%.0f".format(t.memPressurePct)}% (${t.memPressureLevel})", theme)
-                    if (t.memThresholdBytes > 0L) {
-                        InfoRow("LMK Threshold", "${fmtBytesPublic(t.memThresholdBytes)} · ${if (t.memLowMemory) "Low" else "OK"}", theme)
-                    }
-                }
-            }
-
-            // Segmented Memory Composition Bar
-            val segs = listOf(
-                Triple("App", t.memAppBytes, theme.accent),
-                Triple("Kernel / Wired", t.memWiredBytes, theme.secondary),
-                Triple("Cache / Buf", t.memCachedBytes, Color(0xFF47D6A3)),
-                Triple("Compressed", t.memCompressedBytes, Color(0xFFFAAD42)),
-            ).filter { it.second > 0L }
-            val segSum = max(total, segs.sumOf { it.second }.toDouble())
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.10f))
-            ) {
-                var x = 2f
-                val usable = max(10f, size.width - 4f)
-                segs.forEach { (_, bytes, col) ->
-                    val bw = max(3f, (bytes / segSum).toFloat() * usable - 2f)
-                    if (x + bw <= size.width - 2f) {
-                        drawRoundRect(
-                            color = col,
-                            topLeft = Offset(x, 2f),
-                            size = Size(bw, max(4f, size.height - 4f)),
-                            cornerRadius = CornerRadius(4f, 4f)
-                        )
-                        x += bw + 2f
-                    }
-                }
-            }
-
-            // 2-column legend for segments
-            segs.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    pair.forEach { (lbl, bytes, col) ->
-                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(col))
-                            Spacer(Modifier.width(6.dp))
-                            Text(lbl, color = theme.textPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text(fmtBytesPublic(bytes), color = theme.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+    BentoRow(
+        leftWeight = 1.08f,
+        rightWeight = 0.92f,
+        left = {
+            // 1. Overview Ring + Composition Bar + Live Memory History
+            GlassCardBox("MEMORY & PRESSURE", "${t.memPct.toInt()}% · ${t.memPressureLevel}", theme) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (ui.isTablet) 20.dp else 16.dp)
+                ) {
+                    RingGaugeBox(
+                        frac = t.memPct / 100.0,
+                        label = "RAM",
+                        value = "${t.memPct.toInt()}%",
+                        tint = pressColor,
+                        theme = theme,
+                        sizeDp = if (ui.isTablet) 118 else 76
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                        InfoRow("Used / Total", "${fmtBytesPublic(t.memUsedBytes)} / ${fmtBytesPublic(t.memTotalBytes)}", theme)
+                        InfoRow("Available", fmtBytesPublic(avail), theme)
+                        InfoRow("Pressure", "${"%.0f".format(t.memPressurePct)}% (${t.memPressureLevel})", theme)
+                        if (t.memThresholdBytes > 0L) {
+                            InfoRow("LMK Threshold", "${fmtBytesPublic(t.memThresholdBytes)} · ${if (t.memLowMemory) "Low" else "OK"}", theme)
                         }
                     }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
-            }
 
-            // Live 48-sample Memory History Stacked Graph
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(74.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black.copy(alpha = if (theme.isLight) 0.06f else 0.28f))
-                    .padding(6.dp)
-            ) {
-                val bars = 48
-                val slot = size.width / bars
-                val bw = max(2f, slot - 2f)
-                val data = t.memSeries.takeLast(bars)
-                val offset = max(0, bars - data.size)
-                data.forEachIndexed { idx, (appP, wiredP) ->
-                    val x = (offset + idx) * slot
-                    val ah = ((appP.coerceIn(0.0, 100.0) / 100.0) * size.height).toFloat()
-                    val wh = ((wiredP.coerceIn(0.0, 100.0 - appP) / 100.0) * size.height).toFloat()
-                    if (ah > 1f) {
-                        drawRoundRect(theme.accent, Offset(x, size.height - ah), Size(bw, ah), CornerRadius(2f, 2f))
-                    }
-                    if (wh > 1f) {
-                        drawRoundRect(theme.secondary, Offset(x, size.height - ah - wh), Size(bw, wh), CornerRadius(2f, 2f))
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("● App ${"%.0f".format(t.memAppBytes * 100.0 / total)}%", color = theme.accent, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
-                Spacer(Modifier.weight(1f))
-                Text("● Kernel ${"%.0f".format(t.memWiredBytes * 100.0 / total)}%", color = theme.secondary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
-                Spacer(Modifier.weight(1f))
-                Text("● Cache ${"%.0f".format(t.memCachedBytes * 100.0 / total)}%", color = Color(0xFF47D6A3), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
-            }
-        }
+                // Segmented Memory Composition Bar
+                val segs = listOf(
+                    Triple("App", t.memAppBytes, theme.accent),
+                    Triple("Kernel / Wired", t.memWiredBytes, theme.secondary),
+                    Triple("Cache / Buf", t.memCachedBytes, Color(0xFF47D6A3)),
+                    Triple("Compressed", t.memCompressedBytes, Color(0xFFFAAD42)),
+                ).filter { it.second > 0L }
+                val segSum = max(total, segs.sumOf { it.second }.toDouble())
 
-        // 2. Detailed Kernel Breakdown (/proc/meminfo)
-        GlassCardBox("MEMORY BREAKDOWN", "/proc/meminfo", theme) {
-            InfoRow("App Memory (Anon)", fmtBytesPublic(t.memAppBytes), theme)
-            InfoRow("Kernel / Wired (Slab)", fmtBytesPublic(t.memWiredBytes), theme)
-            InfoRow("Page Cache & Buffers", fmtBytesPublic(t.memCachedBytes), theme)
-            if (t.memCompressedBytes > 0L) {
-                InfoRow("Compressed (Zswap)", fmtBytesPublic(t.memCompressedBytes), theme)
-            }
-            InfoRow("Available RAM", fmtBytesPublic(avail), theme)
-            InfoRow("Physical Capacity", fmtBytesPublic(t.memTotalBytes), theme)
-        }
-
-        // 3. Swap / ZRAM & Paging Activity
-        val swapPct = if (t.memSwapTotalBytes > 0L) (t.memSwapUsedBytes * 100.0 / t.memSwapTotalBytes).coerceIn(0.0, 100.0) else 0.0
-        GlassCardBox(
-            "SWAP / ZRAM & PAGING",
-            if (t.memSwapTotalBytes > 0L) "${swapPct.toInt()}% used" else "No Swap",
-            theme
-        ) {
-            if (t.memSwapTotalBytes > 0L) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(10.dp)
-                        .clip(RoundedCornerShape(5.dp))
+                        .height(if (ui.isTablet) 18.dp else 14.dp)
+                        .clip(RoundedCornerShape(7.dp))
                         .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.10f))
                 ) {
-                    val fillW = max(4f, (swapPct / 100.0).toFloat() * size.width)
-                    drawRoundRect(
-                        color = if (swapPct >= 80.0) Color(0xFFF55770) else Color(0xFFFAAD42),
-                        topLeft = Offset.Zero,
-                        size = Size(fillW, size.height),
-                        cornerRadius = CornerRadius(5f, 5f)
-                    )
+                    var x = 2f
+                    val usable = max(10f, size.width - 4f)
+                    segs.forEach { (_, bytes, col) ->
+                        val bw = max(3f, (bytes / segSum).toFloat() * usable - 2f)
+                        if (x + bw <= size.width - 2f) {
+                            drawRoundRect(
+                                color = col,
+                                topLeft = Offset(x, 2f),
+                                size = Size(bw, max(4f, size.height - 4f)),
+                                cornerRadius = CornerRadius(4f, 4f)
+                            )
+                            x += bw + 2f
+                        }
+                    }
                 }
-                InfoRow("Swap / ZRAM Used", fmtBytesPublic(t.memSwapUsedBytes), theme)
-                InfoRow("Swap Free", fmtBytesPublic(t.memSwapFreeBytes), theme)
-                InfoRow("Swap Capacity", fmtBytesPublic(t.memSwapTotalBytes), theme)
-            }
-            InfoRow("Pageins / sec", "${"%.1f".format(t.memPageinsPerSec)} KB/s", theme)
-            InfoRow("Pageouts / sec", "${"%.1f".format(t.memPageoutsPerSec)} KB/s", theme)
-            if (t.memPageinsTotal > 0L || t.memPageoutsTotal > 0L) {
-                InfoRow("Boot Paging (In / Out)", "${fmtBytesPublic(t.memPageinsTotal * 1024L)} / ${fmtBytesPublic(t.memPageoutsTotal * 1024L)}", theme)
-            }
-        }
 
-        // 4. Top Memory Consumers (Apps / Processes)
-        val topMem = remember(t.processes) {
-            t.processes.filter { it.memoryBytes > 0L }.sortedByDescending { it.memoryBytes }.take(14)
-        }
-        val maxMemRow = max(1L, topMem.firstOrNull()?.memoryBytes ?: 1L).toDouble()
-        val isUsage = t.processMode == "usage"
-        val modeLbl = when (t.processMode) {
-            "root" -> "Root · RSS"
-            "shizuku" -> "Shizuku · RSS"
-            "usage" -> "Usage · Footprint"
-            else -> "App Sandbox"
-        }
-        GlassCardBox("TOP MEMORY CONSUMERS", modeLbl, theme) {
-            if (BuildConfig.IS_POWER_EDITION && t.processMode != "root" && t.processMode != "shizuku") {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                segs.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        pair.forEach { (lbl, bytes, col) ->
+                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(if (ui.isTablet) 10.dp else 8.dp).clip(CircleShape).background(col))
+                                Spacer(Modifier.width(7.dp))
+                                Text(lbl, color = theme.textPrimary, fontSize = ui.bodySp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(fmtBytesPublic(bytes), color = theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+
+                // Live 48-sample Memory History Stacked Graph
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (ui.isTablet) 128.dp else 74.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = if (theme.isLight) 0.06f else 0.28f))
+                        .padding(8.dp)
                 ) {
-                    if (t.processMode == "sandbox") {
+                    val bars = 48
+                    val slot = size.width / bars
+                    val bw = max(2f, slot - 2f)
+                    val data = t.memSeries.takeLast(bars)
+                    val offset = max(0, bars - data.size)
+                    data.forEachIndexed { idx, (appP, wiredP) ->
+                        val x = (offset + idx) * slot
+                        val ah = ((appP.coerceIn(0.0, 100.0) / 100.0) * size.height).toFloat()
+                        val wh = ((wiredP.coerceIn(0.0, 100.0 - appP) / 100.0) * size.height).toFloat()
+                        if (ah > 1f) {
+                            drawRoundRect(theme.accent, Offset(x, size.height - ah), Size(bw, ah), CornerRadius(3f, 3f))
+                        }
+                        if (wh > 1f) {
+                            drawRoundRect(theme.secondary, Offset(x, size.height - ah - wh), Size(bw, wh), CornerRadius(3f, 3f))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("● App ${"%.0f".format(t.memAppBytes * 100.0 / total)}%", color = theme.accent, fontSize = ui.captionSp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                    Spacer(Modifier.weight(1f))
+                    Text("● Kernel ${"%.0f".format(t.memWiredBytes * 100.0 / total)}%", color = theme.secondary, fontSize = ui.captionSp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                    Spacer(Modifier.weight(1f))
+                    Text("● Cache ${"%.0f".format(t.memCachedBytes * 100.0 / total)}%", color = Color(0xFF47D6A3), fontSize = ui.captionSp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                }
+            }
+
+            // 3. Swap / ZRAM & Paging Activity
+            val swapPct = if (t.memSwapTotalBytes > 0L) (t.memSwapUsedBytes * 100.0 / t.memSwapTotalBytes).coerceIn(0.0, 100.0) else 0.0
+            GlassCardBox(
+                "SWAP / ZRAM & PAGING",
+                if (t.memSwapTotalBytes > 0L) "${swapPct.toInt()}% used" else "No Swap",
+                theme
+            ) {
+                if (t.memSwapTotalBytes > 0L) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (ui.isTablet) 14.dp else 10.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = if (theme.isLight) 0.35f else 0.10f))
+                    ) {
+                        val fillW = max(4f, (swapPct / 100.0).toFloat() * size.width)
+                        drawRoundRect(
+                            color = if (swapPct >= 80.0) Color(0xFFF55770) else Color(0xFFFAAD42),
+                            topLeft = Offset.Zero,
+                            size = Size(fillW, size.height),
+                            cornerRadius = CornerRadius(6f, 6f)
+                        )
+                    }
+                    InfoRow("Swap / ZRAM Used", fmtBytesPublic(t.memSwapUsedBytes), theme)
+                    InfoRow("Swap Free", fmtBytesPublic(t.memSwapFreeBytes), theme)
+                    InfoRow("Swap Capacity", fmtBytesPublic(t.memSwapTotalBytes), theme)
+                }
+                InfoRow("Pageins / sec", "${"%.1f".format(t.memPageinsPerSec)} KB/s", theme)
+                InfoRow("Pageouts / sec", "${"%.1f".format(t.memPageoutsPerSec)} KB/s", theme)
+                if (t.memPageinsTotal > 0L || t.memPageoutsTotal > 0L) {
+                    InfoRow("Boot Paging (In / Out)", "${fmtBytesPublic(t.memPageinsTotal * 1024L)} / ${fmtBytesPublic(t.memPageoutsTotal * 1024L)}", theme)
+                }
+            }
+        },
+        right = {
+            // 2. Detailed Kernel Breakdown (/proc/meminfo)
+            GlassCardBox("MEMORY BREAKDOWN", "/proc/meminfo", theme) {
+                InfoRow("App Memory (Anon)", fmtBytesPublic(t.memAppBytes), theme)
+                InfoRow("Kernel / Wired (Slab)", fmtBytesPublic(t.memWiredBytes), theme)
+                InfoRow("Page Cache & Buffers", fmtBytesPublic(t.memCachedBytes), theme)
+                if (t.memCompressedBytes > 0L) {
+                    InfoRow("Compressed (Zswap)", fmtBytesPublic(t.memCompressedBytes), theme)
+                }
+                InfoRow("Available RAM", fmtBytesPublic(avail), theme)
+                InfoRow("Physical Capacity", fmtBytesPublic(t.memTotalBytes), theme)
+            }
+
+            // 4. Top Memory Consumers (Apps / Processes)
+            val topMem = remember(t.processes) {
+                t.processes.filter { it.memoryBytes > 0L }.sortedByDescending { it.memoryBytes }.take(14)
+            }
+            val maxMemRow = max(1L, topMem.firstOrNull()?.memoryBytes ?: 1L).toDouble()
+            val isUsage = t.processMode == "usage"
+            val modeLbl = when (t.processMode) {
+                "root" -> "Root · RSS"
+                "shizuku" -> "Shizuku · RSS"
+                "usage" -> "Usage · Footprint"
+                else -> "App Sandbox"
+            }
+            GlassCardBox("TOP MEMORY CONSUMERS", modeLbl, theme) {
+                if (BuildConfig.IS_POWER_EDITION && t.processMode != "root" && t.processMode != "shizuku") {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (t.processMode == "sandbox") {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(Color(0xFFFAAD42).copy(alpha = 0.20f))
+                                    .clickable { AndroidPowerTelemetry.openUsageAccessSettings(ctx) }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Unlock Usage Access →", color = Color(0xFFFAAD42), fontSize = ui.captionSp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(99.dp))
-                                .background(Color(0xFFFAAD42).copy(alpha = 0.20f))
-                                .clickable { AndroidPowerTelemetry.openUsageAccessSettings(ctx) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .background(theme.accent.copy(alpha = 0.18f))
+                                .clickable {
+                                    val (_, msg) = PowerPrivilegeBridge.requestEscalation(ctx)
+                                    memEscMsg = msg
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text("Unlock Usage Access →", color = Color(0xFFFAAD42), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(theme.accent.copy(alpha = 0.18f))
-                            .clickable {
-                                val (_, msg) = PowerPrivilegeBridge.requestEscalation(ctx)
-                                memEscMsg = msg
-                            }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            if (PowerPrivilegeBridge.isShizukuRunning()) "⚡ Authorize Shizuku" else "⚡ Escalate (Root / Shizuku)",
-                            color = theme.accent,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-                memEscMsg?.let { Text(it, color = Color(0xFFFAAD42), fontSize = 10.sp) }
-            }
-            if (topMem.isEmpty()) {
-                Text("Memory breakdown reflects processes visible to the current privilege tier.", color = theme.textSecondary, fontSize = 11.sp)
-            } else {
-                topMem.forEach { p ->
-                    val frac = (p.memoryBytes.toDouble() / maxMemRow).coerceIn(0.05, 1.0).toFloat()
-                    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                p.name,
-                                color = theme.textPrimary,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                if (isUsage && !p.name.contains("(Live)")) "UID ${p.pid} · " else "PID ${p.pid} · ",
-                                color = theme.textSecondary,
-                                fontSize = 9.5.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                            Text(
-                                fmtBytesPublic(p.memoryBytes),
+                                if (PowerPrivilegeBridge.isShizukuRunning()) "⚡ Authorize Shizuku" else "⚡ Escalate (Root / Shizuku)",
                                 color = theme.accent,
-                                fontSize = 11.sp,
+                                fontSize = ui.captionSp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(Color.White.copy(alpha = if (theme.isLight) 0.25f else 0.08f))
-                        ) {
+                    }
+                    memEscMsg?.let { Text(it, color = Color(0xFFFAAD42), fontSize = ui.captionSp) }
+                }
+                if (topMem.isEmpty()) {
+                    Text("Memory breakdown reflects processes visible to the current privilege tier.", color = theme.textSecondary, fontSize = ui.bodySp)
+                } else {
+                    topMem.forEach { p ->
+                        val frac = (p.memoryBytes.toDouble() / maxMemRow).coerceIn(0.05, 1.0).toFloat()
+                        Column(Modifier.fillMaxWidth().padding(vertical = if (ui.isTablet) 4.dp else 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    p.name,
+                                    color = theme.textPrimary,
+                                    fontSize = ui.bodySp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    if (isUsage && !p.name.contains("(Live)")) "UID ${p.pid} · " else "PID ${p.pid} · ",
+                                    color = theme.textSecondary,
+                                    fontSize = ui.captionSp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                                Text(
+                                    fmtBytesPublic(p.memoryBytes),
+                                    color = theme.accent,
+                                    fontSize = ui.valueSp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(frac)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Brush.horizontalGradient(listOf(theme.accent, theme.secondary)))
-                            )
+                                    .fillMaxWidth()
+                                    .height(if (ui.isTablet) 7.dp else 5.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White.copy(alpha = if (theme.isLight) 0.25f else 0.08f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(frac)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Brush.horizontalGradient(listOf(theme.accent, theme.secondary)))
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-    }
+    )
 }
 
 @Composable
 fun SystemBenchmarkGlassCard(theme: GlassTheme) {
+    val ui = rememberUiTokens()
     val scope = rememberCoroutineScope()
     var running by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<JSONObject?>(null) }
@@ -4677,11 +4931,11 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
     }
 
     GlassCardBox("COMPUTE BENCHMARK", trailing, theme) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(if (ui.isTablet) 14.dp else 10.dp)) {
             Text(
                 "On-demand Single-Core CPU, Multi-Core CPU, STREAM Memory Bandwidth/Latency, and FP32 Compute workloads.",
                 color = theme.textSecondary,
-                fontSize = 11.5.sp,
+                fontSize = ui.bodySp,
             )
 
             Box(
@@ -4713,13 +4967,13 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
                             }
                         }
                     }
-                    .padding(vertical = 11.dp),
+                    .padding(vertical = if (ui.isTablet) 14.dp else 11.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     if (running) "■ Stop Benchmark" else if (result == null) "▶ Run Compute Benchmark" else "▶ Re-Run Compute Benchmark",
                     color = Color.White,
-                    fontSize = 13.sp,
+                    fontSize = if (ui.isTablet) 15.sp else 13.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
@@ -4728,20 +4982,31 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
             if (running) {
                 val pct = (progress?.optDouble("pct", 5.0) ?: 5.0).toFloat().coerceIn(2f, 100f)
                 val sub = progress?.optString("subtest", "Warming up kernels…") ?: "Warming up kernels…"
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(sub, color = theme.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text("${pct.toInt()}%", color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Text(sub, color = theme.accent, fontSize = ui.bodySp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("${pct.toInt()}%", color = theme.textPrimary, fontSize = ui.bodySp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                     }
                     Box(
-                        Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                        Modifier.fillMaxWidth().height(if (ui.isTablet) 9.dp else 6.dp).clip(RoundedCornerShape(4.dp))
                             .background(Color.White.copy(alpha = 0.10f))
                     ) {
                         Box(
-                            Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().clip(RoundedCornerShape(3.dp))
+                            Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().clip(RoundedCornerShape(4.dp))
                                 .background(Brush.horizontalGradient(listOf(theme.accent, theme.secondary)))
                         )
                     }
+                }
+            }
+
+            if (result == null && !running) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SysBenchTile("SINGLE-CORE", "—", "1T Integer & Crypto · arm64", theme.accent, theme, Modifier.weight(1f))
+                    SysBenchTile("MULTI-CORE", "—", "All-Core Parallel Scaling", theme.secondary, theme, Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SysBenchTile("MEMORY STREAM", "—", "RAM Bandwidth GB/s & Latency ns", Color(0xFFF5BC47), theme, Modifier.weight(1f))
+                    SysBenchTile("GPU / COMPUTE", "—", "FP32 Vector Throughput GFLOP/s", Color(0xFF42DB8F), theme, Modifier.weight(1f))
                 }
             }
 
@@ -4765,20 +5030,19 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
                     " (${if (d >= 0) "+" else ""}${"%.1f".format(d)}%)"
                 } else ""
 
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SysBenchTile("SINGLE-CORE", "$sc", "1T · ${r.optString("arch", "arm64")}", theme.accent, theme, Modifier.weight(1f))
                     SysBenchTile("MULTI-CORE", "$mc", "${cores}T · ${"%.2f".format(scale)}x", theme.secondary, theme, Modifier.weight(1f))
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SysBenchTile("MEMORY", "$mem", "${"%.1f".format(bw)} GB/s · ${"%.1f".format(lat)} ns", Color(0xFFF5BC47), theme, Modifier.weight(1f))
                     SysBenchTile("GPU / COMPUTE", "$gpu", gpuRate, Color(0xFF42DB8F), theme, Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Composite $comp$deltaStr · ${r.optString("gpu_backend", "FP32 Compute")}", color = theme.textSecondary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
-                    Text("${"%.2f".format(elapsedMs / 1000.0)}s", color = theme.textSecondary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                    Text("Composite $comp$deltaStr · ${r.optString("gpu_backend", "FP32 Compute")}", color = theme.textSecondary, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace)
+                    Text("${"%.2f".format(elapsedMs / 1000.0)}s", color = theme.textSecondary, fontSize = ui.captionSp, fontFamily = FontFamily.Monospace)
                 }
 
-                // Hardware Tier & Previous Run Comparison
                 val tiers = buildList {
                     add(Triple("This Run", comp, theme.accent))
                     if (prevComp > 0) add(Triple("Previous Run", prevComp, theme.secondary))
@@ -4787,16 +5051,16 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
                     add(Triple("Ultrabook Tier", 2800, theme.textSecondary))
                 }
                 val maxTier = tiers.maxOf { it.second }.coerceAtLeast(1)
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("SCORE COMPARISON", color = theme.textSecondary, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("SCORE COMPARISON", color = theme.textSecondary, fontSize = ui.captionSp, fontWeight = FontWeight.Bold)
                     tiers.forEach { (lbl, valScore, tint) ->
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(lbl, color = if (lbl == "This Run") theme.textPrimary else theme.textSecondary, fontSize = 10.5.sp)
-                                Text("$valScore", color = tint, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                Text(lbl, color = if (lbl == "This Run") theme.textPrimary else theme.textSecondary, fontSize = ui.bodySp)
+                                Text("$valScore", color = tint, fontSize = ui.valueSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                             }
-                            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.08f))) {
-                                Box(Modifier.fillMaxWidth((valScore.toFloat() / maxTier.toFloat()).coerceIn(0.03f, 1f)).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tint))
+                            Box(Modifier.fillMaxWidth().height(if (ui.isTablet) 7.dp else 4.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.08f))) {
+                                Box(Modifier.fillMaxWidth((valScore.toFloat() / maxTier.toFloat()).coerceIn(0.03f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(tint))
                             }
                         }
                     }
@@ -4808,7 +5072,7 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
                     for (i in 0 until subs.length()) {
                         maxS = maxOf(maxS, subs.getJSONObject(i).optInt("score", 1))
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         for (i in 0 until subs.length()) {
                             val st = subs.getJSONObject(i)
                             val stScore = st.optInt("score", 0)
@@ -4819,19 +5083,19 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
                                 "Memory" -> Color(0xFFF5BC47)
                                 else -> Color(0xFF42DB8F)
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(st.optString("name", ""), color = theme.textPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text(st.optString("name", ""), color = theme.textPrimary, fontSize = ui.bodySp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                     Text(
                                         "${"%.1f".format(st.optDouble("metric_value", 0.0))} ${st.optString("metric_unit", "")} · $stScore",
                                         color = tint,
-                                        fontSize = 10.5.sp,
+                                        fontSize = ui.captionSp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = FontFamily.Monospace
                                     )
                                 }
-                                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.08f))) {
-                                    Box(Modifier.fillMaxWidth((stScore.toFloat() / maxS.toFloat()).coerceIn(0.03f, 1f)).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tint))
+                                Box(Modifier.fillMaxWidth().height(if (ui.isTablet) 6.dp else 4.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.08f))) {
+                                    Box(Modifier.fillMaxWidth((stScore.toFloat() / maxS.toFloat()).coerceIn(0.03f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(tint))
                                 }
                             }
                         }
@@ -4844,16 +5108,17 @@ fun SystemBenchmarkGlassCard(theme: GlassTheme) {
 
 @Composable
 private fun SysBenchTile(label: String, score: String, detail: String, tint: Color, theme: GlassTheme, modifier: Modifier = Modifier) {
+    val ui = rememberUiTokens()
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Color.White.copy(alpha = if (theme.isLight) 0.45f else 0.06f))
-            .border(1.dp, tint.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+            .border(1.dp, tint.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
+            .padding(if (ui.isTablet) 14.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(label, color = tint, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-        Text(score, color = theme.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1)
-        Text(detail, color = theme.textSecondary, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = tint, fontSize = if (ui.isTablet) 11.5.sp else 9.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+        Text(score, color = theme.textPrimary, fontSize = if (ui.isTablet) 30.sp else 20.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1)
+        Text(detail, color = theme.textSecondary, fontSize = if (ui.isTablet) 12.sp else 9.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
