@@ -1048,7 +1048,7 @@ export default class OStatMenusExtension extends Extension {
                 const runBtn = new St.Button({
                     label: running ? '■ Stop Benchmark' : (res ? '▶ Re-Run Compute Benchmark' : '▶ Run Compute Benchmark'),
                     x_expand: true,
-                    style_class: `ostat-pill ${running ? '' : 'ostat-pill-active'}`,
+                    style_class: running ? 'ostat-pill ostat-pill-danger' : 'ostat-action-primary',
                 });
                 runBtn.connect('clicked', () => {
                     if (this.state.sysBenchRunning) {
@@ -1558,7 +1558,7 @@ export default class OStatMenusExtension extends Extension {
                 const res = this.state.diskBenchResult;
                 const running = !!this.state.diskBenchRunning;
                 const cb = mkCard();
-                addHeader(cb, 'DISK SPEED TEST · STORAGE BENCHMARK', running ? 'LIVE' : (res ? `Grade ${res.grade}` : 'Idle'));
+                addHeader(cb, 'DISK SPEED TEST', running ? 'LIVE' : (res ? `Grade ${res.grade}` : 'Idle'));
                 const vols = (snap.disks.volumes || []).slice(0, 3);
                 if (vols.length > 0) {
                     const vRow = new St.BoxLayout({style_class: 'ostat-row'});
@@ -1615,9 +1615,9 @@ export default class OStatMenusExtension extends Extension {
                     cb.add_child(stopBtn);
                 } else {
                     const goBtn = new St.Button({
-                        label: '▶ Start Disk Speed Test',
+                        label: '▶ Run Disk Speed Test',
                         x_expand: true,
-                        style_class: 'ostat-pill ostat-pill-active',
+                        style_class: 'ostat-action-primary',
                     });
                     goBtn.connect('clicked', () => {
                         this.state.diskBenchRunning = true;
@@ -1891,7 +1891,7 @@ export default class OStatMenusExtension extends Extension {
                         stopBtn.connect('clicked', () => this.sendCommand({cmd: 'net_analyzer', action: 'iperf3_cancel'}));
                         actRow.add_child(stopBtn);
                     } else {
-                        const runBtn = new St.Button({label: '⚡ Run iPerf3', x_expand: true, style_class: 'ostat-pill ostat-pill-active'});
+                        const runBtn = new St.Button({label: '▶ Run LAN Speed Test', x_expand: true, style_class: 'ostat-action-primary'});
                         runBtn.connect('clicked', () => {
                             if (selHost === '127.0.0.1' && !srvOn) {
                                 this.sendCommand({cmd: 'net_analyzer', action: 'iperf3_server_start', arg1: '5201'});
@@ -1920,9 +1920,9 @@ export default class OStatMenusExtension extends Extension {
                         actRow.add_child(stopSpBtn);
                     } else {
                         const runSpBtn = new St.Button({
-                            label: '▶ Run Internet Speed Test (4x TCP · 8s)',
+                            label: '▶ Run Internet Speed Test',
                             x_expand: true,
-                            style_class: 'ostat-pill ostat-pill-active',
+                            style_class: 'ostat-action-primary',
                         });
                         runSpBtn.connect('clicked', () => {
                             this.state.speedBusy = true;
@@ -2418,7 +2418,7 @@ export default class OStatMenusExtension extends Extension {
                 }
             } else {
                 const c1 = mkCard('network');
-                addHeader(c1, `NETWORK · ${snap.network.primary_interface || 'Auto'}`, null, modId === 'network');
+                addHeader(c1, 'NETWORK', null, modId === 'network');
                 addRow(c1, `↑ ${formatRate(snap.network.total_tx_bytes_per_sec)}`, `↓ ${formatRate(snap.network.total_rx_bytes_per_sec)}`);
                 const canvas = new St.DrawingArea({width: 324, height: 50});
                 canvas.connect('repaint', a => {

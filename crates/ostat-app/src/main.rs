@@ -25,27 +25,29 @@ mod tui;
 #[cfg(target_os = "windows")]
 mod win_ui;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
 use ostat_core::TelemetryCollector;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use ostat_history::HistoryStore;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::cg::{CGRect, Canvas};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::config::AppConfig;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::panels::{
     render_detail_flyout, render_panel, DetailChartKind, PanelKind, PanelUiState,
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::settings_ui::{render_settings_window, SettingsUiState};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::theme::Rgba;
 #[cfg(target_os = "macos")]
-use crate::theme::{Rgba, ThemeId};
+use crate::theme::ThemeId;
 
 fn print_help() {
     println!(
@@ -80,7 +82,7 @@ fn print_help() {
     );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn run_export_showcase(dir: &str) {
     let out_dir = PathBuf::from(dir);
     let _ = std::fs::create_dir_all(&out_dir);
@@ -477,7 +479,7 @@ fn run_export_showcase(dir: &str) {
     println!("SHOWCASE_PANELS_READY: {}", out_dir.display());
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn run_export_previews(dir: &str) {
     let out_dir = PathBuf::from(dir);
     let _ = std::fs::create_dir_all(&out_dir);
@@ -1302,12 +1304,12 @@ fn main() {
             }
             cli::run_history(limit);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         "export-previews" => {
             let dir = args.get(1).map(|s| s.as_str()).unwrap_or("/tmp/ostat_previews");
             run_export_previews(dir);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         "export-showcase" => {
             let dir = args.get(1).map(|s| s.as_str()).unwrap_or("/tmp/ostat_showcase");
             run_export_showcase(dir);

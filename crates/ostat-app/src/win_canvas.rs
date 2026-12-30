@@ -411,8 +411,94 @@ pub struct OwnedCgImage {
 }
 
 impl OwnedCgImage {
-    pub fn save_png(&self, _path: &Path) -> Result<(), String> {
-        Err("save_png not implemented on Windows".to_string())
+    pub fn save_png(&self, path: &Path) -> Result<(), String> {
+        let w = self.width_px as usize;
+        let h = self.height_px as usize;
+        if w == 0 || h == 0 || self.bgra.len() < w * h * 4 {
+            return Err("invalid image buffer dimensions".to_string());
+        }
+
+        // Convert premultiplied 32bpp BGRA into PNG scanlines (filter byte 0 + straight RGBA).
+        let row_bytes = w * 4;
+        let mut raw = Vec::with_capacity(h * (1 + row_bytes));
+        for y in 0..h {
+            raw.push(0u8);
+            let row = &self.bgra[y * row_bytes..(y + 1) * row_bytes];
+            for px in row.chunks_exact(4) {
+                let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
+                let (sr, sg, sb) = if a == 0 {
+                    (0, 0, 0)
+                } else if a == 255 {
+                    (r, g, b)
+                } else {
+                    let af = a as u32;
+                    (
+                        (((r as u32) * 255 + af / 2) / af).min(255) as u8,
+                        (((g as u32) * 255 + af / 2) / af).min(255) as u8,
+                        (((b as u32) * 255 + af / 2) / af).min(255) as u8,
+                    )
+                };
+                raw.extend_from_slice(&[sr, sg, sb, a]);
+            }
+        }
+
+        // Wrap raw scanlines in an uncompressed zlib stream (stored DEFLATE blocks + Adler-32).
+        let mut zlib = Vec::with_capacity(raw.len() + (raw.len() / 65535 + 1) * 5 + 6);
+        zlib.extend_from_slice(&[0x78, 0x01]);
+        let mut offset = 0usize;
+        let mut s1: u32 = 1;
+        let mut s2: u32 = 0;
+        for &byte in &raw {
+            s1 = (s1 + byte as u32) % 65521;
+            s2 = (s2 + s1) % 65521;
+        }
+        while offset < raw.len() {
+            let chunk_len = (raw.len() - offset).min(65535);
+            let is_last = offset + chunk_len >= raw.len();
+            zlib.push(if is_last { 0x01 } else { 0x00 });
+            let n = chunk_len as u16;
+            zlib.extend_from_slice(&n.to_le_bytes());
+            zlib.extend_from_slice(&(!n).to_le_bytes());
+            zlib.extend_from_slice(&raw[offset..offset + chunk_len]);
+            offset += chunk_len;
+        }
+        zlib.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
+
+        fn crc32(tag: &[u8; 4], data: &[u8]) -> u32 {
+            let mut c = 0xFFFF_FFFFu32;
+            for &b in tag.iter().chain(data.iter()) {
+                c ^= b as u32;
+                for _ in 0..8 {
+                    c = if (c & 1) != 0 {
+                        (c >> 1) ^ 0xEDB8_8320
+                    } else {
+                        c >> 1
+                    };
+                }
+            }
+            !c
+        }
+
+        fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(tag);
+            out.extend_from_slice(data);
+            out.extend_from_slice(&crc32(tag, data).to_be_bytes());
+        }
+
+        let mut png = Vec::with_capacity(zlib.len() + 64);
+        png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+
+        let mut ihdr = [0u8; 13];
+        ihdr[0..4].copy_from_slice(&self.width_px.to_be_bytes());
+        ihdr[4..8].copy_from_slice(&self.height_px.to_be_bytes());
+        ihdr[8] = 8; // 8-bit depth
+        ihdr[9] = 6; // RGBA
+        push_chunk(&mut png, b"IHDR", &ihdr);
+        push_chunk(&mut png, b"IDAT", &zlib);
+        push_chunk(&mut png, b"IEND", &[]);
+
+        std::fs::write(path, png).map_err(|e| format!("failed to write {}: {e}", path.display()))
     }
 }
 
