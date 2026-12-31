@@ -144,6 +144,7 @@ enum AsyncPayload {
     NetInfo(ostat_core::net_analyzer::NetworkAnalyzerInfo),
     ExternalIps(ostat_core::net_analyzer::ExternalIpResult),
     PublicIpGeo(ostat_core::net_analyzer::IpGeoInfo),
+    ProcessDetail(i32, Option<ostat_core::process_detail::ProcessDetail>),
 }
 
 struct AsyncEnvelope {
@@ -339,24 +340,31 @@ fn apply_async_payload(ui: &mut PanelUiState, payload: AsyncPayload) {
             ui.public_ip_geo = Some(g);
             ui.busy_ext_ip = false;
         }
+        AsyncPayload::ProcessDetail(pid, det_opt) => {
+            ui.busy_proc_detail = false;
+            if ui.active_flyout == Some(DetailChartKind::ProcessInspector(pid)) {
+                ui.proc_detail = det_opt;
+            }
+        }
     }
 }
 
 fn poll_async_progress() {
     // Ultra-fast 0% idle path: check two atomics before touching any mutex or UI
-    let (redraw_pop, redraw_dets) = STATE.with(|cell| {
+    let (redraw_pop, redraw_dets, redraw_fly) = STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(st) = guard.as_mut() else {
-            return (false, Vec::new());
+            return (false, Vec::new(), false);
         };
         let in_flight = st.async_in_flight.load(Ordering::Acquire);
         let dirty = st.async_dirty.swap(false, Ordering::AcqRel);
         if in_flight == 0 && !dirty {
-            return (false, Vec::new());
+            return (false, Vec::new(), false);
         }
 
         let mut pop_dirty = false;
         let mut det_ids: Vec<u64> = Vec::new();
+        let mut fly_dirty = false;
 
         if dirty {
             let drained: Vec<AsyncEnvelope> = st
@@ -365,6 +373,9 @@ fn poll_async_progress() {
                 .map(|mut q| std::mem::take(&mut *q))
                 .unwrap_or_default();
             for env in drained {
+                if matches!(env.payload, AsyncPayload::ProcessDetail(_, _)) {
+                    fly_dirty = true;
+                }
                 if let Some(id) = env.detached_id {
                     if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
                         apply_async_payload(&mut d.ui, env.payload);
@@ -394,7 +405,11 @@ fn poll_async_progress() {
             }
         }
 
-        (pop_dirty && st.popover.open_kind.is_some(), det_ids)
+        (
+            pop_dirty && st.popover.open_kind.is_some(),
+            det_ids,
+            fly_dirty && st.flyout.active_kind.is_some(),
+        )
     });
 
     if redraw_pop {
@@ -402,6 +417,9 @@ fn poll_async_progress() {
     }
     for id in redraw_dets {
         redraw_detached(id);
+    }
+    if redraw_fly {
+        redraw_flyout_only();
     }
 }
 
@@ -789,19 +807,23 @@ define_class!(
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: *mut AnyObject) {
             let pt = event_local_point(self as *const Self as *const AnyObject, event);
-            let act = STATE.with(|cell| {
+            let act_and_src = STATE.with(|cell| {
                 let guard = cell.borrow();
                 guard.as_ref().and_then(|st| {
+                    let src_det = match st.flyout.source {
+                        Some(FlyoutSource::Detached(id)) => Some(id),
+                        _ => None,
+                    };
                     st.flyout
                         .hits
                         .iter()
                         .rev()
                         .find(|h| h.rect.contains(pt.x, pt.y))
-                        .map(|h| h.action.clone())
+                        .map(|h| (h.action.clone(), src_det))
                 })
             });
-            if let Some(a) = act {
-                handle_ui_action_for(a, None);
+            if let Some((a, src_det)) = act_and_src {
+                handle_ui_action_for(a, src_det);
             }
         }
 
@@ -2379,6 +2401,7 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             } else {
                 need_popover = true;
             }
+            need_flyout = true;
         }
         UiAction::RevealPath(path) => {
             let is_mount_root = path == "/"
@@ -3305,6 +3328,132 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             } else {
                 need_popover = true;
             }
+        }
+        UiAction::InspectProcess(pid) => {
+            let source = match detached_id {
+                Some(id) => FlyoutSource::Detached(id),
+                None => FlyoutSource::Popover,
+            };
+            let kind = DetailChartKind::ProcessInspector(pid);
+            let open_info = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let (frame, range, ui) = match source {
+                    FlyoutSource::Popover => {
+                        let f: CGRect = unsafe { msg_send![&*st.popover.panel, frame] };
+                        let r = st.popover.ui.history_range;
+                        (f, r, &mut st.popover.ui)
+                    }
+                    FlyoutSource::Detached(id) => {
+                        let det = st.detached.iter_mut().find(|d| d.id == id)?;
+                        let f: CGRect = unsafe { msg_send![&*det.panel, frame] };
+                        let r = det.ui.history_range;
+                        (f, r, &mut det.ui)
+                    }
+                };
+                if ui.active_flyout != Some(kind) {
+                    ui.proc_detail_tab = 0;
+                    ui.proc_detail = None;
+                }
+                ui.active_flyout = Some(kind);
+                ui.busy_proc_detail = true;
+                ui.armed_signal = None;
+                ui.copied_toast = None;
+                Some((frame, frame.size.height - 12.0, range))
+            });
+            if let Some((frame, top_y, range)) = open_info {
+                open_or_update_flyout(kind, source, frame, top_y, range);
+                spawn_bg(detached_id, move || {
+                    AsyncPayload::ProcessDetail(pid, ostat_core::process_detail::inspect_process(pid))
+                });
+                if let Some(id) = detached_id {
+                    need_detached = Some(id);
+                } else {
+                    need_popover = true;
+                }
+            }
+        }
+        UiAction::SelectProcDetailTab(tab) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(ui) = ui {
+                        ui.proc_detail_tab = tab;
+                        ui.armed_signal = None;
+                        ui.copied_toast = None;
+                    }
+                }
+            });
+            need_flyout = true;
+        }
+        UiAction::RefreshProcessDetail => {
+            let pid_opt = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let ui = if let Some(id) = detached_id {
+                    st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                } else {
+                    Some(&mut st.popover.ui)
+                }?;
+                if let Some(DetailChartKind::ProcessInspector(pid)) = ui.active_flyout {
+                    ui.busy_proc_detail = true;
+                    ui.armed_signal = None;
+                    ui.copied_toast = None;
+                    Some(pid)
+                } else {
+                    None
+                }
+            });
+            if let Some(pid) = pid_opt {
+                spawn_bg(detached_id, move || {
+                    AsyncPayload::ProcessDetail(pid, ostat_core::process_detail::inspect_process(pid))
+                });
+                need_flyout = true;
+            }
+        }
+        UiAction::ArmSignalProcess(pid, force) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(ui) = ui {
+                        ui.armed_signal = Some((pid, force));
+                        ui.copied_toast = None;
+                    }
+                }
+            });
+            need_flyout = true;
+        }
+        UiAction::ConfirmSignalProcess(pid, force) => {
+            let res = ostat_core::process_detail::signal_process(pid, force);
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(ui) = ui {
+                        ui.armed_signal = None;
+                        ui.copied_toast = Some(match res {
+                            Ok(m) => m,
+                            Err(e) => e,
+                        });
+                    }
+                }
+            });
+            spawn_bg(detached_id, move || {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                AsyncPayload::ProcessDetail(pid, ostat_core::process_detail::inspect_process(pid))
+            });
+            need_flyout = true;
         }
         UiAction::SelectDiskTab(idx) => {
             let mut need_space = false;

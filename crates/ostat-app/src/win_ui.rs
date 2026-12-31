@@ -801,6 +801,7 @@ enum WinAsyncPayload {
     NetInfo(ostat_core::net_analyzer::NetworkAnalyzerInfo),
     ExternalIps(ostat_core::net_analyzer::ExternalIpResult),
     PublicIpGeo(ostat_core::net_analyzer::IpGeoInfo),
+    ProcessDetail(i32, Option<ostat_core::process_detail::ProcessDetail>),
 }
 
 struct WinAsyncEnvelope {
@@ -893,6 +894,12 @@ fn apply_win_async_payload(ui: &mut PanelUiState, payload: WinAsyncPayload) {
             ui.busy_ext_ip = false;
         }
         WinAsyncPayload::PublicIpGeo(g) => { ui.public_ip_geo = Some(g); ui.busy_ext_ip = false; }
+        WinAsyncPayload::ProcessDetail(pid, det_opt) => {
+            ui.busy_proc_detail = false;
+            if ui.active_flyout == Some(DetailChartKind::ProcessInspector(pid)) {
+                ui.proc_detail = det_opt;
+            }
+        }
     }
 }
 
@@ -1027,6 +1034,7 @@ impl WinAppState {
         }
         let mut redraw_pop = false;
         let mut redraw_dets: Vec<usize> = Vec::new();
+        let mut redraw_fly = false;
         if dirty {
             let drained = self
                 .async_inbox
@@ -1034,6 +1042,9 @@ impl WinAppState {
                 .map(|mut q| std::mem::take(&mut *q))
                 .unwrap_or_default();
             for env in drained {
+                if matches!(env.payload, WinAsyncPayload::ProcessDetail(_, _)) {
+                    redraw_fly = true;
+                }
                 if let Some(k) = env.detached_key {
                     if let Some(dw) = self.detached.get_mut(&k) {
                         apply_win_async_payload(&mut dw.ui, env.payload);
@@ -1066,6 +1077,12 @@ impl WinAppState {
         }
         for k in redraw_dets {
             self.render_detached_window(k, false);
+        }
+        if redraw_fly {
+            if let Some(fk) = self.fly_kind {
+                let own = self.fly_owner_hwnd;
+                self.show_or_update_flyout(own, fk);
+            }
         }
     }
 
@@ -2430,6 +2447,118 @@ impl WinAppState {
                     self.render_popover(false);
                 }
             }
+            UiAction::InspectProcess(pid) => {
+                let kind = DetailChartKind::ProcessInspector(pid);
+                let owner_hwnd = detached_key
+                    .and_then(|k| self.detached.get(&k).map(|dw| dw.hwnd))
+                    .unwrap_or(self.pop_hwnd);
+                let ui = if let Some(k) = detached_key {
+                    self.detached.get_mut(&k).map(|dw| &mut dw.ui)
+                } else {
+                    Some(&mut self.pop_ui)
+                };
+                if let Some(ui) = ui {
+                    if ui.active_flyout != Some(kind) {
+                        ui.proc_detail_tab = 0;
+                        ui.proc_detail = None;
+                    }
+                    ui.active_flyout = Some(kind);
+                    ui.busy_proc_detail = true;
+                    ui.armed_signal = None;
+                    ui.copied_toast = None;
+                }
+                self.show_or_update_flyout(owner_hwnd, kind);
+                self.spawn_bg(detached_key, move || {
+                    WinAsyncPayload::ProcessDetail(pid, ostat_core::process_detail::inspect_process(pid))
+                });
+                if let Some(k) = detached_key {
+                    self.render_detached_window(k, false);
+                } else {
+                    self.render_popover(false);
+                }
+            }
+            UiAction::SelectProcDetailTab(tab) => {
+                let ui = if let Some(k) = detached_key {
+                    self.detached.get_mut(&k).map(|dw| &mut dw.ui)
+                } else {
+                    Some(&mut self.pop_ui)
+                };
+                if let Some(ui) = ui {
+                    ui.proc_detail_tab = tab;
+                    ui.armed_signal = None;
+                    ui.copied_toast = None;
+                }
+                if let Some(fk) = self.fly_kind {
+                    let own = self.fly_owner_hwnd;
+                    self.show_or_update_flyout(own, fk);
+                }
+            }
+            UiAction::RefreshProcessDetail => {
+                let pid_opt = {
+                    let ui = if let Some(k) = detached_key {
+                        self.detached.get_mut(&k).map(|dw| &mut dw.ui)
+                    } else {
+                        Some(&mut self.pop_ui)
+                    };
+                    ui.and_then(|u| {
+                        if let Some(DetailChartKind::ProcessInspector(pid)) = u.active_flyout {
+                            u.busy_proc_detail = true;
+                            u.armed_signal = None;
+                            u.copied_toast = None;
+                            Some(pid)
+                        } else {
+                            None
+                        }
+                    })
+                };
+                if let Some(pid) = pid_opt {
+                    self.spawn_bg(detached_key, move || {
+                        WinAsyncPayload::ProcessDetail(pid, ostat_core::process_detail::inspect_process(pid))
+                    });
+                    if let Some(fk) = self.fly_kind {
+                        let own = self.fly_owner_hwnd;
+                        self.show_or_update_flyout(own, fk);
+                    }
+                }
+            }
+            UiAction::ArmSignalProcess(pid, force) => {
+                let ui = if let Some(k) = detached_key {
+                    self.detached.get_mut(&k).map(|dw| &mut dw.ui)
+                } else {
+                    Some(&mut self.pop_ui)
+                };
+                if let Some(ui) = ui {
+                    ui.armed_signal = Some((pid, force));
+                    ui.copied_toast = None;
+                }
+                if let Some(fk) = self.fly_kind {
+                    let own = self.fly_owner_hwnd;
+                    self.show_or_update_flyout(own, fk);
+                }
+            }
+            UiAction::ConfirmSignalProcess(pid, force) => {
+                let res = ostat_core::process_detail::signal_process(pid, force);
+                let ui = if let Some(k) = detached_key {
+                    self.detached.get_mut(&k).map(|dw| &mut dw.ui)
+                } else {
+                    Some(&mut self.pop_ui)
+                };
+                if let Some(ui) = ui {
+                    ui.armed_signal = None;
+                    ui.copied_toast = Some(match res {
+                        Ok(m) => m,
+                        Err(e) => e,
+                    });
+                }
+                self.spawn_bg(detached_key, move || {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    WinAsyncPayload::ProcessDetail(pid, ostat_core::process_detail::inspect_process(pid))
+                });
+                if let Some(fk) = self.fly_kind {
+                    let own = self.fly_owner_hwnd;
+                    self.show_or_update_flyout(own, fk);
+                }
+            }
             UiAction::SelectDiskTab(t) => {
                 let mut need_space = false;
                 let mut need_inspect = false;
@@ -3269,7 +3398,12 @@ unsafe extern "system" fn fly_wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LP
                 let ly_cg = app.fly_logical_h - (my_px / scale);
                 if let Some(hit) = app.fly_hits.iter().rev().find(|h| h.rect.contains(lx, ly_cg)) {
                     let act = hit.action.clone();
-                    app.handle_action(act, None);
+                    let det_key = if app.detached.contains_key(&(app.fly_owner_hwnd as usize)) {
+                        Some(app.fly_owner_hwnd as usize)
+                    } else {
+                        None
+                    };
+                    app.handle_action(act, det_key);
                 }
             });
             0

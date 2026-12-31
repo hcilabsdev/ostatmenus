@@ -27,6 +27,7 @@ mod apple_mobile;
 mod windows;
 pub mod memory;
 pub mod network;
+pub mod process_detail;
 pub mod processes;
 pub mod sensors;
 pub mod sys;

@@ -61,6 +61,7 @@ fn print_help() {
            ostatmenus snapshot [--json]            Print a live telemetry snapshot\n\
            ostatmenus ports | files | inspector [--json]\n\
                                                    On-demand open ports & locked files scan (0% bg overhead)\n\
+           ostatmenus proc <pid> [--json]          On-demand deep process inspector (cmdline, tree, FDs, sockets, env)\n\
            ostatmenus mcp [--http 127.0.0.1:7878] [--token SECRET] [--read-only] [--redact]\n\
                                                    Start zero-dependency MCP server (stdio JSON-RPC 2.0 or HTTP)\n\
            ostatmenus mcp-config [--redact] [--read-only]\n\
@@ -752,6 +753,34 @@ fn run_export_previews(dir: &str) {
             }
         }
     }
+
+    // Process Deep-Inspector flyout previews (Overview, Files, Network, Tree & Env)
+    let sample_pid = snap.processes.top_cpu.first().map(|p| p.pid).unwrap_or(std::process::id() as i32);
+    if let Some(mut det) = ostat_core::process_detail::inspect_process(sample_pid) {
+        if let Some(pe) = snap.processes.top_cpu.iter().find(|p| p.pid == sample_pid) {
+            det.merge_live_rates(pe);
+        }
+        let mut pui = PanelUiState::default();
+        pui.active_flyout = Some(DetailChartKind::ProcessInspector(sample_pid));
+        pui.proc_detail = Some(det);
+        for (tab, tname) in [(0, "overview"), (1, "files"), (2, "network"), (3, "tree")] {
+            pui.proc_detail_tab = tab;
+            if let Some(rf) = render_detail_flyout(
+                DetailChartKind::ProcessInspector(sample_pid),
+                &snap,
+                &collector.history,
+                db.as_ref(),
+                &cfg,
+                &pui,
+                ostat_history::HistoryRange::Live,
+                None,
+            ) {
+                let path = out_dir.join(format!("flyout_process_{tname}.png"));
+                let _ = rf.image.save_png(&path);
+                println!("Saved {}", path.display());
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1078,6 +1107,28 @@ fn main() {
                 } else {
                     println!("{}", res.summary);
                     if let Some(err) = &res.error { println!("Error: {err}"); }
+                }
+            }
+        }
+        "proc" | "process" => {
+            let json = args.iter().any(|a| a == "--json");
+            let pid: i32 = args
+                .iter()
+                .skip(1)
+                .find(|a| !a.starts_with('-'))
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(std::process::id() as i32);
+            match ostat_core::process_detail::inspect_process(pid) {
+                Some(det) => {
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&det).unwrap_or_else(|_| "{}".into()));
+                    } else {
+                        print!("{}", det.format_dossier());
+                    }
+                }
+                None => {
+                    eprintln!("Process PID {pid} not found or inaccessible.");
+                    std::process::exit(1);
                 }
             }
         }

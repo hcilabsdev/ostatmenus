@@ -27,6 +27,7 @@ pub enum DetailChartKind {
     PortsSankey,
     FileLocksSankey,
     GeoMap,
+    ProcessInspector(i32),
 }
 
 #[allow(dead_code)]
@@ -123,6 +124,11 @@ pub enum UiAction {
     RunSysBench,
     CancelSysBench,
     SelectProcSort(usize),
+    InspectProcess(i32),
+    SelectProcDetailTab(usize),
+    RefreshProcessDetail,
+    ArmSignalProcess(i32, bool),
+    ConfirmSignalProcess(i32, bool),
     RefreshInspector,
     RefreshInspectorElevated,
     RefreshSpaceMap(Option<String>),
@@ -242,6 +248,10 @@ pub struct PanelUiState {
     pub pinned_on_top: bool,
     pub active_flyout: Option<DetailChartKind>,
     pub flyout_map_global: bool,
+    pub proc_detail: Option<ostat_core::process_detail::ProcessDetail>,
+    pub proc_detail_tab: usize, // 0=Overview, 1=Files, 2=Network, 3=Tree & Env
+    pub busy_proc_detail: bool,
+    pub armed_signal: Option<(i32, bool)>,
 }
 
 impl Default for PanelUiState {
@@ -317,6 +327,10 @@ impl Default for PanelUiState {
             pinned_on_top: true,
             active_flyout: None,
             flyout_map_global: false,
+            proc_detail: None,
+            proc_detail_tab: 0,
+            busy_proc_detail: false,
+            armed_signal: None,
         }
     }
 }
@@ -616,12 +630,14 @@ fn draw_app_badge(c: &Canvas, x: f64, y: f64, name: &str, col: Rgba) {
 
 fn draw_process_card(
     c: &Canvas,
+    hits: &mut Vec<HitRegion>,
+    ui: &PanelUiState,
     pal: &ThemePalette,
     x: f64,
     top_y: f64,
     w: f64,
     title: &str,
-    rows: &[(String, String, f64, Rgba)],
+    rows: &[(i32, String, String, f64, Rgba)],
 ) -> f64 {
     let card_h = 26.0 + rows.len().max(1) as f64 * 20.0 + 6.0;
     let y0 = top_y - card_h;
@@ -633,14 +649,33 @@ fn draw_process_card(
         return card_h;
     }
 
-    for (i, (name, val, frac, col)) in rows.iter().enumerate() {
+    for (i, (pid, name, val, frac, col)) in rows.iter().enumerate() {
         let ry = top_y - 35.0 - i as f64 * 20.0;
+        let row_rect = CGRect::new(x + 8.0, ry - 4.0, w - 16.0, 18.0);
+        let is_active = *pid > 0 && ui.active_flyout == Some(DetailChartKind::ProcessInspector(*pid));
+        let is_hov = *pid > 0 && hovered(ui, row_rect);
+        if is_active {
+            c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, pal.accent.with_alpha(0.16));
+            c.stroke_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, 0.7, pal.accent.with_alpha(0.45));
+        } else if is_hov {
+            c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, pal.card_hover);
+        }
         let bar_w = ((w - 24.0) * frac.clamp(0.0, 1.0)).max(2.0);
         c.fill_rounded_rect(x + 12.0, ry - 3.0, bar_w, 15.0, 4.0, col.with_alpha(0.11));
         draw_app_badge(c, x + 12.0, ry, name, *col);
-        let trunc: String = name.chars().take(22).collect();
-        c.draw_text(&trunc, x + 31.0, ry, 10.8, false, pal.text_primary);
-        c.draw_text_right(val, x + w - 12.0, ry, 10.2, true, true, pal.text_primary);
+        let trunc: String = name.chars().take(20).collect();
+        c.draw_text(&trunc, x + 31.0, ry, 10.6, is_active, pal.text_primary);
+        let val_x = if is_hov || is_active { x + w - 21.0 } else { x + w - 12.0 };
+        c.draw_text_right(val, val_x, ry, 10.0, true, true, pal.text_primary);
+        if is_hov || is_active {
+            c.draw_text_right("›", x + w - 11.0, ry + 0.5, 11.0, false, true, pal.accent);
+        }
+        if *pid > 0 {
+            hits.push(HitRegion {
+                rect: row_rect,
+                action: UiAction::InspectProcess(*pid),
+            });
+        }
     }
     card_h
 }
@@ -1308,7 +1343,11 @@ fn render_cpu_activity_monitor(
     for (i, p) in list.iter().take(row_count).enumerate() {
         let ry = y - 42.0 - i as f64 * 30.0;
         let row_rect = CGRect::new(15.0, ry - 9.0, w - 30.0, 27.0);
-        if hovered(ui, row_rect) {
+        let is_active = ui.active_flyout == Some(DetailChartKind::ProcessInspector(p.pid));
+        if is_active {
+            c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, pal.accent.with_alpha(0.16));
+            c.stroke_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, 0.7, pal.accent.with_alpha(0.45));
+        } else if hovered(ui, row_rect) {
             c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, pal.card_hover);
         }
         // Subtle proportional CPU/Size backdrop bar
@@ -1343,22 +1382,9 @@ fn render_cpu_activity_monitor(
         c.draw_text_right(&format!("{}t", p.threads), w - 20.0, ry + 3.0, 8.2, true, true, pal.accent);
         c.draw_text_right(&format_cpu_time(p.cpu_time_secs), w - 20.0, ry - 6.5, 7.5, true, false, pal.text_muted);
 
-        let copy_str = format!(
-            "{} (PID {}, {}) — CPU {:.1}% ({}), Size {} (Virt {}), {} threads, Disk R {}/W {}",
-            p.name,
-            p.pid,
-            p.state,
-            p.cpu_pct,
-            format_cpu_time(p.cpu_time_secs),
-            format_bytes(p.memory_bytes),
-            format_bytes(p.virtual_bytes),
-            p.threads,
-            format_rate(p.disk_read_bytes_per_sec),
-            format_rate(p.disk_write_bytes_per_sec),
-        );
         hits.push(HitRegion {
             rect: row_rect,
-            action: UiAction::CopyText(copy_str),
+            action: UiAction::InspectProcess(p.pid),
         });
     }
 
@@ -1523,28 +1549,45 @@ fn render_cpu_panel(
     c.draw_text_right(&format!("{:.0}%", e_avg.round()), w - 22.0, y - 73.5, 10.5, true, true, pal.text_primary);
     y -= cores_card_h + 8.0;
 
-    // 3. CPU Processes Card (with CPU %, Memory Size, and Thread Count!)
+    // 3. CPU Processes Card (click any row to open full Process Deep-Inspector!)
     let max_cpu = snap.processes.top_cpu.first().map(|p| p.cpu_pct.max(50.0)).unwrap_or(50.0);
     c.draw_glass_card(10.0, y - proc_card_h, w - 20.0, proc_card_h, 10.0, pal.card_bg, pal.border, pal.specular);
     c.draw_text("CPU PROCESSES", 22.0, y - 17.0, 9.2, true, pal.text_muted);
     c.draw_text_right("CPU% · SIZE · THR", w - 24.0, y - 17.0, 8.0, true, false, pal.text_muted);
     for (i, p) in snap.processes.top_cpu.iter().take(proc_n).enumerate() {
         let py = y - 37.0 - i as f64 * 22.0;
+        let row_rect = CGRect::new(15.0, py - 4.5, w - 30.0, 20.0);
+        let is_active = ui.active_flyout == Some(DetailChartKind::ProcessInspector(p.pid));
+        let is_hov = hovered(ui, row_rect);
+        if is_active {
+            c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, pal.accent.with_alpha(0.16));
+            c.stroke_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, 0.7, pal.accent.with_alpha(0.45));
+        } else if is_hov {
+            c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, pal.card_hover);
+        }
         let frac = (p.cpu_pct / max_cpu).clamp(0.0, 1.0);
         if frac > 0.02 {
             c.fill_rounded_rect(18.0, py - 3.5, (w - 36.0) * frac * 0.45, 17.0, 4.0, pal.cpu_user.with_alpha(0.14));
         }
         draw_app_badge(&c, 22.0, py, &p.name, pal.cpu_user);
-        c.draw_text(&trunc_label(&p.name, 15), 41.0, py + 0.5, 9.6, false, pal.text_primary);
+        c.draw_text(&trunc_label(&p.name, 15), 41.0, py + 0.5, 9.6, is_active, pal.text_primary);
+        let stat_x = if is_hov || is_active { w - 32.0 } else { w - 24.0 };
         c.draw_text_right(
             &format!("{:4.1}% · {} · {}t", p.cpu_pct, format_bytes(p.memory_bytes), p.threads),
-            w - 24.0,
+            stat_x,
             py + 1.0,
             8.0,
             true,
             true,
             pal.text_primary,
         );
+        if is_hov || is_active {
+            c.draw_text_right("›", w - 20.0, py + 0.5, 11.0, false, true, pal.accent);
+        }
+        hits.push(HitRegion {
+            rect: row_rect,
+            action: UiAction::InspectProcess(p.pid),
+        });
     }
     y -= proc_card_h + 8.0;
 
@@ -1590,9 +1633,27 @@ fn render_cpu_panel(
 
     for (i, gp) in snap.gpu.top_processes.iter().take(gpu_proc_n).enumerate() {
         let gy = y - 104.0 - i as f64 * 20.0;
+        let row_rect = CGRect::new(15.0, gy - 4.0, w - 30.0, 18.0);
+        let is_active = gp.pid > 0 && ui.active_flyout == Some(DetailChartKind::ProcessInspector(gp.pid));
+        let is_hov = gp.pid > 0 && hovered(ui, row_rect);
+        if is_active {
+            c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, pal.accent.with_alpha(0.16));
+        } else if is_hov {
+            c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, pal.card_hover);
+        }
         draw_app_badge(&c, 22.0, gy, &gp.name, pal.gpu);
-        c.draw_text(&gp.name.chars().take(22).collect::<String>(), 41.0, gy, 10.5, false, pal.text_primary);
-        c.draw_text_right(&format!("{:4.1}%", gp.gpu_pct), w - 22.0, gy, 10.2, true, true, pal.text_primary);
+        c.draw_text(&gp.name.chars().take(22).collect::<String>(), 41.0, gy, 10.5, is_active, pal.text_primary);
+        let gx = if is_hov || is_active { w - 31.0 } else { w - 22.0 };
+        c.draw_text_right(&format!("{:4.1}%", gp.gpu_pct), gx, gy, 10.2, true, true, pal.text_primary);
+        if is_hov || is_active {
+            c.draw_text_right("›", w - 20.0, gy, 11.0, false, true, pal.accent);
+        }
+        if gp.pid > 0 {
+            hits.push(HitRegion {
+                rect: row_rect,
+                action: UiAction::InspectProcess(gp.pid),
+            });
+        }
     }
     y -= gpu_card_h + 8.0;
 
@@ -1751,9 +1812,9 @@ fn render_memory_panel(
         .top_memory
         .iter()
         .take(proc_n)
-        .map(|p| (p.name.clone(), format_bytes(p.memory_bytes), p.memory_bytes as f64 / max_m, pal.mem_app))
+        .map(|p| (p.pid, p.name.clone(), format_bytes(p.memory_bytes), p.memory_bytes as f64 / max_m, pal.mem_app))
         .collect();
-    draw_process_card(&c, pal, 10.0, y, w - 20.0, "PROCESSES", &rows);
+    draw_process_card(&c, &mut hits, ui, pal, 10.0, y, w - 20.0, "PROCESSES", &rows);
     y -= proc_h + 8.0;
 
     // Page Ins / Page Outs Card
@@ -2380,10 +2441,10 @@ fn render_disks_panel(
         .take(proc_n)
         .map(|p| {
             let io = p.disk_read_bytes_per_sec + p.disk_write_bytes_per_sec;
-            (p.name.clone(), format_rate(io), io / max_d, pal.disk_read)
+            (p.pid, p.name.clone(), format_rate(io), io / max_d, pal.disk_read)
         })
         .collect();
-    draw_process_card(&c, pal, 10.0, y, w - 20.0, "PROCESSES", &rows);
+    draw_process_card(&c, &mut hits, ui, pal, 10.0, y, w - 20.0, "PROCESSES", &rows);
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
     Some(RenderedPanel {
@@ -3139,10 +3200,20 @@ fn render_network_panel(
             .take(proc_n)
             .map(|p| {
                 let tot = p.rx_bytes_per_sec + p.tx_bytes_per_sec;
-                (p.name.clone(), format_rate(tot), tot / max_np, pal.net_down)
+                let matched_pid = snap
+                    .processes
+                    .top_cpu
+                    .iter()
+                    .chain(snap.processes.top_memory.iter())
+                    .chain(snap.processes.top_disk.iter())
+                    .chain(snap.processes.top_energy.iter())
+                    .find(|pe| pe.name.eq_ignore_ascii_case(&p.name))
+                    .map(|pe| pe.pid)
+                    .unwrap_or(0);
+                (matched_pid, p.name.clone(), format_rate(tot), tot / max_np, pal.net_down)
             })
             .collect();
-        draw_process_card(&c, pal, 10.0, y, w - 20.0, "PROCESSES", &rows);
+        draw_process_card(&c, &mut hits, ui, pal, 10.0, y, w - 20.0, "PROCESSES", &rows);
     }
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
@@ -5563,9 +5634,9 @@ fn render_battery_panel(
         .top_energy
         .iter()
         .take(proc_n)
-        .map(|p| (p.name.clone(), format!("{:4.1}% · {:.0}w/s", p.cpu_pct, p.idle_wakeups_per_sec), p.cpu_pct / max_e, pal.good))
+        .map(|p| (p.pid, p.name.clone(), format!("{:4.1}% · {:.0}w/s", p.cpu_pct, p.idle_wakeups_per_sec), p.cpu_pct / max_e, pal.good))
         .collect();
-    draw_process_card(&c, pal, 10.0, y, w - 20.0, "USING SIGNIFICANT ENERGY", &rows);
+    draw_process_card(&c, &mut hits, ui, pal, 10.0, y, w - 20.0, "USING SIGNIFICANT ENERGY", &rows);
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
     Some(RenderedPanel {
@@ -6196,6 +6267,9 @@ pub fn render_detail_flyout(
     range: HistoryRange,
     hover_pos: Option<(f64, f64)>,
 ) -> Option<RenderedFlyout> {
+    if let DetailChartKind::ProcessInspector(pid) = kind {
+        return render_process_inspector_flyout(pid, snap, cfg, ui, hover_pos);
+    }
     let pal = cfg.theme.palette();
     let is_expanded = matches!(
         kind,
@@ -6257,6 +6331,7 @@ pub fn render_detail_flyout(
                     .unwrap_or_else(|| "Public IP GeoIP".into())
             },
         ),
+        DetailChartKind::ProcessInspector(_) => unreachable!(),
     };
 
     c.draw_text(title, 22.0, h - 28.0, 11.2, true, pal.text_muted);
@@ -6705,12 +6780,730 @@ pub fn render_detail_flyout(
             draw_geo_world_map_opts(&c, &pal, chart_rect, &pins, ui.flyout_map_global);
             (s1, s2, s3)
         }
+        DetailChartKind::ProcessInspector(_) => unreachable!(),
     };
 
     // Bottom live summary strip inside the flyout
     c.draw_mono(&stat1, 22.0, 21.0, 9.6, true, pal.text_primary);
     c.draw_text_center(&stat2, w * 0.46, 21.0, 9.0, false, false, pal.text_secondary);
     c.draw_text_right(&stat3, w - 22.0, 21.0, 9.4, true, true, pal.accent);
+
+    Some(RenderedFlyout {
+        image: c.finish()?,
+        hits,
+        width: w,
+        height: h,
+    })
+}
+
+fn middle_trunc(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max_chars || max_chars < 6 {
+        return s.to_string();
+    }
+    let head = (max_chars - 1) / 3;
+    let tail = max_chars - 1 - head;
+    let left: String = chars[..head].iter().collect();
+    let right: String = chars[chars.len() - tail..].iter().collect();
+    format!("{left}…{right}")
+}
+
+fn wrap_lines(s: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
+    if s.is_empty() || max_chars == 0 || max_lines == 0 {
+        return Vec::new();
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let mut lines = Vec::new();
+    let mut idx = 0;
+    while idx < chars.len() && lines.len() < max_lines {
+        let end = (idx + max_chars).min(chars.len());
+        let mut line: String = chars[idx..end].iter().collect();
+        if lines.len() == max_lines - 1 && end < chars.len() {
+            line.pop();
+            line.push('…');
+        }
+        lines.push(line);
+        idx = end;
+    }
+    lines
+}
+
+fn fmt_count_compact(n: u64) -> String {
+    if n >= 1_000_000_000 {
+        format!("{:.1}B", n as f64 / 1e9)
+    } else if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1e6)
+    } else if n >= 1_000 {
+        format!("{:.1}K", n as f64 / 1e3)
+    } else {
+        format!("{n}")
+    }
+}
+
+fn render_process_inspector_flyout(
+    pid: i32,
+    snap: &TelemetrySnapshot,
+    cfg: &AppConfig,
+    ui: &PanelUiState,
+    hover_pos: Option<(f64, f64)>,
+) -> Option<RenderedFlyout> {
+    let pal = cfg.theme.palette();
+    let w = 476.0;
+    let h = 556.0;
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let f_ui = PanelUiState {
+        hover_pos,
+        proc_detail_tab: ui.proc_detail_tab,
+        armed_signal: ui.armed_signal,
+        ..PanelUiState::default()
+    };
+
+    c.draw_liquid_glass_shell(w, h, 18.0, pal.window_tint, pal.border, pal.specular, pal.is_light);
+    c.draw_glass_card(10.0, 10.0, w - 20.0, h - 20.0, 12.0, pal.card_bg, pal.border, pal.specular);
+
+    // Find live snapshot ProcessEntry for instant live CPU/disk rates even while deep probe loads
+    let live_entry = snap
+        .processes
+        .top_cpu
+        .iter()
+        .chain(snap.processes.top_memory.iter())
+        .chain(snap.processes.top_disk.iter())
+        .chain(snap.processes.top_energy.iter())
+        .find(|p| p.pid == pid);
+
+    let det_opt = ui.proc_detail.as_ref().filter(|d| d.pid == pid);
+
+    let proc_name = det_opt
+        .map(|d| d.name.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| live_entry.map(|e| e.name.as_str()))
+        .unwrap_or("Process");
+    let user = det_opt
+        .map(|d| d.user.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| live_entry.map(|e| e.user.as_str()))
+        .unwrap_or("—");
+    let arch = det_opt
+        .map(|d| d.arch.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| live_entry.map(|e| e.arch.as_str()))
+        .unwrap_or("Native");
+    let state = det_opt
+        .map(|d| d.state.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| live_entry.map(|e| e.state.as_str()))
+        .unwrap_or("Running");
+    let uptime_str = det_opt
+        .filter(|d| d.uptime_secs > 0)
+        .map(|d| format!(" · Up {}", format_uptime(d.uptime_secs)))
+        .unwrap_or_default();
+
+    // 1. Header: App badge + Full Name + Identity subtitle + Refresh / Close pills
+    draw_app_badge(&c, 22.0, h - 36.0, proc_name, pal.accent);
+    c.draw_text(&trunc_label(proc_name, 30), 43.0, h - 33.5, 13.0, true, pal.text_primary);
+    let sub = format!("PID {pid} · {user} · {arch} · {state}{uptime_str}");
+    c.draw_text(&trunc_label(&sub, 72), 43.0, h - 48.0, 8.6, false, pal.text_secondary);
+
+    let close_x = w - 42.0;
+    let refresh_x = w - 68.0;
+    draw_pill_button(
+        &c,
+        &mut hits,
+        &f_ui,
+        &pal,
+        CGRect::new(refresh_x, h - 38.0, 22.0, 19.0),
+        "↻",
+        false,
+        UiAction::RefreshProcessDetail,
+    );
+    draw_pill_button(
+        &c,
+        &mut hits,
+        &f_ui,
+        &pal,
+        CGRect::new(close_x, h - 38.0, 22.0, 19.0),
+        "×",
+        false,
+        UiAction::CloseFlyout,
+    );
+
+    // 2. Quiet Segmented Tab Bar (Overview | Files (N) | Network (N) | Tree & Env)
+    let tab_y = h - 84.0;
+    let tab_bar = CGRect::new(20.0, tab_y, w - 40.0, 24.0);
+    c.fill_rounded_rect(tab_bar.origin.x, tab_bar.origin.y, tab_bar.size.width, tab_bar.size.height, 8.0, pal.well_bg);
+    c.stroke_rounded_rect(tab_bar.origin.x, tab_bar.origin.y, tab_bar.size.width, tab_bar.size.height, 8.0, 0.7, pal.border);
+
+    let fds_cnt = det_opt.map(|d| d.total_fds).unwrap_or(0);
+    let sock_cnt = det_opt.map(|d| d.total_sockets).unwrap_or(0);
+    let tab_labels = [
+        "Overview".to_string(),
+        if fds_cnt > 0 { format!("Files ({fds_cnt})") } else { "Files".into() },
+        if sock_cnt > 0 { format!("Network ({sock_cnt})") } else { "Network".into() },
+        "Tree & Env".to_string(),
+    ];
+    let tw = (tab_bar.size.width - 6.0) / 4.0;
+    for (idx, lbl) in tab_labels.iter().enumerate() {
+        let r = CGRect::new(tab_bar.origin.x + 3.0 + idx as f64 * tw, tab_y + 2.5, tw - 2.0, 19.0);
+        let active = ui.proc_detail_tab == idx;
+        let hov = hovered(&f_ui, r);
+        if active {
+            c.fill_rounded_rect(r.origin.x, r.origin.y, r.size.width, r.size.height, 6.0, pal.card_hover);
+            c.stroke_rounded_rect(r.origin.x, r.origin.y, r.size.width, r.size.height, 6.0, 0.7, pal.border);
+        } else if hov {
+            c.fill_rounded_rect(r.origin.x, r.origin.y, r.size.width, r.size.height, 6.0, pal.pill_bg);
+        }
+        c.draw_text_center(
+            lbl,
+            r.origin.x + r.size.width * 0.5,
+            r.origin.y + 5.2,
+            8.8,
+            false,
+            active,
+            if active { pal.text_primary } else { pal.text_secondary },
+        );
+        hits.push(HitRegion {
+            rect: r,
+            action: UiAction::SelectProcDetailTab(idx),
+        });
+    }
+
+    // Content canvas runs from y = 58.0 up to y = h - 92.0 (464.0)
+    let top_content = h - 92.0;
+
+    if det_opt.is_none() && ui.busy_proc_detail {
+        c.fill_rounded_rect(20.0, top_content - 70.0, w - 40.0, 66.0, 10.0, pal.well_bg);
+        c.draw_text_center(
+            &format!("Inspecting PID {pid} — reading command line, FDs, sockets & signature…"),
+            w * 0.5,
+            top_content - 42.0,
+            9.5,
+            false,
+            false,
+            pal.text_secondary,
+        );
+    } else if let Some(det) = det_opt {
+        let live_cpu = live_entry.map(|e| e.cpu_pct).unwrap_or(det.cpu_pct);
+        let live_dr = live_entry.map(|e| e.disk_read_bytes_per_sec).unwrap_or(det.disk_read_rate);
+        let live_dw = live_entry.map(|e| e.disk_write_bytes_per_sec).unwrap_or(det.disk_write_rate);
+
+        match ui.proc_detail_tab {
+            // ---------------- TAB 0: OVERVIEW ----------------
+            0 => {
+                // Row 1: 4 Calm KPI Tiles (CPU | MEMORY | THREADS | DISK I/O)
+                let kpi_h = 56.0;
+                let kpi_y = top_content - kpi_h;
+                let gap = 6.0;
+                let kw = (w - 40.0 - gap * 3.0) / 4.0;
+                let kpis = [
+                    (
+                        "CPU",
+                        format!("{:.1}%", live_cpu),
+                        format!("U {} · S {}", format_cpu_time(det.user_time_secs), format_cpu_time(det.system_time_secs)),
+                        if live_cpu >= 80.0 { pal.warn } else { pal.accent },
+                    ),
+                    (
+                        "MEMORY",
+                        format_bytes(det.phys_footprint_bytes),
+                        format!("Peak {}", format_bytes(det.peak_phys_footprint_bytes)),
+                        pal.text_primary,
+                    ),
+                    (
+                        "THREADS",
+                        format!("{}t", det.threads),
+                        format!("{} FDs · {} sock", det.total_fds, det.total_sockets),
+                        pal.text_primary,
+                    ),
+                    (
+                        "DISK I/O",
+                        format!("R {}", format_bytes(det.disk_read_bytes_total)),
+                        format!("W {} · {}", format_bytes(det.disk_write_bytes_total), format_rate(live_dr + live_dw)),
+                        pal.text_primary,
+                    ),
+                ];
+                for (i, (lbl, big, small, val_col)) in kpis.iter().enumerate() {
+                    let kx = 20.0 + i as f64 * (kw + gap);
+                    c.fill_rounded_rect(kx, kpi_y, kw, kpi_h, 8.0, pal.well_bg);
+                    c.stroke_rounded_rect(kx, kpi_y, kw, kpi_h, 8.0, 0.6, pal.border);
+                    c.draw_text(lbl, kx + 9.0, kpi_y + kpi_h - 14.5, 7.6, true, pal.text_muted);
+                    c.draw_mono(&trunc_label(big, 11), kx + 9.0, kpi_y + 22.0, 11.4, true, *val_col);
+                    c.draw_text(&trunc_label(small, 17), kx + 9.0, kpi_y + 8.0, 7.4, false, pal.text_secondary);
+                }
+
+                // Row 2: Full Command Line card
+                let cmd_h = 68.0;
+                let cmd_y = kpi_y - 8.0 - cmd_h;
+                c.fill_rounded_rect(20.0, cmd_y, w - 40.0, cmd_h, 8.0, pal.well_bg);
+                c.stroke_rounded_rect(20.0, cmd_y, w - 40.0, cmd_h, 8.0, 0.6, pal.border);
+                c.draw_text("COMMAND LINE", 30.0, cmd_y + cmd_h - 15.0, 7.8, true, pal.text_muted);
+                if !det.cmdline.is_empty() {
+                    draw_pill_button(
+                        &c,
+                        &mut hits,
+                        &f_ui,
+                        &pal,
+                        CGRect::new(w - 68.0, cmd_y + cmd_h - 20.0, 40.0, 16.0),
+                        "Copy",
+                        false,
+                        UiAction::CopyText(det.cmdline.clone()),
+                    );
+                }
+                let cmd_lines = wrap_lines(
+                    if det.cmdline.is_empty() { "Unavailable (restricted system process)" } else { &det.cmdline },
+                    62,
+                    3,
+                );
+                for (li, line) in cmd_lines.iter().enumerate() {
+                    c.draw_mono(line, 30.0, cmd_y + cmd_h - 31.0 - li as f64 * 13.0, 8.1, false, pal.text_primary);
+                }
+
+                // Row 3: Paths, Parent & Signature card
+                let path_h = 114.0;
+                let path_y = cmd_y - 8.0 - path_h;
+                c.fill_rounded_rect(20.0, path_y, w - 40.0, path_h, 8.0, pal.well_bg);
+                c.stroke_rounded_rect(20.0, path_y, w - 40.0, path_h, 8.0, 0.6, pal.border);
+
+                let exe_y = path_y + path_h - 20.0;
+                c.draw_text("Binary", 30.0, exe_y, 8.4, true, pal.text_muted);
+                let exe_disp = if det.exe_path.is_empty() { "—".into() } else { middle_trunc(&det.exe_path, 42) };
+                c.draw_mono(&exe_disp, 92.0, exe_y, 8.0, false, pal.text_primary);
+                if !det.exe_path.is_empty() {
+                    draw_pill_button(
+                        &c,
+                        &mut hits,
+                        &f_ui,
+                        &pal,
+                        CGRect::new(w - 76.0, exe_y - 3.5, 48.0, 16.0),
+                        "Reveal",
+                        false,
+                        UiAction::RevealPath(det.exe_path.clone()),
+                    );
+                }
+
+                let cwd_y = exe_y - 25.0;
+                c.draw_text("Work Dir", 30.0, cwd_y, 8.4, true, pal.text_muted);
+                let cwd_disp = if det.cwd.is_empty() { "—".into() } else { middle_trunc(&det.cwd, 42) };
+                c.draw_mono(&cwd_disp, 92.0, cwd_y, 8.0, false, pal.text_primary);
+                if !det.cwd.is_empty() {
+                    draw_pill_button(
+                        &c,
+                        &mut hits,
+                        &f_ui,
+                        &pal,
+                        CGRect::new(w - 76.0, cwd_y - 3.5, 48.0, 16.0),
+                        "Reveal",
+                        false,
+                        UiAction::RevealPath(det.cwd.clone()),
+                    );
+                }
+
+                let par_y = cwd_y - 25.0;
+                c.draw_text("Parent", 30.0, par_y, 8.4, true, pal.text_muted);
+                let par_lbl = if det.parent_name.is_empty() {
+                    format!("PID {}", det.ppid)
+                } else {
+                    format!("{} (PID {})", trunc_label(&det.parent_name, 22), det.ppid)
+                };
+                if det.ppid > 0 {
+                    draw_pill_button(
+                        &c,
+                        &mut hits,
+                        &f_ui,
+                        &pal,
+                        CGRect::new(92.0, par_y - 3.5, 190.0, 17.0),
+                        &par_lbl,
+                        false,
+                        UiAction::InspectProcess(det.ppid),
+                    );
+                } else {
+                    c.draw_mono(&par_lbl, 92.0, par_y, 8.2, false, pal.text_secondary);
+                }
+                c.draw_text_right(
+                    &format!("{} children", det.children.len()),
+                    w - 30.0,
+                    par_y,
+                    8.2,
+                    false,
+                    false,
+                    pal.text_secondary,
+                );
+
+                let sig_y = par_y - 25.0;
+                c.draw_text("Identity", 30.0, sig_y, 8.4, true, pal.text_muted);
+                let sig_txt = match (&det.signing_authority, &det.bundle_id) {
+                    (Some(a), Some(b)) => format!("{} · {}", trunc_label(b, 22), trunc_label(a, 24)),
+                    (Some(a), None) => trunc_label(a, 46),
+                    (None, Some(b)) => trunc_label(b, 46),
+                    (None, None) => "No code signature metadata".into(),
+                };
+                c.draw_text(&sig_txt, 92.0, sig_y, 8.2, false, pal.text_secondary);
+                if det.is_hardened == Some(true) {
+                    c.draw_text_right("Hardened", w - 30.0, sig_y, 7.8, false, true, pal.good);
+                }
+
+                // Row 4: Kernel & Memory Deep Counters (2-column grid)
+                let cnt_h = (path_y - 8.0 - 60.0).max(96.0);
+                let cnt_y = 60.0;
+                c.fill_rounded_rect(20.0, cnt_y, w - 40.0, cnt_h, 8.0, pal.well_bg);
+                c.stroke_rounded_rect(20.0, cnt_y, w - 40.0, cnt_h, 8.0, 0.6, pal.border);
+                c.draw_text("KERNEL & MEMORY COUNTERS", 30.0, cnt_y + cnt_h - 15.0, 7.8, true, pal.text_muted);
+                c.draw_text_right(
+                    &format!("Scanned in {} ms", det.scan_ms),
+                    w - 30.0,
+                    cnt_y + cnt_h - 15.0,
+                    7.6,
+                    false,
+                    false,
+                    pal.text_muted,
+                );
+
+                let started_str = if det.start_time_unix > 0 {
+                    chrono::DateTime::from_timestamp(det.start_time_unix, 0)
+                        .map(|dt| dt.with_timezone(&Local).format("%b %d %H:%M:%S").to_string())
+                        .unwrap_or_else(|| "—".into())
+                } else {
+                    "—".into()
+                };
+
+                let left_rows = [
+                    ("Phys Footprint", format_bytes(det.phys_footprint_bytes)),
+                    ("Peak Memory", format_bytes(det.peak_phys_footprint_bytes)),
+                    ("Resident (RSS)", format_bytes(det.rss_bytes)),
+                    ("Virtual Size", format_bytes(det.virtual_bytes)),
+                    ("Started", started_str),
+                ];
+                let right_rows = [
+                    ("Total CPU Time", format_cpu_time(det.total_cpu_secs)),
+                    ("Ctx Switches", fmt_count_compact(det.context_switches)),
+                    ("Page Faults", format!("{} ({} COW)", fmt_count_compact(det.page_faults), fmt_count_compact(det.cow_faults))),
+                    ("Idle Wakeups", format!("{} ({} irq)", fmt_count_compact(det.idle_wakeups), fmt_count_compact(det.interrupt_wakeups))),
+                    ("Nice / Priority", format!("nice {} · pri {}", det.nice, det.priority)),
+                ];
+                let mid_x = w * 0.5;
+                let row_step = ((cnt_h - 26.0) / 5.0).clamp(15.0, 21.0);
+                for (i, (k, v)) in left_rows.iter().enumerate() {
+                    let ry = cnt_y + cnt_h - 32.0 - i as f64 * row_step;
+                    c.draw_text(k, 30.0, ry, 8.2, false, pal.text_secondary);
+                    c.draw_text_right(v, mid_x - 10.0, ry, 8.2, true, true, pal.text_primary);
+                }
+                c.fill_rect(mid_x, cnt_y + 10.0, 0.7, cnt_h - 30.0, pal.grid);
+                for (i, (k, v)) in right_rows.iter().enumerate() {
+                    let ry = cnt_y + cnt_h - 32.0 - i as f64 * row_step;
+                    c.draw_text(k, mid_x + 12.0, ry, 8.2, false, pal.text_secondary);
+                    c.draw_text_right(v, w - 30.0, ry, 8.2, true, true, pal.text_primary);
+                }
+            }
+
+            // ---------------- TAB 1: OPEN FILES & FDs ----------------
+            1 => {
+                c.draw_text(
+                    &format!(
+                        "{} open file descriptors · showing {} files (locks & writes first) · click to Reveal",
+                        det.total_fds,
+                        det.open_files.len()
+                    ),
+                    24.0,
+                    top_content - 14.0,
+                    8.0,
+                    false,
+                    pal.text_secondary,
+                );
+                let box_h = top_content - 24.0 - 60.0;
+                c.fill_rounded_rect(20.0, 60.0, w - 40.0, box_h, 8.0, pal.well_bg);
+                c.stroke_rounded_rect(20.0, 60.0, w - 40.0, box_h, 8.0, 0.6, pal.border);
+
+                if det.open_files.is_empty() {
+                    c.draw_text_center(
+                        "No user-accessible open files reported for this PID.",
+                        w * 0.5,
+                        60.0 + box_h * 0.5,
+                        9.2,
+                        false,
+                        false,
+                        pal.text_muted,
+                    );
+                } else {
+                    let max_rows = ((box_h - 14.0) / 27.0).floor().max(1.0) as usize;
+                    for (i, f) in det.open_files.iter().take(max_rows).enumerate() {
+                        let ry = 60.0 + box_h - 28.0 - i as f64 * 27.0;
+                        let r = CGRect::new(26.0, ry - 4.0, w - 52.0, 23.0);
+                        if hovered(&f_ui, r) {
+                            c.fill_rounded_rect(r.origin.x, r.origin.y, r.size.width, r.size.height, 5.0, pal.card_hover);
+                        }
+                        c.draw_mono(&format!("fd:{}", trunc_label(&f.fd, 5)), 32.0, ry + 3.0, 7.8, false, pal.text_muted);
+                        let acc_col = if f.is_locked {
+                            pal.warn
+                        } else if f.access.starts_with('W') || f.access.starts_with("RW") {
+                            pal.accent
+                        } else {
+                            pal.text_secondary
+                        };
+                        c.draw_mono(&f.access, 76.0, ry + 3.0, 7.8, true, acc_col);
+                        c.draw_mono(&middle_trunc(&f.path, 46), 124.0, ry + 3.0, 8.0, false, pal.text_primary);
+                        hits.push(HitRegion {
+                            rect: r,
+                            action: UiAction::RevealPath(f.path.clone()),
+                        });
+                    }
+                }
+            }
+
+            // ---------------- TAB 2: NETWORK SOCKETS ----------------
+            2 => {
+                c.draw_text(
+                    &format!(
+                        "{} active network sockets & listening ports · click any endpoint to copy",
+                        det.total_sockets
+                    ),
+                    24.0,
+                    top_content - 14.0,
+                    8.0,
+                    false,
+                    pal.text_secondary,
+                );
+                let box_h = top_content - 24.0 - 60.0;
+                c.fill_rounded_rect(20.0, 60.0, w - 40.0, box_h, 8.0, pal.well_bg);
+                c.stroke_rounded_rect(20.0, 60.0, w - 40.0, box_h, 8.0, 0.6, pal.border);
+
+                if det.sockets.is_empty() {
+                    c.draw_text_center(
+                        "This process has no open TCP/UDP sockets.",
+                        w * 0.5,
+                        60.0 + box_h * 0.5,
+                        9.2,
+                        false,
+                        false,
+                        pal.text_muted,
+                    );
+                } else {
+                    let max_rows = ((box_h - 14.0) / 27.0).floor().max(1.0) as usize;
+                    for (i, s) in det.sockets.iter().take(max_rows).enumerate() {
+                        let ry = 60.0 + box_h - 28.0 - i as f64 * 27.0;
+                        let r = CGRect::new(26.0, ry - 4.0, w - 52.0, 23.0);
+                        if hovered(&f_ui, r) {
+                            c.fill_rounded_rect(r.origin.x, r.origin.y, r.size.width, r.size.height, 5.0, pal.card_hover);
+                        }
+                        c.draw_mono(&s.protocol, 32.0, ry + 3.0, 8.0, true, pal.text_muted);
+                        let st_col = match s.state.as_str() {
+                            "LISTEN" => pal.accent,
+                            "ESTABLISHED" => pal.good,
+                            _ => pal.text_secondary,
+                        };
+                        c.draw_mono(&trunc_label(&s.state, 11), 66.0, ry + 3.0, 7.6, true, st_col);
+                        let endpoint = if s.remote.is_empty() {
+                            s.local.clone()
+                        } else {
+                            format!("{} → {}", s.local, s.remote)
+                        };
+                        c.draw_mono(&middle_trunc(&endpoint, 42), 144.0, ry + 3.0, 8.0, false, pal.text_primary);
+                        hits.push(HitRegion {
+                            rect: r,
+                            action: UiAction::CopyText(endpoint),
+                        });
+                    }
+                }
+            }
+
+            // ---------------- TAB 3: TREE & ENVIRONMENT ----------------
+            _ => {
+                // Top card: Ancestor Chain + Direct Children (all clickable!)
+                let tree_h = 136.0;
+                let tree_y = top_content - tree_h;
+                c.fill_rounded_rect(20.0, tree_y, w - 40.0, tree_h, 8.0, pal.well_bg);
+                c.stroke_rounded_rect(20.0, tree_y, w - 40.0, tree_h, 8.0, 0.6, pal.border);
+                c.draw_text("PROCESS LINEAGE (CLICK ANY PID TO INSPECT)", 30.0, tree_y + tree_h - 15.0, 7.8, true, pal.text_muted);
+
+                let mut ax = 30.0;
+                let ay = tree_y + tree_h - 42.0;
+                for anc in det.ancestors.iter().rev().take(4).collect::<Vec<_>>().into_iter().rev() {
+                    let lbl = format!("{} ({})", trunc_label(&anc.name, 11), anc.pid);
+                    let bw = ((lbl.chars().count() as f64 * 5.6) + 14.0).clamp(58.0, 112.0);
+                    if ax + bw < w - 30.0 {
+                        draw_pill_button(
+                            &c,
+                            &mut hits,
+                            &f_ui,
+                            &pal,
+                            CGRect::new(ax, ay, bw, 18.0),
+                            &lbl,
+                            false,
+                            UiAction::InspectProcess(anc.pid),
+                        );
+                        ax += bw + 4.0;
+                        if ax + 10.0 < w - 30.0 {
+                            c.draw_text("›", ax, ay + 3.5, 10.0, true, pal.text_muted);
+                            ax += 10.0;
+                        }
+                    }
+                }
+                if ax + 60.0 < w - 26.0 {
+                    c.draw_text(&format!("{} ({})", trunc_label(&det.name, 14), det.pid), ax, ay + 4.0, 8.5, true, pal.accent);
+                }
+
+                c.draw_text(
+                    &format!("DIRECT CHILDREN ({})", det.children.len()),
+                    30.0,
+                    tree_y + 72.0,
+                    7.8,
+                    true,
+                    pal.text_muted,
+                );
+                if det.children.is_empty() {
+                    c.draw_text("No child processes", 30.0, tree_y + 52.0, 8.4, false, pal.text_secondary);
+                } else {
+                    let mut cx = 30.0;
+                    let mut cy = tree_y + 48.0;
+                    for ch in det.children.iter().take(8) {
+                        let lbl = format!("{} ({})", trunc_label(&ch.name, 12), ch.pid);
+                        let bw = ((lbl.chars().count() as f64 * 5.6) + 14.0).clamp(64.0, 134.0);
+                        if cx + bw > w - 30.0 {
+                            cx = 30.0;
+                            cy -= 24.0;
+                        }
+                        if cy < tree_y + 8.0 {
+                            break;
+                        }
+                        draw_pill_button(
+                            &c,
+                            &mut hits,
+                            &f_ui,
+                            &pal,
+                            CGRect::new(cx, cy, bw, 18.0),
+                            &lbl,
+                            false,
+                            UiAction::InspectProcess(ch.pid),
+                        );
+                        cx += bw + 6.0;
+                    }
+                }
+
+                // Bottom card: Environment Variables (secrets auto-redacted)
+                let env_h = (tree_y - 8.0 - 60.0).max(120.0);
+                let env_y = 60.0;
+                c.fill_rounded_rect(20.0, env_y, w - 40.0, env_h, 8.0, pal.well_bg);
+                c.stroke_rounded_rect(20.0, env_y, w - 40.0, env_h, 8.0, 0.6, pal.border);
+                c.draw_text(
+                    &format!("ENVIRONMENT ({} VARS · SECRETS AUTO-REDACTED)", det.total_env_vars),
+                    30.0,
+                    env_y + env_h - 15.0,
+                    7.8,
+                    true,
+                    pal.text_muted,
+                );
+                if det.env_preview.is_empty() {
+                    c.draw_text_center(
+                        "Environment variables restricted or unavailable for this PID.",
+                        w * 0.5,
+                        env_y + env_h * 0.45,
+                        8.8,
+                        false,
+                        false,
+                        pal.text_muted,
+                    );
+                } else {
+                    let max_rows = ((env_h - 26.0) / 18.5).floor().max(1.0) as usize;
+                    for (i, (k, v)) in det.env_preview.iter().take(max_rows).enumerate() {
+                        let ry = env_y + env_h - 33.0 - i as f64 * 18.5;
+                        let r = CGRect::new(26.0, ry - 3.0, w - 52.0, 16.5);
+                        if hovered(&f_ui, r) {
+                            c.fill_rounded_rect(r.origin.x, r.origin.y, r.size.width, r.size.height, 4.0, pal.card_hover);
+                        }
+                        c.draw_mono(&trunc_label(k, 20), 32.0, ry, 7.8, true, pal.accent);
+                        let is_redacted = v.contains("(redacted)");
+                        c.draw_mono(
+                            &trunc_label(v, 44),
+                            150.0,
+                            ry,
+                            7.8,
+                            false,
+                            if is_redacted { pal.text_muted } else { pal.text_primary },
+                        );
+                        if !is_redacted {
+                            hits.push(HitRegion {
+                                rect: r,
+                                action: UiAction::CopyText(format!("{k}={v}")),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        c.fill_rounded_rect(20.0, top_content - 70.0, w - 40.0, 66.0, 10.0, pal.well_bg);
+        c.draw_text_center(
+            &format!("PID {pid} has exited or could not be inspected."),
+            w * 0.5,
+            top_content - 42.0,
+            9.5,
+            false,
+            false,
+            pal.text_muted,
+        );
+    }
+
+    // 3. Footer Action Strip (Copy Dossier | Reveal Binary | Quit | Force Quit with 2-click safety)
+    c.fill_rect(20.0, 53.0, w - 40.0, 0.7, pal.grid);
+    if let Some(toast) = &ui.copied_toast {
+        c.draw_text(&trunc_label(toast, 34), 22.0, 30.0, 8.6, true, pal.good);
+    } else if let Some(det) = det_opt {
+        draw_pill_button(
+            &c,
+            &mut hits,
+            &f_ui,
+            &pal,
+            CGRect::new(20.0, 22.0, 96.0, 23.0),
+            "Copy Dossier",
+            false,
+            UiAction::CopyText(det.format_dossier()),
+        );
+        if !det.exe_path.is_empty() {
+            draw_pill_button(
+                &c,
+                &mut hits,
+                &f_ui,
+                &pal,
+                CGRect::new(122.0, 22.0, 96.0, 23.0),
+                "Reveal Binary",
+                false,
+                UiAction::RevealPath(det.exe_path.clone()),
+            );
+        }
+    }
+
+    let self_pid = std::process::id() as i32;
+    if pid > 1 && pid != self_pid {
+        // Quit (SIGTERM) — 2-click armed confirmation
+        let quit_rect = CGRect::new(w - 196.0, 22.0, 82.0, 23.0);
+        if ui.armed_signal == Some((pid, false)) {
+            c.fill_rounded_rect(quit_rect.origin.x, quit_rect.origin.y, quit_rect.size.width, quit_rect.size.height, 7.0, pal.warn.with_alpha(0.24));
+            c.stroke_rounded_rect(quit_rect.origin.x, quit_rect.origin.y, quit_rect.size.width, quit_rect.size.height, 7.0, 0.9, pal.warn);
+            c.draw_text_center("Confirm Quit", quit_rect.origin.x + quit_rect.size.width * 0.5, quit_rect.origin.y + 7.2, 8.6, false, true, pal.warn);
+            hits.push(HitRegion { rect: quit_rect, action: UiAction::ConfirmSignalProcess(pid, false) });
+        } else {
+            draw_pill_button(&c, &mut hits, &f_ui, &pal, quit_rect, "Quit", false, UiAction::ArmSignalProcess(pid, false));
+        }
+
+        // Force Quit (SIGKILL) — 2-click armed confirmation
+        let kill_rect = CGRect::new(w - 108.0, 22.0, 88.0, 23.0);
+        if ui.armed_signal == Some((pid, true)) {
+            c.fill_rounded_rect(kill_rect.origin.x, kill_rect.origin.y, kill_rect.size.width, kill_rect.size.height, 7.0, pal.crit);
+            c.draw_text_center("Confirm Kill", kill_rect.origin.x + kill_rect.size.width * 0.5, kill_rect.origin.y + 7.2, 8.6, false, true, Rgba(1.0, 1.0, 1.0, 1.0));
+            hits.push(HitRegion { rect: kill_rect, action: UiAction::ConfirmSignalProcess(pid, true) });
+        } else {
+            let hov = hovered(&f_ui, kill_rect);
+            c.fill_rounded_rect(
+                kill_rect.origin.x,
+                kill_rect.origin.y,
+                kill_rect.size.width,
+                kill_rect.size.height,
+                7.0,
+                pal.crit.with_alpha(if hov { 0.24 } else { 0.12 }),
+            );
+            c.stroke_rounded_rect(kill_rect.origin.x, kill_rect.origin.y, kill_rect.size.width, kill_rect.size.height, 7.0, 0.8, pal.crit.with_alpha(0.55));
+            c.draw_text_center("Force Quit", kill_rect.origin.x + kill_rect.size.width * 0.5, kill_rect.origin.y + 7.2, 8.6, false, true, pal.crit);
+            hits.push(HitRegion { rect: kill_rect, action: UiAction::ArmSignalProcess(pid, true) });
+        }
+    }
 
     Some(RenderedFlyout {
         image: c.finish()?,

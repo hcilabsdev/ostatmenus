@@ -271,6 +271,23 @@ impl McpServer {
                 "annotations": { "readOnlyHint": true, "idempotentHint": true, "openWorldHint": false }
             }),
             json!({
+                "name": "inspect_process",
+                "description": "Deep on-demand inspection of a single OS process by PID: full command line, executable path, working directory, ancestor/child tree, CPU/memory/peak RAM/disk I/O/faults/context-switches, code signature & bundle ID, open file descriptors, open TCP/UDP sockets, and secret-redacted environment variables (0% background overhead). Use when investigating a specific PID. Do NOT use for host-wide top process lists (use `get_telemetry_snapshot` with `section=\"processes\"`).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "pid": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "OS process ID (PID) to inspect."
+                        }
+                    },
+                    "required": ["pid"],
+                    "additionalProperties": false
+                },
+                "annotations": { "readOnlyHint": true, "idempotentHint": true, "openWorldHint": false }
+            }),
+            json!({
                 "name": "get_storage_spacemap",
                 "description": "Compute an on-demand directory disk-usage treemap listing the largest subdirectories and files under a given filesystem path (0% background overhead). Use when answering what folders or files are filling up disk space. Do NOT use for partition totals, free space, or SMART health (use `get_telemetry_snapshot` with `section=\"disks\"`).",
                 "inputSchema": {
@@ -539,6 +556,18 @@ impl McpServer {
                     _ => serde_json::to_value(&ins).unwrap_or_else(|_| json!({})),
                 };
                 Ok(val)
+            }
+            "inspect_process" => {
+                match args.get("pid").and_then(|v| v.as_i64()) {
+                    Some(pid_raw) if pid_raw > 0 => {
+                        let pid = pid_raw as i32;
+                        match ostat_core::process_detail::inspect_process(pid) {
+                            Some(det) => Ok(serde_json::to_value(&det).unwrap_or_else(|_| json!({}))),
+                            None => Err(format!("Process PID {pid} not found or inaccessible.")),
+                        }
+                    }
+                    _ => Err("Missing required positive integer parameter `pid`.".to_string()),
+                }
             }
             "get_storage_spacemap" => {
                 let path = args.get("path").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
