@@ -2622,9 +2622,9 @@ impl WinAppState {
                             _ => ("sequential".to_string(), 1024),
                         };
                         let size_mb = match ui.disk_bench_size_idx {
-                            0 => 64,
-                            2 => 1024,
-                            _ => 256,
+                            0 => 256,
+                            2 => 5120,
+                            _ => 1024,
                         };
                         ostat_core::disk_bench::DiskBenchConfig {
                             target_path,

@@ -277,7 +277,7 @@ pub fn run_disk_bench(mut cfg: DiskBenchConfig) -> DiskBenchResult {
         _ => "sequential".to_string(),
     };
     cfg.mode = mode.clone();
-    cfg.size_mb = cfg.size_mb.clamp(16, 4096);
+    cfg.size_mb = cfg.size_mb.clamp(16, 8192);
     cfg.block_kb = match cfg.block_kb {
         0..=4 => 4,
         5..=16 => 16,
@@ -382,6 +382,12 @@ pub fn run_disk_bench(mut cfg: DiskBenchConfig) -> DiskBenchResult {
                 let err_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
                 let lats: Arc<Mutex<Vec<f64>>> = Arc::new(Mutex::new(Vec::new()));
 
+                // For 1 GB+ sustained stress runs, loop passes until at least 2.0s have elapsed
+                let min_sustain = if effective_size_mb >= 1024 {
+                    std::time::Duration::from_secs(2)
+                } else {
+                    std::time::Duration::ZERO
+                };
                 let mut handles = Vec::with_capacity(num_workers);
                 for _ in 0..num_workers {
                     let f_c = Arc::clone(&f_arc);
@@ -398,10 +404,11 @@ pub fn run_disk_bench(mut cfg: DiskBenchConfig) -> DiskBenchResult {
                             if BENCH_CANCEL.load(Ordering::Relaxed) {
                                 break;
                             }
-                            let idx = nc_c.fetch_add(1, Ordering::Relaxed) as usize;
-                            if idx >= total_chunks {
+                            let raw_idx = nc_c.fetch_add(1, Ordering::Relaxed) as usize;
+                            if raw_idx >= total_chunks && tw0.elapsed() >= min_sustain {
                                 break;
                             }
+                            let idx = raw_idx % total_chunks;
                             let off = (idx as u64) * (chunk_bytes as u64);
                             let rem = total_bytes.saturating_sub(off) as usize;
                             let n = rem.min(chunk_bytes);
@@ -417,12 +424,20 @@ pub fn run_disk_bench(mut cfg: DiskBenchConfig) -> DiskBenchResult {
                                 }
                                 break;
                             }
-                            local_lats.push(op0.elapsed().as_secs_f64() * 1000.0);
+                            if local_lats.len() < 512 {
+                                local_lats.push(op0.elapsed().as_secs_f64() * 1000.0);
+                            }
                             let cur = db_c.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
-                            if idx % 4 == 0 || idx + 1 == total_chunks {
+                            if raw_idx % 4 == 0 || raw_idx + 1 == total_chunks {
                                 let secs = tw0.elapsed().as_secs_f64().max(0.001);
                                 let cur_mbs = (cur as f64 / (1024.0 * 1024.0)) / secs;
-                                let pct = ((cur as f64 / total_bytes.max(1) as f64) * 50.0).min(50.0);
+                                let byte_frac = (cur as f64 / total_bytes.max(1) as f64).min(1.0);
+                                let time_frac = if min_sustain.is_zero() {
+                                    1.0
+                                } else {
+                                    (secs / min_sustain.as_secs_f64()).min(1.0)
+                                };
+                                let pct = (byte_frac.min(time_frac) * 50.0).min(50.0);
                                 set_progress("writing", pct, cur_mbs, 0.0, &tl, &md);
                             }
                         }
@@ -610,6 +625,11 @@ pub fn run_disk_bench(mut cfg: DiskBenchConfig) -> DiskBenchResult {
                 let err_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
                 let lats: Arc<Mutex<Vec<f64>>> = Arc::new(Mutex::new(Vec::new()));
 
+                let min_sustain = if effective_size_mb >= 1024 {
+                    std::time::Duration::from_secs(2)
+                } else {
+                    std::time::Duration::ZERO
+                };
                 let mut handles = Vec::with_capacity(num_workers);
                 for _ in 0..num_workers {
                     let f_c = Arc::clone(&f_arc);
@@ -626,10 +646,11 @@ pub fn run_disk_bench(mut cfg: DiskBenchConfig) -> DiskBenchResult {
                             if BENCH_CANCEL.load(Ordering::Relaxed) {
                                 break;
                             }
-                            let idx = nc_c.fetch_add(1, Ordering::Relaxed) as usize;
-                            if idx >= total_chunks {
+                            let raw_idx = nc_c.fetch_add(1, Ordering::Relaxed) as usize;
+                            if raw_idx >= total_chunks && tr0.elapsed() >= min_sustain {
                                 break;
                             }
+                            let idx = raw_idx % total_chunks;
                             let off = (idx as u64) * (chunk_bytes as u64);
                             let rem = file_len.saturating_sub(off) as usize;
                             let n = rem.min(chunk_bytes);
@@ -645,12 +666,20 @@ pub fn run_disk_bench(mut cfg: DiskBenchConfig) -> DiskBenchResult {
                                 }
                                 break;
                             }
-                            local_lats.push(op0.elapsed().as_secs_f64() * 1000.0);
+                            if local_lats.len() < 512 {
+                                local_lats.push(op0.elapsed().as_secs_f64() * 1000.0);
+                            }
                             let cur = db_c.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
-                            if idx % 4 == 0 || idx + 1 == total_chunks {
+                            if raw_idx % 4 == 0 || raw_idx + 1 == total_chunks {
                                 let secs = tr0.elapsed().as_secs_f64().max(0.001);
                                 let cur_r = (cur as f64 / (1024.0 * 1024.0)) / secs;
-                                let pct = (50.0 + (cur as f64 / file_len.max(1) as f64) * 50.0).min(100.0);
+                                let byte_frac = (cur as f64 / file_len.max(1) as f64).min(1.0);
+                                let time_frac = if min_sustain.is_zero() {
+                                    1.0
+                                } else {
+                                    (secs / min_sustain.as_secs_f64()).min(1.0)
+                                };
+                                let pct = (50.0 + byte_frac.min(time_frac) * 50.0).min(100.0);
                                 set_progress("reading", pct, write_mb_s, cur_r, &tl, &md);
                             }
                         }

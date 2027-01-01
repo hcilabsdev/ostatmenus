@@ -4335,9 +4335,9 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                         _ => ("sequential".to_string(), 1024),
                     };
                     let size_mb = match ui.disk_bench_size_idx {
-                        0 => 64,
-                        2 => 1024,
-                        _ => 256,
+                        0 => 256,
+                        2 => 5120,
+                        _ => 1024,
                     };
                     Some(ostat_core::disk_bench::DiskBenchConfig {
                         target_path,

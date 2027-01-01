@@ -262,7 +262,7 @@ pub struct PanelUiState {
     pub selected_triage_step: Option<u8>,
     pub disk_bench_vol_idx: usize,
     pub disk_bench_mode: usize, // 0=Sequential, 1=Random 4K, 2=Mixed 70/30
-    pub disk_bench_size_idx: usize, // 0=64MB, 1=256MB, 2=1GB
+    pub disk_bench_size_idx: usize, // 0=256MB, 1=1GB, 2=5GB
     pub disk_bench_direct_io: bool,
     pub disk_bench_result: Option<ostat_core::disk_bench::DiskBenchResult>,
     pub sys_bench_result: Option<ostat_core::sys_bench::SysBenchResult>,
@@ -2495,7 +2495,7 @@ fn render_disk_bench_panel(
 
     // Step 2b: Transfer Size & Direct I/O
     let sw = (w - 40.0 - 12.0) / 4.0;
-    for (idx, lbl) in [(0, "64 MB"), (1, "256 MB"), (2, "1 GB")] {
+    for (idx, lbl) in [(0, "256 MB"), (1, "1 GB"), (2, "5 GB")] {
         draw_pill_button(
             &c,
             &mut hits,
