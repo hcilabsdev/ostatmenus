@@ -2317,18 +2317,20 @@ fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
 
     if should_open {
         redraw_popover_only();
-        STATE.with(|cell| {
+        let focus_ptrs: Option<(usize, usize)> = STATE.with(|cell| {
             let guard = cell.borrow();
-            if let Some(st) = guard.as_ref() {
-                unsafe {
-                    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-                    let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
-                    let _: () = msg_send![&*st.popover.panel, makeKeyAndOrderFront: ptr::null::<AnyObject>()];
-                    let view_ptr = &*st.popover.canvas_view as *const OStatPopoverView as *const AnyObject;
-                    let _: Bool = msg_send![&*st.popover.panel, makeFirstResponder: view_ptr];
-                }
-            }
+            let st = guard.as_ref()?;
+            let panel_ptr = &*st.popover.panel as *const AnyObject as usize;
+            let view_ptr = &*st.popover.canvas_view as *const OStatPopoverView as usize;
+            Some((panel_ptr, view_ptr))
         });
+        if let Some((panel_ptr, view_ptr)) = focus_ptrs {
+            unsafe {
+                let panel = panel_ptr as *const AnyObject;
+                let view = view_ptr as *const AnyObject;
+                focus_panel_for_typing(&*panel, view);
+            }
+        }
     }
 }
 
@@ -3038,6 +3040,7 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
         }
         UiAction::ToggleQuickSearch => {
             let mut need_device_scan = false;
+            let mut focus_ptrs: Option<(usize, usize)> = None;
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
                     if let Some(id) = detached_id {
@@ -3046,7 +3049,10 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                             d.ui.quick_search_query.clear();
                             d.ui.quick_search_sel = 0;
                             if d.ui.quick_search_open {
-                                focus_panel_for_typing(&d.panel, &*d.canvas_view as *const OStatDetachedView as *const AnyObject);
+                                focus_ptrs = Some((
+                                    &*d.panel as *const AnyObject as usize,
+                                    &*d.canvas_view as *const OStatDetachedView as usize,
+                                ));
                                 if d.ui.devices_snapshot.is_none() && !d.ui.busy_devices {
                                     d.ui.busy_devices = true;
                                     need_device_scan = true;
@@ -3058,7 +3064,10 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                         st.popover.ui.quick_search_query.clear();
                         st.popover.ui.quick_search_sel = 0;
                         if st.popover.ui.quick_search_open {
-                            focus_panel_for_typing(&st.popover.panel, &*st.popover.canvas_view as *const OStatPopoverView as *const AnyObject);
+                            focus_ptrs = Some((
+                                &*st.popover.panel as *const AnyObject as usize,
+                                &*st.popover.canvas_view as *const OStatPopoverView as usize,
+                            ));
                             if st.popover.ui.devices_snapshot.is_none() && !st.popover.ui.busy_devices {
                                 st.popover.ui.busy_devices = true;
                                 need_device_scan = true;
@@ -3067,6 +3076,12 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     }
                 }
             });
+            // Focus strictly AFTER releasing the STATE RefCell borrow to avoid re-entrant panics
+            if let Some((panel_ptr, view_ptr)) = focus_ptrs {
+                unsafe {
+                    focus_panel_for_typing(&*(panel_ptr as *const AnyObject), view_ptr as *const AnyObject);
+                }
+            }
             if need_device_scan {
                 spawn_bg(detached_id, move || AsyncPayload::Devices(ostat_core::devices::sample_devices()));
             }
