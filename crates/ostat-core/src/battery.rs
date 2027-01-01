@@ -182,16 +182,33 @@ pub fn sample_battery() -> BatteryStats {
         }
     }
 
-    stats.low_power_mode = std::process::Command::new("/usr/bin/pmset")
-        .args(["-g"])
-        .output()
-        .ok()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .any(|l| l.contains("lowpowermode") && l.trim().ends_with('1'))
-        })
-        .unwrap_or(false);
+    // Cache `pmset -g` (low power mode) for 15s so we never spawn a subprocess on every 2s UI tick.
+    static LPM_CACHE: std::sync::OnceLock<std::sync::Mutex<(std::time::Instant, bool)>> =
+        std::sync::OnceLock::new();
+    let cache = LPM_CACHE.get_or_init(|| {
+        std::sync::Mutex::new((
+            std::time::Instant::now() - std::time::Duration::from_secs(60),
+            false,
+        ))
+    });
+    stats.low_power_mode = if let Ok(mut guard) = cache.lock() {
+        if guard.0.elapsed() >= std::time::Duration::from_secs(15) {
+            let lpm = std::process::Command::new("/usr/bin/pmset")
+                .args(["-g"])
+                .output()
+                .ok()
+                .map(|o| {
+                    String::from_utf8_lossy(&o.stdout)
+                        .lines()
+                        .any(|l| l.contains("lowpowermode") && l.trim().ends_with('1'))
+                })
+                .unwrap_or(false);
+            *guard = (std::time::Instant::now(), lpm);
+        }
+        guard.1
+    } else {
+        false
+    };
 
     stats
 }

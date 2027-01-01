@@ -160,6 +160,7 @@ struct AppState {
     config: AppConfig,
     collector: TelemetryCollector,
     history: Option<HistoryStore>,
+    history_tx: Option<std::sync::mpsc::SyncSender<(TelemetrySnapshot, i64, bool)>>,
     alerts: AlertEngine,
     controller: Retained<OStatController>,
     timer: Option<Retained<AnyObject>>,
@@ -2354,6 +2355,45 @@ fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
     }
 
     if should_open {
+        let t0 = std::time::Instant::now();
+        // P2: Show an immediate <2ms visual loading frame at the clicked anchor before full render
+        let pre_ptrs: Option<(usize, usize)> = STATE.with(|cell| {
+            let Ok(mut guard) = cell.try_borrow_mut() else {
+                return None;
+            };
+            let st = guard.as_mut()?;
+            if st.last_snapshot.is_none() || st.popover.current_image.is_none() {
+                if let Some(loading) = render_loading_panel(kind, &st.config) {
+                    st.popover.current_image = ns_image_from_cg(&loading.image);
+                    let w = loading.width;
+                    let h = loading.height;
+                    let x = (st.popover.anchor_x - w * 0.5).max(8.0);
+                    let y = (st.popover.anchor_top_y - h).max(8.0);
+                    let frame = CGRect::new(x, y, w, h);
+                    let local = CGRect::new(0.0, 0.0, w, h);
+                    unsafe {
+                        let _: () = msg_send![&*st.popover.panel, setFrame: frame, display: Bool::YES];
+                        let _: () = msg_send![&*st.popover.effect_view, setFrame: local];
+                        let _: () = msg_send![&*st.popover.canvas_view, setFrame: local];
+                        let _: () = msg_send![&*st.popover.canvas_view, setNeedsDisplay: Bool::YES];
+                    }
+                }
+            }
+            Some((
+                &*st.popover.panel as *const AnyObject as usize,
+                &*st.popover.canvas_view as *const OStatPopoverView as usize,
+            ))
+        });
+        if let Some((panel_ptr, view_ptr)) = pre_ptrs {
+            unsafe {
+                let panel = panel_ptr as *const AnyObject;
+                let view = view_ptr as *const AnyObject;
+                let _: () = msg_send![panel, orderFrontRegardless];
+                let _: () = msg_send![view, displayIfNeeded];
+            }
+        }
+
+        // Now render full live panel & focus
         redraw_popover_only();
         let focus_ptrs: Option<(usize, usize)> = STATE.with(|cell| {
             let Ok(guard) = cell.try_borrow() else {
@@ -2369,12 +2409,27 @@ fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
             unsafe {
                 let panel = panel_ptr as *const AnyObject;
                 let view = view_ptr as *const AnyObject;
-                // Instant non-blocking presentation even when another app is active
                 let _: () = msg_send![panel, orderFrontRegardless];
                 let _: () = msg_send![panel, makeKeyAndOrderFront: ptr::null::<AnyObject>()];
                 let _: Bool = msg_send![panel, makeFirstResponder: view];
                 let _: () = msg_send![view, displayIfNeeded];
             }
+        }
+        let elapsed_ms = t0.elapsed().as_millis();
+        if elapsed_ms > 80 {
+            let home = std::env::var_os("HOME").unwrap_or_default();
+            let log_path = std::path::PathBuf::from(home).join(".config/ostatmenus/perf.log");
+            let line = format!(
+                "[{}] toggle_popover({:?}) took {} ms\n",
+                chrono::Utc::now().to_rfc3339(),
+                kind,
+                elapsed_ms
+            );
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log_path)
+                .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
         }
     }
 }
@@ -5055,12 +5110,9 @@ fn update_all() {
         st.tick_count += 1;
 
         if st.config.record_history {
-            if let Some(h) = &mut st.history {
-                let _ = h.record_snapshot(&snap, st.config.update_interval_secs as i64);
-                if st.tick_count % 300 == 0 {
-                    let cutoff = snap.timestamp.timestamp() - 30 * 86_400;
-                    let _ = h.prune_older_than(cutoff);
-                }
+            if let Some(tx) = &st.history_tx {
+                let do_prune = st.tick_count % 300 == 0;
+                let _ = tx.try_send((snap.clone(), st.config.update_interval_secs as i64, do_prune));
             }
         }
 
@@ -5229,6 +5281,25 @@ pub fn run_menubar_app() {
         } else {
             None
         };
+        // Dedicated background SQLite writer thread so 72MB+ DB writes/prunes NEVER block the main UI thread!
+        let history_tx = if config.record_history {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<(TelemetrySnapshot, i64, bool)>(8);
+            std::thread::spawn(move || {
+                let Ok(mut store) = HistoryStore::open(&AppConfig::history_db_path()) else {
+                    return;
+                };
+                while let Ok((snap, interval_s, do_prune)) = rx.recv() {
+                    let _ = store.record_snapshot(&snap, interval_s);
+                    if do_prune {
+                        let cutoff = snap.timestamp.timestamp() - 30 * 86_400;
+                        let _ = store.prune_older_than(cutoff);
+                    }
+                }
+            });
+            Some(tx)
+        } else {
+            None
+        };
         let collector = TelemetryCollector::with_options(
             60,
             config.custom_weather_city.clone(),
@@ -5240,18 +5311,45 @@ pub fn run_menubar_app() {
         let timer = schedule_timer(&controller, interval);
         let progress_timer = schedule_progress_timer(&controller);
 
+        let async_inbox = Arc::new(Mutex::new(Vec::new()));
+        let async_dirty = Arc::new(AtomicBool::new(false));
+        let async_in_flight = Arc::new(AtomicUsize::new(0));
+
+        // P1 Preload: warm Devices (Connection Tree + Shares) and Network Info in background shortly after start!
+        {
+            let inbox = Arc::clone(&async_inbox);
+            let dirty = Arc::clone(&async_dirty);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(1200));
+                let dev_snap = ostat_core::devices::sample_devices();
+                let net_info = ostat_core::net_analyzer::collect_network_info();
+                if let Ok(mut q) = inbox.lock() {
+                    q.push(AsyncEnvelope {
+                        detached_id: None,
+                        payload: AsyncPayload::Devices(dev_snap),
+                    });
+                    q.push(AsyncEnvelope {
+                        detached_id: None,
+                        payload: AsyncPayload::NetInfo(net_info),
+                    });
+                }
+                dirty.store(true, Ordering::Release);
+            });
+        }
+
         STATE.with(|cell| {
             *cell.borrow_mut() = Some(AppState {
                 config,
                 collector,
                 history,
+                history_tx,
                 alerts: AlertEngine::new(),
                 controller,
                 timer: Some(timer),
                 _progress_timer: Some(progress_timer),
-                async_inbox: Arc::new(Mutex::new(Vec::new())),
-                async_dirty: Arc::new(AtomicBool::new(false)),
-                async_in_flight: Arc::new(AtomicUsize::new(0)),
+                async_inbox,
+                async_dirty,
+                async_in_flight,
                 slots: Vec::new(),
                 popover,
                 detached: Vec::new(),
