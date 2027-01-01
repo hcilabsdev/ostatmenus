@@ -329,7 +329,10 @@ impl DiskCollector {
         volumes.sort_by(|a, b| {
             let a_root = a.mount_point == "/";
             let b_root = b.mount_point == "/";
-            b_root.cmp(&a_root).then_with(|| a.name.cmp(&b.name))
+            b_root
+                .cmp(&a_root)
+                .then_with(|| a.is_network.cmp(&b.is_network))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         volumes
     }

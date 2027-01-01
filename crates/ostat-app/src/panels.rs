@@ -2438,7 +2438,11 @@ fn render_disk_bench_panel(
 ) -> Option<RenderedPanel> {
     let dprog = ostat_core::disk_bench::disk_bench_progress();
     let running = ui.busy_disk_bench || dprog.running;
-    let cfg_h = 152.0;
+    let vols: Vec<&ostat_core::disks::DiskVolume> = snap.disks.volumes.iter().take(12).collect();
+    let cols_per_row = 3usize;
+    let vol_rows = vols.len().max(1).div_ceil(cols_per_row);
+    let extra_vol_h = (vol_rows.saturating_sub(1) as f64) * 23.0;
+    let cfg_h = 152.0 + extra_vol_h;
     let gauges_h = if running { 172.0 } else { 142.0 };
     let matrix_h = 138.0;
     let h = 12.0 + tab_bar_h + 6.0 + cfg_h + 8.0 + gauges_h + 8.0 + matrix_h + 12.0 + 38.0;
@@ -2456,25 +2460,28 @@ fn render_disk_bench_panel(
     c.draw_text("Disk Speed Test", 22.0, y - 18.0, 10.2, true, pal.text_primary);
     c.draw_text_right("Target · Job · Run", w - 22.0, y - 18.0, 8.2, false, false, pal.text_muted);
 
-    // Step 1: Target Drive
-    let vols: Vec<&ostat_core::disks::DiskVolume> = snap.disks.volumes.iter().take(3).collect();
-    let v_count = vols.len().max(1);
-    let vw = (w - 40.0 - (v_count.saturating_sub(1) as f64) * 4.0) / v_count as f64;
+    // Step 1: Target Drive (local volumes first, then network shares; wraps cleanly into rows of 3)
     if vols.is_empty() {
-        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, y - 46.0, vw, 19.0), "Root (/)", true, UiAction::SelectDiskBenchVolume(0));
+        draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(20.0, y - 46.0, w - 40.0, 19.0), "Root (/)", true, UiAction::SelectDiskBenchVolume(0));
     } else {
-        for (idx, v) in vols.iter().enumerate() {
-            let lbl = trunc_label(&v.name, 15);
-            draw_pill_button(
-                &c,
-                &mut hits,
-                ui,
-                pal,
-                CGRect::new(20.0 + idx as f64 * (vw + 4.0), y - 46.0, vw, 19.0),
-                &lbl,
-                ui.disk_bench_vol_idx == idx,
-                UiAction::SelectDiskBenchVolume(idx),
-            );
+        for (row_idx, chunk) in vols.chunks(cols_per_row).enumerate() {
+            let row_cols = if vol_rows > 1 { cols_per_row } else { chunk.len().max(1) };
+            let vw = (w - 40.0 - (row_cols.saturating_sub(1) as f64) * 4.0) / row_cols as f64;
+            let row_y = y - 46.0 - (row_idx as f64) * 23.0;
+            for (col_idx, v) in chunk.iter().enumerate() {
+                let idx = row_idx * cols_per_row + col_idx;
+                let lbl = trunc_label(&v.name, 15);
+                draw_pill_button(
+                    &c,
+                    &mut hits,
+                    ui,
+                    pal,
+                    CGRect::new(20.0 + col_idx as f64 * (vw + 4.0), row_y, vw, 19.0),
+                    &lbl,
+                    ui.disk_bench_vol_idx == idx,
+                    UiAction::SelectDiskBenchVolume(idx),
+                );
+            }
         }
     }
 
@@ -2486,7 +2493,7 @@ fn render_disk_bench_panel(
             &mut hits,
             ui,
             pal,
-            CGRect::new(20.0 + idx as f64 * (mw + 4.0), y - 71.0, mw, 19.0),
+            CGRect::new(20.0 + idx as f64 * (mw + 4.0), y - 71.0 - extra_vol_h, mw, 19.0),
             lbl,
             ui.disk_bench_mode == idx,
             UiAction::SelectDiskBenchMode(idx),
@@ -2501,7 +2508,7 @@ fn render_disk_bench_panel(
             &mut hits,
             ui,
             pal,
-            CGRect::new(20.0 + idx as f64 * (sw + 4.0), y - 96.0, sw, 19.0),
+            CGRect::new(20.0 + idx as f64 * (sw + 4.0), y - 96.0 - extra_vol_h, sw, 19.0),
             lbl,
             ui.disk_bench_size_idx == idx,
             UiAction::SelectDiskBenchSize(idx),
@@ -2512,14 +2519,14 @@ fn render_disk_bench_panel(
         &mut hits,
         ui,
         pal,
-        CGRect::new(20.0 + 3.0 * (sw + 4.0), y - 96.0, sw, 19.0),
+        CGRect::new(20.0 + 3.0 * (sw + 4.0), y - 96.0 - extra_vol_h, sw, 19.0),
         if ui.disk_bench_direct_io { "Direct I/O" } else { "Cached" },
         ui.disk_bench_direct_io,
         UiAction::ToggleDiskBenchDirectIo,
     );
 
     // Subtle hairline separator before Primary Run Action
-    c.fill_rect(20.0, y - 107.0, w - 40.0, 0.75, pal.border);
+    c.fill_rect(20.0, y - 107.0 - extra_vol_h, w - 40.0, 0.75, pal.border);
 
     // Step 3: Unmistakable Primary Action Button (full width, solid accent)
     if running {
@@ -2528,7 +2535,7 @@ fn render_disk_bench_panel(
             &mut hits,
             ui,
             pal,
-            CGRect::new(20.0, y - 140.0, w - 40.0, 24.0),
+            CGRect::new(20.0, y - 140.0 - extra_vol_h, w - 40.0, 24.0),
             "■ Stop Disk Speed Test",
             UiAction::CancelDiskBench,
         );
@@ -2538,7 +2545,7 @@ fn render_disk_bench_panel(
             &mut hits,
             ui,
             pal,
-            CGRect::new(20.0, y - 140.0, w - 40.0, 24.0),
+            CGRect::new(20.0, y - 140.0 - extra_vol_h, w - 40.0, 24.0),
             "▶ Run Disk Speed Test",
             UiAction::RunDiskBench,
         );
