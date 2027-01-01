@@ -272,6 +272,10 @@ pub struct PanelUiState {
     pub busy_devices: bool,
     pub selected_sensor_key: Option<String>,
     pub selected_sensor_label: Option<String>,
+    pub scroll_offset: f64,
+    pub max_scroll: f64,
+    pub panel_width_override: Option<f64>,
+    pub panel_max_height: Option<f64>,
 }
 
 impl Default for PanelUiState {
@@ -358,6 +362,10 @@ impl Default for PanelUiState {
             busy_devices: false,
             selected_sensor_key: None,
             selected_sensor_label: None,
+            scroll_offset: 0.0,
+            max_scroll: 0.0,
+            panel_width_override: None,
+            panel_max_height: None,
         }
     }
 }
@@ -8036,26 +8044,86 @@ fn grade_color(pal: &ThemePalette, score: u8) -> Rgba {
     }
 }
 
+fn draw_resize_grip(c: &Canvas, pal: &ThemePalette, w: f64, ui: &PanelUiState) {
+    if !ui.detached {
+        return;
+    }
+    let col = pal.text_muted.with_alpha(0.55);
+    c.line(w - 14.0, 5.0, w - 5.0, 14.0, 1.1, col);
+    c.line(w - 9.5, 5.0, w - 5.0, 9.5, 1.1, col);
+}
+
+fn draw_scrollbar_thumb(
+    c: &Canvas,
+    pal: &ThemePalette,
+    x: f64,
+    top_y: f64,
+    track_h: f64,
+    scroll: f64,
+    max_scroll: f64,
+) {
+    if max_scroll <= 1.0 || track_h < 24.0 {
+        return;
+    }
+    let visible_frac = (track_h / (track_h + max_scroll)).clamp(0.14, 0.9);
+    let thumb_h = (track_h * visible_frac).max(20.0);
+    let scroll_frac = (scroll / max_scroll).clamp(0.0, 1.0);
+    let thumb_y = (top_y - thumb_h) - scroll_frac * (track_h - thumb_h);
+    c.fill_rounded_rect(x, top_y - track_h, 3.0, track_h, 1.5, pal.well_bg.with_alpha(0.45));
+    c.fill_rounded_rect(x, thumb_y, 3.0, thumb_h, 1.5, pal.text_muted.with_alpha(0.65));
+}
+
+pub fn devices_max_scroll(ui: &PanelUiState) -> f64 {
+    let Some(s) = ui.devices_snapshot.as_ref() else {
+        return 0.0;
+    };
+    let tab = ui.devices_tab.min(2);
+    let row_h = if tab == 1 { 34.0 } else { 26.0 };
+    let total_content_h = match tab {
+        0 => 22.0 + s.devices.len().max(1) as f64 * row_h + 10.0,
+        1 => {
+            let bus_h = s.buses.len() as f64 * row_h;
+            let find_h = 22.0 + s.findings.len().max(1) as f64 * row_h;
+            22.0 + bus_h + find_h + 12.0
+        }
+        _ => 22.0 + s.history_events.len().max(1) as f64 * row_h + 10.0,
+    };
+    let fixed_chrome_h = 12.0 + 84.0 + 8.0 + 26.0 + 8.0 + 12.0 + 38.0;
+    let max_total_h = ui.panel_max_height.unwrap_or(560.0).clamp(280.0, 960.0);
+    let body_h = total_content_h.min((max_total_h - fixed_chrome_h).max(120.0));
+    (total_content_h - body_h).max(0.0)
+}
+
 fn render_devices_panel(
     _cfg: &AppConfig,
     ui: &PanelUiState,
     pal: &ThemePalette,
 ) -> Option<RenderedPanel> {
-    let w = PANEL_WIDTH;
+    let w = ui.panel_width_override.unwrap_or(PANEL_WIDTH).clamp(320.0, 680.0);
+    let extra_chars = ((w - PANEL_WIDTH) / 5.4).max(0.0) as usize;
     let snap = ui.devices_snapshot.as_ref();
     let tab = ui.devices_tab.min(2);
 
-    let body_rows = match (snap, tab) {
-        (None, _) => 3,
-        (Some(s), 0) => s.devices.len().clamp(1, 14),
-        (Some(s), 1) => (s.buses.len().min(6) + s.findings.len().clamp(1, 5)).max(4),
-        (Some(s), _) => s.history_events.len().clamp(1, 11),
+    let row_h = if tab == 1 { 34.0 } else { 26.0 };
+    let total_content_h = match (snap, tab) {
+        (None, _) => 64.0,
+        (Some(s), 0) => 22.0 + s.devices.len().max(1) as f64 * row_h + 10.0,
+        (Some(s), 1) => {
+            let bus_h = s.buses.len() as f64 * row_h;
+            let find_h = 22.0 + s.findings.len().max(1) as f64 * row_h;
+            22.0 + bus_h + find_h + 12.0
+        }
+        (Some(s), _) => 22.0 + s.history_events.len().max(1) as f64 * row_h + 10.0,
     };
+
     let hero_h = 84.0;
     let tab_h = 26.0;
-    let row_h = if tab == 1 { 34.0 } else { 27.0 };
-    let body_h = 22.0 + body_rows as f64 * row_h + 10.0;
-    let h = 12.0 + hero_h + 8.0 + tab_h + 8.0 + body_h + 12.0 + 38.0;
+    let fixed_chrome_h = 12.0 + hero_h + 8.0 + tab_h + 8.0 + 12.0 + 38.0;
+    let max_total_h = ui.panel_max_height.unwrap_or(560.0).clamp(280.0, 960.0);
+    let body_h = total_content_h.min((max_total_h - fixed_chrome_h).max(120.0));
+    let max_scroll = (total_content_h - body_h).max(0.0);
+    let scroll = ui.scroll_offset.clamp(0.0, max_scroll);
+    let h = fixed_chrome_h + body_h;
 
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
@@ -8097,7 +8165,7 @@ fn render_devices_panel(
         ui.busy_devices,
         UiAction::RefreshDevices,
     );
-    c.draw_text(&trunc_label(subtitle, 39), 86.0, y - 41.0, 9.6, false, pal.text_secondary);
+    c.draw_text(&trunc_label(subtitle, 39 + extra_chars), 86.0, y - 41.0, 9.6, false, pal.text_secondary);
 
     let pills = [
         (format!("{total} dev"), pal.text_secondary),
@@ -8131,20 +8199,28 @@ fn render_devices_panel(
     }
     y -= tab_h + 8.0;
 
-    // 3. Content Card
-    c.draw_glass_card(10.0, y - body_h, w - 20.0, body_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    // 3. Scrollable Content Card
+    let card_bottom = y - body_h;
+    c.draw_glass_card(10.0, card_bottom, w - 20.0, body_h, 10.0, pal.card_bg, pal.border, pal.specular);
     let inner_top = y - 16.0;
+    let clip_bottom = card_bottom + 8.0;
+    let sb_pad = if max_scroll > 1.0 { 7.0 } else { 0.0 };
+    let right_x = w - 22.0 - sb_pad;
+
     match (snap, tab) {
         (None, _) => {
             c.draw_text("Enumerating Thunderbolt, USB, NVMe, PCIe, Display, Audio & BT…", 22.0, inner_top - 18.0, 9.5, false, pal.text_secondary);
             c.draw_text("Click Refresh to trigger an immediate scan.", 22.0, inner_top - 38.0, 9.2, false, pal.text_muted);
         }
         (Some(s), 0) => {
-            c.draw_text("DEVICE TREE", 22.0, inner_top, 9.0, true, pal.text_muted);
-            c.draw_text_right("LINK · GRADE", w - 22.0, inner_top, 9.0, true, false, pal.text_muted);
-            for (i, d) in s.devices.iter().take(14).enumerate() {
-                let ry = inner_top - 14.0 - (i + 1) as f64 * row_h + 10.0;
-                let row_rect = CGRect::new(16.0, ry - 4.0, w - 32.0, row_h - 2.0);
+            c.draw_text(&format!("DEVICE TREE ({})", s.devices.len()), 22.0, inner_top, 9.0, true, pal.text_muted);
+            c.draw_text_right("LINK · GRADE", right_x, inner_top, 9.0, true, false, pal.text_muted);
+            for (i, d) in s.devices.iter().enumerate() {
+                let ry = inner_top - 12.0 - (i + 1) as f64 * row_h + 10.0 + scroll;
+                if ry + row_h - 4.0 > inner_top - 6.0 || ry < clip_bottom {
+                    continue;
+                }
+                let row_rect = CGRect::new(16.0, ry - 4.0, w - 32.0 - sb_pad, row_h - 2.0);
                 let is_sel = ui.selected_device_id.as_deref() == Some(d.id.as_str())
                     && ui.active_flyout == Some(DetailChartKind::DeviceInspector);
                 if is_sel || hovered(ui, row_rect) {
@@ -8162,7 +8238,7 @@ fn render_devices_panel(
                     action: UiAction::SelectDevice(d.id.clone()),
                 });
 
-                let indent = (d.depth as f64 * 12.0).min(36.0);
+                let indent = (d.depth as f64 * 12.0).min(48.0);
                 if d.depth > 0 {
                     c.line(22.0 + indent - 8.0, ry + 13.0, 22.0 + indent - 8.0, ry + 5.0, 0.9, pal.border);
                     c.line(22.0 + indent - 8.0, ry + 5.0, 22.0 + indent - 2.0, ry + 5.0, 0.9, pal.border);
@@ -8171,39 +8247,50 @@ fn render_devices_panel(
                 c.fill_rounded_rect(bx, ry + 0.5, 30.0, 14.0, 4.0, pal.well_bg);
                 c.draw_text_center(d.bus.short(), bx + 15.0, ry + 3.2, 7.6, true, true, pal.accent);
 
-                let max_chars = (28usize).saturating_sub(d.depth as usize * 2);
+                let max_chars = (28usize + extra_chars).saturating_sub(d.depth as usize * 2);
                 c.draw_text(&trunc_label(&d.name, max_chars), bx + 36.0, ry + 3.5, 10.0, false, pal.text_primary);
 
                 if let Some(spd) = &d.link_speed_label {
-                    c.draw_text_right(&trunc_label(spd, 14), w - 48.0, ry + 3.5, 8.8, true, false, pal.text_secondary);
+                    c.draw_text_right(&trunc_label(spd, 16 + extra_chars / 2), right_x - 26.0, ry + 3.5, 8.8, true, false, pal.text_secondary);
                 }
                 let dcol = grade_color(pal, d.score);
-                c.fill_rounded_rect(w - 42.0, ry + 0.5, 22.0, 14.5, 4.5, dcol.with_alpha(0.22));
-                c.draw_text_center(&d.grade, w - 31.0, ry + 3.2, 8.2, true, true, dcol);
+                c.fill_rounded_rect(right_x - 20.0, ry + 0.5, 22.0, 14.5, 4.5, dcol.with_alpha(0.22));
+                c.draw_text_center(&d.grade, right_x - 9.0, ry + 3.2, 8.2, true, true, dcol);
             }
         }
         (Some(s), 1) => {
             c.draw_text("BUS HEALTH", 22.0, inner_top, 9.0, true, pal.text_muted);
-            c.draw_text_right("SCORE", w - 22.0, inner_top, 9.0, true, false, pal.text_muted);
-            let mut cy = inner_top - 10.0;
-            for b in s.buses.iter().take(6) {
+            c.draw_text_right("SCORE", right_x, inner_top, 9.0, true, false, pal.text_muted);
+            let mut cy = inner_top - 10.0 + scroll;
+            let bar_x = 185.0 + (w - PANEL_WIDTH) * 0.25;
+            let bar_w = (right_x - bar_x).max(80.0);
+            for b in &s.buses {
                 cy -= row_h;
-                let bc = grade_color(pal, b.avg_score);
-                c.draw_text_semibold(&b.label, 22.0, cy + 14.0, 10.0, pal.text_primary);
-                c.draw_text(&format!("{} dev · {} degraded", b.count, b.degraded_count), 22.0, cy + 3.0, 8.4, false, pal.text_muted);
-                c.draw_text_right(&format!("{} ({})", b.grade, b.avg_score), w - 22.0, cy + 14.0, 9.4, true, true, bc);
-                let frac = (b.avg_score as f64 / 100.0).clamp(0.05, 1.0);
-                c.fill_rounded_rect(220.0, cy + 4.0, w - 242.0, 5.0, 2.5, pal.well_bg);
-                c.fill_rounded_rect(220.0, cy + 4.0, (w - 242.0) * frac, 5.0, 2.5, bc);
+                if cy + row_h - 4.0 <= inner_top - 6.0 && cy >= clip_bottom {
+                    let bc = grade_color(pal, b.avg_score);
+                    c.draw_text_semibold(&b.label, 22.0, cy + 14.0, 10.0, pal.text_primary);
+                    c.draw_text(&format!("{} dev · {} degraded", b.count, b.degraded_count), 22.0, cy + 3.0, 8.4, false, pal.text_muted);
+                    c.draw_text_right(&format!("{} ({})", b.grade, b.avg_score), right_x, cy + 14.0, 9.4, true, true, bc);
+                    let frac = (b.avg_score as f64 / 100.0).clamp(0.05, 1.0);
+                    c.fill_rounded_rect(bar_x, cy + 4.0, bar_w, 5.0, 2.5, pal.well_bg);
+                    c.fill_rounded_rect(bar_x, cy + 4.0, bar_w * frac, 5.0, 2.5, bc);
+                }
             }
             cy -= 18.0;
-            c.draw_text("OPTIMIZATION ADVICE", 22.0, cy + 6.0, 9.0, true, pal.text_muted);
+            if cy + 16.0 <= inner_top - 4.0 && cy >= clip_bottom {
+                c.draw_text(&format!("OPTIMIZATION ADVICE ({})", s.findings.len()), 22.0, cy + 6.0, 9.0, true, pal.text_muted);
+            }
             if s.findings.is_empty() {
                 cy -= row_h;
-                c.draw_text("No bottlenecks detected — tree is running optimally.", 22.0, cy + 10.0, 9.4, false, pal.good);
+                if cy + row_h - 4.0 <= inner_top - 6.0 && cy >= clip_bottom {
+                    c.draw_text("No bottlenecks detected — tree is running optimally.", 22.0, cy + 10.0, 9.4, false, pal.good);
+                }
             } else {
-                for f in s.findings.iter().take(5) {
+                for f in &s.findings {
                     cy -= row_h;
+                    if cy + row_h - 4.0 > inner_top - 6.0 || cy < clip_bottom {
+                        continue;
+                    }
                     let fc = match f.severity {
                         ostat_core::devices::FindingSeverity::Critical => pal.crit,
                         ostat_core::devices::FindingSeverity::Warn => pal.warn,
@@ -8211,20 +8298,23 @@ fn render_devices_panel(
                         ostat_core::devices::FindingSeverity::Optimal => pal.good,
                     };
                     c.fill_rounded_rect(22.0, cy + 6.0, 6.0, 18.0, 3.0, fc);
-                    c.draw_text_semibold(&trunc_label(&format!("{}: {}", f.device_name, f.title), 42), 34.0, cy + 14.0, 9.4, pal.text_primary);
-                    c.draw_text(&trunc_label(&f.recommendation, 52), 34.0, cy + 3.0, 8.2, false, pal.text_secondary);
+                    c.draw_text_semibold(&trunc_label(&format!("{}: {}", f.device_name, f.title), 42 + extra_chars), 34.0, cy + 14.0, 9.4, pal.text_primary);
+                    c.draw_text(&trunc_label(&f.recommendation, 52 + extra_chars), 34.0, cy + 3.0, 8.2, false, pal.text_secondary);
                 }
             }
         }
         (Some(s), _) => {
-            c.draw_text("DEVICE HISTORICS", 22.0, inner_top, 9.0, true, pal.text_muted);
-            c.draw_text_right("EVENT", w - 22.0, inner_top, 9.0, true, false, pal.text_muted);
+            c.draw_text(&format!("DEVICE HISTORICS ({})", s.history_events.len()), 22.0, inner_top, 9.0, true, pal.text_muted);
+            c.draw_text_right("EVENT", right_x, inner_top, 9.0, true, false, pal.text_muted);
             if s.history_events.is_empty() {
                 c.draw_text("No plug/link/grade changes recorded yet.", 22.0, inner_top - 28.0, 9.5, false, pal.text_secondary);
                 c.draw_text("Future connects, disconnects & downgrades log here.", 22.0, inner_top - 46.0, 8.6, false, pal.text_muted);
             } else {
-                for (i, ev) in s.history_events.iter().take(11).enumerate() {
-                    let ry = inner_top - 14.0 - (i + 1) as f64 * row_h + 10.0;
+                for (i, ev) in s.history_events.iter().enumerate() {
+                    let ry = inner_top - 12.0 - (i + 1) as f64 * row_h + 10.0 + scroll;
+                    if ry + row_h - 4.0 > inner_top - 6.0 || ry < clip_bottom {
+                        continue;
+                    }
                     let ts = ev.timestamp.with_timezone(&Local).format("%H:%M").to_string();
                     let ec = match ev.kind {
                         ostat_core::devices::DeviceEventKind::Connected | ostat_core::devices::DeviceEventKind::LinkUpgrade => pal.good,
@@ -8232,14 +8322,16 @@ fn render_devices_panel(
                         ostat_core::devices::DeviceEventKind::GradeChange => pal.warn,
                     };
                     c.draw_mono(&ts, 22.0, ry + 4.0, 8.4, false, pal.text_muted);
-                    c.draw_text(&trunc_label(&ev.device_name, 22), 58.0, ry + 4.0, 9.4, false, pal.text_primary);
-                    c.draw_text_right(&trunc_label(&format!("{} · {}", ev.kind.label(), ev.detail), 22), w - 22.0, ry + 4.0, 8.2, true, false, ec);
+                    c.draw_text(&trunc_label(&ev.device_name, 22 + extra_chars / 2), 58.0, ry + 4.0, 9.4, false, pal.text_primary);
+                    c.draw_text_right(&trunc_label(&format!("{} · {}", ev.kind.label(), ev.detail), 22 + extra_chars / 2), right_x, ry + 4.0, 8.2, true, false, ec);
                 }
             }
         }
     }
 
+    draw_scrollbar_thumb(&c, pal, w - 16.0, inner_top - 10.0, (inner_top - 10.0) - clip_bottom, scroll, max_scroll);
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    draw_resize_grip(&c, pal, w, ui);
     let _ = &mut flyouts;
 
     Some(RenderedPanel {

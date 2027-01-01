@@ -86,6 +86,9 @@ struct DetachedHost {
     win_start_origin: CGPoint,
     pending_action: Option<UiAction>,
     did_drag: bool,
+    resizing: bool,
+    resize_start_w: f64,
+    resize_start_h: f64,
 }
 
 struct FlyoutHost {
@@ -654,6 +657,7 @@ define_class!(
             let screen_pt = mouse_screen_location();
             let click_count: isize = unsafe { msg_send![event, clickCount] };
             let mut dbl_collapse_id: Option<u64> = None;
+            let mut dbl_reset_resize_id: Option<u64> = None;
             STATE.with(|cell| {
                 let mut guard = cell.borrow_mut();
                 if let Some(st) = guard.as_mut() {
@@ -663,13 +667,39 @@ define_class!(
                         .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)
                     {
                         let frame: CGRect = unsafe { msg_send![&*det.panel, frame] };
-                        if click_count == 2 && (det.ui.collapsed || pt.y >= frame.size.height - 20.0) {
-                            dbl_collapse_id = Some(det.id);
+                        let in_resize_grip = !det.ui.collapsed
+                            && ((pt.x >= frame.size.width - 22.0 && pt.y <= 22.0)
+                                || (pt.x >= frame.size.width - 6.0 && pt.y < frame.size.height - 24.0));
+                        if click_count == 2 && in_resize_grip {
+                            det.ui.panel_width_override = None;
+                            det.ui.panel_max_height = None;
+                            det.ui.scroll_offset = 0.0;
+                            dbl_reset_resize_id = Some(det.id);
                             det.drag_start_screen = None;
+                            det.resizing = false;
                             det.pending_action = None;
                             det.did_drag = false;
                             return;
                         }
+                        if in_resize_grip {
+                            det.drag_start_screen = Some(screen_pt);
+                            det.win_start_origin = frame.origin;
+                            det.resizing = true;
+                            det.resize_start_w = det.ui.panel_width_override.unwrap_or(frame.size.width);
+                            det.resize_start_h = det.ui.panel_max_height.unwrap_or(frame.size.height);
+                            det.pending_action = None;
+                            det.did_drag = false;
+                            return;
+                        }
+                        if click_count == 2 && (det.ui.collapsed || pt.y >= frame.size.height - 20.0) {
+                            dbl_collapse_id = Some(det.id);
+                            det.drag_start_screen = None;
+                            det.resizing = false;
+                            det.pending_action = None;
+                            det.did_drag = false;
+                            return;
+                        }
+                        det.resizing = false;
                         det.drag_start_screen = Some(screen_pt);
                         det.win_start_origin = frame.origin;
                         det.did_drag = false;
@@ -685,6 +715,9 @@ define_class!(
             if let Some(id) = dbl_collapse_id {
                 handle_ui_action_for(UiAction::ToggleCollapseDetached, Some(id));
             }
+            if let Some(id) = dbl_reset_resize_id {
+                redraw_detached(id);
+            }
         }
 
         #[unsafe(method(mouseDragged:))]
@@ -694,7 +727,7 @@ define_class!(
             // Holding Option (1 << 19) temporarily bypasses magnetic snapping for free placement.
             let mod_flags: usize = unsafe { msg_send![event, modifierFlags] };
             let bypass_snap = (mod_flags & (1 << 19)) != 0;
-            let moved = STATE.with(|cell| {
+            let resized_id = STATE.with(|cell| {
                 let mut guard = cell.borrow_mut();
                 let st = guard.as_mut()?;
                 let cur_idx = st
@@ -704,6 +737,14 @@ define_class!(
                 let start = st.detached[cur_idx].drag_start_screen?;
                 let dx = screen_pt.x - start.x;
                 let dy = screen_pt.y - start.y;
+                if st.detached[cur_idx].resizing {
+                    st.detached[cur_idx].did_drag = true;
+                    let new_w = (st.detached[cur_idx].resize_start_w + dx).clamp(320.0, 680.0);
+                    let new_h = (st.detached[cur_idx].resize_start_h - dy).clamp(280.0, 960.0);
+                    st.detached[cur_idx].ui.panel_width_override = Some(new_w);
+                    st.detached[cur_idx].ui.panel_max_height = Some(new_h);
+                    return Some(Some(st.detached[cur_idx].id));
+                }
                 if !st.detached[cur_idx].did_drag && (dx * dx + dy * dy).sqrt() < 4.0 {
                     return None;
                 }
@@ -728,10 +769,13 @@ define_class!(
                 unsafe {
                     let _: () = msg_send![&*st.detached[cur_idx].panel, setFrameOrigin: origin];
                 }
-                Some(())
+                Some(None)
             });
-            if moved.is_some() {
+            if let Some(opt_id) = resized_id {
                 close_flyout();
+                if let Some(id) = opt_id {
+                    redraw_detached(id);
+                }
             }
         }
 
@@ -746,9 +790,10 @@ define_class!(
                     .iter_mut()
                     .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)?;
                 let id = det.id;
-                let was_drag = det.did_drag;
+                let was_drag = det.did_drag || det.resizing;
                 det.drag_start_screen = None;
                 det.did_drag = false;
+                det.resizing = false;
                 if was_drag {
                     det.pending_action = None;
                     None
@@ -774,6 +819,38 @@ define_class!(
                     .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)?;
                 det.ui.hover_pos = Some((pt.x, pt.y));
                 Some(det.id)
+            });
+            if let Some(id) = det_id {
+                redraw_detached(id);
+            }
+        }
+
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: *mut AnyObject) {
+            let self_ptr = self as *const Self as usize;
+            let dy: f64 = unsafe { msg_send![event, scrollingDeltaY] };
+            let det_id = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let det = st
+                    .detached
+                    .iter_mut()
+                    .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)?;
+                if det.kind != PanelKind::Devices {
+                    return None;
+                }
+                let max_s = crate::panels::devices_max_scroll(&det.ui);
+                if max_s <= 0.0 {
+                    return None;
+                }
+                let prev = det.ui.scroll_offset;
+                let next = (prev - dy * 1.4).clamp(0.0, max_s);
+                det.ui.scroll_offset = next;
+                if (next - prev).abs() > 0.25 {
+                    Some(det.id)
+                } else {
+                    None
+                }
             });
             if let Some(id) = det_id {
                 redraw_detached(id);
@@ -1423,14 +1500,44 @@ fn os_accessibility_reduce_transparency() -> bool {
     }
 }
 
+/// Returns the `visibleFrame` of whichever connected monitor contains `pt`.
+fn screen_visible_frame_for(pt: CGPoint) -> CGRect {
+    unsafe {
+        let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
+        if !screens.is_null() {
+            let count: usize = msg_send![screens, count];
+            for i in 0..count {
+                let scr: *mut AnyObject = msg_send![screens, objectAtIndex: i];
+                if !scr.is_null() {
+                    let f: CGRect = msg_send![scr, frame];
+                    if pt.x >= f.origin.x
+                        && pt.x <= f.origin.x + f.size.width
+                        && pt.y >= f.origin.y
+                        && pt.y <= f.origin.y + f.size.height
+                    {
+                        return msg_send![scr, visibleFrame];
+                    }
+                }
+            }
+        }
+        let screen: *mut AnyObject = msg_send![class!(NSScreen), mainScreen];
+        if !screen.is_null() {
+            msg_send![screen, visibleFrame]
+        } else {
+            CGRect::new(0.0, 0.0, 1440.0, 900.0)
+        }
+    }
+}
+
 /// Magnetic Snap & Stack helper for ALL detached floating windows.
-/// Snaps edges against the active screen `visibleFrame` and every other detached window.
+/// Supports horizontal vertical-side docking, vertical stacking, and edge alignment across all monitors.
 fn compute_snapped_origin(
     proposed: CGPoint,
     size: crate::cg::CGSize,
     others: &[CGRect],
 ) -> CGPoint {
-    const SNAP_DIST: f64 = 14.0;
+    const SNAP_DIST: f64 = 18.0;
+    const SIDE_SNAP_DIST: f64 = 22.0;
     const STACK_GAP: f64 = 6.0;
     const SCREEN_MARGIN: f64 = 8.0;
 
@@ -1439,50 +1546,54 @@ fn compute_snapped_origin(
     let mut best_dx = SNAP_DIST + 0.1;
     let mut best_dy = SNAP_DIST + 0.1;
 
-    let mut try_snap_x = |target_x: f64| {
+    let mut try_snap_x = |target_x: f64, max_d: f64| {
         let d = (target_x - proposed.x).abs();
-        if d < best_dx {
+        if d <= max_d && d < best_dx {
             best_dx = d;
             x = target_x;
         }
     };
-    let mut try_snap_y = |target_y: f64| {
+    let mut try_snap_y = |target_y: f64, max_d: f64| {
         let d = (target_y - proposed.y).abs();
-        if d < best_dy {
+        if d <= max_d && d < best_dy {
             best_dy = d;
             y = target_y;
         }
     };
 
-    // 1. Screen visibleFrame edges
-    let vis: CGRect = unsafe {
-        let screen: *mut AnyObject = msg_send![class!(NSScreen), mainScreen];
-        if !screen.is_null() {
-            msg_send![screen, visibleFrame]
-        } else {
-            CGRect::new(0.0, 0.0, 1440.0, 900.0)
-        }
+    // 1. Active monitor visibleFrame edges (multi-display aware)
+    let center = CGPoint {
+        x: proposed.x + size.width * 0.5,
+        y: proposed.y + size.height * 0.5,
     };
-    try_snap_x(vis.origin.x + SCREEN_MARGIN);
-    try_snap_x(vis.origin.x + vis.size.width - size.width - SCREEN_MARGIN);
-    try_snap_y(vis.origin.y + SCREEN_MARGIN);
-    try_snap_y(vis.origin.y + vis.size.height - size.height - SCREEN_MARGIN);
+    let vis = screen_visible_frame_for(center);
+    try_snap_x(vis.origin.x + SCREEN_MARGIN, SNAP_DIST);
+    try_snap_x(vis.origin.x + vis.size.width - size.width - SCREEN_MARGIN, SNAP_DIST);
+    try_snap_y(vis.origin.y + SCREEN_MARGIN, SNAP_DIST);
+    try_snap_y(vis.origin.y + vis.size.height - size.height - SCREEN_MARGIN, SNAP_DIST);
 
-    // 2. Other detached windows (align edges, vertical stack, horizontal dock)
+    // 2. Other detached windows (horizontal vertical-side snap, vertical stack, top/bottom/left/right align)
+    let my_top = proposed.y + size.height;
+    let my_bot = proposed.y;
     for o in others {
-        // Align left/right edges
-        try_snap_x(o.origin.x);
-        try_snap_x(o.origin.x + o.size.width - size.width);
-        // Side-by-side docking
-        try_snap_x(o.origin.x + o.size.width + STACK_GAP);
-        try_snap_x(o.origin.x - size.width - STACK_GAP);
+        let o_top = o.origin.y + o.size.height;
+        let o_bot = o.origin.y;
+        let v_overlap = (my_top.min(o_top) - my_bot.max(o_bot)) > -24.0;
+        let side_dist = if v_overlap { SIDE_SNAP_DIST } else { SNAP_DIST };
+
+        // Horizontal snap on vertical sides (dock side-by-side)
+        try_snap_x(o.origin.x + o.size.width + STACK_GAP, side_dist);
+        try_snap_x(o.origin.x - size.width - STACK_GAP, side_dist);
+        // Align left / right edges
+        try_snap_x(o.origin.x, SNAP_DIST);
+        try_snap_x(o.origin.x + o.size.width - size.width, SNAP_DIST);
 
         // Vertical stacking (directly below / directly above)
-        try_snap_y(o.origin.y - size.height - STACK_GAP);
-        try_snap_y(o.origin.y + o.size.height + STACK_GAP);
-        // Align top/bottom edges
-        try_snap_y(o.origin.y);
-        try_snap_y(o.origin.y + o.size.height - size.height);
+        try_snap_y(o.origin.y - size.height - STACK_GAP, SNAP_DIST);
+        try_snap_y(o.origin.y + o.size.height + STACK_GAP, SNAP_DIST);
+        // Align top / bottom edges flush
+        try_snap_y(o.origin.y, SNAP_DIST);
+        try_snap_y(o.origin.y + o.size.height - size.height, SNAP_DIST);
     }
 
     CGPoint { x, y }
@@ -1777,6 +1888,9 @@ fn create_detached_host(
             win_start_origin: frame.origin,
             pending_action: None,
             did_drag: false,
+            resizing: false,
+            resize_start_w: 368.0,
+            resize_start_h: 560.0,
         }
     }
 }
@@ -2727,9 +2841,11 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     if let Some(id) = detached_id {
                         if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
                             d.ui.devices_tab = idx;
+                            d.ui.scroll_offset = 0.0;
                         }
                     } else {
                         st.popover.ui.devices_tab = idx;
+                        st.popover.ui.scroll_offset = 0.0;
                     }
                 }
             });
