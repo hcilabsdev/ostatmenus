@@ -36,7 +36,7 @@ pub mod weather;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
 use astronomy::{compute_astronomy, AstronomyInfo};
@@ -86,6 +86,8 @@ pub struct TelemetryHistory {
     pub disk_io: VecDeque<(f64, f64)>,
     pub cpu_temp_c: VecDeque<f64>,
     pub battery_pct: VecDeque<f64>,
+    /// Per-sensor rolling history keyed by `"fan:<label>"`, `"pwr:<label>"`, `"temp:<label>"`, `"raw:<label>"`, `"volt:<label>"`, `"curr:<label>"`.
+    pub sensor_series: BTreeMap<String, VecDeque<f64>>,
 }
 
 impl TelemetryHistory {
@@ -102,7 +104,15 @@ impl TelemetryHistory {
             disk_io: VecDeque::with_capacity(capacity),
             cpu_temp_c: VecDeque::with_capacity(capacity),
             battery_pct: VecDeque::with_capacity(capacity),
+            sensor_series: BTreeMap::new(),
         }
+    }
+
+    pub fn sensor_values(&self, key: &str) -> Vec<f64> {
+        self.sensor_series
+            .get(key)
+            .map(|q| q.iter().copied().collect())
+            .unwrap_or_default()
     }
 
     fn push_capped<T>(q: &mut VecDeque<T>, cap: usize, val: T) {
@@ -141,6 +151,37 @@ impl TelemetryHistory {
         }
         if s.battery.present {
             Self::push_capped(&mut self.battery_pct, cap, s.battery.percentage);
+        }
+        // Per-sensor rolling histories (fans, power, temperatures, raw, voltages, currents)
+        for fan in &s.sensors.fans {
+            let key = format!("fan:{}", fan.label);
+            let q = self.sensor_series.entry(key).or_insert_with(|| VecDeque::with_capacity(cap));
+            Self::push_capped(q, cap, fan.actual_rpm);
+        }
+        for p in &s.sensors.power_watts {
+            let key = format!("pwr:{}", p.label);
+            let q = self.sensor_series.entry(key).or_insert_with(|| VecDeque::with_capacity(cap));
+            Self::push_capped(q, cap, p.value);
+        }
+        for t in &s.sensors.temperatures {
+            let key = format!("temp:{}", t.label);
+            let q = self.sensor_series.entry(key).or_insert_with(|| VecDeque::with_capacity(cap));
+            Self::push_capped(q, cap, t.value);
+        }
+        for t in &s.sensors.raw_temperatures {
+            let key = format!("raw:{}", t.label);
+            let q = self.sensor_series.entry(key).or_insert_with(|| VecDeque::with_capacity(cap));
+            Self::push_capped(q, cap, t.value);
+        }
+        for v in &s.sensors.voltages {
+            let key = format!("volt:{}", v.label);
+            let q = self.sensor_series.entry(key).or_insert_with(|| VecDeque::with_capacity(cap));
+            Self::push_capped(q, cap, v.value);
+        }
+        for cu in &s.sensors.currents {
+            let key = format!("curr:{}", cu.label);
+            let q = self.sensor_series.entry(key).or_insert_with(|| VecDeque::with_capacity(cap));
+            Self::push_capped(q, cap, cu.value);
         }
     }
 }

@@ -1850,6 +1850,21 @@ impl WinAppState {
                     self.render_popover(false);
                 }
             }
+            UiAction::SelectSensorMetric(key, label) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.selected_sensor_key = Some(key);
+                        dw.ui.selected_sensor_label = Some(label);
+                        dw.ui.active_flyout = Some(DetailChartKind::SensorMetric);
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.selected_sensor_key = Some(key);
+                    self.pop_ui.selected_sensor_label = Some(label);
+                    self.pop_ui.active_flyout = Some(DetailChartKind::SensorMetric);
+                    self.render_popover(false);
+                }
+            }
             UiAction::SelectDevicesTab(t) => {
                 if let Some(k) = detached_key {
                     if let Some(dw) = self.detached.get_mut(&k) {

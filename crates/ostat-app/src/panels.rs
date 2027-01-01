@@ -31,6 +31,7 @@ pub enum DetailChartKind {
     GeoMap,
     ProcessInspector(i32),
     DeviceInspector,
+    SensorMetric,
 }
 
 #[allow(dead_code)]
@@ -117,6 +118,7 @@ pub enum UiAction {
     ToggleIperf3Server,
     SelectDiskTab(usize),
     SelectCpuTab(usize),
+    SelectSensorMetric(String, String),
     SelectDevicesTab(usize),
     RefreshDevices,
     SelectDevice(String),
@@ -268,6 +270,8 @@ pub struct PanelUiState {
     pub devices_snapshot: Option<ostat_core::devices::DeviceSnapshot>,
     pub selected_device_id: Option<String>,
     pub busy_devices: bool,
+    pub selected_sensor_key: Option<String>,
+    pub selected_sensor_label: Option<String>,
 }
 
 impl Default for PanelUiState {
@@ -352,6 +356,8 @@ impl Default for PanelUiState {
             devices_snapshot: None,
             selected_device_id: None,
             busy_devices: false,
+            selected_sensor_key: None,
+            selected_sensor_label: None,
         }
     }
 }
@@ -5689,7 +5695,7 @@ fn render_sensors_panel(
         1 => snap.sensors.raw_temperatures.len().clamp(1, 10),
         _ => (snap.sensors.voltages.len() + snap.sensors.currents.len()).clamp(1, 8),
     };
-    let temp_h = 26.0 + temp_n as f64 * 19.0 + 8.0;
+    let temp_h = 30.0 + temp_n as f64 * 19.0 + 8.0;
     let hist_h = 74.0;
     let h = 12.0
         + rings_h
@@ -5776,7 +5782,20 @@ fn render_sensors_panel(
         for (i, fan) in snap.sensors.fans.iter().enumerate() {
             let fy = y - 36.0 - i as f64 * 26.0;
             let f_pct = fan.speed_pct();
+            let skey = format!("fan:{}", fan.label);
+            let svals = hist.sensor_values(&skey);
+            let row_rect = CGRect::new(16.0, fy - 10.0, w - 32.0, 24.0);
+            let is_sel = ui.selected_sensor_key.as_deref() == Some(skey.as_str())
+                && ui.active_flyout == Some(DetailChartKind::SensorMetric);
+            if is_sel || hovered(ui, row_rect) {
+                c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, if is_sel { pal.pill_active.with_alpha(0.32) } else { pal.card_hover });
+            }
+            hits.push(HitRegion {
+                rect: row_rect,
+                action: UiAction::SelectSensorMetric(skey, fan.label.clone()),
+            });
             c.draw_text(&fan.label, 22.0, fy + 2.0, 10.5, false, pal.text_primary);
+            draw_inline_sensor_spark(&c, pal, CGRect::new(w - 150.0, fy + 1.0, 44.0, 11.0), &svals, fan.max_rpm.max(1000.0), pal.accent);
             c.draw_text_right(&format!("{:.0} rpm", fan.actual_rpm), w - 42.0, fy + 2.0, 10.2, true, true, pal.text_primary);
             c.draw_ring_gauge(w - 28.0, fy + 5.5, 5.8, 1.8, f_pct / 100.0, pal.well_bg, pal.accent);
             c.draw_segmented_bar(22.0, fy - 8.0, w - 44.0, 5.5, pal.well_bg, &[(f_pct / 100.0, pal.accent)]);
@@ -5796,7 +5815,21 @@ fn render_sensors_panel(
         c.draw_text("POWER", 22.0, y - 17.0, 9.5, true, pal.text_muted);
         for (i, p) in snap.sensors.power_watts.iter().take(pwr_n).enumerate() {
             let py = y - 34.0 - i as f64 * 19.0;
+            let skey = format!("pwr:{}", p.label);
+            let svals = hist.sensor_values(&skey);
+            let max_w = svals.iter().copied().fold(p.value.max(10.0), f64::max) * 1.15;
+            let row_rect = CGRect::new(16.0, py - 3.0, w - 32.0, 17.5);
+            let is_sel = ui.selected_sensor_key.as_deref() == Some(skey.as_str())
+                && ui.active_flyout == Some(DetailChartKind::SensorMetric);
+            if is_sel || hovered(ui, row_rect) {
+                c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, if is_sel { pal.pill_active.with_alpha(0.32) } else { pal.card_hover });
+            }
+            hits.push(HitRegion {
+                rect: row_rect,
+                action: UiAction::SelectSensorMetric(skey, p.label.clone()),
+            });
             c.draw_text(&p.label, 22.0, py, 10.4, false, pal.text_secondary);
+            draw_inline_sensor_spark(&c, pal, CGRect::new(w - 134.0, py + 0.5, 52.0, 11.0), &svals, max_w, pal.warn);
             c.draw_text_right(&format!("{:.1} W", p.value), w - 22.0, py, 10.2, true, true, pal.text_primary);
         }
         y -= pwr_h + 8.0;
@@ -5822,32 +5855,67 @@ fn render_sensors_panel(
     draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 70.0, y - 22.0, 50.0, 16.5), "Devices", false, UiAction::OpenDevicesPanel);
 
     if ui.sensor_tab == 2 {
-        let mut vi: Vec<(String, String)> = snap.sensors.voltages.iter().map(|v| (v.label.clone(), format!("{:.2} V", v.value))).collect();
-        vi.extend(snap.sensors.currents.iter().map(|cu| (cu.label.clone(), format!("{:.2} A", cu.value))));
+        let mut vi: Vec<(String, String, String, f64)> = snap
+            .sensors
+            .voltages
+            .iter()
+            .map(|v| (format!("volt:{}", v.label), v.label.clone(), format!("{:.2} V", v.value), v.value))
+            .collect();
+        vi.extend(
+            snap.sensors
+                .currents
+                .iter()
+                .map(|cu| (format!("curr:{}", cu.label), cu.label.clone(), format!("{:.2} A", cu.value), cu.value)),
+        );
         if vi.is_empty() {
             c.draw_text("No voltage/current rails exposed on this Mac.", 22.0, y - 38.0, 10.0, false, pal.text_secondary);
         } else {
-            for (i, (lbl, val)) in vi.iter().take(temp_n).enumerate() {
-                let ty = y - 36.0 - i as f64 * 19.0;
-                c.draw_text(&lbl.chars().take(26).collect::<String>(), 22.0, ty, 10.2, false, pal.text_secondary);
+            for (i, (skey, lbl, val, raw_v)) in vi.iter().take(temp_n).enumerate() {
+                let ty = y - 40.0 - i as f64 * 19.0;
+                let svals = hist.sensor_values(skey);
+                let max_v = svals.iter().copied().fold(raw_v.abs().max(1.0), f64::max) * 1.15;
+                let row_rect = CGRect::new(16.0, ty - 3.0, w - 32.0, 17.5);
+                let is_sel = ui.selected_sensor_key.as_deref() == Some(skey.as_str())
+                    && ui.active_flyout == Some(DetailChartKind::SensorMetric);
+                if is_sel || hovered(ui, row_rect) {
+                    c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, if is_sel { pal.pill_active.with_alpha(0.32) } else { pal.card_hover });
+                }
+                hits.push(HitRegion {
+                    rect: row_rect,
+                    action: UiAction::SelectSensorMetric(skey.clone(), lbl.clone()),
+                });
+                c.draw_text(&lbl.chars().take(21).collect::<String>(), 22.0, ty, 10.2, false, pal.text_secondary);
+                draw_inline_sensor_spark(&c, pal, CGRect::new(w - 134.0, ty + 0.5, 52.0, 11.0), &svals, max_v, pal.accent);
                 c.draw_text_right(val, w - 22.0, ty, 10.0, true, true, pal.text_primary);
             }
         }
     } else {
-        let list = if ui.sensor_tab == 1 && !snap.sensors.raw_temperatures.is_empty() {
+        let is_raw = ui.sensor_tab == 1 && !snap.sensors.raw_temperatures.is_empty();
+        let list = if is_raw {
             &snap.sensors.raw_temperatures
         } else {
             &snap.sensors.temperatures
         };
+        let prefix = if is_raw { "raw" } else { "temp" };
         for (i, t) in list.iter().take(temp_n).enumerate() {
-            let ty = y - 36.0 - i as f64 * 19.0;
-            let disp = if t.label.chars().count() > 27 {
-                format!("{}…", t.label.chars().take(26).collect::<String>())
+            let ty = y - 40.0 - i as f64 * 19.0;
+            let skey = format!("{prefix}:{}", t.label);
+            let svals = hist.sensor_values(&skey);
+            let row_rect = CGRect::new(16.0, ty - 3.0, w - 32.0, 17.5);
+            let is_sel = ui.selected_sensor_key.as_deref() == Some(skey.as_str())
+                && ui.active_flyout == Some(DetailChartKind::SensorMetric);
+            if is_sel || hovered(ui, row_rect) {
+                c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 5.0, if is_sel { pal.pill_active.with_alpha(0.32) } else { pal.card_hover });
+            }
+            hits.push(HitRegion {
+                rect: row_rect,
+                action: UiAction::SelectSensorMetric(skey, t.label.clone()),
+            });
+            let disp = if t.label.chars().count() > 21 {
+                format!("{}…", t.label.chars().take(20).collect::<String>())
             } else {
                 t.label.clone()
             };
-            c.draw_text(&disp, 22.0, ty, 10.4, false, pal.text_primary);
-            c.draw_text_right(&cfg.format_temp_short(t.value), w - 42.0, ty, 10.2, true, true, pal.text_primary);
             let frac = ((t.value - 20.0) / 80.0).clamp(0.08, 1.0);
             let ring_col = if t.value >= 85.0 {
                 pal.crit
@@ -5856,6 +5924,9 @@ fn render_sensors_panel(
             } else {
                 pal.cpu_user
             };
+            c.draw_text(&disp, 22.0, ty, 10.4, false, pal.text_primary);
+            draw_inline_sensor_spark(&c, pal, CGRect::new(w - 134.0, ty + 0.5, 48.0, 11.0), &svals, 105.0, ring_col);
+            c.draw_text_right(&cfg.format_temp_short(t.value), w - 42.0, ty, 10.2, true, true, pal.text_primary);
             c.draw_ring_gauge(w - 28.0, ty + 3.5, 5.8, 1.8, frac, pal.well_bg, ring_col);
         }
     }
@@ -6666,6 +6737,9 @@ pub fn render_detail_flyout(
     if kind == DetailChartKind::DeviceInspector {
         return render_device_inspector_flyout(cfg, ui, hover_pos);
     }
+    if kind == DetailChartKind::SensorMetric {
+        return render_sensor_metric_flyout(hist, cfg, ui, hover_pos);
+    }
     let pal = cfg.theme.palette();
     let is_expanded = matches!(
         kind,
@@ -6729,7 +6803,7 @@ pub fn render_detail_flyout(
                     .unwrap_or_else(|| "Public IP GeoIP".into())
             },
         ),
-        DetailChartKind::ProcessInspector(_) | DetailChartKind::DeviceInspector => unreachable!(),
+        DetailChartKind::ProcessInspector(_) | DetailChartKind::DeviceInspector | DetailChartKind::SensorMetric => unreachable!(),
     };
 
     c.draw_text(title, 22.0, h - 28.0, 11.2, true, pal.text_muted);
@@ -7220,7 +7294,7 @@ pub fn render_detail_flyout(
             draw_geo_world_map_opts(&c, &pal, chart_rect, &pins, ui.flyout_map_global);
             (s1, s2, s3)
         }
-        DetailChartKind::ProcessInspector(_) | DetailChartKind::DeviceInspector => unreachable!(),
+        DetailChartKind::ProcessInspector(_) | DetailChartKind::DeviceInspector | DetailChartKind::SensorMetric => unreachable!(),
     };
 
     // Bottom live summary strip inside the flyout
@@ -8317,6 +8391,106 @@ fn render_device_inspector_flyout(
         c.draw_text_right(&trunc_label(v, 36), w - 24.0, y - 10.0, 8.8, true, false, pal.text_primary);
         y -= 17.0;
     }
+
+    Some(RenderedFlyout {
+        image: c.finish()?,
+        hits,
+        width: w,
+        height: h,
+    })
+}
+
+fn draw_inline_sensor_spark(
+    c: &Canvas,
+    pal: &ThemePalette,
+    rect: CGRect,
+    values: &[f64],
+    max_val: f64,
+    col: Rgba,
+) {
+    c.fill_rounded_rect(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, 2.5, pal.well_bg.with_alpha(0.75));
+    if values.len() >= 2 {
+        c.draw_smooth_area_chart(rect, values, max_val.max(1.0), col, 0.28);
+    } else if let Some(&v) = values.last() {
+        let frac = (v / max_val.max(1.0)).clamp(0.06, 1.0);
+        let y = rect.origin.y + rect.size.height * frac;
+        c.line(rect.origin.x + 1.0, y, rect.origin.x + rect.size.width - 1.0, y, 1.0, col.with_alpha(0.7));
+    }
+}
+
+fn render_sensor_metric_flyout(
+    hist: &TelemetryHistory,
+    cfg: &AppConfig,
+    ui: &PanelUiState,
+    hover_pos: Option<(f64, f64)>,
+) -> Option<RenderedFlyout> {
+    let pal = cfg.theme.palette();
+    let w = FLYOUT_W;
+    let h = FLYOUT_H;
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let f_ui = PanelUiState {
+        hover_pos,
+        ..PanelUiState::default()
+    };
+
+    c.draw_liquid_glass_shell(w, h, 18.0, pal.window_tint, pal.border, pal.specular, pal.is_light);
+    c.draw_glass_card(10.0, 10.0, w - 20.0, h - 20.0, 12.0, pal.card_bg, pal.border, pal.specular);
+
+    let key = ui.selected_sensor_key.as_deref().unwrap_or("");
+    let label = ui.selected_sensor_label.as_deref().unwrap_or("Sensor History");
+    let vals = hist.sensor_values(key);
+    let (kind_lbl, col, fmt): (&str, Rgba, fn(&AppConfig, f64) -> String) = if key.starts_with("fan:") {
+        ("FAN SPEED", pal.accent, |_c, v| format!("{v:.0} rpm"))
+    } else if key.starts_with("pwr:") {
+        ("POWER RAIL", pal.warn, |_c, v| format!("{v:.1} W"))
+    } else if key.starts_with("volt:") {
+        ("VOLTAGE RAIL", pal.accent, |_c, v| format!("{v:.2} V"))
+    } else if key.starts_with("curr:") {
+        ("CURRENT RAIL", pal.accent, |_c, v| format!("{v:.2} A"))
+    } else {
+        ("TEMPERATURE", pal.cpu_user, |c, v| c.format_temp(v))
+    };
+
+    c.draw_text(kind_lbl, 22.0, h - 28.0, 10.4, true, pal.text_muted);
+    c.draw_text_semibold(&trunc_label(label, 34), 22.0, h - 42.0, 11.4, pal.text_primary);
+
+    let close_rect = CGRect::new(w - 40.0, h - 40.0, 22.0, 22.0);
+    if hovered(&f_ui, close_rect) {
+        c.fill_rounded_rect(close_rect.origin.x, close_rect.origin.y, 22.0, 22.0, 6.0, pal.card_hover);
+    }
+    c.draw_text_center("×", close_rect.origin.x + 11.0, close_rect.origin.y + 5.5, 13.0, false, true, pal.text_secondary);
+    hits.push(HitRegion {
+        rect: close_rect,
+        action: UiAction::CloseFlyout,
+    });
+
+    let chart_rect = CGRect::new(20.0, 44.0, w - 40.0, h - 96.0);
+    c.fill_rounded_rect(chart_rect.origin.x, chart_rect.origin.y, chart_rect.size.width, chart_rect.size.height, 6.0, pal.well_bg);
+
+    let max_val = if key.starts_with("temp:") || key.starts_with("raw:") {
+        vals.iter().copied().fold(100.0, f64::max).max(100.0)
+    } else {
+        vals.iter().copied().fold(1.0, f64::max) * 1.15
+    };
+    draw_flyout_grid(&c, &pal, chart_rect, ["33%", "66%", "MAX"]);
+    if vals.len() >= 2 {
+        c.draw_smooth_area_chart(chart_rect, &vals, max_val, col, 0.34);
+    }
+    if let Some((hx, hy)) = hover_pos {
+        let mut h_ui = f_ui;
+        h_ui.hover_pos = Some((hx, hy));
+        draw_chart_hover_overlay(&c, &h_ui, &pal, chart_rect, &vals, max_val, col, |v| fmt(cfg, v));
+    }
+
+    let now_v = vals.last().copied().unwrap_or(0.0);
+    let min_v = vals.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_v = vals.iter().copied().fold(0.0f64, f64::max);
+    let avg_v = if vals.is_empty() { 0.0 } else { vals.iter().sum::<f64>() / vals.len() as f64 };
+    let min_s = if min_v.is_finite() { fmt(cfg, min_v) } else { "—".into() };
+    c.draw_mono(&format!("Now {}", fmt(cfg, now_v)), 22.0, 21.0, 9.2, true, pal.text_primary);
+    c.draw_text_center(&format!("Min {min_s} · Avg {}", fmt(cfg, avg_v)), w * 0.56, 21.0, 8.8, false, false, pal.text_secondary);
+    c.draw_text_right(&format!("Peak {}", fmt(cfg, max_v)), w - 22.0, 21.0, 9.2, true, true, col);
 
     Some(RenderedFlyout {
         image: c.finish()?,
