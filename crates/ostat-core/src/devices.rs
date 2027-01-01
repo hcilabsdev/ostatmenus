@@ -17,6 +17,7 @@ pub enum DeviceBus {
     Audio,
     Bluetooth,
     Network,
+    Share,
     Other,
 }
 
@@ -30,6 +31,7 @@ impl DeviceBus {
         DeviceBus::Audio,
         DeviceBus::Bluetooth,
         DeviceBus::Network,
+        DeviceBus::Share,
     ];
 
     pub fn label(self) -> &'static str {
@@ -42,6 +44,7 @@ impl DeviceBus {
             DeviceBus::Audio => "Audio",
             DeviceBus::Bluetooth => "Bluetooth",
             DeviceBus::Network => "Network",
+            DeviceBus::Share => "Shared Drives",
             DeviceBus::Other => "Other",
         }
     }
@@ -56,6 +59,7 @@ impl DeviceBus {
             DeviceBus::Audio => "AUD",
             DeviceBus::Bluetooth => "BT",
             DeviceBus::Network => "NET",
+            DeviceBus::Share => "SHR",
             DeviceBus::Other => "DEV",
         }
     }
@@ -70,6 +74,7 @@ impl DeviceBus {
             DeviceBus::Audio => "audio",
             DeviceBus::Bluetooth => "bluetooth",
             DeviceBus::Network => "network",
+            DeviceBus::Share => "share",
             DeviceBus::Other => "other",
         }
     }
@@ -84,6 +89,7 @@ impl DeviceBus {
             "audio" | "aud" | "sound" => Some(DeviceBus::Audio),
             "bt" | "bluetooth" => Some(DeviceBus::Bluetooth),
             "net" | "network" | "eth" | "wifi" => Some(DeviceBus::Network),
+            "share" | "shares" | "smb" | "nfs" | "afp" | "webdav" | "nas" | "cifs" => Some(DeviceBus::Share),
             _ => None,
         }
     }
@@ -498,6 +504,98 @@ pub fn grade_connection_tree(devices: &mut [DeviceNode]) -> (u8, String, String,
             }
         }
 
+        // 6. Shared drive protocol / encryption / free space checks
+        if d.bus == DeviceBus::Share && !d.is_hub {
+            let proto_l = d.protocol.as_deref().unwrap_or("").to_ascii_lowercase();
+            let smb_ver = d
+                .kv_details
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("SMB Version"))
+                .map(|(_, v)| v.to_ascii_lowercase())
+                .unwrap_or_default();
+            if proto_l.contains("afp") {
+                score -= 22;
+                d.findings.push(DeviceFinding {
+                    severity: FindingSeverity::Warn,
+                    code: "LEGACY_AFP".to_string(),
+                    device_id: Some(d.id.clone()),
+                    device_name: d.name.clone(),
+                    title: "Deprecated AFP Share Protocol".to_string(),
+                    detail: "AFP is deprecated and lacks modern SMB 3.1.1 encryption & multichannel.".to_string(),
+                    recommendation: "Re-mount or re-export this share over SMB 3.1.1.".to_string(),
+                    penalty: 22,
+                });
+            } else if smb_ver.starts_with('1') || smb_ver.contains("1.0") {
+                score -= 35;
+                d.findings.push(DeviceFinding {
+                    severity: FindingSeverity::Critical,
+                    code: "LEGACY_SMB1".to_string(),
+                    device_id: Some(d.id.clone()),
+                    device_name: d.name.clone(),
+                    title: "Insecure SMB 1.0 Protocol".to_string(),
+                    detail: format!("Share is negotiated at SMB {smb_ver}."),
+                    recommendation: "Upgrade server & mount to SMB 3.1.1 with encryption.".to_string(),
+                    penalty: 35,
+                });
+            } else if smb_ver.starts_with('2') || smb_ver.contains("2.0") || smb_ver.contains("2.1") {
+                score -= 14;
+                d.findings.push(DeviceFinding {
+                    severity: FindingSeverity::Warn,
+                    code: "LEGACY_SMB2".to_string(),
+                    device_id: Some(d.id.clone()),
+                    device_name: d.name.clone(),
+                    title: format!("Older SMB {smb_ver} Negotiation"),
+                    detail: "SMB 2.x misses multichannel & modern encryption performance gains.".to_string(),
+                    recommendation: "Enable SMB 3.x on the NAS/server for better throughput & security.".to_string(),
+                    penalty: 14,
+                });
+            }
+            if let Some((_, used_s)) = d.kv_details.iter().find(|(k, _)| k.eq_ignore_ascii_case("Used %")) {
+                if let Ok(pct) = used_s.trim_end_matches('%').trim().parse::<f64>() {
+                    if pct >= 97.0 {
+                        score -= 30;
+                        d.findings.push(DeviceFinding {
+                            severity: FindingSeverity::Critical,
+                            code: "SHARE_FULL".to_string(),
+                            device_id: Some(d.id.clone()),
+                            device_name: d.name.clone(),
+                            title: format!("Shared Drive Critically Full ({pct:.0}%)"),
+                            detail: "Very low free space can stall writes and corrupt snapshots.".to_string(),
+                            recommendation: "Free space or expand the remote share quota immediately.".to_string(),
+                            penalty: 30,
+                        });
+                    } else if pct >= 90.0 {
+                        score -= 15;
+                        d.findings.push(DeviceFinding {
+                            severity: FindingSeverity::Warn,
+                            code: "SHARE_LOW_SPACE".to_string(),
+                            device_id: Some(d.id.clone()),
+                            device_name: d.name.clone(),
+                            title: format!("Shared Drive Running Low ({pct:.0}% used)"),
+                            detail: "Less than 10% free capacity remains on this shared volume.".to_string(),
+                            recommendation: "Clean up old files or expand the volume.".to_string(),
+                            penalty: 15,
+                        });
+                    }
+                }
+            }
+            if let Some((_, enc)) = d.kv_details.iter().find(|(k, _)| k.eq_ignore_ascii_case("Signing")) {
+                if enc.eq_ignore_ascii_case("off") || enc.eq_ignore_ascii_case("false") || enc.eq_ignore_ascii_case("no") {
+                    score -= 6;
+                    d.findings.push(DeviceFinding {
+                        severity: FindingSeverity::Info,
+                        code: "SMB_UNSIGNED".to_string(),
+                        device_id: Some(d.id.clone()),
+                        device_name: d.name.clone(),
+                        title: "SMB Signing Disabled".to_string(),
+                        detail: "Packets on this SMB session are not cryptographically signed.".to_string(),
+                        recommendation: "Enable SMB signing/encryption on trusted or shared LANs.".to_string(),
+                        penalty: 6,
+                    });
+                }
+            }
+        }
+
         let final_score = score.clamp(0, 100) as u8;
         d.score = final_score;
         d.grade = score_to_grade(final_score).to_string();
@@ -781,7 +879,344 @@ fn collect_platform_devices() -> Vec<DeviceNode> {
             parse_bt_root(item, &mut devices);
         }
     }
+    collect_shared_drives_macos(&mut devices);
     devices
+}
+
+#[cfg(target_os = "macos")]
+fn collect_shared_drives_macos(out: &mut Vec<DeviceNode>) {
+    use std::process::Command;
+
+    let mount_out = Command::new("mount").output().ok();
+    let mount_txt = mount_out
+        .as_ref()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let smb_attrs = parse_smbutil_statshares(
+        &Command::new("smbutil")
+            .args(["statshares", "-a"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default(),
+    );
+
+    let local_exports = parse_macos_sharing_list(
+        &Command::new("sharing")
+            .arg("-l")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default(),
+    );
+
+    let mut children = parse_unix_share_mounts(&mount_txt, &smb_attrs, true);
+    children.extend(local_exports);
+
+    if children.is_empty() {
+        return;
+    }
+    let root_id = sanitize_id("share", "root");
+    out.push(DeviceNode {
+        id: root_id.clone(),
+        parent_id: None,
+        root_id: root_id.clone(),
+        depth: 0,
+        name: "Shared Drives".to_string(),
+        bus: DeviceBus::Share,
+        vendor: None,
+        vendor_id: None,
+        product_id: None,
+        serial: None,
+        location: None,
+        driver: Some("VFS / SMB".to_string()),
+        protocol: Some("Network & Local Shares".to_string()),
+        link_speed_label: Some(format!("{} share{}", children.len(), if children.len() == 1 { "" } else { "s" })),
+        negotiated_mbps: None,
+        capable_mbps: None,
+        power_ma: None,
+        is_hub: true,
+        is_removable: false,
+        connected: true,
+        high_bandwidth: false,
+        children_count: children.len(),
+        bandwidth_share_count: 0,
+        score: 100,
+        grade: "A".to_string(),
+        findings: Vec::new(),
+        kv_details: vec![("Subsystems".to_string(), "SMB, NFS, AFP, WebDAV, Local Exports".to_string())],
+    });
+    for mut d in children {
+        d.parent_id = Some(root_id.clone());
+        d.root_id = root_id.clone();
+        d.depth = 1;
+        out.push(d);
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn format_bytes_short(bytes: u64) -> String {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const TIB: f64 = GIB * 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= TIB {
+        format!("{:.2} TB", b / TIB)
+    } else if b >= GIB {
+        format!("{:.1} GB", b / GIB)
+    } else {
+        format!("{:.0} MB", b / MIB)
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn query_df_k(mount_point: &str) -> Option<(u64, u64, u64, f64)> {
+    let out = std::process::Command::new("df")
+        .args(["-k", mount_point])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let txt = String::from_utf8_lossy(&out.stdout);
+    let line = txt.lines().nth(1)?;
+    let cols: Vec<&str> = line.split_whitespace().collect();
+    if cols.len() < 4 {
+        return None;
+    }
+    let total_kb: u64 = cols[1].parse().ok()?;
+    let used_kb: u64 = cols[2].parse().ok()?;
+    let avail_kb: u64 = cols[3].parse().ok()?;
+    let pct = if total_kb > 0 {
+        (used_kb as f64 / total_kb as f64) * 100.0
+    } else {
+        0.0
+    };
+    Some((total_kb * 1024, used_kb * 1024, avail_kb * 1024, pct))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn parse_smbutil_statshares(txt: &str) -> HashMap<String, HashMap<String, String>> {
+    let mut map: HashMap<String, HashMap<String, String>> = HashMap::new();
+    let mut cur_share: Option<String> = None;
+    for line in txt.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with("===") || t.starts_with("---") || t.starts_with("SHARE ") {
+            continue;
+        }
+        let parts: Vec<&str> = t.split_whitespace().collect();
+        if parts.len() >= 3 && !line.starts_with(' ') && !line.starts_with('\t') {
+            let share = parts[0].to_string();
+            let attr = parts[1].to_string();
+            let val = parts[2..].join(" ");
+            cur_share = Some(share.clone());
+            map.entry(share).or_default().insert(attr, val);
+        } else if parts.len() >= 2 {
+            if let Some(sh) = &cur_share {
+                let attr = parts[0].to_string();
+                let val = parts[1..].join(" ");
+                map.entry(sh.clone()).or_default().insert(attr, val);
+            }
+        }
+    }
+    map
+}
+
+#[cfg(target_os = "macos")]
+fn parse_macos_sharing_list(txt: &str) -> Vec<DeviceNode> {
+    let mut out = Vec::new();
+    let mut name: Option<String> = None;
+    let mut path: Option<String> = None;
+    let mut smb_shared: Option<String> = None;
+    let mut guest: Option<String> = None;
+    let mut ro: Option<String> = None;
+
+    let flush = |out: &mut Vec<DeviceNode>,
+                 name: &mut Option<String>,
+                 path: &mut Option<String>,
+                 smb_shared: &mut Option<String>,
+                 guest: &mut Option<String>,
+                 ro: &mut Option<String>| {
+        if let Some(n) = name.take() {
+            let p = path.take();
+            let smb = smb_shared.take();
+            let g = guest.take();
+            let r = ro.take();
+            let mut kv = Vec::new();
+            kv.push(("Direction".to_string(), "Local Export (File Sharing)".to_string()));
+            push_kv(&mut kv, "Local Path", p.as_deref());
+            push_kv(&mut kv, "SMB Shared", smb.as_deref());
+            push_kv(&mut kv, "Guest Access", g.as_deref());
+            push_kv(&mut kv, "Read Only", r.as_deref());
+            let id = sanitize_id("share_local", &n);
+            out.push(DeviceNode {
+                id,
+                parent_id: None,
+                root_id: "share:root".to_string(),
+                depth: 1,
+                name: format!("{n} (Shared)"),
+                bus: DeviceBus::Share,
+                vendor: Some("Local Host".to_string()),
+                vendor_id: None,
+                product_id: None,
+                serial: None,
+                location: p,
+                driver: Some("smbd".to_string()),
+                protocol: Some("SMB Export".to_string()),
+                link_speed_label: Some("Local Export".to_string()),
+                negotiated_mbps: None,
+                capable_mbps: None,
+                power_ma: None,
+                is_hub: false,
+                is_removable: false,
+                connected: true,
+                high_bandwidth: false,
+                children_count: 0,
+                bandwidth_share_count: 0,
+                score: 100,
+                grade: "A".to_string(),
+                findings: Vec::new(),
+                kv_details: kv,
+            });
+        }
+    };
+
+    for line in txt.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.eq_ignore_ascii_case("no share point records.") {
+            continue;
+        }
+        if let Some(v) = t.strip_prefix("name:").map(str::trim) {
+            flush(&mut out, &mut name, &mut path, &mut smb_shared, &mut guest, &mut ro);
+            name = Some(v.to_string());
+        } else if let Some(v) = t.strip_prefix("path:").map(str::trim) {
+            path = Some(v.to_string());
+        } else if let Some(v) = t.strip_prefix("smb shared:").map(str::trim) {
+            smb_shared = Some(v.to_string());
+        } else if let Some(v) = t.strip_prefix("smb guest access:").map(str::trim) {
+            guest = Some(v.to_string());
+        } else if let Some(v) = t.strip_prefix("smb read-only:").map(str::trim) {
+            ro = Some(v.to_string());
+        }
+    }
+    flush(&mut out, &mut name, &mut path, &mut smb_shared, &mut guest, &mut ro);
+    out
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn parse_unix_share_mounts(
+    txt: &str,
+    smb_attrs: &HashMap<String, HashMap<String, String>>,
+    query_space: bool,
+) -> Vec<DeviceNode> {
+    let mut out = Vec::new();
+    for line in txt.lines() {
+        let t = line.trim();
+        // macOS format: `//user@host/share on /Volumes/share (smbfs, nodev, ...)`
+        let (src, rest) = match t.split_once(" on ") {
+            Some(p) => p,
+            None => continue,
+        };
+        let (mp, opts_raw) = match rest.split_once(" (") {
+            Some((m, o)) => (m.trim(), o.trim_end_matches(')').trim()),
+            None => continue,
+        };
+        let fs_type = opts_raw.split(',').next().unwrap_or("").trim().to_ascii_lowercase();
+        let proto = match fs_type.as_str() {
+            "smbfs" | "cifs" | "smb3" => "SMB",
+            "nfs" | "nfs4" => "NFS",
+            "afpfs" => "AFP",
+            "webdav" | "davfs" => "WebDAV",
+            "sshfs" | "osxfuse" | "macfuse" => "SSHFS/FUSE",
+            _ => continue,
+        };
+        let share_name = mp
+            .rsplit('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(src);
+        let server = src
+            .trim_start_matches("//")
+            .split('/')
+            .next()
+            .map(|h| h.rsplit('@').next().unwrap_or(h))
+            .map(String::from);
+        let is_ro = opts_raw.split(',').any(|o| o.trim() == "read-only" || o.trim() == "ro");
+
+        let mut kv = Vec::new();
+        kv.push(("Protocol".to_string(), proto.to_string()));
+        kv.push(("Server".to_string(), server.clone().unwrap_or_else(|| "—".to_string())));
+        kv.push(("Remote Export".to_string(), src.to_string()));
+        kv.push(("Mount Point".to_string(), mp.to_string()));
+        kv.push(("Access".to_string(), if is_ro { "Read-Only".to_string() } else { "Read / Write".to_string() }));
+
+        let mut label_extra = proto.to_string();
+        if proto == "SMB" {
+            if let Some(attrs) = smb_attrs.get(share_name) {
+                if let Some(v) = attrs.get("SMB_VERSION") {
+                    let clean_v = v.trim_start_matches("SMB_").replace('_', ".");
+                    kv.push(("SMB Version".to_string(), clean_v.clone()));
+                    label_extra = format!("SMB {clean_v}");
+                }
+                if let Some(v) = attrs.get("SIGNING_ON") {
+                    kv.push(("Signing".to_string(), v.clone()));
+                }
+                if let Some(v) = attrs.get("ENCRYPTION_SUPPORTED") {
+                    kv.push(("Encryption".to_string(), v.clone()));
+                }
+                if let Some(v) = attrs.get("MULTI_CHANNEL") {
+                    kv.push(("Multichannel".to_string(), v.clone()));
+                }
+            }
+        }
+
+        if query_space {
+            if let Some((total, used, free, pct)) = query_df_k(mp) {
+                kv.push(("Capacity".to_string(), format_bytes_short(total)));
+                kv.push(("Used".to_string(), format_bytes_short(used)));
+                kv.push(("Free".to_string(), format_bytes_short(free)));
+                kv.push(("Used %".to_string(), format!("{pct:.1}%")));
+                label_extra = format!("{} · {} free", label_extra, format_bytes_short(free));
+            }
+        }
+        kv.push(("Options".to_string(), opts_raw.to_string()));
+
+        let id = sanitize_id("share", &format!("{proto}:{src}:{mp}"));
+        out.push(DeviceNode {
+            id,
+            parent_id: None,
+            root_id: "share:root".to_string(),
+            depth: 1,
+            name: share_name.to_string(),
+            bus: DeviceBus::Share,
+            vendor: server,
+            vendor_id: None,
+            product_id: None,
+            serial: None,
+            location: Some(mp.to_string()),
+            driver: Some(fs_type),
+            protocol: Some(proto.to_string()),
+            link_speed_label: Some(label_extra),
+            negotiated_mbps: None,
+            capable_mbps: None,
+            power_ma: None,
+            is_hub: false,
+            is_removable: true,
+            connected: true,
+            high_bandwidth: true,
+            children_count: 0,
+            bandwidth_share_count: 0,
+            score: 100,
+            grade: "A".to_string(),
+            findings: Vec::new(),
+            kv_details: kv,
+        });
+    }
+    out
 }
 
 #[cfg(target_os = "macos")]
@@ -1519,7 +1954,66 @@ fn collect_platform_devices() -> Vec<DeviceNode> {
         }
     }
     let _ = Path::new("/sys");
+    collect_shared_drives_linux(&mut out);
     out
+}
+
+#[cfg(target_os = "linux")]
+fn collect_shared_drives_linux(out: &mut Vec<DeviceNode>) {
+    let Ok(raw) = std::fs::read_to_string("/proc/mounts") else {
+        return;
+    };
+    let mut normalized = String::new();
+    for line in raw.lines() {
+        let p: Vec<&str> = line.split_whitespace().collect();
+        if p.len() >= 4 {
+            let fs = p[2];
+            if matches!(fs, "cifs" | "smb3" | "nfs" | "nfs4" | "davfs" | "sshfs" | "fuse.sshfs" | "glusterfs" | "ceph") {
+                let norm_fs = fs.strip_prefix("fuse.").unwrap_or(fs);
+                normalized.push_str(&format!("{} on {} ({}, {})\n", p[0], p[1], norm_fs, p[3]));
+            }
+        }
+    }
+    let children = parse_unix_share_mounts(&normalized, &HashMap::new(), true);
+    if children.is_empty() {
+        return;
+    }
+    let root_id = sanitize_id("share", "root");
+    out.push(DeviceNode {
+        id: root_id.clone(),
+        parent_id: None,
+        root_id: root_id.clone(),
+        depth: 0,
+        name: "Shared Drives".to_string(),
+        bus: DeviceBus::Share,
+        vendor: None,
+        vendor_id: None,
+        product_id: None,
+        serial: None,
+        location: None,
+        driver: Some("VFS / CIFS / NFS".to_string()),
+        protocol: Some("Network Shares".to_string()),
+        link_speed_label: Some(format!("{} share{}", children.len(), if children.len() == 1 { "" } else { "s" })),
+        negotiated_mbps: None,
+        capable_mbps: None,
+        power_ma: None,
+        is_hub: true,
+        is_removable: false,
+        connected: true,
+        high_bandwidth: false,
+        children_count: children.len(),
+        bandwidth_share_count: 0,
+        score: 100,
+        grade: "A".to_string(),
+        findings: Vec::new(),
+        kv_details: Vec::new(),
+    });
+    for mut d in children {
+        d.parent_id = Some(root_id.clone());
+        d.root_id = root_id.clone();
+        d.depth = 1;
+        out.push(d);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1599,7 +2093,118 @@ fn collect_platform_devices() -> Vec<DeviceNode> {
         });
     }
     let _ = Path::new(".");
+    collect_shared_drives_windows(&mut out);
     out
+}
+
+#[cfg(target_os = "windows")]
+fn collect_shared_drives_windows(out: &mut Vec<DeviceNode>) {
+    use std::process::Command;
+    let script = "Get-PSDrive -PSProvider FileSystem | Where-Object { $_.DisplayRoot } | Select-Object Name,DisplayRoot,Used,Free | ConvertTo-Json -Compress";
+    let Ok(output) = Command::new("powershell")
+        .args(["-NoProfile", "-Command", script])
+        .output()
+    else {
+        return;
+    };
+    if !output.status.success() {
+        return;
+    }
+    let Ok(val) = serde_json::from_slice::<Value>(&output.stdout) else {
+        return;
+    };
+    let arr = match val {
+        Value::Array(a) => a,
+        Value::Object(_) => vec![val],
+        _ => Vec::new(),
+    };
+    if arr.is_empty() {
+        return;
+    }
+    let root_id = sanitize_id("share", "root");
+    let mut children = Vec::new();
+    for item in arr {
+        let Some(obj) = item.as_object() else { continue };
+        let drive = v_str(obj, "Name").unwrap_or("?");
+        let unc = v_str(obj, "DisplayRoot").unwrap_or("");
+        let used = obj.get("Used").and_then(|v| v.as_u64()).unwrap_or(0);
+        let free = obj.get("Free").and_then(|v| v.as_u64()).unwrap_or(0);
+        let total = used + free;
+        let pct = if total > 0 { (used as f64 / total as f64) * 100.0 } else { 0.0 };
+        let mut kv = vec![
+            ("Protocol".to_string(), "SMB / UNC".to_string()),
+            ("Drive".to_string(), format!("{drive}:")),
+            ("Remote Export".to_string(), unc.to_string()),
+            ("Used %".to_string(), format!("{pct:.1}%")),
+        ];
+        if total > 0 {
+            kv.push(("Capacity".to_string(), format!("{:.1} GB", total as f64 / 1073741824.0)));
+            kv.push(("Free".to_string(), format!("{:.1} GB", free as f64 / 1073741824.0)));
+        }
+        let id = sanitize_id("share", &format!("{drive}:{unc}"));
+        children.push(DeviceNode {
+            id,
+            parent_id: Some(root_id.clone()),
+            root_id: root_id.clone(),
+            depth: 1,
+            name: format!("{drive}: ({unc})"),
+            bus: DeviceBus::Share,
+            vendor: unc.trim_start_matches('\\').split('\\').next().map(String::from),
+            vendor_id: None,
+            product_id: None,
+            serial: None,
+            location: Some(unc.to_string()),
+            driver: Some("SMB".to_string()),
+            protocol: Some("SMB".to_string()),
+            link_speed_label: if free > 0 { Some(format!("{:.1} GB free", free as f64 / 1073741824.0)) } else { Some("SMB".to_string()) },
+            negotiated_mbps: None,
+            capable_mbps: None,
+            power_ma: None,
+            is_hub: false,
+            is_removable: true,
+            connected: true,
+            high_bandwidth: true,
+            children_count: 0,
+            bandwidth_share_count: 0,
+            score: 100,
+            grade: "A".to_string(),
+            findings: Vec::new(),
+            kv_details: kv,
+        });
+    }
+    if children.is_empty() {
+        return;
+    }
+    out.push(DeviceNode {
+        id: root_id.clone(),
+        parent_id: None,
+        root_id,
+        depth: 0,
+        name: "Shared Drives".to_string(),
+        bus: DeviceBus::Share,
+        vendor: None,
+        vendor_id: None,
+        product_id: None,
+        serial: None,
+        location: None,
+        driver: Some("SMB".to_string()),
+        protocol: Some("Network Shares".to_string()),
+        link_speed_label: Some(format!("{} share{}", children.len(), if children.len() == 1 { "" } else { "s" })),
+        negotiated_mbps: None,
+        capable_mbps: None,
+        power_ma: None,
+        is_hub: true,
+        is_removable: false,
+        connected: true,
+        high_bandwidth: false,
+        children_count: children.len(),
+        bandwidth_share_count: 0,
+        score: 100,
+        grade: "A".to_string(),
+        findings: Vec::new(),
+        kv_details: Vec::new(),
+    });
+    out.extend(children);
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
@@ -1685,5 +2290,25 @@ mod tests {
         assert!(snap.overall_score <= 100);
         #[cfg(target_os = "macos")]
         assert!(snap.total_devices > 0, "expected at least 1 enumerated macOS device");
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn parses_and_grades_shared_drives() {
+        let smb_txt = "\
+SHARE                         ATTRIBUTE TYPE                VALUE
+nas_media                     SMB_VERSION                   SMB_2.1
+                              SIGNING_ON                    FALSE
+";
+        let attrs = parse_smbutil_statshares(smb_txt);
+        let mount_txt = "//alice@nas.local/nas_media on /Volumes/nas_media (smbfs, nodev, nosuid, mounted by alice)\n";
+        let mut shares = parse_unix_share_mounts(mount_txt, &attrs, false);
+        assert_eq!(shares.len(), 1);
+        shares[0].kv_details.push(("Used %".to_string(), "93.5%".to_string()));
+        let (_, _, _, findings) = grade_connection_tree(&mut shares);
+        assert!(shares[0].score < 70, "expected penalty for SMB 2.1 + unsigned + 93% used, got {}", shares[0].score);
+        assert!(findings.iter().any(|f| f.code == "LEGACY_SMB2"));
+        assert!(findings.iter().any(|f| f.code == "SHARE_LOW_SPACE"));
+        assert!(findings.iter().any(|f| f.code == "SMB_UNSIGNED"));
     }
 }

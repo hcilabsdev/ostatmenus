@@ -272,13 +272,13 @@ impl McpServer {
             }),
             json!({
                 "name": "list_devices",
-                "description": "Enumerate all hardware devices and buses (Thunderbolt/USB4, USB, NVMe, PCIe, Displays, Audio, Bluetooth) as a parent-child connection tree with per-device metadata, persistent plug/link historics, and a connection performance grade (A–F / 0–100) with actionable optimization advice. Optionally filter by bus.",
+                "description": "Enumerate all hardware devices, buses, and shared drives (Thunderbolt/USB4, USB, NVMe, PCIe, Displays, Audio, Bluetooth, SMB/NFS/AFP/WebDAV shares & local exports) as a parent-child connection tree with per-device metadata, persistent plug/link historics, and a connection performance grade (A–F / 0–100) with actionable optimization advice. Optionally filter by bus.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "bus": {
                             "type": "string",
-                            "description": "Optional bus filter: thunderbolt, usb, nvme, pcie, display, audio, bluetooth, network."
+                            "description": "Optional bus filter: thunderbolt, usb, nvme, pcie, display, audio, bluetooth, network, share."
                         },
                         "include_history": {
                             "type": "boolean",
