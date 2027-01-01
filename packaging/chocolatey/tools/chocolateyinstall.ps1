@@ -16,3 +16,8 @@ $checksum = if ($isArm64) {
 $exePath = Join-Path $toolsDir 'ostatmenus.exe'
 Get-ChocolateyWebFile -PackageName 'openstatmenus' -FileFullPath $exePath -Url $url -Checksum $checksum -ChecksumType 'sha256'
 Install-BinFile -Name 'ostatmenus' -Path $exePath
+
+# Register automatic login startup for the current user
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+if (-not (Test-Path $runKey)) { New-Item -Path $runKey -Force | Out-Null }
+Set-ItemProperty -Path $runKey -Name 'OStatMenus' -Value "`"$exePath`"" -Force

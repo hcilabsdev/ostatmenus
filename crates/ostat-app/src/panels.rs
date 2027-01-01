@@ -165,6 +165,8 @@ pub enum UiAction {
     AdjustAlertThreshold(usize, f64),
     TestNotification,
     ToggleLaunchAtLogin,
+    ToggleAutoUpdate,
+    InstallUpdate,
     ToggleRecordHistory,
     ToggleNotifications,
     TogglePauseMonitoring,

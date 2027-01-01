@@ -899,10 +899,11 @@ fn draw_general_and_themes_page(
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
     c.draw_text(ostat_core::i18n::t("settings.backup_updates"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
-    c.draw_text(&format!("v{} · On-demand GitHub check & JSON export.", env!("CARGO_PKG_VERSION")), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    c.draw_text(&format!("v{} · Auto-update & SHA256-verified installer.", env!("CARGO_PKG_VERSION")), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    draw_toggle_switch(c, hits, pal, cx + cw - 330.0, y - 32.0, cfg.auto_update, UiAction::ToggleAutoUpdate);
     draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 278.0, y - 33.0, 86.0, 23.0), ostat_core::i18n::t("action.export"), false, UiAction::ExportConfig);
     draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 186.0, y - 33.0, 82.0, 23.0), ostat_core::i18n::t("action.reset"), false, UiAction::ResetAllConfig);
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 98.0, y - 33.0, 86.0, 23.0), ostat_core::i18n::t("action.updates"), true, UiAction::CheckForUpdates);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 98.0, y - 33.0, 86.0, 23.0), "Update", true, UiAction::InstallUpdate);
 }
 
 fn draw_alerts_page(

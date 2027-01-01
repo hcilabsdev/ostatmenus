@@ -199,6 +199,10 @@ pub fn default_world_clocks() -> Vec<WorldClockCity> {
     ]
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn default_language() -> String {
     "auto".to_string()
 }
@@ -254,7 +258,10 @@ pub struct AppConfig {
     pub custom_weather_city: Option<(String, f64, f64)>,
     pub notifications_enabled: bool,
     pub alert_rules: Vec<AlertRule>,
+    #[serde(default = "default_true")]
     pub launch_at_login: bool,
+    #[serde(default = "default_true")]
+    pub auto_update: bool,
     #[serde(default)]
     pub monitoring_paused: bool,
     #[serde(default = "default_language")]
@@ -316,7 +323,8 @@ impl Default for AppConfig {
             custom_weather_city: None,
             notifications_enabled: true,
             alert_rules: default_alert_rules(),
-            launch_at_login: false,
+            launch_at_login: true,
+            auto_update: true,
             monitoring_paused: false,
             language: default_language(),
             win_bar_pos: None,

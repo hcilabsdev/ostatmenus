@@ -2873,6 +2873,11 @@ impl WinAppState {
                 self.render_settings(false);
                 self.refresh_all_views();
             }
+            UiAction::ToggleAutoUpdate => {
+                self.config.auto_update = !self.config.auto_update;
+                self.config.save();
+                self.render_settings(false);
+            }
             UiAction::CheckForUpdates => {
                 std::thread::spawn(|| {
                     let info = crate::check_latest_github_release();
@@ -2881,6 +2886,11 @@ impl WinAppState {
                             .args(["/C", "start", "", &info.release_url])
                             .spawn();
                     }
+                });
+            }
+            UiAction::InstallUpdate => {
+                std::thread::spawn(|| {
+                    let _ = crate::perform_self_update(true);
                 });
             }
         }
@@ -3878,6 +3888,22 @@ pub fn run_windows_app(open_settings_on_start: bool) {
     }
 
     let config = AppConfig::load();
+    config.sync_launch_agent();
+    if config.auto_update {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            loop {
+                let info = crate::check_latest_github_release();
+                if info.update_available {
+                    eprintln!(
+                        "OpenStatMenus update available: {} (current {}) — {}",
+                        info.latest_version, info.current_version, info.release_url
+                    );
+                }
+                std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
+            }
+        });
+    }
     let initial_bar_pos = config.win_bar_pos.map(|(x, y)| POINT { x, y });
     let collector = TelemetryCollector::with_options(
         120,

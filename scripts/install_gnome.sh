@@ -67,6 +67,19 @@ Categories=System;Monitor;Utility;
 EOF
 fi
 
+# Register XDG autostart login item so the daemon starts automatically on login
+mkdir -p "$HOME/.config/autostart"
+cat > "$HOME/.config/autostart/ostatmenus.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=OpenStatMenus
+Comment=Pure-Rust System Monitor & Diagnostics Daemon
+Exec=$BIN_DST daemon
+Icon=ostatmenus
+Terminal=false
+X-GNOME-Autostart-enabled=true
+EOF
+
 ENABLED=0
 if command -v gnome-extensions >/dev/null 2>&1; then
     if gnome-extensions enable "$EXT_UUID" 2>/dev/null; then

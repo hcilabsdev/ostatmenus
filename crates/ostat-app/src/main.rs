@@ -914,6 +914,229 @@ pub fn check_latest_github_release() -> UpdateCheckResult {
     }
 }
 
+/// Downloads, SHA256-verifies, installs, and optionally relaunches the latest GitHub Release.
+pub fn perform_self_update(relaunch: bool) -> Result<String, String> {
+    let info = check_latest_github_release();
+    if let Some(err) = info.error {
+        return Err(format!("Update check failed: {err}"));
+    }
+    if !info.update_available {
+        return Ok(format!("OpenStatMenus v{} is already up to date.", info.current_version));
+    }
+
+    let ver = &info.latest_version;
+    let base_url = format!("https://github.com/hcilabsdev/ostatmenus/releases/download/v{ver}");
+    let asset_name = if cfg!(target_os = "macos") {
+        format!("OpenStatMenus-v{ver}-macos-arm64.zip")
+    } else if cfg!(target_os = "windows") {
+        if cfg!(target_arch = "aarch64") {
+            format!("OpenStatMenus-v{ver}-windows-arm64.exe")
+        } else {
+            format!("OpenStatMenus-v{ver}-windows-x64.exe")
+        }
+    } else if cfg!(target_arch = "aarch64") {
+        format!("OpenStatMenus-v{ver}-linux-arm64.tar.gz")
+    } else {
+        format!("OpenStatMenus-v{ver}-linux-x64-gnome.tar.gz")
+    };
+
+    #[cfg(target_os = "windows")]
+    let curl = "curl.exe";
+    #[cfg(not(target_os = "windows"))]
+    let curl = "/usr/bin/curl";
+
+    let tmp_dir = std::env::temp_dir().join(format!("ostatmenus-update-v{ver}"));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("Failed creating temp dir: {e}"))?;
+
+    let sums_path = tmp_dir.join("SHA256SUMS.txt");
+    let asset_path = tmp_dir.join(&asset_name);
+
+    let dl_sums = std::process::Command::new(curl)
+        .args(["-fsSL", "--max-time", "20", "-o"])
+        .arg(&sums_path)
+        .arg(format!("{base_url}/SHA256SUMS.txt"))
+        .output()
+        .map_err(|e| format!("curl failed: {e}"))?;
+    if !dl_sums.status.success() {
+        return Err("Failed to download SHA256SUMS.txt".into());
+    }
+
+    let dl_asset = std::process::Command::new(curl)
+        .args(["-fsSL", "--max-time", "120", "-o"])
+        .arg(&asset_path)
+        .arg(format!("{base_url}/{asset_name}"))
+        .output()
+        .map_err(|e| format!("curl failed: {e}"))?;
+    if !dl_asset.status.success() {
+        return Err(format!("Failed to download {asset_name}"));
+    }
+
+    // Verify SHA-256 checksum strictly before touching any installed binary
+    let sums_txt = std::fs::read_to_string(&sums_path)
+        .map_err(|e| format!("Failed reading SHA256SUMS.txt: {e}"))?;
+    let expected = sums_txt
+        .lines()
+        .find_map(|line| {
+            let mut parts = line.split_whitespace();
+            let hash = parts.next()?;
+            let name = parts.next()?.trim_start_matches('*');
+            if name == asset_name { Some(hash.to_ascii_lowercase()) } else { None }
+        })
+        .ok_or_else(|| format!("Checksum entry missing for {asset_name}"))?;
+
+    let actual = {
+        #[cfg(target_os = "macos")]
+        {
+            let out = std::process::Command::new("/usr/bin/shasum")
+                .args(["-a", "256"])
+                .arg(&asset_path)
+                .output()
+                .map_err(|e| format!("shasum failed: {e}"))?;
+            String::from_utf8_lossy(&out.stdout)
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let out = std::process::Command::new("sha256sum")
+                .arg(&asset_path)
+                .output()
+                .map_err(|e| format!("sha256sum failed: {e}"))?;
+            String::from_utf8_lossy(&out.stdout)
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let cmd = format!("(Get-FileHash -Algorithm SHA256 -Path '{}').Hash.ToLower()", asset_path.display());
+            let out = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-Command", &cmd])
+                .output()
+                .map_err(|e| format!("Get-FileHash failed: {e}"))?;
+            String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase()
+        }
+    };
+    if actual != expected {
+        return Err(format!("SHA256 mismatch for {asset_name} (expected {expected}, got {actual})"));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let extract_dir = tmp_dir.join("extract");
+        std::fs::create_dir_all(&extract_dir).map_err(|e| format!("mkdir failed: {e}"))?;
+        let unz = std::process::Command::new("/usr/bin/ditto")
+            .args(["-x", "-k"])
+            .arg(&asset_path)
+            .arg(&extract_dir)
+            .output()
+            .map_err(|e| format!("ditto extract failed: {e}"))?;
+        if !unz.status.success() {
+            return Err("Failed extracting macOS update archive".into());
+        }
+        let new_app = extract_dir.join("OStatMenus.app");
+        if !new_app.exists() {
+            return Err("Extracted archive did not contain OStatMenus.app".into());
+        }
+        let target_app = std::path::PathBuf::from("/Applications/OStatMenus.app");
+        let cmd = if relaunch {
+            format!(
+                "sleep 0.6; rm -rf '{}'; ditto '{}' '{}'; rm -rf '{}'; open -g '{}'",
+                target_app.display(),
+                new_app.display(),
+                target_app.display(),
+                tmp_dir.display(),
+                target_app.display()
+            )
+        } else {
+            format!(
+                "rm -rf '{}'; ditto '{}' '{}'; rm -rf '{}'",
+                target_app.display(),
+                new_app.display(),
+                target_app.display(),
+                tmp_dir.display()
+            )
+        };
+        if relaunch {
+            let _ = std::process::Command::new("/bin/sh").args(["-c", &cmd]).spawn();
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                std::process::exit(0);
+            });
+        } else {
+            let st = std::process::Command::new("/bin/sh")
+                .args(["-c", &cmd])
+                .status()
+                .map_err(|e| format!("install failed: {e}"))?;
+            if !st.success() {
+                return Err("Failed replacing /Applications/OStatMenus.app".into());
+            }
+        }
+        Ok(format!("Verified & updating to OpenStatMenus v{ver}"))
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let cur_exe = std::env::current_exe().map_err(|e| format!("current_exe failed: {e}"))?;
+        let swap_bat = tmp_dir.join("swap.cmd");
+        let relaunch_line = if relaunch {
+            format!("start \"\" \"{}\"", cur_exe.display())
+        } else {
+            String::new()
+        };
+        let bat = format!(
+            "@echo off\r\ntimeout /t 1 /nobreak >nul\r\nmove /y \"{}\" \"{}\"\r\n{}\r\n",
+            asset_path.display(),
+            cur_exe.display(),
+            relaunch_line
+        );
+        std::fs::write(&swap_bat, bat).map_err(|e| format!("write swap script failed: {e}"))?;
+        let _ = std::process::Command::new("cmd.exe")
+            .args(["/c", &swap_bat.to_string_lossy()])
+            .spawn();
+        if relaunch {
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                std::process::exit(0);
+            });
+        }
+        Ok(format!("Verified & updating to OpenStatMenus v{ver}"))
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+        let dst_bin = std::path::PathBuf::from(home).join(".local/bin/ostatmenus");
+        if let Some(p) = dst_bin.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        let ex_dir = tmp_dir.join("extract");
+        std::fs::create_dir_all(&ex_dir).map_err(|e| format!("mkdir failed: {e}"))?;
+        let tar = std::process::Command::new("tar")
+            .args(["-xzf"])
+            .arg(&asset_path)
+            .arg("-C")
+            .arg(&ex_dir)
+            .status()
+            .map_err(|e| format!("tar failed: {e}"))?;
+        if !tar.success() {
+            return Err("Failed extracting Linux update archive".into());
+        }
+        let candidate = ex_dir.join("bin/ostatmenus");
+        if candidate.exists() {
+            let _ = std::fs::copy(&candidate, &dst_bin);
+            let _ = std::process::Command::new("chmod").args(["+x"]).arg(&dst_bin).status();
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let _ = relaunch;
+        Ok(format!("Verified & updated {} to OpenStatMenus v{ver}", dst_bin.display()))
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
@@ -1321,6 +1544,22 @@ fn main() {
                 println!("Update available: v{} → v{}\nDownload: {}", res.current_version, res.latest_version, res.release_url);
             } else {
                 println!("OpenStatMenus v{} is up to date ({})", res.current_version, res.release_url);
+            }
+        }
+        "self-update" | "update" => {
+            let check_only = args.iter().any(|a| a == "--check");
+            let no_relaunch = args.iter().any(|a| a == "--no-relaunch");
+            if check_only {
+                let res = check_latest_github_release();
+                println!("{}", serde_json::to_string_pretty(&res).unwrap_or_else(|_| "{}".into()));
+                return;
+            }
+            match perform_self_update(!no_relaunch) {
+                Ok(msg) => println!("{msg}"),
+                Err(err) => {
+                    eprintln!("Self-update failed: {err}");
+                    std::process::exit(1);
+                }
             }
         }
         "watch" => {

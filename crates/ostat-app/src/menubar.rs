@@ -4141,6 +4141,28 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                 }
             });
         }
+        UiAction::ToggleAutoUpdate => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.auto_update = !st.config.auto_update;
+                    st.config.save();
+                }
+            });
+            need_settings = true;
+        }
+        UiAction::InstallUpdate => {
+            std::thread::spawn(|| {
+                let body = match crate::perform_self_update(true) {
+                    Ok(msg) => msg,
+                    Err(err) => format!("Update failed: {err}"),
+                };
+                let script = format!(
+                    "display notification \"{}\" with title \"OpenStatMenus\" subtitle \"Auto-Update\"",
+                    body.replace('"', "'")
+                );
+                let _ = std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).spawn();
+            });
+        }
     }
 
     if need_full_update {
@@ -4389,6 +4411,24 @@ pub fn run_menubar_app() {
         let controller = Retained::from_raw(ctrl_raw).expect("OStatController");
 
         let config = AppConfig::load();
+        // Ensure login item matches config automatically on every launch (defaults to ON)
+        config.sync_launch_agent();
+        if config.auto_update {
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(15));
+                loop {
+                    let info = crate::check_latest_github_release();
+                    if info.update_available {
+                        let script = format!(
+                            "display notification \"Version v{} is ready (you have v{}). Open Settings → Update or run ostatmenus self-update.\" with title \"OpenStatMenus\" subtitle \"Update Available\"",
+                            info.latest_version, info.current_version
+                        );
+                        let _ = std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).spawn();
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
+                }
+            });
+        }
         let interval = config.update_interval_secs.max(1);
         let history = if config.record_history {
             HistoryStore::open(&AppConfig::history_db_path()).ok()
