@@ -228,7 +228,7 @@ impl DiskCollector {
                     cf_dict_get_i64(stats, "Total Time (Write)").unwrap_or(0).max(0) as u64;
 
                 let mut bsd_names = Vec::new();
-                collect_bsd_names_recursive(entry_guard.0, 5, &mut bsd_names);
+                collect_bsd_names_recursive(entry_guard.0, 10, &mut bsd_names);
                 map.insert(
                     key,
                     RawIoCounters {

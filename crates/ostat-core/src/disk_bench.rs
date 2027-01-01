@@ -363,31 +363,121 @@ pub fn run_disk_bench(mut cfg: DiskBenchConfig) -> DiskBenchResult {
 
         if mode == "sequential" {
             let tw0 = Instant::now();
-            let mut bytes_written: u64 = 0;
-            for i in 0..total_blocks {
-                if BENCH_CANCEL.load(Ordering::Relaxed) {
-                    return Ok(());
+            #[cfg(unix)]
+            let (bytes_written, ops_count) = {
+                use std::os::unix::fs::FileExt;
+                use std::sync::atomic::AtomicU64;
+                use std::sync::Arc;
+
+                // Saturate NVMe / Thunderbolt PCIe lanes with QD=4 parallel 4 MB aligned pwrite streams
+                let chunk_bytes = (block_bytes * 4).clamp(1024 * 1024, 4 * 1024 * 1024);
+                let mut big_buf = vec![0u8; chunk_bytes];
+                fill_incompressible(&mut big_buf, 0x51A7_B3C9_1234_5678);
+                let shared_buf = Arc::new(big_buf);
+                let f_arc = Arc::new(f);
+                let num_workers = if total_bytes >= 64 * 1024 * 1024 { 4usize } else { 2usize };
+                let total_chunks = ((total_bytes as usize) + chunk_bytes - 1) / chunk_bytes;
+                let done_bytes = Arc::new(AtomicU64::new(0));
+                let next_chunk = Arc::new(AtomicU64::new(0));
+                let err_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+                let lats: Arc<Mutex<Vec<f64>>> = Arc::new(Mutex::new(Vec::new()));
+
+                let mut handles = Vec::with_capacity(num_workers);
+                for _ in 0..num_workers {
+                    let f_c = Arc::clone(&f_arc);
+                    let b_c = Arc::clone(&shared_buf);
+                    let db_c = Arc::clone(&done_bytes);
+                    let nc_c = Arc::clone(&next_chunk);
+                    let es_c = Arc::clone(&err_slot);
+                    let lt_c = Arc::clone(&lats);
+                    let tl = target_label.clone();
+                    let md = mode.clone();
+                    handles.push(std::thread::spawn(move || {
+                        let mut local_lats = Vec::with_capacity(128);
+                        loop {
+                            if BENCH_CANCEL.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let idx = nc_c.fetch_add(1, Ordering::Relaxed) as usize;
+                            if idx >= total_chunks {
+                                break;
+                            }
+                            let off = (idx as u64) * (chunk_bytes as u64);
+                            let rem = total_bytes.saturating_sub(off) as usize;
+                            let n = rem.min(chunk_bytes);
+                            if n == 0 {
+                                break;
+                            }
+                            let op0 = Instant::now();
+                            if let Err(e) = f_c.write_all_at(&b_c[..n], off) {
+                                if let Ok(mut eg) = es_c.lock() {
+                                    if eg.is_none() {
+                                        *eg = Some(format!("Write error: {e}"));
+                                    }
+                                }
+                                break;
+                            }
+                            local_lats.push(op0.elapsed().as_secs_f64() * 1000.0);
+                            let cur = db_c.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
+                            if idx % 4 == 0 || idx + 1 == total_chunks {
+                                let secs = tw0.elapsed().as_secs_f64().max(0.001);
+                                let cur_mbs = (cur as f64 / (1024.0 * 1024.0)) / secs;
+                                let pct = ((cur as f64 / total_bytes.max(1) as f64) * 50.0).min(50.0);
+                                set_progress("writing", pct, cur_mbs, 0.0, &tl, &md);
+                            }
+                        }
+                        if let Ok(mut lg) = lt_c.lock() {
+                            lg.extend(local_lats);
+                        }
+                    }));
                 }
-                let op0 = Instant::now();
-                f.write_all(&buf).map_err(|e| format!("Write error: {e}"))?;
-                let op_ms = op0.elapsed().as_secs_f64() * 1000.0;
-                if write_latencies_ms.len() < 2048 {
-                    write_latencies_ms.push(op_ms);
+                for h in handles {
+                    let _ = h.join();
                 }
-                bytes_written += block_bytes as u64;
-                if i % 4 == 0 || i + 1 == total_blocks {
-                    let secs = tw0.elapsed().as_secs_f64().max(0.001);
-                    let cur_mbs = (bytes_written as f64 / (1024.0 * 1024.0)) / secs;
-                    let pct = ((i + 1) as f64 / total_blocks as f64) * 50.0;
-                    set_progress("writing", pct, cur_mbs, 0.0, &target_label, &mode);
+                if let Ok(eg) = err_slot.lock() {
+                    if let Some(err) = eg.as_ref() {
+                        return Err(err.clone());
+                    }
                 }
-            }
-            if cfg.direct_io {
-                let _ = f.sync_all();
-            }
+                if let Ok(lg) = lats.lock() {
+                    write_latencies_ms.extend(lg.iter().copied().take(2048));
+                }
+                if cfg.direct_io {
+                    let _ = f_arc.sync_all();
+                }
+                let bw = done_bytes.load(Ordering::Relaxed);
+                let ops = (bw / block_bytes.max(1) as u64).max(1) as usize;
+                (bw, ops)
+            };
+            #[cfg(not(unix))]
+            let (bytes_written, ops_count) = {
+                let mut bytes_written: u64 = 0;
+                for i in 0..total_blocks {
+                    if BENCH_CANCEL.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    let op0 = Instant::now();
+                    f.write_all(&buf).map_err(|e| format!("Write error: {e}"))?;
+                    let op_ms = op0.elapsed().as_secs_f64() * 1000.0;
+                    if write_latencies_ms.len() < 2048 {
+                        write_latencies_ms.push(op_ms);
+                    }
+                    bytes_written += block_bytes as u64;
+                    if i % 4 == 0 || i + 1 == total_blocks {
+                        let secs = tw0.elapsed().as_secs_f64().max(0.001);
+                        let cur_mbs = (bytes_written as f64 / (1024.0 * 1024.0)) / secs;
+                        let pct = ((i + 1) as f64 / total_blocks as f64) * 50.0;
+                        set_progress("writing", pct, cur_mbs, 0.0, &target_label, &mode);
+                    }
+                }
+                if cfg.direct_io {
+                    let _ = f.sync_all();
+                }
+                (bytes_written, total_blocks)
+            };
             let secs = tw0.elapsed().as_secs_f64().max(0.001);
             write_mb_s = (bytes_written as f64 / (1024.0 * 1024.0)) / secs;
-            write_iops = total_blocks as f64 / secs;
+            write_iops = ops_count as f64 / secs;
         } else {
             // Pre-allocate contiguous file first so random seeks hit real blocks on disk
             let pre_bytes = (effective_size_mb as u64).min(64) * 1024 * 1024;
@@ -505,30 +595,113 @@ pub fn run_disk_bench(mut cfg: DiskBenchConfig) -> DiskBenchResult {
 
         if mode == "sequential" {
             let tr0 = Instant::now();
-            let mut bytes_read: u64 = 0;
-            let mut ops: usize = 0;
-            for i in 0..total_blocks {
-                if BENCH_CANCEL.load(Ordering::Relaxed) {
-                    return Ok(());
+            #[cfg(unix)]
+            let (bytes_read, ops) = {
+                use std::os::unix::fs::FileExt;
+                use std::sync::atomic::AtomicU64;
+                use std::sync::Arc;
+
+                let chunk_bytes = (block_bytes * 4).clamp(1024 * 1024, 4 * 1024 * 1024);
+                let f_arc = Arc::new(f);
+                let num_workers = if file_len >= 64 * 1024 * 1024 { 4usize } else { 2usize };
+                let total_chunks = ((file_len as usize) + chunk_bytes - 1) / chunk_bytes;
+                let done_bytes = Arc::new(AtomicU64::new(0));
+                let next_chunk = Arc::new(AtomicU64::new(0));
+                let err_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+                let lats: Arc<Mutex<Vec<f64>>> = Arc::new(Mutex::new(Vec::new()));
+
+                let mut handles = Vec::with_capacity(num_workers);
+                for _ in 0..num_workers {
+                    let f_c = Arc::clone(&f_arc);
+                    let db_c = Arc::clone(&done_bytes);
+                    let nc_c = Arc::clone(&next_chunk);
+                    let es_c = Arc::clone(&err_slot);
+                    let lt_c = Arc::clone(&lats);
+                    let tl = target_label.clone();
+                    let md = mode.clone();
+                    handles.push(std::thread::spawn(move || {
+                        let mut rbuf = vec![0u8; chunk_bytes];
+                        let mut local_lats = Vec::with_capacity(128);
+                        loop {
+                            if BENCH_CANCEL.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let idx = nc_c.fetch_add(1, Ordering::Relaxed) as usize;
+                            if idx >= total_chunks {
+                                break;
+                            }
+                            let off = (idx as u64) * (chunk_bytes as u64);
+                            let rem = file_len.saturating_sub(off) as usize;
+                            let n = rem.min(chunk_bytes);
+                            if n == 0 {
+                                break;
+                            }
+                            let op0 = Instant::now();
+                            if let Err(e) = f_c.read_exact_at(&mut rbuf[..n], off) {
+                                if let Ok(mut eg) = es_c.lock() {
+                                    if eg.is_none() {
+                                        *eg = Some(format!("Read error: {e}"));
+                                    }
+                                }
+                                break;
+                            }
+                            local_lats.push(op0.elapsed().as_secs_f64() * 1000.0);
+                            let cur = db_c.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
+                            if idx % 4 == 0 || idx + 1 == total_chunks {
+                                let secs = tr0.elapsed().as_secs_f64().max(0.001);
+                                let cur_r = (cur as f64 / (1024.0 * 1024.0)) / secs;
+                                let pct = (50.0 + (cur as f64 / file_len.max(1) as f64) * 50.0).min(100.0);
+                                set_progress("reading", pct, write_mb_s, cur_r, &tl, &md);
+                            }
+                        }
+                        if let Ok(mut lg) = lt_c.lock() {
+                            lg.extend(local_lats);
+                        }
+                    }));
                 }
-                let op0 = Instant::now();
-                let n = f.read(&mut buf).map_err(|e| format!("Read error: {e}"))?;
-                if n == 0 {
-                    break;
+                for h in handles {
+                    let _ = h.join();
                 }
-                let op_ms = op0.elapsed().as_secs_f64() * 1000.0;
-                if read_latencies_ms.len() < 2048 {
-                    read_latencies_ms.push(op_ms);
+                if let Ok(eg) = err_slot.lock() {
+                    if let Some(err) = eg.as_ref() {
+                        return Err(err.clone());
+                    }
                 }
-                bytes_read += n as u64;
-                ops += 1;
-                if i % 4 == 0 || i + 1 == total_blocks {
-                    let secs = tr0.elapsed().as_secs_f64().max(0.001);
-                    let cur_r = (bytes_read as f64 / (1024.0 * 1024.0)) / secs;
-                    let pct = 50.0 + ((i + 1) as f64 / total_blocks as f64) * 50.0;
-                    set_progress("reading", pct, write_mb_s, cur_r, &target_label, &mode);
+                if let Ok(lg) = lats.lock() {
+                    read_latencies_ms.extend(lg.iter().copied().take(2048));
                 }
-            }
+                let br = done_bytes.load(Ordering::Relaxed);
+                let ops = (br / block_bytes.max(1) as u64).max(1) as usize;
+                (br, ops)
+            };
+            #[cfg(not(unix))]
+            let (bytes_read, ops) = {
+                let mut bytes_read: u64 = 0;
+                let mut ops: usize = 0;
+                for i in 0..total_blocks {
+                    if BENCH_CANCEL.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    let op0 = Instant::now();
+                    let n = f.read(&mut buf).map_err(|e| format!("Read error: {e}"))?;
+                    if n == 0 {
+                        break;
+                    }
+                    let op_ms = op0.elapsed().as_secs_f64() * 1000.0;
+                    if read_latencies_ms.len() < 2048 {
+                        read_latencies_ms.push(op_ms);
+                    }
+                    bytes_read += n as u64;
+                    ops += 1;
+                    if i % 4 == 0 || i + 1 == total_blocks {
+                        let secs = tr0.elapsed().as_secs_f64().max(0.001);
+                        let cur_r = (bytes_read as f64 / (1024.0 * 1024.0)) / secs;
+                        let pct = 50.0 + ((i + 1) as f64 / total_blocks as f64) * 50.0;
+                        set_progress("reading", pct, write_mb_s, cur_r, &target_label, &mode);
+                    }
+                }
+                (bytes_read, ops)
+            };
             let secs = tr0.elapsed().as_secs_f64().max(0.001);
             read_mb_s = (bytes_read as f64 / (1024.0 * 1024.0)) / secs;
             read_iops = ops as f64 / secs;
