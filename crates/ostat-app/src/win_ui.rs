@@ -1850,6 +1850,48 @@ impl WinAppState {
                     self.render_popover(false);
                 }
             }
+            UiAction::SelectDevicesTab(t) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.devices_tab = t;
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.devices_tab = t;
+                    self.render_popover(false);
+                }
+            }
+            UiAction::RefreshDevices => {
+                let snap = ostat_core::devices::sample_devices();
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.devices_snapshot = Some(snap);
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.devices_snapshot = Some(snap);
+                    self.render_popover(false);
+                }
+            }
+            UiAction::OpenDevicesPanel => {
+                let snap = ostat_core::devices::sample_devices();
+                self.pop_ui.devices_snapshot = Some(snap);
+                self.pop_kind = Some(PanelKind::Devices);
+                self.render_popover(false);
+            }
+            UiAction::SelectDevice(dev_id) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.selected_device_id = Some(dev_id);
+                        dw.ui.active_flyout = Some(DetailChartKind::DeviceInspector);
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.selected_device_id = Some(dev_id);
+                    self.pop_ui.active_flyout = Some(DetailChartKind::DeviceInspector);
+                    self.render_popover(false);
+                }
+            }
             UiAction::SelectNetworkTab(t) => {
                 let mut need_info = false;
                 let mut need_ports = false;

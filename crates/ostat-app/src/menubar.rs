@@ -145,6 +145,7 @@ enum AsyncPayload {
     ExternalIps(ostat_core::net_analyzer::ExternalIpResult),
     PublicIpGeo(ostat_core::net_analyzer::IpGeoInfo),
     ProcessDetail(i32, Option<ostat_core::process_detail::ProcessDetail>),
+    Devices(ostat_core::devices::DeviceSnapshot),
 }
 
 struct AsyncEnvelope {
@@ -346,6 +347,10 @@ fn apply_async_payload(ui: &mut PanelUiState, payload: AsyncPayload) {
                 ui.proc_detail = det_opt;
             }
         }
+        AsyncPayload::Devices(snap) => {
+            ui.busy_devices = false;
+            ui.devices_snapshot = Some(snap);
+        }
     }
 }
 
@@ -373,7 +378,7 @@ fn poll_async_progress() {
                 .map(|mut q| std::mem::take(&mut *q))
                 .unwrap_or_default();
             for env in drained {
-                if matches!(env.payload, AsyncPayload::ProcessDetail(_, _)) {
+                if matches!(env.payload, AsyncPayload::ProcessDetail(_, _) | AsyncPayload::Devices(_)) {
                     fly_dirty = true;
                 }
                 if let Some(id) = env.detached_id {
@@ -1218,6 +1223,7 @@ fn panel_to_tag(k: PanelKind) -> isize {
         PanelKind::Weather => 8,
         PanelKind::Astronomy => 9,
         PanelKind::Combined => 10,
+        PanelKind::Devices => 11,
     }
 }
 
@@ -1232,6 +1238,7 @@ fn tag_to_panel(t: isize) -> PanelKind {
         7 => PanelKind::Time,
         8 => PanelKind::Weather,
         9 => PanelKind::Astronomy,
+        11 => PanelKind::Devices,
         _ => PanelKind::Combined,
     }
 }
@@ -1310,6 +1317,7 @@ fn panel_autosave_name(k: PanelKind) -> &'static str {
         PanelKind::Weather => "OStatMenus.weather",
         PanelKind::Astronomy => "OStatMenus.astronomy",
         PanelKind::Combined => "OStatMenus.combined",
+        PanelKind::Devices => "OStatMenus.devices",
     }
 }
 
@@ -1325,6 +1333,7 @@ fn set_module_enabled(cfg: &mut AppConfig, k: PanelKind, on: bool) {
         PanelKind::Weather => cfg.show_weather = on,
         PanelKind::Astronomy => cfg.show_astronomy = on,
         PanelKind::Combined => cfg.combined_mode = on,
+        PanelKind::Devices => {}
     }
 }
 
@@ -2674,6 +2683,100 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                 need_detached = Some(id);
             } else {
                 need_popover = true;
+            }
+        }
+        UiAction::SelectDevicesTab(idx) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.devices_tab = idx;
+                        }
+                    } else {
+                        st.popover.ui.devices_tab = idx;
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::RefreshDevices => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.busy_devices = true;
+                        }
+                    } else {
+                        st.popover.ui.busy_devices = true;
+                    }
+                }
+            });
+            spawn_bg(detached_id, move || AsyncPayload::Devices(ostat_core::devices::sample_devices()));
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::OpenDevicesPanel => {
+            close_flyout();
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.kind = PanelKind::Devices;
+                            d.ui.busy_devices = true;
+                        }
+                    } else {
+                        st.popover.open_kind = Some(PanelKind::Devices);
+                        st.popover.ui.busy_devices = true;
+                    }
+                }
+            });
+            spawn_bg(detached_id, move || AsyncPayload::Devices(ostat_core::devices::sample_devices()));
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::SelectDevice(dev_id) => {
+            let source = match detached_id {
+                Some(id) => FlyoutSource::Detached(id),
+                None => FlyoutSource::Popover,
+            };
+            let kind = DetailChartKind::DeviceInspector;
+            let open_info = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let (frame, range, ui) = match source {
+                    FlyoutSource::Popover => {
+                        let f: CGRect = unsafe { msg_send![&*st.popover.panel, frame] };
+                        let r = st.popover.ui.history_range;
+                        (f, r, &mut st.popover.ui)
+                    }
+                    FlyoutSource::Detached(id) => {
+                        let det = st.detached.iter_mut().find(|d| d.id == id)?;
+                        let f: CGRect = unsafe { msg_send![&*det.panel, frame] };
+                        let r = det.ui.history_range;
+                        (f, r, &mut det.ui)
+                    }
+                };
+                ui.selected_device_id = Some(dev_id);
+                ui.active_flyout = Some(kind);
+                Some((frame, frame.size.height - 12.0, range))
+            });
+            if let Some((frame, top_y, range)) = open_info {
+                open_or_update_flyout(kind, source, frame, top_y, range);
+                if let Some(id) = detached_id {
+                    need_detached = Some(id);
+                } else {
+                    need_popover = true;
+                }
             }
         }
         UiAction::SelectNetworkTab(idx) => {
@@ -4330,6 +4433,7 @@ fn update_all() {
                 PanelKind::Combined => {
                     render_combined_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
                 }
+                PanelKind::Devices => None,
             };
             if let Some(i) = img {
                 set_slot_image(slot, &i);

@@ -1333,6 +1333,70 @@ fn main() {
                 }
             }
         }
+        "devices" | "bus" | "tree" => {
+            let json = args.iter().any(|a| a == "--json");
+            let show_history = args.iter().any(|a| a == "--history");
+            let bus_filter = args
+                .windows(2)
+                .find(|w| w[0] == "--bus")
+                .and_then(|w| ostat_core::devices::DeviceBus::parse(&w[1]));
+            let snap = ostat_core::devices::sample_devices();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&snap).unwrap_or_else(|_| "{}".into()));
+            } else {
+                println!(
+                    "OpenStatMenus Connection Tree — Grade {} ({}/100) · {} devices ({} optimal, {} warn, {} crit) [{} ms]",
+                    snap.overall_grade,
+                    snap.overall_score,
+                    snap.total_devices,
+                    snap.optimal_count,
+                    snap.warn_count,
+                    snap.critical_count,
+                    snap.scan_ms
+                );
+                println!("Verdict: {}", snap.bottleneck_summary);
+                println!("────────────────────────────────────────────────────────────────────────");
+                for d in &snap.devices {
+                    if let Some(fb) = bus_filter {
+                        if d.bus != fb {
+                            continue;
+                        }
+                    }
+                    let indent = "  ".repeat(d.depth as usize);
+                    let branch = if d.depth > 0 { "└─ " } else { "" };
+                    let spd = d.link_speed_label.as_deref().unwrap_or("-");
+                    println!(
+                        "{indent}{branch}[{:4}] {:<36} {:<16} {} ({})",
+                        d.bus.short(),
+                        d.name.chars().take(36).collect::<String>(),
+                        spd.chars().take(16).collect::<String>(),
+                        d.grade,
+                        d.score
+                    );
+                }
+                if !snap.findings.is_empty() {
+                    println!("\nOptimization Recommendations:");
+                    for f in snap.findings.iter().take(8) {
+                        println!(
+                            "  [-{:>2}] {}: {} — {}",
+                            f.penalty, f.device_name, f.title, f.recommendation
+                        );
+                    }
+                }
+                if show_history && !snap.history_events.is_empty() {
+                    println!("\nRecent Device History:");
+                    for ev in snap.history_events.iter().take(15) {
+                        println!(
+                            "  {}  {:<14} {:<26} {}",
+                            ev.timestamp.format("%Y-%m-%d %H:%M"),
+                            ev.kind.label(),
+                            ev.device_name.chars().take(26).collect::<String>(),
+                            ev.detail
+                        );
+                    }
+                }
+            }
+        }
         "proc" | "process" => {
             let json = args.iter().any(|a| a == "--json");
             let pid: i32 = args

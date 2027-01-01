@@ -30,6 +30,7 @@ pub enum DetailChartKind {
     FileLocksSankey,
     GeoMap,
     ProcessInspector(i32),
+    DeviceInspector,
 }
 
 #[allow(dead_code)]
@@ -58,6 +59,7 @@ pub enum PanelKind {
     Astronomy,
     Weather,
     Combined,
+    Devices,
 }
 
 #[allow(dead_code)]
@@ -115,6 +117,10 @@ pub enum UiAction {
     ToggleIperf3Server,
     SelectDiskTab(usize),
     SelectCpuTab(usize),
+    SelectDevicesTab(usize),
+    RefreshDevices,
+    SelectDevice(String),
+    OpenDevicesPanel,
     RunTriage,
     SelectTriageStep(Option<u8>),
     SelectDiskBenchVolume(usize),
@@ -258,6 +264,10 @@ pub struct PanelUiState {
     pub proc_detail_tab: usize, // 0=Overview, 1=Files, 2=Network, 3=Tree & Env
     pub busy_proc_detail: bool,
     pub armed_signal: Option<(i32, bool)>,
+    pub devices_tab: usize, // 0=Tree, 1=Grades, 2=History
+    pub devices_snapshot: Option<ostat_core::devices::DeviceSnapshot>,
+    pub selected_device_id: Option<String>,
+    pub busy_devices: bool,
 }
 
 impl Default for PanelUiState {
@@ -338,6 +348,10 @@ impl Default for PanelUiState {
             proc_detail_tab: 0,
             busy_proc_detail: false,
             armed_signal: None,
+            devices_tab: 0,
+            devices_snapshot: None,
+            selected_device_id: None,
+            busy_devices: false,
         }
     }
 }
@@ -1034,6 +1048,7 @@ pub fn render_panel(
         PanelKind::Astronomy => render_astronomy_panel(snap, cfg, ui, &pal),
         PanelKind::Weather => render_weather_panel(snap, cfg, ui, &pal),
         PanelKind::Combined => render_combined_panel(snap, hist, db, cfg, ui, &pal),
+        PanelKind::Devices => render_devices_panel(cfg, ui, &pal),
     };
     let _ = hist;
     rendered
@@ -1124,6 +1139,14 @@ fn render_collapsed_panel(
             format!("CPU {:.0}% · MEM {:.0}%", snap.cpu.total_pct, snap.memory.used_pct),
             Some(DetailChartKind::CpuHistory),
         ),
+        PanelKind::Devices => {
+            let summary = ui
+                .devices_snapshot
+                .as_ref()
+                .map(|d| format!("Grade {} ({}) · {} dev", d.overall_grade, d.overall_score, d.total_devices))
+                .unwrap_or_else(|| "Scanning…".into());
+            ("sensors", "Devices", summary, None)
+        }
     };
 
     c.draw_vector_icon(icon, 20.0, h * 0.5, 14.0, pal.accent);
@@ -5793,9 +5816,10 @@ fn render_sensors_panel(
         true,
         pal.text_muted,
     );
-    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 144.0, y - 22.0, 42.0, 16.5), "Temps", ui.sensor_tab == 0, UiAction::SelectSensorTab(0));
-    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 98.0, y - 22.0, 36.0, 16.5), "All", ui.sensor_tab == 1, UiAction::SelectSensorTab(1));
-    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 58.0, y - 22.0, 38.0, 16.5), "V / A", ui.sensor_tab == 2, UiAction::SelectSensorTab(2));
+    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 196.0, y - 22.0, 42.0, 16.5), "Temps", ui.sensor_tab == 0, UiAction::SelectSensorTab(0));
+    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 150.0, y - 22.0, 34.0, 16.5), "All", ui.sensor_tab == 1, UiAction::SelectSensorTab(1));
+    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 112.0, y - 22.0, 38.0, 16.5), "V / A", ui.sensor_tab == 2, UiAction::SelectSensorTab(2));
+    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 70.0, y - 22.0, 50.0, 16.5), "Devices", false, UiAction::OpenDevicesPanel);
 
     if ui.sensor_tab == 2 {
         let mut vi: Vec<(String, String)> = snap.sensors.voltages.iter().map(|v| (v.label.clone(), format!("{:.2} V", v.value))).collect();
@@ -6639,6 +6663,9 @@ pub fn render_detail_flyout(
     if let DetailChartKind::ProcessInspector(pid) = kind {
         return render_process_inspector_flyout(pid, snap, cfg, ui, hover_pos);
     }
+    if kind == DetailChartKind::DeviceInspector {
+        return render_device_inspector_flyout(cfg, ui, hover_pos);
+    }
     let pal = cfg.theme.palette();
     let is_expanded = matches!(
         kind,
@@ -6702,7 +6729,7 @@ pub fn render_detail_flyout(
                     .unwrap_or_else(|| "Public IP GeoIP".into())
             },
         ),
-        DetailChartKind::ProcessInspector(_) => unreachable!(),
+        DetailChartKind::ProcessInspector(_) | DetailChartKind::DeviceInspector => unreachable!(),
     };
 
     c.draw_text(title, 22.0, h - 28.0, 11.2, true, pal.text_muted);
@@ -7193,7 +7220,7 @@ pub fn render_detail_flyout(
             draw_geo_world_map_opts(&c, &pal, chart_rect, &pins, ui.flyout_map_global);
             (s1, s2, s3)
         }
-        DetailChartKind::ProcessInspector(_) => unreachable!(),
+        DetailChartKind::ProcessInspector(_) | DetailChartKind::DeviceInspector => unreachable!(),
     };
 
     // Bottom live summary strip inside the flyout
@@ -7916,6 +7943,379 @@ fn render_process_inspector_flyout(
             c.draw_text_center("Force Quit", kill_rect.origin.x + kill_rect.size.width * 0.5, kill_rect.origin.y + 7.2, 8.6, false, true, pal.crit);
             hits.push(HitRegion { rect: kill_rect, action: UiAction::ArmSignalProcess(pid, true) });
         }
+    }
+
+    Some(RenderedFlyout {
+        image: c.finish()?,
+        hits,
+        width: w,
+        height: h,
+    })
+}
+
+fn grade_color(pal: &ThemePalette, score: u8) -> Rgba {
+    match score {
+        90..=100 => pal.good,
+        80..=89 => pal.accent,
+        70..=79 => pal.warn,
+        _ => pal.crit,
+    }
+}
+
+fn render_devices_panel(
+    _cfg: &AppConfig,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+) -> Option<RenderedPanel> {
+    let w = PANEL_WIDTH;
+    let snap = ui.devices_snapshot.as_ref();
+    let tab = ui.devices_tab.min(2);
+
+    let body_rows = match (snap, tab) {
+        (None, _) => 3,
+        (Some(s), 0) => s.devices.len().clamp(1, 14),
+        (Some(s), 1) => (s.buses.len().min(6) + s.findings.len().clamp(1, 5)).max(4),
+        (Some(s), _) => s.history_events.len().clamp(1, 11),
+    };
+    let hero_h = 84.0;
+    let tab_h = 26.0;
+    let row_h = if tab == 1 { 34.0 } else { 27.0 };
+    let body_h = 22.0 + body_rows as f64 * row_h + 10.0;
+    let h = 12.0 + hero_h + 8.0 + tab_h + 8.0 + body_h + 12.0 + 38.0;
+
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let mut flyouts = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+
+    // 1. Hero Connection Tree Grade Card
+    c.draw_glass_card(10.0, y - hero_h, w - 20.0, hero_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    let (score, grade_lbl, subtitle, total, opt_n, warn_n, crit_n) = if let Some(s) = snap {
+        (
+            s.overall_score,
+            s.overall_grade.as_str(),
+            s.bottleneck_summary.as_str(),
+            s.total_devices,
+            s.optimal_count,
+            s.warn_count,
+            s.critical_count,
+        )
+    } else {
+        (100, "…", "Scanning system buses…", 0, 0, 0, 0)
+    };
+    let gcol = grade_color(pal, score);
+    let ring_cx = 48.0;
+    let ring_cy = y - hero_h * 0.5;
+    c.draw_ring_gauge(ring_cx, ring_cy, 25.0, 4.8, (score as f64 / 100.0).clamp(0.05, 1.0), pal.well_bg, gcol);
+    c.draw_text_center(grade_lbl, ring_cx, ring_cy + 1.0, 18.0, false, true, pal.text_primary);
+    c.draw_text_center(&format!("{score}"), ring_cx, ring_cy - 11.5, 8.8, true, true, gcol);
+
+    c.draw_text_semibold("Connection Tree", 86.0, y - 24.0, 12.8, pal.text_primary);
+    let ref_lbl = if ui.busy_devices { "Scanning…" } else { "Refresh" };
+    draw_pill_button(
+        &c,
+        &mut hits,
+        ui,
+        pal,
+        CGRect::new(w - 82.0, y - 27.0, 62.0, 18.0),
+        ref_lbl,
+        ui.busy_devices,
+        UiAction::RefreshDevices,
+    );
+    c.draw_text(&trunc_label(subtitle, 39), 86.0, y - 41.0, 9.6, false, pal.text_secondary);
+
+    let pills = [
+        (format!("{total} dev"), pal.text_secondary),
+        (format!("{opt_n} A"), pal.good),
+        (format!("{warn_n} warn"), pal.warn),
+        (format!("{crit_n} crit"), pal.crit),
+    ];
+    let mut px = 86.0;
+    for (lbl, pcol) in pills {
+        let pw = (lbl.len() as f64 * 5.6 + 14.0).max(40.0);
+        c.fill_rounded_rect(px, y - 70.0, pw, 16.5, 5.0, pal.well_bg);
+        c.draw_text_center(&lbl, px + pw * 0.5, y - 65.5, 8.2, true, true, pcol);
+        px += pw + 5.0;
+    }
+    y -= hero_h + 8.0;
+
+    // 2. Sub-tabs: Tree · Grades · History
+    let tab_w = (w - 28.0) / 3.0;
+    for (ti, tlabel) in ["Tree", "Grades", "History"].iter().enumerate() {
+        let tx = 10.0 + ti as f64 * (tab_w + 4.0);
+        draw_pill_button(
+            &c,
+            &mut hits,
+            ui,
+            pal,
+            CGRect::new(tx, y - tab_h, tab_w, tab_h - 4.0),
+            tlabel,
+            tab == ti,
+            UiAction::SelectDevicesTab(ti),
+        );
+    }
+    y -= tab_h + 8.0;
+
+    // 3. Content Card
+    c.draw_glass_card(10.0, y - body_h, w - 20.0, body_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    let inner_top = y - 16.0;
+    match (snap, tab) {
+        (None, _) => {
+            c.draw_text("Enumerating Thunderbolt, USB, NVMe, PCIe, Display, Audio & BT…", 22.0, inner_top - 18.0, 9.5, false, pal.text_secondary);
+            c.draw_text("Click Refresh to trigger an immediate scan.", 22.0, inner_top - 38.0, 9.2, false, pal.text_muted);
+        }
+        (Some(s), 0) => {
+            c.draw_text("DEVICE TREE", 22.0, inner_top, 9.0, true, pal.text_muted);
+            c.draw_text_right("LINK · GRADE", w - 22.0, inner_top, 9.0, true, false, pal.text_muted);
+            for (i, d) in s.devices.iter().take(14).enumerate() {
+                let ry = inner_top - 14.0 - (i + 1) as f64 * row_h + 10.0;
+                let row_rect = CGRect::new(16.0, ry - 4.0, w - 32.0, row_h - 2.0);
+                let is_sel = ui.selected_device_id.as_deref() == Some(d.id.as_str())
+                    && ui.active_flyout == Some(DetailChartKind::DeviceInspector);
+                if is_sel || hovered(ui, row_rect) {
+                    c.fill_rounded_rect(
+                        row_rect.origin.x,
+                        row_rect.origin.y,
+                        row_rect.size.width,
+                        row_rect.size.height,
+                        6.0,
+                        if is_sel { pal.pill_active.with_alpha(0.35) } else { pal.card_hover },
+                    );
+                }
+                hits.push(HitRegion {
+                    rect: row_rect,
+                    action: UiAction::SelectDevice(d.id.clone()),
+                });
+
+                let indent = (d.depth as f64 * 12.0).min(36.0);
+                if d.depth > 0 {
+                    c.line(22.0 + indent - 8.0, ry + 13.0, 22.0 + indent - 8.0, ry + 5.0, 0.9, pal.border);
+                    c.line(22.0 + indent - 8.0, ry + 5.0, 22.0 + indent - 2.0, ry + 5.0, 0.9, pal.border);
+                }
+                let bx = 22.0 + indent;
+                c.fill_rounded_rect(bx, ry + 0.5, 30.0, 14.0, 4.0, pal.well_bg);
+                c.draw_text_center(d.bus.short(), bx + 15.0, ry + 3.2, 7.6, true, true, pal.accent);
+
+                let max_chars = (28usize).saturating_sub(d.depth as usize * 2);
+                c.draw_text(&trunc_label(&d.name, max_chars), bx + 36.0, ry + 3.5, 10.0, false, pal.text_primary);
+
+                if let Some(spd) = &d.link_speed_label {
+                    c.draw_text_right(&trunc_label(spd, 14), w - 48.0, ry + 3.5, 8.8, true, false, pal.text_secondary);
+                }
+                let dcol = grade_color(pal, d.score);
+                c.fill_rounded_rect(w - 42.0, ry + 0.5, 22.0, 14.5, 4.5, dcol.with_alpha(0.22));
+                c.draw_text_center(&d.grade, w - 31.0, ry + 3.2, 8.2, true, true, dcol);
+            }
+        }
+        (Some(s), 1) => {
+            c.draw_text("BUS HEALTH", 22.0, inner_top, 9.0, true, pal.text_muted);
+            c.draw_text_right("SCORE", w - 22.0, inner_top, 9.0, true, false, pal.text_muted);
+            let mut cy = inner_top - 10.0;
+            for b in s.buses.iter().take(6) {
+                cy -= row_h;
+                let bc = grade_color(pal, b.avg_score);
+                c.draw_text_semibold(&b.label, 22.0, cy + 14.0, 10.0, pal.text_primary);
+                c.draw_text(&format!("{} dev · {} degraded", b.count, b.degraded_count), 22.0, cy + 3.0, 8.4, false, pal.text_muted);
+                c.draw_text_right(&format!("{} ({})", b.grade, b.avg_score), w - 22.0, cy + 14.0, 9.4, true, true, bc);
+                let frac = (b.avg_score as f64 / 100.0).clamp(0.05, 1.0);
+                c.fill_rounded_rect(220.0, cy + 4.0, w - 242.0, 5.0, 2.5, pal.well_bg);
+                c.fill_rounded_rect(220.0, cy + 4.0, (w - 242.0) * frac, 5.0, 2.5, bc);
+            }
+            cy -= 18.0;
+            c.draw_text("OPTIMIZATION ADVICE", 22.0, cy + 6.0, 9.0, true, pal.text_muted);
+            if s.findings.is_empty() {
+                cy -= row_h;
+                c.draw_text("No bottlenecks detected — tree is running optimally.", 22.0, cy + 10.0, 9.4, false, pal.good);
+            } else {
+                for f in s.findings.iter().take(5) {
+                    cy -= row_h;
+                    let fc = match f.severity {
+                        ostat_core::devices::FindingSeverity::Critical => pal.crit,
+                        ostat_core::devices::FindingSeverity::Warn => pal.warn,
+                        ostat_core::devices::FindingSeverity::Info => pal.accent,
+                        ostat_core::devices::FindingSeverity::Optimal => pal.good,
+                    };
+                    c.fill_rounded_rect(22.0, cy + 6.0, 6.0, 18.0, 3.0, fc);
+                    c.draw_text_semibold(&trunc_label(&format!("{}: {}", f.device_name, f.title), 42), 34.0, cy + 14.0, 9.4, pal.text_primary);
+                    c.draw_text(&trunc_label(&f.recommendation, 52), 34.0, cy + 3.0, 8.2, false, pal.text_secondary);
+                }
+            }
+        }
+        (Some(s), _) => {
+            c.draw_text("DEVICE HISTORICS", 22.0, inner_top, 9.0, true, pal.text_muted);
+            c.draw_text_right("EVENT", w - 22.0, inner_top, 9.0, true, false, pal.text_muted);
+            if s.history_events.is_empty() {
+                c.draw_text("No plug/link/grade changes recorded yet.", 22.0, inner_top - 28.0, 9.5, false, pal.text_secondary);
+                c.draw_text("Future connects, disconnects & downgrades log here.", 22.0, inner_top - 46.0, 8.6, false, pal.text_muted);
+            } else {
+                for (i, ev) in s.history_events.iter().take(11).enumerate() {
+                    let ry = inner_top - 14.0 - (i + 1) as f64 * row_h + 10.0;
+                    let ts = ev.timestamp.with_timezone(&Local).format("%H:%M").to_string();
+                    let ec = match ev.kind {
+                        ostat_core::devices::DeviceEventKind::Connected | ostat_core::devices::DeviceEventKind::LinkUpgrade => pal.good,
+                        ostat_core::devices::DeviceEventKind::Disconnected | ostat_core::devices::DeviceEventKind::LinkDowngrade => pal.crit,
+                        ostat_core::devices::DeviceEventKind::GradeChange => pal.warn,
+                    };
+                    c.draw_mono(&ts, 22.0, ry + 4.0, 8.4, false, pal.text_muted);
+                    c.draw_text(&trunc_label(&ev.device_name, 22), 58.0, ry + 4.0, 9.4, false, pal.text_primary);
+                    c.draw_text_right(&trunc_label(&format!("{} · {}", ev.kind.label(), ev.detail), 22), w - 22.0, ry + 4.0, 8.2, true, false, ec);
+                }
+            }
+        }
+    }
+
+    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    let _ = &mut flyouts;
+
+    Some(RenderedPanel {
+        image: c.finish()?,
+        hits,
+        flyouts,
+        width: w,
+        height: h,
+    })
+}
+
+fn render_device_inspector_flyout(
+    cfg: &AppConfig,
+    ui: &PanelUiState,
+    hover_pos: Option<(f64, f64)>,
+) -> Option<RenderedFlyout> {
+    let pal = cfg.theme.palette();
+    let w = 448.0;
+    let h = 472.0;
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let f_ui = PanelUiState {
+        hover_pos,
+        ..PanelUiState::default()
+    };
+
+    c.draw_liquid_glass_shell(w, h, 18.0, pal.window_tint, pal.border, pal.specular, pal.is_light);
+    c.draw_glass_card(10.0, 10.0, w - 20.0, h - 20.0, 12.0, pal.card_bg, pal.border, pal.specular);
+
+    let snap = ui.devices_snapshot.as_ref();
+    let dev = snap.and_then(|s| {
+        ui.selected_device_id
+            .as_deref()
+            .and_then(|id| s.devices.iter().find(|d| d.id == id))
+            .or_else(|| s.devices.first())
+    });
+
+    // Close button
+    let close_rect = CGRect::new(w - 40.0, h - 40.0, 22.0, 22.0);
+    if hovered(&f_ui, close_rect) {
+        c.fill_rounded_rect(close_rect.origin.x, close_rect.origin.y, 22.0, 22.0, 6.0, pal.card_hover);
+    }
+    c.draw_text_center("×", close_rect.origin.x + 11.0, close_rect.origin.y + 5.5, 13.0, false, true, pal.text_secondary);
+    hits.push(HitRegion {
+        rect: close_rect,
+        action: UiAction::CloseFlyout,
+    });
+
+    let Some(d) = dev else {
+        c.draw_text_semibold("Device Inspector", 22.0, h - 32.0, 13.0, pal.text_primary);
+        c.draw_text("Select any enumerated device to inspect link data & historics.", 22.0, h - 62.0, 9.8, false, pal.text_secondary);
+        return Some(RenderedFlyout {
+            image: c.finish()?,
+            hits,
+            width: w,
+            height: h,
+        });
+    };
+
+    let dcol = grade_color(&pal, d.score);
+    c.fill_rounded_rect(22.0, h - 42.0, 38.0, 20.0, 5.0, dcol.with_alpha(0.22));
+    c.draw_text_center(&d.grade, 41.0, h - 36.0, 11.0, true, true, dcol);
+    c.draw_text_semibold(&trunc_label(&d.name, 34), 68.0, h - 34.0, 12.8, pal.text_primary);
+    c.draw_text(
+        &format!(
+            "{} · Depth {} · Score {}/100{}",
+            d.bus.label(),
+            d.depth,
+            d.score,
+            if d.bandwidth_share_count >= 2 { format!(" · {} peers", d.bandwidth_share_count - 1) } else { String::new() }
+        ),
+        68.0,
+        h - 49.0,
+        8.8,
+        false,
+        pal.text_secondary,
+    );
+
+    // Link speed vs capability bar
+    let mut y = h - 72.0;
+    c.fill_rounded_rect(20.0, y - 36.0, w - 40.0, 36.0, 8.0, pal.well_bg);
+    let neg_lbl = d
+        .link_speed_label
+        .clone()
+        .or_else(|| d.negotiated_mbps.map(ostat_core::devices::format_mbps))
+        .unwrap_or_else(|| "Enumerated".to_string());
+    let cap_lbl = d
+        .capable_mbps
+        .map(ostat_core::devices::format_mbps)
+        .unwrap_or_else(|| "Native".to_string());
+    c.draw_text(&format!("Link: {neg_lbl}"), 30.0, y - 16.0, 9.5, true, pal.text_primary);
+    c.draw_text_right(&format!("Capable: {cap_lbl}"), w - 30.0, y - 16.0, 9.0, false, true, pal.text_secondary);
+    let frac = match (d.negotiated_mbps, d.capable_mbps) {
+        (Some(n), Some(cap)) if cap > 0.0 => (n / cap).clamp(0.04, 1.0),
+        _ => (d.score as f64 / 100.0).clamp(0.05, 1.0),
+    };
+    c.fill_rounded_rect(30.0, y - 29.0, w - 60.0, 6.0, 3.0, pal.card_bg);
+    c.fill_rounded_rect(30.0, y - 29.0, (w - 60.0) * frac, 6.0, 3.0, dcol);
+    y -= 48.0;
+
+    // Device grade & link history sparkline
+    c.draw_text("GRADE HISTORY", 22.0, y - 2.0, 8.8, true, pal.text_muted);
+    let chart_rect = CGRect::new(20.0, y - 66.0, w - 40.0, 56.0);
+    c.fill_rounded_rect(chart_rect.origin.x, chart_rect.origin.y, chart_rect.size.width, chart_rect.size.height, 8.0, pal.well_bg);
+    let pts = snap
+        .and_then(|s| s.device_history.get(&d.id))
+        .map(|v| v.as_slice())
+        .unwrap_or(&[]);
+    if pts.len() >= 2 {
+        let vals: Vec<f64> = pts.iter().map(|p| p.score as f64).collect();
+        c.draw_smooth_area_chart(chart_rect, &vals, 100.0, dcol, 0.28);
+    } else {
+        c.draw_text_center(
+            &format!("{} sample recorded · Grade {}", pts.len(), d.grade),
+            chart_rect.origin.x + chart_rect.size.width * 0.5,
+            chart_rect.origin.y + 24.0,
+            9.0,
+            false,
+            false,
+            pal.text_secondary,
+        );
+    }
+    y -= 80.0;
+
+    // Device Findings
+    c.draw_text("CONNECTION ANALYSIS", 22.0, y - 2.0, 8.8, true, pal.text_muted);
+    y -= 10.0;
+    if d.findings.is_empty() {
+        c.fill_rounded_rect(20.0, y - 28.0, w - 40.0, 26.0, 6.0, pal.good.with_alpha(0.14));
+        c.draw_text("Optimal connection — no speed, depth, or contention penalties.", 30.0, y - 19.0, 9.0, false, pal.good);
+        y -= 36.0;
+    } else {
+        for f in d.findings.iter().take(3) {
+            c.fill_rounded_rect(20.0, y - 34.0, w - 40.0, 32.0, 6.0, pal.warn.with_alpha(0.14));
+            c.draw_text_semibold(&trunc_label(&format!("{} (−{} pts)", f.title, f.penalty), 48), 30.0, y - 14.0, 9.0, pal.warn);
+            c.draw_text(&trunc_label(&f.recommendation, 58), 30.0, y - 27.0, 8.2, false, pal.text_secondary);
+            y -= 38.0;
+        }
+    }
+
+    // Metadata key-value pairs
+    c.draw_text("ENUMERATED DATA", 22.0, y - 2.0, 8.8, true, pal.text_muted);
+    y -= 14.0;
+    for (k, v) in d.kv_details.iter().take(8) {
+        if y < 26.0 {
+            break;
+        }
+        c.draw_text(k, 24.0, y - 10.0, 8.8, false, pal.text_secondary);
+        c.draw_text_right(&trunc_label(v, 36), w - 24.0, y - 10.0, 8.8, true, false, pal.text_primary);
+        y -= 17.0;
     }
 
     Some(RenderedFlyout {

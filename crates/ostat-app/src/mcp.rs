@@ -271,6 +271,25 @@ impl McpServer {
                 "annotations": { "readOnlyHint": true, "idempotentHint": true, "openWorldHint": false }
             }),
             json!({
+                "name": "list_devices",
+                "description": "Enumerate all hardware devices and buses (Thunderbolt/USB4, USB, NVMe, PCIe, Displays, Audio, Bluetooth) as a parent-child connection tree with per-device metadata, persistent plug/link historics, and a connection performance grade (A–F / 0–100) with actionable optimization advice. Optionally filter by bus.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "bus": {
+                            "type": "string",
+                            "description": "Optional bus filter: thunderbolt, usb, nvme, pcie, display, audio, bluetooth, network."
+                        },
+                        "include_history": {
+                            "type": "boolean",
+                            "description": "Include per-device rolling history series (defaults to false for compact responses)."
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "annotations": { "readOnlyHint": true, "idempotentHint": true, "openWorldHint": false }
+            }),
+            json!({
                 "name": "inspect_process",
                 "description": "Deep on-demand inspection of a single OS process by PID: full command line, executable path, working directory, ancestor/child tree, CPU/memory/peak RAM/disk I/O/faults/context-switches, code signature & bundle ID, open file descriptors, open TCP/UDP sockets, and secret-redacted environment variables (0% background overhead). Use when investigating a specific PID. Do NOT use for host-wide top process lists (use `get_telemetry_snapshot` with `section=\"processes\"`).",
                 "inputSchema": {
@@ -556,6 +575,22 @@ impl McpServer {
                     _ => serde_json::to_value(&ins).unwrap_or_else(|_| json!({})),
                 };
                 Ok(val)
+            }
+            "list_devices" => {
+                let mut snap = ostat_core::devices::sample_devices();
+                if let Some(bus_str) = args.get("bus").and_then(|v| v.as_str()) {
+                    if let Some(fb) = ostat_core::devices::DeviceBus::parse(bus_str) {
+                        snap.devices.retain(|d| d.bus == fb);
+                    }
+                }
+                let inc_hist = args
+                    .get("include_history")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if !inc_hist {
+                    snap.device_history.clear();
+                }
+                Ok(serde_json::to_value(&snap).unwrap_or_else(|_| json!({})))
             }
             "inspect_process" => {
                 match args.get("pid").and_then(|v| v.as_i64()) {

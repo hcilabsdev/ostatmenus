@@ -7,6 +7,7 @@ pub mod astronomy;
 pub mod battery;
 pub mod bluetooth;
 pub mod cpu;
+pub mod devices;
 pub mod disk_bench;
 pub mod disks;
 pub mod format;
