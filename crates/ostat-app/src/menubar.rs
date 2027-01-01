@@ -20,8 +20,8 @@ use crate::menubar_widgets::{
     render_sensor_widget, render_weather_widget,
 };
 use crate::panels::{
-    render_detail_flyout, render_panel, DetailChartKind, HitRegion, HoverFlyoutRegion, PanelKind,
-    PanelUiState, UiAction, FLYOUT_H, FLYOUT_W, PANEL_WIDTH,
+    render_detail_flyout, render_loading_panel, render_panel, DetailChartKind, HitRegion,
+    HoverFlyoutRegion, PanelKind, PanelUiState, UiAction, FLYOUT_H, FLYOUT_W, PANEL_WIDTH,
 };
 use crate::settings_ui::{
     active_module_id, render_settings_window, token_picker_max_scroll, SettingsUiState,
@@ -1736,12 +1736,36 @@ fn create_glass_backdrop(
     }
 }
 
+extern_class!(
+    #[unsafe(super(NSObject))]
+    #[name = "NSPanel"]
+    struct RawNSPanel;
+);
+
+define_class!(
+    #[unsafe(super(RawNSPanel))]
+    #[name = "OStatKeyPanel"]
+    struct OStatKeyPanel;
+
+    impl OStatKeyPanel {
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key_window(&self) -> Bool {
+            Bool::YES
+        }
+
+        #[unsafe(method(canBecomeMainWindow))]
+        fn can_become_main_window(&self) -> Bool {
+            Bool::YES
+        }
+    }
+);
+
 fn create_popover_host(ctrl: &OStatController, theme: ThemeId) -> PopoverHost {
     unsafe {
         let rect = CGRect::new(200.0, 200.0, PANEL_WIDTH, 420.0);
         // NSWindowStyleMaskBorderless (0) | NSWindowStyleMaskNonactivatingPanel (1 << 7)
         let style: usize = 1 << 7;
-        let p_alloc: *mut AnyObject = msg_send![class!(NSPanel), alloc];
+        let p_alloc: *mut AnyObject = msg_send![OStatKeyPanel::class(), alloc];
         let p_raw: *mut AnyObject = msg_send![
             p_alloc,
             initWithContentRect: rect,
@@ -1854,7 +1878,7 @@ fn create_detached_host(
 ) -> DetachedHost {
     unsafe {
         let style: usize = 1 << 7; // Borderless NonactivatingPanel — floats freely on desktop!
-        let p_alloc: *mut AnyObject = msg_send![class!(NSPanel), alloc];
+        let p_alloc: *mut AnyObject = msg_send![OStatKeyPanel::class(), alloc];
         let p_raw: *mut AnyObject = msg_send![
             p_alloc,
             initWithContentRect: frame,
@@ -2300,6 +2324,8 @@ fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
                     let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
                     let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
                     let _: () = msg_send![&*st.popover.panel, makeKeyAndOrderFront: ptr::null::<AnyObject>()];
+                    let view_ptr = &*st.popover.canvas_view as *const OStatPopoverView as *const AnyObject;
+                    let _: Bool = msg_send![&*st.popover.panel, makeFirstResponder: view_ptr];
                 }
             }
         });
@@ -2348,17 +2374,19 @@ fn redraw_popover_only() {
         let Some(kind) = st.popover.open_kind else {
             return;
         };
-        let Some(snap) = st.last_snapshot.as_ref() else {
-            return;
+        let rendered_opt = if let Some(snap) = st.last_snapshot.as_ref() {
+            render_panel(
+                kind,
+                snap,
+                &st.collector.history,
+                st.history.as_ref(),
+                &st.config,
+                &st.popover.ui,
+            )
+        } else {
+            render_loading_panel(kind, &st.config)
         };
-        let Some(rendered) = render_panel(
-            kind,
-            snap,
-            &st.collector.history,
-            st.history.as_ref(),
-            &st.config,
-            &st.popover.ui,
-        ) else {
+        let Some(rendered) = rendered_opt else {
             return;
         };
         st.popover.hits = rendered.hits;
@@ -2438,11 +2466,33 @@ fn handle_ui_action(action: UiAction) {
     handle_ui_action_for(action, None);
 }
 
+fn focus_panel_for_typing(panel: &AnyObject, view: *const AnyObject) {
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
+        let _: () = msg_send![panel, makeKeyAndOrderFront: ptr::null::<AnyObject>()];
+        let _: Bool = msg_send![panel, makeFirstResponder: view];
+    }
+}
+
 fn handle_quick_search_key(event: *mut AnyObject, detached_id: Option<u64>) -> bool {
     let keycode: u16 = unsafe { msg_send![event, keyCode] };
     let flags: usize = unsafe { msg_send![event, modifierFlags] };
     let cmd_held = (flags & (1 << 20)) != 0;
-    let chars_obj: *mut AnyObject = unsafe { msg_send![event, charactersIgnoringModifiers] };
+    let ig_obj: *mut AnyObject = unsafe { msg_send![event, charactersIgnoringModifiers] };
+    let ig_str = if !ig_obj.is_null() {
+        unsafe {
+            let utf8: *const std::ffi::c_char = msg_send![ig_obj, UTF8String];
+            if !utf8.is_null() {
+                std::ffi::CStr::from_ptr(utf8).to_string_lossy().to_string()
+            } else {
+                String::new()
+            }
+        }
+    } else {
+        String::new()
+    };
+    let chars_obj: *mut AnyObject = unsafe { msg_send![event, characters] };
     let ch_str = if !chars_obj.is_null() {
         unsafe {
             let utf8: *const std::ffi::c_char = msg_send![chars_obj, UTF8String];
@@ -2453,10 +2503,10 @@ fn handle_quick_search_key(event: *mut AnyObject, detached_id: Option<u64>) -> b
             }
         }
     } else {
-        String::new()
+        ig_str.clone()
     };
 
-    if cmd_held && ch_str.eq_ignore_ascii_case("k") {
+    if cmd_held && ig_str.eq_ignore_ascii_case("k") {
         handle_ui_action_for(UiAction::ToggleQuickSearch, detached_id);
         return true;
     }
@@ -2987,20 +3037,39 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             }
         }
         UiAction::ToggleQuickSearch => {
+            let mut need_device_scan = false;
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
-                    let ui = if let Some(id) = detached_id {
-                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.quick_search_open = !d.ui.quick_search_open;
+                            d.ui.quick_search_query.clear();
+                            d.ui.quick_search_sel = 0;
+                            if d.ui.quick_search_open {
+                                focus_panel_for_typing(&d.panel, &*d.canvas_view as *const OStatDetachedView as *const AnyObject);
+                                if d.ui.devices_snapshot.is_none() && !d.ui.busy_devices {
+                                    d.ui.busy_devices = true;
+                                    need_device_scan = true;
+                                }
+                            }
+                        }
                     } else {
-                        Some(&mut st.popover.ui)
-                    };
-                    if let Some(u) = ui {
-                        u.quick_search_open = !u.quick_search_open;
-                        u.quick_search_query.clear();
-                        u.quick_search_sel = 0;
+                        st.popover.ui.quick_search_open = !st.popover.ui.quick_search_open;
+                        st.popover.ui.quick_search_query.clear();
+                        st.popover.ui.quick_search_sel = 0;
+                        if st.popover.ui.quick_search_open {
+                            focus_panel_for_typing(&st.popover.panel, &*st.popover.canvas_view as *const OStatPopoverView as *const AnyObject);
+                            if st.popover.ui.devices_snapshot.is_none() && !st.popover.ui.busy_devices {
+                                st.popover.ui.busy_devices = true;
+                                need_device_scan = true;
+                            }
+                        }
                     }
                 }
             });
+            if need_device_scan {
+                spawn_bg(detached_id, move || AsyncPayload::Devices(ostat_core::devices::sample_devices()));
+            }
             if let Some(id) = detached_id {
                 need_detached = Some(id);
             } else {

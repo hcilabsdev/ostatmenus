@@ -1112,6 +1112,43 @@ fn draw_service_badge_rtl(c: &Canvas, right_x: f64, y: f64, label: &str, col: Rg
     bx - 3.0
 }
 
+pub fn render_loading_panel(kind: PanelKind, cfg: &AppConfig) -> Option<RenderedPanel> {
+    let pal = cfg.theme.palette();
+    let w = PANEL_WIDTH;
+    let h = 104.0;
+    let c = Canvas::new(w, h, 2.0)?;
+    draw_panel_shell(&c, &pal, w, h);
+
+    let title = match kind {
+        PanelKind::Cpu => "CPU & GPU",
+        PanelKind::Memory => "Memory",
+        PanelKind::Disks => "Disks & Storage",
+        PanelKind::Network => "Network",
+        PanelKind::Sensors => "Sensors & Thermal",
+        PanelKind::Battery => "Battery & Power",
+        PanelKind::Time => "Time & Clocks",
+        PanelKind::Weather => "Weather",
+        PanelKind::Astronomy => "Astronomy",
+        PanelKind::Devices => "Devices & Connection Tree",
+        PanelKind::Combined => "OpenStatMenus Overview",
+    };
+
+    c.draw_glass_card(12.0, 14.0, w - 24.0, h - 28.0, 11.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_ring_gauge(42.0, h * 0.5, 13.0, 2.6, 0.35, pal.well_bg, pal.accent);
+    c.draw_text_semibold(title, 66.0, h * 0.5 + 3.0, 12.2, pal.text_primary);
+    c.draw_text("Loading live telemetry…", 66.0, h * 0.5 - 12.0, 9.6, false, pal.text_secondary);
+    c.fill_rounded_rect(66.0, h * 0.5 - 24.0, w - 94.0, 4.0, 2.0, pal.well_bg);
+    c.fill_rounded_rect(66.0, h * 0.5 - 24.0, (w - 94.0) * 0.42, 4.0, 2.0, pal.accent);
+
+    Some(RenderedPanel {
+        image: c.finish()?,
+        hits: Vec::new(),
+        flyouts: Vec::new(),
+        width: w,
+        height: h,
+    })
+}
+
 pub fn render_panel(
     kind: PanelKind,
     snap: &TelemetrySnapshot,
@@ -8716,6 +8753,32 @@ pub fn build_quick_search_results(
         ("TOOL", "Settings Studio", "Themes, login items, auto-update, alerts", UiAction::OpenSettings),
         ("TOOL", "Cycle Theme", "Switch Liquid Glass color theme", UiAction::CycleTheme),
         ("TOOL", "Toggle °C / °F", "Switch temperature display scale", UiAction::ToggleTempUnit),
+        ("TOOL", "Fan Auto", "Reset fan curve to automatic", UiAction::SetFanPreset("auto")),
+        ("TOOL", "Fan Med", "Set fans to medium speed", UiAction::SetFanPreset("med")),
+        ("TOOL", "Fan High", "Set fans to high speed", UiAction::SetFanPreset("high")),
+        ("TOOL", "Fan Max", "Set fans to maximum cooling", UiAction::SetFanPreset("max")),
+        ("TOOL", "Theme: Dark Glass", "Apply Liquid Glass Dark theme", UiAction::SetTheme(ThemeId::LiquidGlassDark)),
+        ("TOOL", "Theme: Light Glass", "Apply Liquid Glass Light theme", UiAction::SetTheme(ThemeId::LiquidGlassLight)),
+        ("TOOL", "Theme: Midnight OLED", "Apply Midnight OLED theme", UiAction::SetTheme(ThemeId::MidnightOled)),
+        ("TOOL", "Theme: Nord Frost", "Apply Nord Frost theme", UiAction::SetTheme(ThemeId::NordFrost)),
+        ("TOOL", "Theme: Sunset Glass", "Apply Sunset Glass theme", UiAction::SetTheme(ThemeId::SunsetGlass)),
+        ("TOOL", "Launch at Login", "Toggle auto-start at OS login", UiAction::ToggleLaunchAtLogin),
+        ("TOOL", "Auto-Update", "Toggle background SHA256 update checks", UiAction::ToggleAutoUpdate),
+        ("TOOL", "Install Update", "Download, verify SHA256 & update now", UiAction::InstallUpdate),
+        ("TOOL", "Record SQLite History", "Toggle 30-day history database", UiAction::ToggleRecordHistory),
+        ("TOOL", "Pause Live Monitoring", "Suspend background telemetry polling", UiAction::TogglePauseMonitoring),
+        ("TOOL", "Enable Notifications", "Toggle threshold alert notifications", UiAction::ToggleNotifications),
+        ("TOOL", "Test Alert Notification", "Send a test alert right now", UiAction::TestNotification),
+        ("TOOL", "Cycle Language", "Switch UI language (12 locales)", UiAction::CycleLanguage),
+        ("TOOL", "Export Config JSON", "Backup settings to JSON file", UiAction::ExportConfig),
+        ("TOOL", "Reset All Settings", "Restore factory defaults", UiAction::ResetAllConfig),
+        ("TOOL", "Compact Calendar", "Toggle compact calendar view", UiAction::ToggleCompactCalendar),
+        ("TOOL", "Centered Waveforms", "Toggle centered audio-style waveforms", UiAction::ToggleCenteredWaveforms),
+        ("TOOL", "Activity Monitor", "Launch macOS Activity Monitor", UiAction::LaunchApp("Activity Monitor")),
+        ("TOOL", "Terminal", "Launch macOS Terminal", UiAction::LaunchApp("Terminal")),
+        ("TOOL", "Disk Utility", "Launch macOS Disk Utility", UiAction::LaunchApp("Disk Utility")),
+        ("TOOL", "Network Tools (Ping/DNS/Route)", "Ping, DNS, Port Scan, Traceroute, Whois, MAC, IPCalc", UiAction::QuickSearchJumpPanel(PanelKind::Network, Some(1))),
+        ("TOOL", "iPerf3 LAN Benchmark", "Run bidirectional LAN throughput test", UiAction::QuickSearchJumpPanel(PanelKind::Network, Some(4))),
     ];
     for &(cat, title, sub, ref act) in builtins {
         if matches(title, sub) {
@@ -8728,7 +8791,7 @@ pub fn build_quick_search_results(
         }
     }
 
-    // Live sensors (when user types or searches!)
+    // Deep live index: sensors (curated + raw + V/A), disks, network interfaces, processes, devices & ALL device IDs/metadata
     if !q.is_empty() {
         for fan in &snap.sensors.fans {
             if matches(&fan.label, "fan rpm") {
@@ -8760,7 +8823,63 @@ pub fn build_quick_search_results(
                 });
             }
         }
-        // Live processes
+        for t in &snap.sensors.raw_temperatures {
+            if matches(&t.label, "raw smc sensor temperature") {
+                items.push(QuickSearchItem {
+                    category: "SENS",
+                    title: t.label.clone(),
+                    subtitle: format!("Raw {:.1}°C · Live historic graph", t.value),
+                    action: UiAction::QuickSearchJumpSensor(format!("raw:{}", t.label), t.label.clone()),
+                });
+            }
+        }
+        for v in &snap.sensors.voltages {
+            if matches(&v.label, "voltage volt rail") {
+                items.push(QuickSearchItem {
+                    category: "SENS",
+                    title: v.label.clone(),
+                    subtitle: format!("{:.2} V · Live historic graph", v.value),
+                    action: UiAction::QuickSearchJumpSensor(format!("volt:{}", v.label), v.label.clone()),
+                });
+            }
+        }
+        for cu in &snap.sensors.currents {
+            if matches(&cu.label, "current amp rail") {
+                items.push(QuickSearchItem {
+                    category: "SENS",
+                    title: cu.label.clone(),
+                    subtitle: format!("{:.2} A · Live historic graph", cu.value),
+                    action: UiAction::QuickSearchJumpSensor(format!("curr:{}", cu.label), cu.label.clone()),
+                });
+            }
+        }
+        for vol in &snap.disks.volumes {
+            let meta = format!("{} {} {}", vol.mount_point, vol.fs_type, format_bytes(vol.free_bytes));
+            if matches(&vol.name, &meta) {
+                items.push(QuickSearchItem {
+                    category: "DISK",
+                    title: vol.name.clone(),
+                    subtitle: format!("{} · {} free · {}", vol.mount_point, format_bytes(vol.free_bytes), vol.fs_type),
+                    action: UiAction::QuickSearchJumpPanel(PanelKind::Disks, Some(0)),
+                });
+            }
+        }
+        for iface in &snap.network.interfaces {
+            let meta = format!(
+                "{} {}",
+                iface.ipv4.as_deref().unwrap_or(""),
+                iface.ipv6.as_deref().unwrap_or(""),
+            );
+            if matches(&iface.name, &meta) {
+                items.push(QuickSearchItem {
+                    category: "NET",
+                    title: iface.name.clone(),
+                    subtitle: format!("IPv4 {} · IPv6 {}", iface.ipv4.as_deref().unwrap_or("—"), iface.ipv6.as_deref().unwrap_or("—")),
+                    action: UiAction::QuickSearchJumpPanel(PanelKind::Network, Some(0)),
+                });
+            }
+        }
+        // Live processes (name, PID, user, arch)
         let mut seen_pids = std::collections::HashSet::new();
         for p in snap
             .processes
@@ -8768,24 +8887,52 @@ pub fn build_quick_search_results(
             .iter()
             .chain(snap.processes.top_memory.iter())
             .chain(snap.processes.top_disk.iter())
+            .chain(snap.processes.top_energy.iter())
         {
-            if seen_pids.insert(p.pid) && matches(&p.name, &format!("pid {}", p.pid)) {
+            if seen_pids.insert(p.pid) && matches(&p.name, &format!("pid {} {} {} {}", p.pid, p.user, p.arch, p.state)) {
                 items.push(QuickSearchItem {
                     category: "PROC",
                     title: p.name.clone(),
-                    subtitle: format!("PID {} · {:.1}% CPU · {}", p.pid, p.cpu_pct, format_bytes(p.memory_bytes)),
+                    subtitle: format!("PID {} · {} · {:.1}% CPU · {}", p.pid, p.arch, p.cpu_pct, format_bytes(p.memory_bytes)),
                     action: UiAction::QuickSearchJumpProcess(p.pid),
                 });
             }
         }
-        // Enumerated devices & shared drives
+        // Enumerated devices & shared drives — indexed across ALL IDs, serials, drivers, locations & kv_details!
         if let Some(ds) = &ui.devices_snapshot {
             for d in &ds.devices {
-                if matches(&d.name, &format!("{} {}", d.bus.label(), d.protocol.as_deref().unwrap_or(""))) {
+                let mut blob = format!(
+                    "{} {} {} {} {} {} {} {} {}",
+                    d.id,
+                    d.bus.label(),
+                    d.vendor.as_deref().unwrap_or(""),
+                    d.vendor_id.as_deref().unwrap_or(""),
+                    d.product_id.as_deref().unwrap_or(""),
+                    d.serial.as_deref().unwrap_or(""),
+                    d.location.as_deref().unwrap_or(""),
+                    d.driver.as_deref().unwrap_or(""),
+                    d.protocol.as_deref().unwrap_or(""),
+                );
+                let mut matched_kv: Option<String> = None;
+                for (k, v) in &d.kv_details {
+                    blob.push(' ');
+                    blob.push_str(k);
+                    blob.push(' ');
+                    blob.push_str(v);
+                    if matched_kv.is_none() && (v.to_ascii_lowercase().contains(&q) || k.to_ascii_lowercase().contains(&q)) {
+                        matched_kv = Some(format!("{k}: {v}"));
+                    }
+                }
+                if matches(&d.name, &blob) {
+                    let sub = if let Some(mkv) = matched_kv {
+                        format!("{} · {} · {} ({})", d.bus.short(), mkv, d.grade, d.score)
+                    } else {
+                        format!("{} · {} · Grade {} ({})", d.bus.label(), d.id, d.grade, d.score)
+                    };
                     items.push(QuickSearchItem {
                         category: "DEV",
                         title: d.name.clone(),
-                        subtitle: format!("{} · Grade {} ({})", d.bus.label(), d.grade, d.score),
+                        subtitle: sub,
                         action: UiAction::QuickSearchJumpDevice(d.id.clone()),
                     });
                 }
