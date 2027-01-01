@@ -152,6 +152,7 @@ pub enum UiAction {
     SelectTreemapTile(Option<String>),
     DetachCurrentPanel,
     ToggleCollapseDetached,
+    ToggleExtendToBottom,
     CloseDetachedPanel,
     ToggleDetachedFloat,
     ToggleFlyout(DetailChartKind),
@@ -550,21 +551,74 @@ fn draw_detached_collapse_button(
     if !ui.detached || ui.collapsed {
         return;
     }
-    let rect = CGRect::new(w - 30.0, h - 13.0, 20.0, 11.0);
-    let hov = hovered(ui, rect);
-    if hov {
-        c.fill_rounded_rect(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, 4.0, pal.card_hover);
+    // Properly inset top-right control pill capsule: Collapse · Extend/Restore · Pin · Close
+    let cap_w = 82.0;
+    let cap_h = 15.0;
+    let cap_x = w - cap_w - 14.0;
+    let cap_y = h - cap_h - 4.0;
+    c.fill_rounded_rect(cap_x, cap_y, cap_w, cap_h, 6.0, pal.well_bg.with_alpha(0.72));
+    c.stroke_rounded_rect(cap_x, cap_y, cap_w, cap_h, 6.0, 0.6, pal.border);
+
+    let extended = ui.panel_max_height.is_some();
+    let specs: [(&str, UiAction, Rgba); 4] = [
+        ("collapse", UiAction::ToggleCollapseDetached, pal.text_secondary),
+        (
+            "extend",
+            UiAction::ToggleExtendToBottom,
+            if extended { pal.accent } else { pal.text_secondary },
+        ),
+        (
+            "pin",
+            UiAction::ToggleDetachedFloat,
+            if ui.pinned_on_top { pal.accent } else { pal.text_secondary },
+        ),
+        ("close", UiAction::CloseDetachedPanel, pal.crit.with_alpha(0.9)),
+    ];
+    let bw = cap_w / 4.0;
+    for (i, (kind, act, base_col)) in specs.into_iter().enumerate() {
+        let rect = CGRect::new(cap_x + i as f64 * bw, cap_y, bw, cap_h);
+        let hov = hovered(ui, rect);
+        if hov {
+            c.fill_rounded_rect(rect.origin.x + 1.0, rect.origin.y + 1.0, bw - 2.0, cap_h - 2.0, 4.5, pal.card_hover);
+        }
+        let col = if hov {
+            if kind == "close" { pal.crit } else { pal.text_primary }
+        } else {
+            base_col
+        };
+        let cx = rect.origin.x + bw * 0.5;
+        let cy = rect.origin.y + cap_h * 0.5;
+        match kind {
+            "collapse" => {
+                // Downward chevron ⌄
+                c.line(cx - 3.2, cy + 1.2, cx, cy - 1.8, 1.25, col);
+                c.line(cx, cy - 1.8, cx + 3.2, cy + 1.2, 1.25, col);
+            }
+            "extend" => {
+                // Vertical extend-to-bottom / restore arrow ↕
+                c.line(cx, cy - 3.8, cx, cy + 3.8, 1.2, col);
+                c.line(cx - 2.4, cy - 1.5, cx, cy - 3.9, 1.15, col);
+                c.line(cx + 2.4, cy - 1.5, cx, cy - 3.9, 1.15, col);
+                if extended {
+                    c.line(cx - 2.4, cy + 1.5, cx, cy + 3.9, 1.15, col);
+                    c.line(cx + 2.4, cy + 1.5, cx, cy + 3.9, 1.15, col);
+                } else {
+                    c.line(cx - 3.0, cy + 3.9, cx + 3.0, cy + 3.9, 1.1, col);
+                }
+            }
+            "pin" => {
+                c.fill_circle(cx, cy + 1.5, 2.2, col);
+                c.line(cx, cy - 0.5, cx, cy - 4.0, 1.2, col);
+                c.line(cx - 2.8, cy - 0.2, cx + 2.8, cy - 0.2, 1.0, col);
+            }
+            "close" => {
+                c.line(cx - 2.8, cy - 2.8, cx + 2.8, cy + 2.8, 1.25, col);
+                c.line(cx - 2.8, cy + 2.8, cx + 2.8, cy - 2.8, 1.25, col);
+            }
+            _ => {}
+        }
+        hits.push(HitRegion { rect, action: act });
     }
-    let col = if hov { pal.text_primary } else { pal.text_muted };
-    let cx = rect.origin.x + rect.size.width * 0.5;
-    let cy = rect.origin.y + rect.size.height * 0.5;
-    // Crisp downward chevron ▾
-    c.line(cx - 3.5, cy + 1.5, cx, cy - 2.0, 1.3, col);
-    c.line(cx, cy - 2.0, cx + 3.5, cy + 1.5, 1.3, col);
-    hits.push(HitRegion {
-        rect,
-        action: UiAction::ToggleCollapseDetached,
-    });
 }
 
 /// Draws a sleek inline history sparkline tooltip when hovering over any measure card/row.

@@ -2708,6 +2708,34 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                 need_detached = Some(id);
             }
         }
+        UiAction::ToggleExtendToBottom => {
+            if let Some(id) = detached_id {
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            if d.ui.panel_max_height.is_some() {
+                                // Restore original auto-fit size
+                                d.ui.panel_max_height = None;
+                                d.ui.scroll_offset = 0.0;
+                            } else {
+                                // Extend vertically to bottom of active screen
+                                let frame: CGRect = unsafe { msg_send![&*d.panel, frame] };
+                                let center = CGPoint {
+                                    x: frame.origin.x + frame.size.width * 0.5,
+                                    y: frame.origin.y + frame.size.height * 0.5,
+                                };
+                                let vis = screen_visible_frame_for(center);
+                                let top_y = frame.origin.y + frame.size.height;
+                                let avail_h = (top_y - (vis.origin.y + 8.0)).clamp(280.0, 1200.0);
+                                d.ui.panel_max_height = Some(avail_h);
+                            }
+                        }
+                    }
+                });
+                close_flyout();
+                need_detached = Some(id);
+            }
+        }
         UiAction::CloseDetachedPanel => {
             if let Some(id) = detached_id {
                 close_flyout();

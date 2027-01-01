@@ -2822,6 +2822,19 @@ impl WinAppState {
                     self.render_detached_window(k, false);
                 }
             }
+            UiAction::ToggleExtendToBottom => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        if dw.ui.panel_max_height.is_some() {
+                            dw.ui.panel_max_height = None;
+                            dw.ui.scroll_offset = 0.0;
+                        } else {
+                            dw.ui.panel_max_height = Some(900.0);
+                        }
+                    }
+                    self.render_detached_window(k, false);
+                }
+            }
             UiAction::CloseDetachedPanel => {
                 if let Some(k) = detached_key {
                     if let Some(dw) = self.detached.remove(&k) {
