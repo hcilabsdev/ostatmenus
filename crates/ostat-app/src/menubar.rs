@@ -1727,6 +1727,12 @@ fn create_glass_backdrop(
             let alloc: *mut AnyObject = msg_send![glass_cls, alloc];
             let raw: *mut AnyObject = msg_send![alloc, initWithFrame: frame];
             if let Some(gv) = Retained::from_raw(raw) {
+                let _: () = msg_send![&*gv, setWantsLayer: Bool::YES];
+                let layer: *mut AnyObject = msg_send![&*gv, layer];
+                if !layer.is_null() {
+                    let _: () = msg_send![layer, setCornerRadius: corner_radius];
+                    let _: () = msg_send![layer, setMasksToBounds: Bool::YES];
+                }
                 let _: () = msg_send![&*gv, setCornerRadius: corner_radius];
                 let _: () = msg_send![&*gv, setStyle: 0isize];
                 let interactive_sel = sel!(setEffectIsInteractive:);
@@ -1735,7 +1741,9 @@ fn create_glass_backdrop(
                     let _: () = msg_send![&*gv, setEffectIsInteractive: Bool::YES];
                 }
                 let _: () = msg_send![&*gv, setContentView: content_view];
+                let _: () = msg_send![window, setTitlebarAppearsTransparent: Bool::YES];
                 update_backdrop_appearance(&gv, true, theme, window);
+                let _: () = msg_send![window, invalidateShadow];
                 return (gv, true);
             }
         }
@@ -2100,6 +2108,7 @@ fn redraw_detached(det_id: u64) {
                 let _: () = msg_send![&*det.panel, setFrame: new_frame, display: Bool::YES];
                 let _: () = msg_send![&*det.effect_view, setFrame: local];
                 let _: () = msg_send![&*det.canvas_view, setFrame: local];
+                let _: () = msg_send![&*det.panel, invalidateShadow];
                 reflow_pair = Some((cur, new_frame));
             }
             let _: () = msg_send![&*det.canvas_view, setNeedsDisplay: Bool::YES];

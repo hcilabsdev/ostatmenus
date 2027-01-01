@@ -6856,7 +6856,7 @@ pub fn render_detail_flyout(
         return render_process_inspector_flyout(pid, snap, cfg, ui, hover_pos);
     }
     if kind == DetailChartKind::DeviceInspector {
-        return render_device_inspector_flyout(cfg, ui, hover_pos);
+        return render_device_inspector_flyout(snap, hist, cfg, ui, hover_pos);
     }
     if kind == DetailChartKind::SensorMetric {
         return render_sensor_metric_flyout(hist, cfg, ui, hover_pos);
@@ -8457,13 +8457,15 @@ fn render_devices_panel(
 }
 
 fn render_device_inspector_flyout(
+    _snap: &TelemetrySnapshot,
+    hist: &TelemetryHistory,
     cfg: &AppConfig,
     ui: &PanelUiState,
     hover_pos: Option<(f64, f64)>,
 ) -> Option<RenderedFlyout> {
     let pal = cfg.theme.palette();
-    let w = 448.0;
-    let h = 472.0;
+    let w = 456.0;
+    let h = 500.0;
     let c = Canvas::new(w, h, 2.0)?;
     let mut hits = Vec::new();
     let f_ui = PanelUiState {
@@ -8495,7 +8497,7 @@ fn render_device_inspector_flyout(
 
     let Some(d) = dev else {
         c.draw_text_semibold("Device Inspector", 22.0, h - 32.0, 13.0, pal.text_primary);
-        c.draw_text("Select any enumerated device to inspect link data & historics.", 22.0, h - 62.0, 9.8, false, pal.text_secondary);
+        c.draw_text("Select any enumerated device to inspect link data & usage.", 22.0, h - 62.0, 9.8, false, pal.text_secondary);
         return Some(RenderedFlyout {
             image: c.finish()?,
             hits,
@@ -8545,29 +8547,87 @@ fn render_device_inspector_flyout(
     c.fill_rounded_rect(30.0, y - 29.0, (w - 60.0) * frac, 6.0, 3.0, dcol);
     y -= 48.0;
 
-    // Device grade & link history sparkline
-    c.draw_text("GRADE HISTORY", 22.0, y - 2.0, 8.8, true, pal.text_muted);
-    let chart_rect = CGRect::new(20.0, y - 66.0, w - 40.0, 56.0);
-    c.fill_rounded_rect(chart_rect.origin.x, chart_rect.origin.y, chart_rect.size.width, chart_rect.size.height, 8.0, pal.well_bg);
+    // Live Usage Over Time chart tailored to this device's bus & subsystem
+    let nl = d.name.to_ascii_lowercase();
+    let is_net_dev = d.bus == ostat_core::devices::DeviceBus::Network
+        || nl.contains("lan")
+        || nl.contains("ethernet")
+        || nl.contains("wi-fi")
+        || nl.contains("wifi");
+    let is_storage_dev = matches!(
+        d.bus,
+        ostat_core::devices::DeviceBus::Nvme | ostat_core::devices::DeviceBus::Share
+    ) || nl.contains("ssd")
+        || nl.contains("nvme")
+        || nl.contains("disk");
+    let is_display_dev = d.bus == ostat_core::devices::DeviceBus::Display;
     let pts = snap
         .and_then(|s| s.device_history.get(&d.id))
         .map(|v| v.as_slice())
         .unwrap_or(&[]);
-    if pts.len() >= 2 {
-        let vals: Vec<f64> = pts.iter().map(|p| p.score as f64).collect();
-        c.draw_smooth_area_chart(chart_rect, &vals, 100.0, dcol, 0.28);
+    let power_series: Vec<f64> = pts.iter().filter_map(|p| p.power_ma.map(|m| m as f64)).collect();
+
+    let (usage_title, usage_vals, usage_max, usage_col, fmt_val): (
+        &str,
+        Vec<f64>,
+        f64,
+        Rgba,
+        fn(f64) -> String,
+    ) = if is_net_dev {
+        let v: Vec<f64> = hist.network.iter().map(|&(rx, tx)| rx + tx).collect();
+        let mx = v.iter().copied().fold(1024.0, f64::max) * 1.15;
+        ("USAGE OVER TIME · NETWORK I/O", v, mx, pal.accent, |x| format_rate(x))
+    } else if is_storage_dev {
+        let v: Vec<f64> = hist.disk_io.iter().map(|&(r, wr)| r + wr).collect();
+        let mx = v.iter().copied().fold(1024.0, f64::max) * 1.15;
+        ("USAGE OVER TIME · STORAGE I/O", v, mx, pal.good, |x| format_rate(x))
+    } else if is_display_dev {
+        let v: Vec<f64> = hist.gpu.iter().copied().collect();
+        ("USAGE OVER TIME · GPU ACTIVITY", v, 100.0, pal.gpu, |x| format!("{x:.0}%"))
+    } else if power_series.len() >= 2 {
+        let mx = power_series.iter().copied().fold(500.0, f64::max) * 1.15;
+        ("USAGE OVER TIME · BUS POWER", power_series, mx, pal.warn, |x| format!("{x:.0} mA"))
+    } else {
+        // Real host subsystem activity (CPU + Bus I/O) for USB/TB/Audio/Camera/BT devices
+        let v: Vec<f64> = hist.cpu.iter().map(|&(u, s)| (u + s).min(100.0)).collect();
+        ("USAGE OVER TIME · BUS & HOST ACTIVITY", v, 100.0, dcol, |x| format!("{x:.1}%"))
+    };
+
+    c.draw_text(usage_title, 22.0, y - 2.0, 8.8, true, pal.text_muted);
+    let now_u = usage_vals.last().copied().unwrap_or(0.0);
+    let avg_u = if usage_vals.is_empty() { 0.0 } else { usage_vals.iter().sum::<f64>() / usage_vals.len() as f64 };
+    let pk_u = usage_vals.iter().copied().fold(0.0f64, f64::max);
+    c.draw_text_right(
+        &format!("Now {} · Avg {} · Peak {}", fmt_val(now_u), fmt_val(avg_u), fmt_val(pk_u)),
+        w - 22.0,
+        y - 2.0,
+        8.2,
+        true,
+        false,
+        usage_col,
+    );
+
+    let chart_rect = CGRect::new(20.0, y - 78.0, w - 40.0, 68.0);
+    c.fill_rounded_rect(chart_rect.origin.x, chart_rect.origin.y, chart_rect.size.width, chart_rect.size.height, 8.0, pal.well_bg);
+    if usage_vals.len() >= 2 {
+        c.draw_smooth_area_chart(chart_rect, &usage_vals, usage_max.max(1.0), usage_col, 0.30);
+        if let Some((hx, hy)) = hover_pos {
+            let mut h_ui = f_ui;
+            h_ui.hover_pos = Some((hx, hy));
+            draw_chart_hover_overlay(&c, &h_ui, &pal, chart_rect, &usage_vals, usage_max.max(1.0), usage_col, |v| fmt_val(v));
+        }
     } else {
         c.draw_text_center(
-            &format!("{} sample recorded · Grade {}", pts.len(), d.grade),
+            &format!("Collecting live usage · Grade {} ({}/100)", d.grade, d.score),
             chart_rect.origin.x + chart_rect.size.width * 0.5,
-            chart_rect.origin.y + 24.0,
+            chart_rect.origin.y + 30.0,
             9.0,
             false,
             false,
             pal.text_secondary,
         );
     }
-    y -= 80.0;
+    y -= 94.0;
 
     // Device Findings
     c.draw_text("CONNECTION ANALYSIS", 22.0, y - 2.0, 8.8, true, pal.text_muted);
@@ -8575,19 +8635,19 @@ fn render_device_inspector_flyout(
     if d.findings.is_empty() {
         c.fill_rounded_rect(20.0, y - 28.0, w - 40.0, 26.0, 6.0, pal.good.with_alpha(0.14));
         c.draw_text("Optimal connection — no speed, depth, or contention penalties.", 30.0, y - 19.0, 9.0, false, pal.good);
-        y -= 36.0;
+        y -= 40.0;
     } else {
         for f in d.findings.iter().take(3) {
             c.fill_rounded_rect(20.0, y - 34.0, w - 40.0, 32.0, 6.0, pal.warn.with_alpha(0.14));
             c.draw_text_semibold(&trunc_label(&format!("{} (−{} pts)", f.title, f.penalty), 48), 30.0, y - 14.0, 9.0, pal.warn);
             c.draw_text(&trunc_label(&f.recommendation, 58), 30.0, y - 27.0, 8.2, false, pal.text_secondary);
-            y -= 38.0;
+            y -= 44.0;
         }
     }
 
     // Metadata key-value pairs
     c.draw_text("ENUMERATED DATA", 22.0, y - 2.0, 8.8, true, pal.text_muted);
-    y -= 14.0;
+    y -= 16.0;
     for (k, v) in d.kv_details.iter().take(8) {
         if y < 26.0 {
             break;
