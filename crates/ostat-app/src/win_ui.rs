@@ -1795,6 +1795,48 @@ impl WinAppState {
                     self.render_popover(false);
                 }
             }
+            UiAction::CopyPanelJson => {
+                if let Some(snap) = self.latest.as_ref() {
+                    let json = if let Some(k) = detached_key {
+                        if let Some(dw) = self.detached.get_mut(&k) {
+                            dw.ui.copied_toast = Some("Copied JSON".into());
+                            Some(crate::panels::build_panel_json(dw.kind, snap, &dw.ui))
+                        } else {
+                            None
+                        }
+                    } else if let Some(kind) = self.pop_kind {
+                        self.pop_ui.copied_toast = Some("Copied JSON".into());
+                        Some(crate::panels::build_panel_json(kind, snap, &self.pop_ui))
+                    } else {
+                        None
+                    };
+                    if let Some(j) = json {
+                        copy_to_clipboard(&j);
+                    }
+                }
+                if let Some(k) = detached_key {
+                    self.render_detached_window(k, false);
+                } else {
+                    self.render_popover(false);
+                }
+            }
+            UiAction::CopyFlyoutJson => {
+                if let Some(snap) = self.latest.as_ref() {
+                    let (kind_opt, ui_ref) = if let Some(k) = detached_key {
+                        if let Some(dw) = self.detached.get(&k) {
+                            (dw.ui.active_flyout, Some(&dw.ui))
+                        } else {
+                            (None, None)
+                        }
+                    } else {
+                        (self.pop_ui.active_flyout, Some(&self.pop_ui))
+                    };
+                    if let (Some(kind), Some(ui)) = (kind_opt, ui_ref) {
+                        let j = crate::panels::build_flyout_json(kind, snap, &self.collector.history, ui);
+                        copy_to_clipboard(&j);
+                    }
+                }
+            }
             UiAction::RevealPath(p) => {
                 let trimmed = p.trim_end_matches(['\\', '/']);
                 let is_drive_root = trimmed.len() <= 2 && trimmed.ends_with(':');

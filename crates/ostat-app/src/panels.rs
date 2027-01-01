@@ -72,6 +72,8 @@ pub enum UiAction {
     CalendarNextMonth,
     ToggleCompactCalendar,
     CopyText(String),
+    CopyPanelJson,
+    CopyFlyoutJson,
     RevealPath(String),
     EjectVolume(String),
     LaunchApp(&'static str),
@@ -822,6 +824,7 @@ fn draw_app_launcher_dock(
     let items: Vec<(&str, Rgba, UiAction)> = if ui.detached {
         vec![
             ("search", pal.accent, UiAction::ToggleQuickSearch),
+            ("copy", pal.accent, UiAction::CopyPanelJson),
             ("activity", pal.good, UiAction::LaunchApp("Activity Monitor")),
             ("terminal", pal.text_primary, UiAction::LaunchApp("Terminal")),
             ("gear", pal.text_secondary, UiAction::OpenSettings),
@@ -837,6 +840,7 @@ fn draw_app_launcher_dock(
     } else {
         vec![
             ("search", pal.accent, UiAction::ToggleQuickSearch),
+            ("copy", pal.accent, UiAction::CopyPanelJson),
             ("activity", pal.good, UiAction::LaunchApp("Activity Monitor")),
             ("terminal", pal.text_primary, UiAction::LaunchApp("Terminal")),
             ("disks", pal.accent, UiAction::LaunchApp("Disk Utility")),
@@ -885,6 +889,11 @@ fn draw_app_launcher_dock(
                 // Crisp magnifying glass glyph for Quick Search (⌘K)
                 c.stroke_circle(cx - 1.2, cy + 1.2, 4.4, 1.45, *col);
                 c.line(cx + 2.0, cy - 2.0, cx + 5.6, cy - 5.6, 1.6, *col);
+            }
+            "copy" => {
+                // Crisp two-sheet Copy JSON glyph
+                c.stroke_rounded_rect(cx - 5.0, cy - 4.5, 7.0, 8.0, 1.6, 1.25, *col);
+                c.stroke_rounded_rect(cx - 2.0, cy - 2.0, 7.0, 8.0, 1.6, 1.25, *col);
             }
             "collapse" => {
                 // Crisp collapse-to-header chevron ▴
@@ -6948,6 +6957,16 @@ pub fn render_detail_flyout(
         false,
         UiAction::CloseFlyout,
     );
+    draw_pill_button(
+        &c,
+        &mut hits,
+        &dummy_ui,
+        &pal,
+        CGRect::new(w - 60.0, header_pill_y - 19.0, 40.0, 15.0),
+        "JSON",
+        false,
+        UiAction::CopyFlyoutJson,
+    );
 
     // Header mode/timeframe selector pills right next to the × Close button!
     if matches!(
@@ -7542,6 +7561,17 @@ fn render_process_inspector_flyout(
 
     let close_x = w - 42.0;
     let refresh_x = w - 68.0;
+    let json_x = w - 114.0;
+    draw_pill_button(
+        &c,
+        &mut hits,
+        &f_ui,
+        &pal,
+        CGRect::new(json_x, h - 38.0, 40.0, 19.0),
+        "JSON",
+        false,
+        UiAction::CopyFlyoutJson,
+    );
     draw_pill_button(
         &c,
         &mut hits,
@@ -8484,7 +8514,17 @@ fn render_device_inspector_flyout(
             .or_else(|| s.devices.first())
     });
 
-    // Close button
+    // Copy JSON + Close buttons
+    draw_pill_button(
+        &c,
+        &mut hits,
+        &f_ui,
+        &pal,
+        CGRect::new(w - 86.0, h - 39.0, 40.0, 20.0),
+        "JSON",
+        false,
+        UiAction::CopyFlyoutJson,
+    );
     let close_rect = CGRect::new(w - 40.0, h - 40.0, 22.0, 22.0);
     if hovered(&f_ui, close_rect) {
         c.fill_rounded_rect(close_rect.origin.x, close_rect.origin.y, 22.0, 22.0, 6.0, pal.card_hover);
@@ -8720,6 +8760,16 @@ fn render_sensor_metric_flyout(
     c.draw_text(kind_lbl, 22.0, h - 28.0, 10.4, true, pal.text_muted);
     c.draw_text_semibold(&trunc_label(label, 34), 22.0, h - 42.0, 11.4, pal.text_primary);
 
+    draw_pill_button(
+        &c,
+        &mut hits,
+        &f_ui,
+        &pal,
+        CGRect::new(w - 86.0, h - 39.0, 40.0, 20.0),
+        "JSON",
+        false,
+        UiAction::CopyFlyoutJson,
+    );
     let close_rect = CGRect::new(w - 40.0, h - 40.0, 22.0, 22.0);
     if hovered(&f_ui, close_rect) {
         c.fill_rounded_rect(close_rect.origin.x, close_rect.origin.y, 22.0, 22.0, 6.0, pal.card_hover);
@@ -9083,6 +9133,141 @@ fn render_quick_search_panel(
         width: w,
         height: h,
     })
+}
+
+pub fn build_panel_json(
+    kind: PanelKind,
+    snap: &TelemetrySnapshot,
+    ui: &PanelUiState,
+) -> String {
+    let val = match kind {
+        PanelKind::Cpu => serde_json::json!({
+            "panel": "cpu",
+            "timestamp": snap.timestamp,
+            "cpu": snap.cpu,
+            "gpu": snap.gpu,
+            "processes": snap.processes,
+            "insights": snap.insights,
+            "triage": ui.triage_report,
+            "sys_bench": ui.sys_bench_result,
+        }),
+        PanelKind::Memory => serde_json::json!({
+            "panel": "memory",
+            "timestamp": snap.timestamp,
+            "memory": snap.memory,
+            "top_memory_processes": snap.processes.top_memory,
+        }),
+        PanelKind::Disks => serde_json::json!({
+            "panel": "disks",
+            "timestamp": snap.timestamp,
+            "disks": snap.disks,
+            "space_map": ui.space_map,
+            "disk_bench": ui.disk_bench_result,
+        }),
+        PanelKind::Network => serde_json::json!({
+            "panel": "network",
+            "timestamp": snap.timestamp,
+            "network": snap.network,
+            "net_info": ui.net_info,
+            "lan_scan": ui.lan_scan,
+            "speed_test": ui.speed_test,
+            "iperf3": ui.iperf3_result,
+        }),
+        PanelKind::Sensors => serde_json::json!({
+            "panel": "sensors",
+            "timestamp": snap.timestamp,
+            "sensors": snap.sensors,
+        }),
+        PanelKind::Battery => serde_json::json!({
+            "panel": "battery",
+            "timestamp": snap.timestamp,
+            "battery": snap.battery,
+            "bluetooth": snap.bluetooth,
+        }),
+        PanelKind::Time => serde_json::json!({
+            "panel": "time",
+            "timestamp": snap.timestamp,
+            "local_time": Local::now().to_rfc3339(),
+        }),
+        PanelKind::Weather => serde_json::json!({
+            "panel": "weather",
+            "timestamp": snap.timestamp,
+            "weather": snap.weather,
+        }),
+        PanelKind::Astronomy => serde_json::json!({
+            "panel": "astronomy",
+            "timestamp": snap.timestamp,
+            "astronomy": snap.astronomy,
+        }),
+        PanelKind::Devices => serde_json::json!({
+            "panel": "devices",
+            "timestamp": snap.timestamp,
+            "devices": ui.devices_snapshot,
+        }),
+        PanelKind::Combined => serde_json::json!({
+            "panel": "overview",
+            "snapshot": snap,
+        }),
+    };
+    serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string())
+}
+
+pub fn build_flyout_json(
+    kind: DetailChartKind,
+    snap: &TelemetrySnapshot,
+    hist: &TelemetryHistory,
+    ui: &PanelUiState,
+) -> String {
+    let val = match kind {
+        DetailChartKind::ProcessInspector(pid) => serde_json::json!({
+            "flyout": "process_inspector",
+            "pid": pid,
+            "detail": ui.proc_detail,
+        }),
+        DetailChartKind::DeviceInspector => {
+            let dev = ui.devices_snapshot.as_ref().and_then(|s| {
+                ui.selected_device_id
+                    .as_deref()
+                    .and_then(|id| s.devices.iter().find(|d| d.id == id))
+                    .or_else(|| s.devices.first())
+            });
+            let dev_hist = dev.and_then(|d| {
+                ui.devices_snapshot
+                    .as_ref()
+                    .and_then(|s| s.device_history.get(&d.id))
+            });
+            serde_json::json!({
+                "flyout": "device_inspector",
+                "device": dev,
+                "history": dev_hist,
+            })
+        }
+        DetailChartKind::SensorMetric => {
+            let key = ui.selected_sensor_key.as_deref().unwrap_or("");
+            let series = hist.sensor_values(key);
+            serde_json::json!({
+                "flyout": "sensor_metric",
+                "key": key,
+                "label": ui.selected_sensor_label,
+                "samples": series,
+            })
+        }
+        DetailChartKind::CpuHistory => serde_json::json!({ "flyout": "cpu_history", "cpu": snap.cpu, "series": hist.cpu }),
+        DetailChartKind::CpuCores => serde_json::json!({ "flyout": "cpu_cores", "cpu": snap.cpu }),
+        DetailChartKind::LoadHistory => serde_json::json!({ "flyout": "load_history", "load_1m": snap.cpu.load_1m, "series": hist.load_1m }),
+        DetailChartKind::GpuHistory => serde_json::json!({ "flyout": "gpu_history", "gpu": snap.gpu, "series": hist.gpu }),
+        DetailChartKind::MemoryPressure => serde_json::json!({ "flyout": "memory_pressure", "memory": snap.memory, "series": hist.memory_pressure }),
+        DetailChartKind::SwapHistory => serde_json::json!({ "flyout": "swap_history", "swap_used_bytes": snap.memory.swap_used_bytes, "series": hist.swap_bytes }),
+        DetailChartKind::DiskActivity => serde_json::json!({ "flyout": "disk_activity", "disks": snap.disks, "series": hist.disk_io }),
+        DetailChartKind::NetworkBandwidth => serde_json::json!({ "flyout": "network_bandwidth", "network": snap.network, "series": hist.network }),
+        DetailChartKind::SensorsTemp => serde_json::json!({ "flyout": "sensors_temp", "sensors": snap.sensors, "cpu_temp_series": hist.cpu_temp_c }),
+        DetailChartKind::BatteryLevel => serde_json::json!({ "flyout": "battery_level", "battery": snap.battery, "series": hist.battery_pct }),
+        DetailChartKind::TrafficSankey | DetailChartKind::PortsSankey | DetailChartKind::FileLocksSankey => {
+            serde_json::json!({ "flyout": format!("{kind:?}"), "inspector": ui.inspector, "network": snap.network })
+        }
+        DetailChartKind::GeoMap => serde_json::json!({ "flyout": "geo_map", "public_ip_geo": ui.public_ip_geo }),
+    };
+    serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string())
 }
 
 #[cfg(test)]

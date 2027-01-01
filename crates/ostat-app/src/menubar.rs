@@ -2956,6 +2956,59 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             }
             need_flyout = true;
         }
+        UiAction::CopyPanelJson => {
+            let json_opt = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let snap = st.last_snapshot.as_ref()?;
+                if let Some(id) = detached_id {
+                    let d = st.detached.iter_mut().find(|d| d.id == id)?;
+                    d.ui.copied_toast = Some("Copied JSON".into());
+                    Some(crate::panels::build_panel_json(d.kind, snap, &d.ui))
+                } else {
+                    let kind = st.popover.open_kind?;
+                    st.popover.ui.copied_toast = Some("Copied JSON".into());
+                    Some(crate::panels::build_panel_json(kind, snap, &st.popover.ui))
+                }
+            });
+            if let Some(json) = json_opt {
+                copy_to_pasteboard(&json);
+            }
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::CopyFlyoutJson => {
+            let json_opt = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let snap = st.last_snapshot.as_ref()?;
+                let kind = st.flyout.active_kind?;
+                let ui = match st.flyout.source {
+                    Some(FlyoutSource::Detached(id)) => {
+                        let d = st.detached.iter_mut().find(|d| d.id == id)?;
+                        d.ui.copied_toast = Some("Copied JSON".into());
+                        &d.ui
+                    }
+                    _ => {
+                        st.popover.ui.copied_toast = Some("Copied JSON".into());
+                        &st.popover.ui
+                    }
+                };
+                Some(crate::panels::build_flyout_json(kind, snap, &st.collector.history, ui))
+            });
+            if let Some(json) = json_opt {
+                copy_to_pasteboard(&json);
+            }
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+            need_flyout = true;
+        }
         UiAction::RevealPath(path) => {
             let is_mount_root = path == "/"
                 || (path.starts_with("/Volumes/") && path.trim_end_matches('/').matches('/').count() <= 2);
