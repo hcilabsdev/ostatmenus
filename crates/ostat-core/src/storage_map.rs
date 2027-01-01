@@ -93,6 +93,37 @@ pub fn sample_storage_breakdown() -> StorageBreakdown {
     fresh
 }
 
+/// Non-blocking stale-while-revalidate variant for desktop UI rendering (0 ms on main thread).
+pub fn sample_storage_breakdown_nonblocking() -> StorageBreakdown {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static REFRESHING: AtomicBool = AtomicBool::new(false);
+
+    let cache = BREAKDOWN_CACHE.get_or_init(|| {
+        Mutex::new((
+            Instant::now() - Duration::from_secs(120),
+            StorageBreakdown::default(),
+        ))
+    });
+    let (stale, cached) = if let Ok(guard) = cache.lock() {
+        (
+            guard.0.elapsed() >= Duration::from_secs(60) || guard.1.total_bytes == 0,
+            guard.1.clone(),
+        )
+    } else {
+        (false, StorageBreakdown::default())
+    };
+    if stale && !REFRESHING.swap(true, Ordering::AcqRel) {
+        std::thread::spawn(move || {
+            let fresh = compute_gross_breakdown();
+            if let Ok(mut guard) = cache.lock() {
+                *guard = (Instant::now(), fresh);
+            }
+            REFRESHING.store(false, Ordering::Release);
+        });
+    }
+    cached
+}
+
 /// Strictly ON-DEMAND deep space map scan with Squarified Treemap layout.
 pub fn scan_space_map(root_override: Option<&str>) -> SpaceMapSnapshot {
     let t0 = Instant::now();

@@ -552,31 +552,39 @@ pub fn build_host_sankey(ports: &[OpenPortEntry], max_flows: usize) -> Vec<Sanke
     flows
 }
 
-/// Fast 5-second cached `Process -> Remote Host` traffic Sankey collector for desktop Network Traffic view.
+/// Non-blocking stale-while-revalidate `Process -> Remote Host` traffic Sankey collector.
+/// Returns the cached flows immediately (0 ms on main thread) and refreshes in the background.
 pub fn sample_traffic_host_flows() -> Vec<SankeyFlow> {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, OnceLock};
     use std::time::Duration;
 
     static CACHE: OnceLock<Mutex<(Instant, Vec<SankeyFlow>)>> = OnceLock::new();
+    static REFRESHING: AtomicBool = AtomicBool::new(false);
+
     let cache = CACHE.get_or_init(|| {
         Mutex::new((
             Instant::now() - Duration::from_secs(60),
             Vec::new(),
         ))
     });
-    if let Ok(g) = cache.lock() {
-        if g.0.elapsed() < Duration::from_secs(5) && !g.1.is_empty() {
-            return g.1.clone();
-        }
+    let (stale, cached) = if let Ok(g) = cache.lock() {
+        (g.0.elapsed() >= Duration::from_secs(10) || g.1.is_empty(), g.1.clone())
+    } else {
+        (false, Vec::new())
+    };
+    if stale && !REFRESHING.swap(true, Ordering::AcqRel) {
+        std::thread::spawn(move || {
+            let ports = collect_sockets_only();
+            let flows = build_host_sankey(&ports, 14);
+            if let Ok(mut g) = cache.lock() {
+                g.0 = Instant::now();
+                g.1 = flows;
+            }
+            REFRESHING.store(false, Ordering::Release);
+        });
     }
-
-    let ports = collect_sockets_only();
-    let flows = build_host_sankey(&ports, 14);
-    if let Ok(mut g) = cache.lock() {
-        g.0 = Instant::now();
-        g.1 = flows.clone();
-    }
-    flows
+    cached
 }
 
 fn collect_sockets_only() -> Vec<OpenPortEntry> {

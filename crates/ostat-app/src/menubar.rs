@@ -5315,12 +5315,15 @@ pub fn run_menubar_app() {
         let async_dirty = Arc::new(AtomicBool::new(false));
         let async_in_flight = Arc::new(AtomicUsize::new(0));
 
-        // P1 Preload: warm Devices (Connection Tree + Shares) and Network Info in background shortly after start!
+        // P1 Preload: warm Devices, Network Info, Traffic Flows, and Storage Breakdown in background right after start!
         {
             let inbox = Arc::clone(&async_inbox);
             let dirty = Arc::clone(&async_dirty);
             std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(1200));
+                // Immediately trigger background SWR caches for Disks & Network panels
+                let _ = ostat_core::storage_map::sample_storage_breakdown_nonblocking();
+                let _ = ostat_core::inspector::sample_traffic_host_flows();
+                std::thread::sleep(std::time::Duration::from_millis(800));
                 let dev_snap = ostat_core::devices::sample_devices();
                 let net_info = ostat_core::net_analyzer::collect_network_info();
                 if let Ok(mut q) = inbox.lock() {

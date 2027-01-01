@@ -2678,7 +2678,7 @@ fn render_disks_panel(
         return render_disk_bench_panel(snap, ui, pal, w, tab_bar_h);
     }
 
-    let breakdown = ostat_core::storage_map::sample_storage_breakdown();
+    let breakdown = ostat_core::storage_map::sample_storage_breakdown_nonblocking();
     let vols: Vec<_> = snap.disks.volumes.iter().take(4).collect();
     let vols_h = 12.0 + vols.len().max(1) as f64 * 40.0;
     let cat_rows = ((breakdown.categories.len().min(6) + 1) / 2).max(1);
