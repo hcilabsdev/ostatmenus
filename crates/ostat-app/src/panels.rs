@@ -123,6 +123,12 @@ pub enum UiAction {
     RefreshDevices,
     SelectDevice(String),
     OpenDevicesPanel,
+    ToggleQuickSearch,
+    CloseQuickSearch,
+    QuickSearchJumpPanel(PanelKind, Option<usize>),
+    QuickSearchJumpSensor(String, String),
+    QuickSearchJumpDevice(String),
+    QuickSearchJumpProcess(i32),
     RunTriage,
     SelectTriageStep(Option<u8>),
     SelectDiskBenchVolume(usize),
@@ -276,6 +282,9 @@ pub struct PanelUiState {
     pub max_scroll: f64,
     pub panel_width_override: Option<f64>,
     pub panel_max_height: Option<f64>,
+    pub quick_search_open: bool,
+    pub quick_search_query: String,
+    pub quick_search_sel: usize,
 }
 
 impl Default for PanelUiState {
@@ -366,6 +375,9 @@ impl Default for PanelUiState {
             max_scroll: 0.0,
             panel_width_override: None,
             panel_max_height: None,
+            quick_search_open: false,
+            quick_search_query: String::new(),
+            quick_search_sel: 0,
         }
     }
 }
@@ -755,6 +767,7 @@ fn draw_app_launcher_dock(
 
     let items: Vec<(&str, Rgba, UiAction)> = if ui.detached {
         vec![
+            ("search", pal.accent, UiAction::ToggleQuickSearch),
             ("activity", pal.good, UiAction::LaunchApp("Activity Monitor")),
             ("terminal", pal.text_primary, UiAction::LaunchApp("Terminal")),
             ("gear", pal.text_secondary, UiAction::OpenSettings),
@@ -769,6 +782,7 @@ fn draw_app_launcher_dock(
         ]
     } else {
         vec![
+            ("search", pal.accent, UiAction::ToggleQuickSearch),
             ("activity", pal.good, UiAction::LaunchApp("Activity Monitor")),
             ("terminal", pal.text_primary, UiAction::LaunchApp("Terminal")),
             ("disks", pal.accent, UiAction::LaunchApp("Disk Utility")),
@@ -812,6 +826,11 @@ fn draw_app_launcher_dock(
                 c.fill_circle(cx, cy + 2.2, 3.2, *col);
                 c.line(cx, cy - 1.0, cx, cy - 6.0, 1.5, *col);
                 c.line(cx - 4.0, cy - 0.5, cx + 4.0, cy - 0.5, 1.3, *col);
+            }
+            "search" => {
+                // Crisp magnifying glass glyph for Quick Search (⌘K)
+                c.stroke_circle(cx - 1.2, cy + 1.2, 4.4, 1.45, *col);
+                c.line(cx + 2.0, cy - 2.0, cx + 5.6, cy - 5.6, 1.6, *col);
             }
             "collapse" => {
                 // Crisp collapse-to-header chevron ▴
@@ -1050,6 +1069,9 @@ pub fn render_panel(
     let pal = cfg.theme.palette();
     if ui.detached && ui.collapsed {
         return render_collapsed_panel(kind, snap, hist, cfg, ui, &pal);
+    }
+    if ui.quick_search_open {
+        return render_quick_search_panel(snap, cfg, ui, &pal);
     }
     let rendered = match kind {
         PanelKind::Cpu => render_cpu_panel(snap, hist, db, cfg, ui, &pal),
@@ -8587,6 +8609,216 @@ fn render_sensor_metric_flyout(
     Some(RenderedFlyout {
         image: c.finish()?,
         hits,
+        width: w,
+        height: h,
+    })
+}
+
+pub struct QuickSearchItem {
+    pub category: &'static str,
+    pub title: String,
+    pub subtitle: String,
+    pub action: UiAction,
+}
+
+pub fn build_quick_search_results(
+    snap: &TelemetrySnapshot,
+    ui: &PanelUiState,
+    query: &str,
+) -> Vec<QuickSearchItem> {
+    let q = query.trim().to_ascii_lowercase();
+    let matches = |a: &str, b: &str| {
+        if q.is_empty() {
+            return true;
+        }
+        let al = a.to_ascii_lowercase();
+        let bl = b.to_ascii_lowercase();
+        q.split_whitespace().all(|tok| al.contains(tok) || bl.contains(tok))
+    };
+
+    let mut items = Vec::new();
+    let builtins: &[(&str, &str, &str, UiAction)] = &[
+        ("PANEL", "CPU & GPU", "Overview, per-core activity, triage, benchmark", UiAction::QuickSearchJumpPanel(PanelKind::Cpu, Some(0))),
+        ("PANEL", "Memory", "RAM pressure, swap, wired, compressed, top processes", UiAction::QuickSearchJumpPanel(PanelKind::Memory, None)),
+        ("PANEL", "Disks & Storage", "Volumes, Space Map, file locks, speed test", UiAction::QuickSearchJumpPanel(PanelKind::Disks, Some(0))),
+        ("PANEL", "Network", "Traffic, LAN scanner, ports, speed test, iPerf3", UiAction::QuickSearchJumpPanel(PanelKind::Network, Some(0))),
+        ("PANEL", "Sensors & Thermal", "Fans, power rails, temperatures, V/A & sparklines", UiAction::QuickSearchJumpPanel(PanelKind::Sensors, Some(0))),
+        ("PANEL", "Battery & Power", "Charge, health, cycles, wattage, Bluetooth", UiAction::QuickSearchJumpPanel(PanelKind::Battery, None)),
+        ("PANEL", "Devices & Connection Tree", "TB/USB4, USB, NVMe, PCIe, Displays, Audio, BT, Shares", UiAction::QuickSearchJumpPanel(PanelKind::Devices, Some(0))),
+        ("PANEL", "Time & World Clocks", "Calendar, world clocks, timezones", UiAction::QuickSearchJumpPanel(PanelKind::Time, None)),
+        ("PANEL", "Weather", "Current conditions, forecast, location", UiAction::QuickSearchJumpPanel(PanelKind::Weather, None)),
+        ("PANEL", "Astronomy", "Sun & moon phases, rise/set times", UiAction::QuickSearchJumpPanel(PanelKind::Astronomy, None)),
+        ("PANEL", "Overview (Combined)", "All key telemetry in one dashboard", UiAction::QuickSearchJumpPanel(PanelKind::Combined, None)),
+        ("TOOL", "Connection Tree Grades", "Score A–F & optimization advice for buses", UiAction::QuickSearchJumpPanel(PanelKind::Devices, Some(1))),
+        ("TOOL", "Device History", "Connect, disconnect, link & grade events", UiAction::QuickSearchJumpPanel(PanelKind::Devices, Some(2))),
+        ("TOOL", "Refresh Devices", "Re-enumerate all buses & shared drives", UiAction::RefreshDevices),
+        ("TOOL", "LAN Scanner", "Discover hosts, Bonjour & UPnP devices", UiAction::QuickSearchJumpPanel(PanelKind::Network, Some(2))),
+        ("TOOL", "Network Speed Test", "Internet bandwidth & latency test", UiAction::QuickSearchJumpPanel(PanelKind::Network, Some(4))),
+        ("TOOL", "Disk Speed Test", "Sequential & random 4K storage benchmark", UiAction::QuickSearchJumpPanel(PanelKind::Disks, Some(3))),
+        ("TOOL", "Storage Treemap", "Visual disk space usage analyzer", UiAction::QuickSearchJumpPanel(PanelKind::Disks, Some(1))),
+        ("TOOL", "Ports & File Locks", "Open listening sockets & locked files", UiAction::QuickSearchJumpPanel(PanelKind::Network, Some(3))),
+        ("TOOL", "System Triage", "10-step bottleneck diagnostics", UiAction::QuickSearchJumpPanel(PanelKind::Cpu, Some(2))),
+        ("TOOL", "Compute Benchmark", "CPU & memory throughput test", UiAction::QuickSearchJumpPanel(PanelKind::Cpu, Some(3))),
+        ("TOOL", "Settings Studio", "Themes, login items, auto-update, alerts", UiAction::OpenSettings),
+        ("TOOL", "Cycle Theme", "Switch Liquid Glass color theme", UiAction::CycleTheme),
+        ("TOOL", "Toggle °C / °F", "Switch temperature display scale", UiAction::ToggleTempUnit),
+    ];
+    for &(cat, title, sub, ref act) in builtins {
+        if matches(title, sub) {
+            items.push(QuickSearchItem {
+                category: cat,
+                title: title.to_string(),
+                subtitle: sub.to_string(),
+                action: act.clone(),
+            });
+        }
+    }
+
+    // Live sensors (when user types or searches!)
+    if !q.is_empty() {
+        for fan in &snap.sensors.fans {
+            if matches(&fan.label, "fan rpm") {
+                items.push(QuickSearchItem {
+                    category: "SENS",
+                    title: fan.label.clone(),
+                    subtitle: format!("{:.0} rpm · Live historic graph", fan.actual_rpm),
+                    action: UiAction::QuickSearchJumpSensor(format!("fan:{}", fan.label), fan.label.clone()),
+                });
+            }
+        }
+        for p in &snap.sensors.power_watts {
+            if matches(&p.label, "power watts") {
+                items.push(QuickSearchItem {
+                    category: "SENS",
+                    title: p.label.clone(),
+                    subtitle: format!("{:.1} W · Live historic graph", p.value),
+                    action: UiAction::QuickSearchJumpSensor(format!("pwr:{}", p.label), p.label.clone()),
+                });
+            }
+        }
+        for t in &snap.sensors.temperatures {
+            if matches(&t.label, "temperature thermal") {
+                items.push(QuickSearchItem {
+                    category: "SENS",
+                    title: t.label.clone(),
+                    subtitle: format!("{:.1}°C · Live historic graph", t.value),
+                    action: UiAction::QuickSearchJumpSensor(format!("temp:{}", t.label), t.label.clone()),
+                });
+            }
+        }
+        // Live processes
+        let mut seen_pids = std::collections::HashSet::new();
+        for p in snap
+            .processes
+            .top_cpu
+            .iter()
+            .chain(snap.processes.top_memory.iter())
+            .chain(snap.processes.top_disk.iter())
+        {
+            if seen_pids.insert(p.pid) && matches(&p.name, &format!("pid {}", p.pid)) {
+                items.push(QuickSearchItem {
+                    category: "PROC",
+                    title: p.name.clone(),
+                    subtitle: format!("PID {} · {:.1}% CPU · {}", p.pid, p.cpu_pct, format_bytes(p.memory_bytes)),
+                    action: UiAction::QuickSearchJumpProcess(p.pid),
+                });
+            }
+        }
+        // Enumerated devices & shared drives
+        if let Some(ds) = &ui.devices_snapshot {
+            for d in &ds.devices {
+                if matches(&d.name, &format!("{} {}", d.bus.label(), d.protocol.as_deref().unwrap_or(""))) {
+                    items.push(QuickSearchItem {
+                        category: "DEV",
+                        title: d.name.clone(),
+                        subtitle: format!("{} · Grade {} ({})", d.bus.label(), d.grade, d.score),
+                        action: UiAction::QuickSearchJumpDevice(d.id.clone()),
+                    });
+                }
+            }
+        }
+    }
+
+    items.truncate(9);
+    items
+}
+
+fn render_quick_search_panel(
+    snap: &TelemetrySnapshot,
+    _cfg: &AppConfig,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+) -> Option<RenderedPanel> {
+    let w = ui.panel_width_override.unwrap_or(PANEL_WIDTH).clamp(320.0, 680.0);
+    let results = build_quick_search_results(snap, ui, &ui.quick_search_query);
+    let row_h = 34.0;
+    let body_h = (results.len().max(1) as f64) * row_h + 12.0;
+    let h = 12.0 + 42.0 + 8.0 + body_h + 24.0 + 12.0;
+
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+
+    // 1. Search Input Bar
+    c.draw_glass_card(10.0, y - 42.0, w - 20.0, 42.0, 10.0, pal.card_bg, pal.accent.with_alpha(0.65), pal.specular);
+    c.stroke_circle(28.0, y - 20.0, 4.8, 1.5, pal.accent);
+    c.line(31.5, y - 23.5, 35.0, y - 27.0, 1.6, pal.accent);
+    if ui.quick_search_query.is_empty() {
+        c.draw_text("Search panels, tools, devices, sensors, processes…", 44.0, y - 25.0, 10.6, false, pal.text_muted);
+    } else {
+        c.draw_text_semibold(&format!("{}▏", ui.quick_search_query), 44.0, y - 25.0, 11.4, pal.text_primary);
+    }
+    draw_pill_button(&c, &mut hits, ui, pal, CGRect::new(w - 58.0, y - 30.0, 38.0, 19.0), "Esc", false, UiAction::CloseQuickSearch);
+    y -= 50.0;
+
+    // 2. Results Card
+    c.draw_glass_card(10.0, y - body_h, w - 20.0, body_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    if results.is_empty() {
+        c.draw_text("No matching panel, tool, sensor, process, or device.", 22.0, y - 26.0, 9.8, false, pal.text_secondary);
+    } else {
+        let sel = ui.quick_search_sel.min(results.len() - 1);
+        for (i, item) in results.iter().enumerate() {
+            let ry = y - 6.0 - (i + 1) as f64 * row_h;
+            let row_rect = CGRect::new(16.0, ry + 2.0, w - 32.0, row_h - 4.0);
+            let is_sel = i == sel || hovered(ui, row_rect);
+            if is_sel {
+                c.fill_rounded_rect(
+                    row_rect.origin.x,
+                    row_rect.origin.y,
+                    row_rect.size.width,
+                    row_rect.size.height,
+                    7.0,
+                    if i == sel { pal.pill_active.with_alpha(0.45) } else { pal.card_hover },
+                );
+            }
+            let bcol = match item.category {
+                "PANEL" => pal.accent,
+                "TOOL" => pal.good,
+                "SENS" => pal.warn,
+                "PROC" => pal.cpu_sys,
+                "DEV" => pal.accent,
+                _ => pal.text_secondary,
+            };
+            c.fill_rounded_rect(22.0, ry + 9.0, 42.0, 15.0, 4.0, bcol.with_alpha(0.20));
+            c.draw_text_center(item.category, 43.0, ry + 12.2, 7.2, true, true, bcol);
+            let max_c = 34usize + ((w - PANEL_WIDTH) / 5.4).max(0.0) as usize;
+            c.draw_text_semibold(&trunc_label(&item.title, max_c), 72.0, ry + 16.5, 10.2, pal.text_primary);
+            c.draw_text(&trunc_label(&item.subtitle, max_c + 10), 72.0, ry + 5.5, 8.2, false, pal.text_secondary);
+            hits.push(HitRegion {
+                rect: row_rect,
+                action: item.action.clone(),
+            });
+        }
+    }
+
+    // 3. Footer Hint
+    c.draw_text_center("⌘K Quick Search  ·  ↑↓ Navigate  ·  Enter Open  ·  Esc Close", w * 0.5, 16.0, 8.2, false, false, pal.text_muted);
+
+    Some(RenderedPanel {
+        image: c.finish()?,
+        hits,
+        flyouts: Vec::new(),
         width: w,
         height: h,
     })

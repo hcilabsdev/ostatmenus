@@ -1865,6 +1865,114 @@ impl WinAppState {
                     self.render_popover(false);
                 }
             }
+            UiAction::ToggleQuickSearch => {
+                let ui = if let Some(k) = detached_key {
+                    self.detached.get_mut(&k).map(|dw| &mut dw.ui)
+                } else {
+                    Some(&mut self.pop_ui)
+                };
+                if let Some(u) = ui {
+                    u.quick_search_open = !u.quick_search_open;
+                    u.quick_search_query.clear();
+                    u.quick_search_sel = 0;
+                }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
+            UiAction::CloseQuickSearch => {
+                let ui = if let Some(k) = detached_key {
+                    self.detached.get_mut(&k).map(|dw| &mut dw.ui)
+                } else {
+                    Some(&mut self.pop_ui)
+                };
+                if let Some(u) = ui {
+                    u.quick_search_open = false;
+                    u.quick_search_query.clear();
+                    u.quick_search_sel = 0;
+                }
+                if let Some(k) = detached_key { self.render_detached_window(k, false); } else { self.render_popover(false); }
+            }
+            UiAction::QuickSearchJumpPanel(kind, sub_tab) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.quick_search_open = false;
+                        dw.kind = kind;
+                        if let Some(t) = sub_tab {
+                            match kind {
+                                PanelKind::Cpu => dw.ui.cpu_tab = t,
+                                PanelKind::Disks => dw.ui.disk_tab = t,
+                                PanelKind::Network => dw.ui.network_tab = t,
+                                PanelKind::Sensors => dw.ui.sensor_tab = t,
+                                PanelKind::Devices => dw.ui.devices_tab = t,
+                                _ => {}
+                            }
+                        }
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.quick_search_open = false;
+                    self.pop_kind = Some(kind);
+                    if let Some(t) = sub_tab {
+                        match kind {
+                            PanelKind::Cpu => self.pop_ui.cpu_tab = t,
+                            PanelKind::Disks => self.pop_ui.disk_tab = t,
+                            PanelKind::Network => self.pop_ui.network_tab = t,
+                            PanelKind::Sensors => self.pop_ui.sensor_tab = t,
+                            PanelKind::Devices => self.pop_ui.devices_tab = t,
+                            _ => {}
+                        }
+                    }
+                    self.render_popover(false);
+                }
+            }
+            UiAction::QuickSearchJumpSensor(key, label) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.quick_search_open = false;
+                        dw.kind = PanelKind::Sensors;
+                        dw.ui.selected_sensor_key = Some(key);
+                        dw.ui.selected_sensor_label = Some(label);
+                        dw.ui.active_flyout = Some(DetailChartKind::SensorMetric);
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.quick_search_open = false;
+                    self.pop_kind = Some(PanelKind::Sensors);
+                    self.pop_ui.selected_sensor_key = Some(key);
+                    self.pop_ui.selected_sensor_label = Some(label);
+                    self.pop_ui.active_flyout = Some(DetailChartKind::SensorMetric);
+                    self.render_popover(false);
+                }
+            }
+            UiAction::QuickSearchJumpDevice(dev_id) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.quick_search_open = false;
+                        dw.kind = PanelKind::Devices;
+                        dw.ui.selected_device_id = Some(dev_id);
+                        dw.ui.active_flyout = Some(DetailChartKind::DeviceInspector);
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.quick_search_open = false;
+                    self.pop_kind = Some(PanelKind::Devices);
+                    self.pop_ui.selected_device_id = Some(dev_id);
+                    self.pop_ui.active_flyout = Some(DetailChartKind::DeviceInspector);
+                    self.render_popover(false);
+                }
+            }
+            UiAction::QuickSearchJumpProcess(pid) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.quick_search_open = false;
+                        dw.ui.active_flyout = Some(DetailChartKind::ProcessInspector(pid));
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.quick_search_open = false;
+                    self.pop_ui.active_flyout = Some(DetailChartKind::ProcessInspector(pid));
+                    self.render_popover(false);
+                }
+            }
             UiAction::SelectDevicesTab(t) => {
                 if let Some(k) = detached_key {
                     if let Some(dw) = self.detached.get_mut(&k) {

@@ -593,6 +593,9 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: *mut AnyObject) {
+            if handle_quick_search_key(event, None) {
+                return;
+            }
             let keycode: u16 = unsafe { msg_send![event, keyCode] };
             if keycode == 53 {
                 // Escape closes popover
@@ -873,6 +876,20 @@ define_class!(
             if let Some(id) = det_id {
                 redraw_detached(id);
             }
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: *mut AnyObject) {
+            let self_ptr = self as *const Self as usize;
+            let det_id = STATE.with(|cell| {
+                let guard = cell.borrow();
+                let st = guard.as_ref()?;
+                st.detached
+                    .iter()
+                    .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)
+                    .map(|d| d.id)
+            });
+            let _ = handle_quick_search_key(event, det_id);
         }
     }
 );
@@ -2421,6 +2438,112 @@ fn handle_ui_action(action: UiAction) {
     handle_ui_action_for(action, None);
 }
 
+fn handle_quick_search_key(event: *mut AnyObject, detached_id: Option<u64>) -> bool {
+    let keycode: u16 = unsafe { msg_send![event, keyCode] };
+    let flags: usize = unsafe { msg_send![event, modifierFlags] };
+    let cmd_held = (flags & (1 << 20)) != 0;
+    let chars_obj: *mut AnyObject = unsafe { msg_send![event, charactersIgnoringModifiers] };
+    let ch_str = if !chars_obj.is_null() {
+        unsafe {
+            let utf8: *const std::ffi::c_char = msg_send![chars_obj, UTF8String];
+            if !utf8.is_null() {
+                std::ffi::CStr::from_ptr(utf8).to_string_lossy().to_string()
+            } else {
+                String::new()
+            }
+        }
+    } else {
+        String::new()
+    };
+
+    if cmd_held && ch_str.eq_ignore_ascii_case("k") {
+        handle_ui_action_for(UiAction::ToggleQuickSearch, detached_id);
+        return true;
+    }
+
+    let mut action_to_run: Option<UiAction> = None;
+    let mut handled = false;
+    let mut need_redraw = false;
+
+    STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(st) = guard.as_mut() else {
+            return;
+        };
+        let Some(snap) = st.last_snapshot.clone() else {
+            return;
+        };
+        let ui = if let Some(id) = detached_id {
+            let Some(d) = st.detached.iter_mut().find(|d| d.id == id) else {
+                return;
+            };
+            &mut d.ui
+        } else {
+            &mut st.popover.ui
+        };
+        if !ui.quick_search_open {
+            if !cmd_held && ch_str == "/" {
+                ui.quick_search_open = true;
+                ui.quick_search_query.clear();
+                ui.quick_search_sel = 0;
+                handled = true;
+                need_redraw = true;
+            }
+            return;
+        }
+        handled = true;
+        need_redraw = true;
+        match keycode {
+            53 => {
+                ui.quick_search_open = false;
+                ui.quick_search_query.clear();
+                ui.quick_search_sel = 0;
+            }
+            51 => {
+                ui.quick_search_query.pop();
+                ui.quick_search_sel = 0;
+            }
+            125 => {
+                let len = crate::panels::build_quick_search_results(&snap, ui, &ui.quick_search_query).len();
+                if len > 0 {
+                    ui.quick_search_sel = (ui.quick_search_sel + 1).min(len - 1);
+                }
+            }
+            126 => {
+                ui.quick_search_sel = ui.quick_search_sel.saturating_sub(1);
+            }
+            36 | 76 => {
+                let res = crate::panels::build_quick_search_results(&snap, ui, &ui.quick_search_query);
+                if let Some(item) = res.get(ui.quick_search_sel.min(res.len().saturating_sub(1))) {
+                    action_to_run = Some(item.action.clone());
+                }
+                ui.quick_search_open = false;
+                ui.quick_search_query.clear();
+                ui.quick_search_sel = 0;
+            }
+            _ => {
+                if !cmd_held && !ch_str.is_empty() && ch_str.chars().all(|c| !c.is_control()) {
+                    ui.quick_search_query.push_str(&ch_str);
+                    ui.quick_search_sel = 0;
+                }
+            }
+        }
+    });
+
+    if let Some(act) = action_to_run {
+        handle_ui_action_for(act, detached_id);
+        return true;
+    }
+    if need_redraw {
+        if let Some(id) = detached_id {
+            redraw_detached(id);
+        } else {
+            redraw_popover_only();
+        }
+    }
+    handled
+}
+
 fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
     let mut need_full_update = false;
     let mut need_popover = false;
@@ -2834,6 +2957,189 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     need_popover = true;
                 }
             }
+        }
+        UiAction::ToggleQuickSearch => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(u) = ui {
+                        u.quick_search_open = !u.quick_search_open;
+                        u.quick_search_query.clear();
+                        u.quick_search_sel = 0;
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::CloseQuickSearch => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let ui = if let Some(id) = detached_id {
+                        st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
+                    } else {
+                        Some(&mut st.popover.ui)
+                    };
+                    if let Some(u) = ui {
+                        u.quick_search_open = false;
+                        u.quick_search_query.clear();
+                        u.quick_search_sel = 0;
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::QuickSearchJumpPanel(kind, sub_tab) => {
+            close_flyout();
+            let mut scan_devices = false;
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.quick_search_open = false;
+                            d.ui.quick_search_query.clear();
+                            d.ui.scroll_offset = 0.0;
+                            d.kind = kind;
+                            if let Some(t) = sub_tab {
+                                match kind {
+                                    PanelKind::Cpu => d.ui.cpu_tab = t,
+                                    PanelKind::Disks => d.ui.disk_tab = t,
+                                    PanelKind::Network => d.ui.network_tab = t,
+                                    PanelKind::Sensors => d.ui.sensor_tab = t,
+                                    PanelKind::Devices => d.ui.devices_tab = t,
+                                    _ => {}
+                                }
+                            }
+                            if kind == PanelKind::Devices && d.ui.devices_snapshot.is_none() {
+                                d.ui.busy_devices = true;
+                                scan_devices = true;
+                            }
+                        }
+                    } else {
+                        st.popover.ui.quick_search_open = false;
+                        st.popover.ui.quick_search_query.clear();
+                        st.popover.ui.scroll_offset = 0.0;
+                        st.popover.open_kind = Some(kind);
+                        if let Some(t) = sub_tab {
+                            match kind {
+                                PanelKind::Cpu => st.popover.ui.cpu_tab = t,
+                                PanelKind::Disks => st.popover.ui.disk_tab = t,
+                                PanelKind::Network => st.popover.ui.network_tab = t,
+                                PanelKind::Sensors => st.popover.ui.sensor_tab = t,
+                                PanelKind::Devices => st.popover.ui.devices_tab = t,
+                                _ => {}
+                            }
+                        }
+                        if kind == PanelKind::Devices && st.popover.ui.devices_snapshot.is_none() {
+                            st.popover.ui.busy_devices = true;
+                            scan_devices = true;
+                        }
+                    }
+                }
+            });
+            if scan_devices {
+                spawn_bg(detached_id, move || AsyncPayload::Devices(ostat_core::devices::sample_devices()));
+            }
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::QuickSearchJumpSensor(key, label) => {
+            let source = match detached_id {
+                Some(id) => FlyoutSource::Detached(id),
+                None => FlyoutSource::Popover,
+            };
+            let open_info = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let (frame, range, ui) = if let Some(id) = detached_id {
+                    let det = st.detached.iter_mut().find(|d| d.id == id)?;
+                    det.kind = PanelKind::Sensors;
+                    let f: CGRect = unsafe { msg_send![&*det.panel, frame] };
+                    (f, det.ui.history_range, &mut det.ui)
+                } else {
+                    st.popover.open_kind = Some(PanelKind::Sensors);
+                    let f: CGRect = unsafe { msg_send![&*st.popover.panel, frame] };
+                    (f, st.popover.ui.history_range, &mut st.popover.ui)
+                };
+                ui.quick_search_open = false;
+                ui.quick_search_query.clear();
+                ui.selected_sensor_key = Some(key);
+                ui.selected_sensor_label = Some(label);
+                ui.active_flyout = Some(DetailChartKind::SensorMetric);
+                Some((frame, frame.size.height - 12.0, range))
+            });
+            if let Some((frame, top_y, range)) = open_info {
+                open_or_update_flyout(DetailChartKind::SensorMetric, source, frame, top_y, range);
+            }
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::QuickSearchJumpDevice(dev_id) => {
+            let source = match detached_id {
+                Some(id) => FlyoutSource::Detached(id),
+                None => FlyoutSource::Popover,
+            };
+            let open_info = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let (frame, range, ui) = if let Some(id) = detached_id {
+                    let det = st.detached.iter_mut().find(|d| d.id == id)?;
+                    det.kind = PanelKind::Devices;
+                    let f: CGRect = unsafe { msg_send![&*det.panel, frame] };
+                    (f, det.ui.history_range, &mut det.ui)
+                } else {
+                    st.popover.open_kind = Some(PanelKind::Devices);
+                    let f: CGRect = unsafe { msg_send![&*st.popover.panel, frame] };
+                    (f, st.popover.ui.history_range, &mut st.popover.ui)
+                };
+                ui.quick_search_open = false;
+                ui.quick_search_query.clear();
+                ui.selected_device_id = Some(dev_id);
+                ui.active_flyout = Some(DetailChartKind::DeviceInspector);
+                Some((frame, frame.size.height - 12.0, range))
+            });
+            if let Some((frame, top_y, range)) = open_info {
+                open_or_update_flyout(DetailChartKind::DeviceInspector, source, frame, top_y, range);
+            }
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::QuickSearchJumpProcess(pid) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.quick_search_open = false;
+                            d.ui.quick_search_query.clear();
+                        }
+                    } else {
+                        st.popover.ui.quick_search_open = false;
+                        st.popover.ui.quick_search_query.clear();
+                    }
+                }
+            });
+            handle_ui_action_for(UiAction::InspectProcess(pid), detached_id);
+            return;
         }
         UiAction::SelectDevicesTab(idx) => {
             STATE.with(|cell| {
