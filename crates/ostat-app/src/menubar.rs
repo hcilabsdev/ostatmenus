@@ -544,27 +544,39 @@ define_class!(
 
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, _event: *mut AnyObject) {
-            let act = STATE.with(|cell| {
-                let mut guard = cell.borrow_mut();
-                let st = guard.as_mut()?;
+            let (act, order_out_panel): (Option<UiAction>, Option<usize>) = STATE.with(|cell| {
+                let Ok(mut guard) = cell.try_borrow_mut() else {
+                    return (None, None);
+                };
+                let Some(st) = guard.as_mut() else {
+                    return (None, None);
+                };
                 let was_drag = st.popover.did_drag;
                 let det_created = st.popover.detached_drag_id.take();
                 st.popover.drag_start_screen = None;
                 st.popover.did_drag = false;
-                if det_created.is_some() {
+                let panel_ptr = if det_created.is_some() {
                     st.popover.open_kind = None;
-                    unsafe {
-                        let _: () = msg_send![&*st.popover.panel, orderOut: ptr::null::<AnyObject>()];
-                        let _: () = msg_send![&*st.popover.panel, setAlphaValue: 1.0f64];
-                    }
-                }
-                if was_drag {
+                    Some(&*st.popover.panel as *const AnyObject as usize)
+                } else {
+                    None
+                };
+                let a = if was_drag {
                     st.popover.pending_action = None;
                     None
                 } else {
                     st.popover.pending_action.take()
-                }
+                };
+                (a, panel_ptr)
             });
+            // Order out strictly AFTER releasing STATE borrow so windowDidResignKey cannot re-enter!
+            if let Some(ptr_val) = order_out_panel {
+                unsafe {
+                    let panel = ptr_val as *const AnyObject;
+                    let _: () = msg_send![panel, orderOut: ptr::null::<AnyObject>()];
+                    let _: () = msg_send![panel, setAlphaValue: 1.0f64];
+                }
+            }
             if let Some(a) = act {
                 handle_ui_action_for(a, None);
             }
@@ -1223,6 +1235,12 @@ define_class!(
 
         #[unsafe(method(windowDidResignKey:))]
         fn window_did_resign_key(&self, _notif: *mut AnyObject) {
+            // If STATE is currently borrowed, this resignKey was triggered programmatically
+            // by our own orderOut:/detach/toggle code — do not re-enter!
+            let can_borrow = STATE.with(|cell| cell.try_borrow().is_ok());
+            if !can_borrow {
+                return;
+            }
             // Keep attached popover open if user clicked inside the expanded chart flyout
             if !is_mouse_near_flyout() {
                 close_popover();
@@ -1267,7 +1285,9 @@ fn rect_contains_padded(r: CGRect, pt: CGPoint, pad: f64) -> bool {
 fn is_mouse_near_flyout() -> bool {
     let pt = mouse_screen_location();
     STATE.with(|cell| {
-        let guard = cell.borrow();
+        let Ok(guard) = cell.try_borrow() else {
+            return false;
+        };
         let Some(st) = guard.as_ref() else {
             return false;
         };
@@ -2296,29 +2316,40 @@ fn create_settings_host(theme: ThemeId) -> SettingsHost {
 }
 
 fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
-    let should_open = STATE.with(|cell| {
-        let mut guard = cell.borrow_mut();
+    let (should_open, close_panel_ptr): (bool, Option<usize>) = STATE.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            return (false, None);
+        };
         let Some(st) = guard.as_mut() else {
-            return false;
+            return (false, None);
         };
         if st.popover.open_kind == Some(kind) {
             st.popover.open_kind = None;
-            unsafe {
-                let _: () = msg_send![&*st.popover.panel, orderOut: ptr::null::<AnyObject>()];
-            }
-            return false;
+            st.popover.ui.hover_pos = None;
+            st.popover.ui.active_flyout = None;
+            return (false, Some(&*st.popover.panel as *const AnyObject as usize));
         }
         st.popover.open_kind = Some(kind);
         st.popover.anchor_x = anchor_x;
         st.popover.anchor_top_y = anchor_top_y;
         st.popover.ui.copied_toast = None;
-        true
+        (true, None)
     });
+
+    if let Some(ptr_val) = close_panel_ptr {
+        close_flyout();
+        unsafe {
+            let _: () = msg_send![ptr_val as *const AnyObject, orderOut: ptr::null::<AnyObject>()];
+        }
+        return;
+    }
 
     if should_open {
         redraw_popover_only();
         let focus_ptrs: Option<(usize, usize)> = STATE.with(|cell| {
-            let guard = cell.borrow();
+            let Ok(guard) = cell.try_borrow() else {
+                return None;
+            };
             let st = guard.as_ref()?;
             Some((
                 &*st.popover.panel as *const AnyObject as usize,
@@ -2329,9 +2360,11 @@ fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
             unsafe {
                 let panel = panel_ptr as *const AnyObject;
                 let view = view_ptr as *const AnyObject;
-                // Order popover front immediately without blocking on full app activation
+                // Instant non-blocking presentation even when another app is active
+                let _: () = msg_send![panel, orderFrontRegardless];
                 let _: () = msg_send![panel, makeKeyAndOrderFront: ptr::null::<AnyObject>()];
                 let _: Bool = msg_send![panel, makeFirstResponder: view];
+                let _: () = msg_send![view, displayIfNeeded];
             }
         }
     }
@@ -2339,19 +2372,25 @@ fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
 
 fn close_popover() {
     close_flyout();
-    STATE.with(|cell| {
-        let mut guard = cell.borrow_mut();
-        if let Some(st) = guard.as_mut() {
-            if st.popover.open_kind.is_some() {
-                st.popover.open_kind = None;
-                st.popover.ui.hover_pos = None;
-                st.popover.ui.active_flyout = None;
-                unsafe {
-                    let _: () = msg_send![&*st.popover.panel, orderOut: ptr::null::<AnyObject>()];
-                }
-            }
+    let panel_ptr: Option<usize> = STATE.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            return None;
+        };
+        let st = guard.as_mut()?;
+        if st.popover.open_kind.is_some() {
+            st.popover.open_kind = None;
+            st.popover.ui.hover_pos = None;
+            st.popover.ui.active_flyout = None;
+            Some(&*st.popover.panel as *const AnyObject as usize)
+        } else {
+            None
         }
     });
+    if let Some(ptr_val) = panel_ptr {
+        unsafe {
+            let _: () = msg_send![ptr_val as *const AnyObject, orderOut: ptr::null::<AnyObject>()];
+        }
+    }
 }
 
 fn open_settings_window() {
