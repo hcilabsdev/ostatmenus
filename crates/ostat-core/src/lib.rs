@@ -183,6 +183,12 @@ impl TelemetryHistory {
             let q = self.sensor_series.entry(key).or_insert_with(|| VecDeque::with_capacity(cap));
             Self::push_capped(q, cap, cu.value);
         }
+        // Per-drive rolling activity (read + write bytes/sec)
+        for vol in &s.disks.volumes {
+            let key = format!("disk_vol:{}", vol.mount_point);
+            let q = self.sensor_series.entry(key).or_insert_with(|| VecDeque::with_capacity(cap));
+            Self::push_capped(q, cap, vol.read_bytes_per_sec + vol.write_bytes_per_sec);
+        }
     }
 }
 

@@ -532,6 +532,8 @@ impl DiskCollector {
                     used_pct,
                     is_removable: false,
                     is_network: false,
+                    read_bytes_per_sec: 0.0,
+                    write_bytes_per_sec: 0.0,
                 });
             }
         }

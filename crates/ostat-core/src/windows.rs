@@ -1065,6 +1065,8 @@ impl DiskCollector {
                     used_pct,
                     is_removable: dtype == DRIVE_REMOVABLE || dtype == DRIVE_CDROM,
                     is_network: dtype == DRIVE_REMOTE,
+                    read_bytes_per_sec: 0.0,
+                    write_bytes_per_sec: 0.0,
                 });
             }
         }

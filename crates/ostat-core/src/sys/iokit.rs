@@ -64,6 +64,11 @@ extern "C" {
         plane: *const c_char,
         child: *mut io_registry_entry_t,
     ) -> kern_return_t;
+    pub fn IORegistryEntryGetChildIterator(
+        entry: io_registry_entry_t,
+        plane: *const c_char,
+        iterator: *mut io_iterator_t,
+    ) -> kern_return_t;
 
     // Power Sources (IOPowerSources.h)
     pub fn IOPSCopyPowerSourcesInfo() -> CFTypeRef;

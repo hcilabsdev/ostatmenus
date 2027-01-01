@@ -875,6 +875,8 @@ impl DiskCollector {
                 used_pct,
                 is_removable,
                 is_network,
+                read_bytes_per_sec: 0.0,
+                write_bytes_per_sec: 0.0,
             });
         }
         volumes.sort_by(|a, b| (a.mount_point != "/").cmp(&(b.mount_point != "/")).then(a.name.cmp(&b.name)));

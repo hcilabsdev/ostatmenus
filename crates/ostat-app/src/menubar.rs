@@ -3212,6 +3212,41 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                 }
             }
         }
+        UiAction::SelectDrive(mount_point) => {
+            let source = match detached_id {
+                Some(id) => FlyoutSource::Detached(id),
+                None => FlyoutSource::Popover,
+            };
+            let kind = DetailChartKind::DriveDetail;
+            let open_info = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                let (frame, range, ui) = match source {
+                    FlyoutSource::Popover => {
+                        let f: CGRect = unsafe { msg_send![&*st.popover.panel, frame] };
+                        let r = st.popover.ui.history_range;
+                        (f, r, &mut st.popover.ui)
+                    }
+                    FlyoutSource::Detached(id) => {
+                        let det = st.detached.iter_mut().find(|d| d.id == id)?;
+                        let f: CGRect = unsafe { msg_send![&*det.panel, frame] };
+                        let r = det.ui.history_range;
+                        (f, r, &mut det.ui)
+                    }
+                };
+                ui.selected_drive_mount = Some(mount_point);
+                ui.active_flyout = Some(kind);
+                Some((frame, frame.size.height - 12.0, range))
+            });
+            if let Some((frame, top_y, range)) = open_info {
+                open_or_update_flyout(kind, source, frame, top_y, range);
+                if let Some(id) = detached_id {
+                    need_detached = Some(id);
+                } else {
+                    need_popover = true;
+                }
+            }
+        }
         UiAction::ToggleQuickSearch => {
             let mut need_device_scan = false;
             let mut focus_ptrs: Option<(usize, usize)> = None;

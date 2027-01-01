@@ -7,11 +7,12 @@ use std::ffi::{c_void, CString};
 use std::ptr;
 
 #[cfg(target_os = "macos")]
-use crate::sys::cf::{cf_dict_get, cf_dict_get_i64, kCFAllocatorDefault, CfRef};
+use crate::sys::cf::{cf_dict_get, cf_dict_get_i64, cf_dict_get_string, kCFAllocatorDefault, CfRef};
 #[cfg(target_os = "macos")]
 use crate::sys::iokit::{
-    io_iterator_t, kIOMainPortDefault, IOIteratorNext, IORegistryEntryCreateCFProperties,
-    IORegistryEntryGetName, IOServiceGetMatchingServices, IOServiceMatching, IoObj, KERN_SUCCESS,
+    io_iterator_t, io_registry_entry_t, kIOMainPortDefault, IOIteratorNext,
+    IORegistryEntryCreateCFProperties, IORegistryEntryGetChildIterator, IORegistryEntryGetName,
+    IOServiceGetMatchingServices, IOServiceMatching, IoObj, KERN_SUCCESS,
 };
 #[cfg(target_os = "macos")]
 use crate::sys::mach::c_char_array_to_string;
@@ -28,6 +29,10 @@ pub struct DiskVolume {
     pub used_pct: f64,
     pub is_removable: bool,
     pub is_network: bool,
+    #[serde(default)]
+    pub read_bytes_per_sec: f64,
+    #[serde(default)]
+    pub write_bytes_per_sec: f64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -91,7 +96,7 @@ pub use crate::apple_mobile::DiskCollector;
 pub use crate::windows::DiskCollector;
 
 #[cfg(target_os = "macos")]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct RawIoCounters {
     read_bytes: u64,
     write_bytes: u64,
@@ -99,6 +104,48 @@ struct RawIoCounters {
     write_ops: u64,
     read_time_ns: u64,
     write_time_ns: u64,
+    bsd_names: Vec<String>,
+}
+
+#[cfg(target_os = "macos")]
+fn collect_bsd_names_recursive(entry: io_registry_entry_t, depth: u8, out: &mut Vec<String>) {
+    if depth == 0 {
+        return;
+    }
+    let plane = c"IOService";
+    let mut iter: io_iterator_t = 0;
+    unsafe {
+        if IORegistryEntryGetChildIterator(entry, plane.as_ptr(), &mut iter) != KERN_SUCCESS {
+            return;
+        }
+        let Some(_iter_guard) = IoObj::new(iter) else {
+            return;
+        };
+        loop {
+            let child = IOIteratorNext(iter);
+            let Some(child_guard) = IoObj::new(child) else {
+                break;
+            };
+            let mut props_raw = ptr::null_mut();
+            if IORegistryEntryCreateCFProperties(
+                child_guard.0,
+                &mut props_raw,
+                kCFAllocatorDefault,
+                0,
+            ) == KERN_SUCCESS
+                && !props_raw.is_null()
+            {
+                if let Some(props) = CfRef::from_owned(props_raw.cast::<c_void>()) {
+                    if let Some(bsd) = cf_dict_get_string(props.as_ptr(), "BSD Name") {
+                        if !bsd.is_empty() && !out.contains(&bsd) {
+                            out.push(bsd);
+                        }
+                    }
+                }
+            }
+            collect_bsd_names_recursive(child_guard.0, depth - 1, out);
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -180,6 +227,8 @@ impl DiskCollector {
                 let write_time_ns =
                     cf_dict_get_i64(stats, "Total Time (Write)").unwrap_or(0).max(0) as u64;
 
+                let mut bsd_names = Vec::new();
+                collect_bsd_names_recursive(entry_guard.0, 5, &mut bsd_names);
                 map.insert(
                     key,
                     RawIoCounters {
@@ -189,6 +238,7 @@ impl DiskCollector {
                         write_ops,
                         read_time_ns,
                         write_time_ns,
+                        bsd_names,
                     },
                 );
             }
@@ -241,6 +291,10 @@ impl DiskCollector {
             }
             let used_pct = (used_bytes as f64 / total_bytes as f64 * 100.0).clamp(0.0, 100.0);
 
+            // Skip hidden macOS system volumes (e.g. /Volumes/Recovery, Preboot, VM) mounted with MNT_DONTBROWSE
+            if mount_point != "/" && (st.f_flags & (libc::MNT_DONTBROWSE as u32)) != 0 {
+                continue;
+            }
             let is_local = (st.f_flags & (libc::MNT_LOCAL as u32)) != 0;
             let is_network = !is_local;
             let is_removable = mount_point.starts_with("/Volumes/") && is_local;
@@ -267,6 +321,8 @@ impl DiskCollector {
                 used_pct,
                 is_removable,
                 is_network,
+                read_bytes_per_sec: 0.0,
+                write_bytes_per_sec: 0.0,
             });
         }
 
@@ -279,7 +335,7 @@ impl DiskCollector {
     }
 
     pub fn sample(&mut self, dt_secs: f64) -> DiskStats {
-        let volumes = Self::read_mounted_volumes();
+        let mut volumes = Self::read_mounted_volumes();
         let curr = Self::read_block_storage_counters();
 
         let mut d_read_bytes: u64 = 0;
@@ -290,22 +346,46 @@ impl DiskCollector {
         let mut d_write_ns: u64 = 0;
         let mut total_read_bytes: u64 = 0;
         let mut total_write_bytes: u64 = 0;
+        let mut per_bsd_rate: HashMap<String, (f64, f64)> = HashMap::new();
 
         for (k, c) in &curr {
             total_read_bytes = total_read_bytes.saturating_add(c.read_bytes);
             total_write_bytes = total_write_bytes.saturating_add(c.write_bytes);
             if let Some(p) = self.prev_counters.get(k) {
-                d_read_bytes = d_read_bytes.saturating_add(c.read_bytes.saturating_sub(p.read_bytes));
-                d_write_bytes =
-                    d_write_bytes.saturating_add(c.write_bytes.saturating_sub(p.write_bytes));
+                let dr = c.read_bytes.saturating_sub(p.read_bytes);
+                let dw = c.write_bytes.saturating_sub(p.write_bytes);
+                d_read_bytes = d_read_bytes.saturating_add(dr);
+                d_write_bytes = d_write_bytes.saturating_add(dw);
                 d_read_ops = d_read_ops.saturating_add(c.read_ops.saturating_sub(p.read_ops));
                 d_write_ops = d_write_ops.saturating_add(c.write_ops.saturating_sub(p.write_ops));
                 d_read_ns = d_read_ns.saturating_add(c.read_time_ns.saturating_sub(p.read_time_ns));
                 d_write_ns =
                     d_write_ns.saturating_add(c.write_time_ns.saturating_sub(p.write_time_ns));
+                if dt_secs > 0.05 {
+                    let rr = dr as f64 / dt_secs;
+                    let wr = dw as f64 / dt_secs;
+                    for bsd in &c.bsd_names {
+                        let e = per_bsd_rate.entry(bsd.clone()).or_insert((0.0, 0.0));
+                        e.0 += rr;
+                        e.1 += wr;
+                    }
+                }
             }
         }
         self.prev_counters = curr;
+
+        // Attach per-drive Read/Write rates to every matching mounted volume
+        for v in &mut volumes {
+            let bsd = v.device.trim_start_matches("/dev/");
+            if let Some(&(rr, wr)) = per_bsd_rate.get(bsd).or_else(|| {
+                // Fallback: match base disk prefix (e.g. disk3s5 -> disk3)
+                let base = bsd.split('s').next().unwrap_or(bsd);
+                per_bsd_rate.get(base)
+            }) {
+                v.read_bytes_per_sec = rr;
+                v.write_bytes_per_sec = wr;
+            }
+        }
 
         let activity = if dt_secs > 0.05 {
             let read_latency_ms = if d_read_ops > 0 {

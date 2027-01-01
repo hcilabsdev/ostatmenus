@@ -1907,6 +1907,19 @@ impl WinAppState {
                     self.render_popover(false);
                 }
             }
+            UiAction::SelectDrive(mp) => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.selected_drive_mount = Some(mp);
+                        dw.ui.active_flyout = Some(DetailChartKind::DriveDetail);
+                    }
+                    self.render_detached_window(k, false);
+                } else {
+                    self.pop_ui.selected_drive_mount = Some(mp);
+                    self.pop_ui.active_flyout = Some(DetailChartKind::DriveDetail);
+                    self.render_popover(false);
+                }
+            }
             UiAction::ToggleQuickSearch => {
                 let ui = if let Some(k) = detached_key {
                     self.detached.get_mut(&k).map(|dw| &mut dw.ui)

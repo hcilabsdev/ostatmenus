@@ -32,6 +32,7 @@ pub enum DetailChartKind {
     ProcessInspector(i32),
     DeviceInspector,
     SensorMetric,
+    DriveDetail,
 }
 
 #[allow(dead_code)]
@@ -122,6 +123,7 @@ pub enum UiAction {
     SelectDiskTab(usize),
     SelectCpuTab(usize),
     SelectSensorMetric(String, String),
+    SelectDrive(String),
     SelectDevicesTab(usize),
     RefreshDevices,
     SelectDevice(String),
@@ -282,6 +284,7 @@ pub struct PanelUiState {
     pub busy_devices: bool,
     pub selected_sensor_key: Option<String>,
     pub selected_sensor_label: Option<String>,
+    pub selected_drive_mount: Option<String>,
     pub scroll_offset: f64,
     pub max_scroll: f64,
     pub panel_width_override: Option<f64>,
@@ -375,6 +378,7 @@ impl Default for PanelUiState {
             busy_devices: false,
             selected_sensor_key: None,
             selected_sensor_label: None,
+            selected_drive_mount: None,
             scroll_offset: 0.0,
             max_scroll: 0.0,
             panel_width_override: None,
@@ -2747,12 +2751,21 @@ fn render_disks_panel(
         cur_ry -= 36.0;
         let right_lim = if v.is_removable { w - 72.0 } else { w - 20.0 };
         let row_rect = CGRect::new(16.0, ry - 15.0, right_lim - 16.0, 32.0);
-        if hovered(ui, row_rect) {
-            c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 6.0, pal.card_hover);
+        let is_sel = ui.selected_drive_mount.as_deref() == Some(v.mount_point.as_str())
+            && ui.active_flyout == Some(DetailChartKind::DriveDetail);
+        if is_sel || hovered(ui, row_rect) {
+            c.fill_rounded_rect(
+                row_rect.origin.x,
+                row_rect.origin.y,
+                row_rect.size.width,
+                row_rect.size.height,
+                6.0,
+                if is_sel { pal.pill_active.with_alpha(0.35) } else { pal.card_hover },
+            );
         }
         hits.push(HitRegion {
             rect: row_rect,
-            action: UiAction::RevealPath(v.mount_point.clone()),
+            action: UiAction::SelectDrive(v.mount_point.clone()),
         });
 
         let ring_col = if v.used_pct >= 90.0 {
@@ -2765,15 +2778,45 @@ fn render_disks_panel(
         c.draw_ring_gauge(34.0, ry, 13.0, 2.4, v.used_pct / 100.0, pal.well_bg, ring_col);
         c.draw_text_center(&format!("{:.0}", v.used_pct.round()), 34.0, ry - 3.5, 8.8, true, true, pal.text_primary);
 
-        c.draw_text(&v.name.chars().take(20).collect::<String>(), 56.0, ry + 3.0, 11.2, true, pal.text_primary);
+        c.draw_text(&v.name.chars().take(18).collect::<String>(), 56.0, ry + 3.0, 11.2, true, pal.text_primary);
         c.draw_text(
-            &format!("{} available · {}", format_bytes(v.free_bytes), v.fs_type),
+            &format!("{} free · {}", format_bytes(v.free_bytes), v.fs_type),
             56.0,
             ry - 11.0,
-            9.5,
+            9.2,
             false,
             pal.text_secondary,
         );
+
+        // Live per-drive I/O activity sparkline + R/W readout
+        let right_edge = if v.is_removable { w - 72.0 } else { w - 20.0 };
+        let vkey = format!("disk_vol:{}", v.mount_point);
+        let vhist = hist.sensor_values(&vkey);
+        let total_io = v.read_bytes_per_sec + v.write_bytes_per_sec;
+        let max_io = vhist.iter().copied().fold(total_io.max(1024.0 * 64.0), f64::max) * 1.15;
+        let io_col = if total_io > 1024.0 * 1024.0 {
+            pal.accent
+        } else if total_io > 1024.0 {
+            pal.good
+        } else {
+            pal.text_muted
+        };
+        let io_lbl = if total_io >= 1024.0 {
+            format!("R {} · W {}", format_rate(v.read_bytes_per_sec), format_rate(v.write_bytes_per_sec))
+        } else if v.is_network {
+            "SMB".to_string()
+        } else {
+            "Idle".to_string()
+        };
+        draw_inline_sensor_spark(
+            &c,
+            pal,
+            CGRect::new(right_edge - 46.0, ry + 2.0, 44.0, 10.5),
+            &vhist,
+            max_io,
+            io_col,
+        );
+        c.draw_text_right(&io_lbl, right_edge - 2.0, ry - 11.0, 8.0, true, false, io_col);
 
         if v.is_removable {
             draw_pill_button(
@@ -6889,6 +6932,9 @@ pub fn render_detail_flyout(
     if kind == DetailChartKind::SensorMetric {
         return render_sensor_metric_flyout(hist, cfg, ui, hover_pos);
     }
+    if kind == DetailChartKind::DriveDetail {
+        return render_drive_detail_flyout(snap, hist, cfg, ui, hover_pos);
+    }
     let pal = cfg.theme.palette();
     let is_expanded = matches!(
         kind,
@@ -6952,7 +6998,10 @@ pub fn render_detail_flyout(
                     .unwrap_or_else(|| "Public IP GeoIP".into())
             },
         ),
-        DetailChartKind::ProcessInspector(_) | DetailChartKind::DeviceInspector | DetailChartKind::SensorMetric => unreachable!(),
+        DetailChartKind::ProcessInspector(_)
+        | DetailChartKind::DeviceInspector
+        | DetailChartKind::SensorMetric
+        | DetailChartKind::DriveDetail => unreachable!(),
     };
 
     c.draw_text(title, 22.0, h - 28.0, 11.2, true, pal.text_muted);
@@ -7453,7 +7502,10 @@ pub fn render_detail_flyout(
             draw_geo_world_map_opts(&c, &pal, chart_rect, &pins, ui.flyout_map_global);
             (s1, s2, s3)
         }
-        DetailChartKind::ProcessInspector(_) | DetailChartKind::DeviceInspector | DetailChartKind::SensorMetric => unreachable!(),
+        DetailChartKind::ProcessInspector(_)
+        | DetailChartKind::DeviceInspector
+        | DetailChartKind::SensorMetric
+        | DetailChartKind::DriveDetail => unreachable!(),
     };
 
     // Bottom live summary strip inside the flyout
@@ -9276,6 +9328,21 @@ pub fn build_flyout_json(
                 "samples": series,
             })
         }
+        DetailChartKind::DriveDetail => {
+            let vol = ui
+                .selected_drive_mount
+                .as_deref()
+                .and_then(|mp| snap.disks.volumes.iter().find(|v| v.mount_point == mp))
+                .or_else(|| snap.disks.volumes.first());
+            let series = vol
+                .map(|v| hist.sensor_values(&format!("disk_vol:{}", v.mount_point)))
+                .unwrap_or_default();
+            serde_json::json!({
+                "flyout": "drive_detail",
+                "volume": vol,
+                "io_series_bytes_per_sec": series,
+            })
+        }
         DetailChartKind::CpuHistory => serde_json::json!({ "flyout": "cpu_history", "cpu": snap.cpu, "series": hist.cpu }),
         DetailChartKind::CpuCores => serde_json::json!({ "flyout": "cpu_cores", "cpu": snap.cpu }),
         DetailChartKind::LoadHistory => serde_json::json!({ "flyout": "load_history", "load_1m": snap.cpu.load_1m, "series": hist.load_1m }),
@@ -9292,6 +9359,188 @@ pub fn build_flyout_json(
         DetailChartKind::GeoMap => serde_json::json!({ "flyout": "geo_map", "public_ip_geo": ui.public_ip_geo }),
     };
     serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string())
+}
+
+fn render_drive_detail_flyout(
+    snap: &TelemetrySnapshot,
+    hist: &TelemetryHistory,
+    cfg: &AppConfig,
+    ui: &PanelUiState,
+    hover_pos: Option<(f64, f64)>,
+) -> Option<RenderedFlyout> {
+    let pal = cfg.theme.palette();
+    let w = 448.0;
+    let h = 440.0;
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let f_ui = PanelUiState {
+        hover_pos,
+        ..PanelUiState::default()
+    };
+
+    c.draw_liquid_glass_shell(w, h, 18.0, pal.window_tint, pal.border, pal.specular, pal.is_light);
+    c.draw_glass_card(10.0, 10.0, w - 20.0, h - 20.0, 12.0, pal.card_bg, pal.border, pal.specular);
+
+    let vol = ui
+        .selected_drive_mount
+        .as_deref()
+        .and_then(|mp| snap.disks.volumes.iter().find(|v| v.mount_point == mp))
+        .or_else(|| snap.disks.volumes.first());
+
+    // Header action pills: Reveal · JSON · ×
+    if let Some(v) = vol {
+        draw_pill_button(
+            &c,
+            &mut hits,
+            &f_ui,
+            &pal,
+            CGRect::new(w - 140.0, h - 39.0, 48.0, 20.0),
+            "Finder",
+            false,
+            UiAction::RevealPath(v.mount_point.clone()),
+        );
+    }
+    draw_pill_button(
+        &c,
+        &mut hits,
+        &f_ui,
+        &pal,
+        CGRect::new(w - 86.0, h - 39.0, 40.0, 20.0),
+        "JSON",
+        false,
+        UiAction::CopyFlyoutJson,
+    );
+    let close_rect = CGRect::new(w - 40.0, h - 40.0, 22.0, 22.0);
+    if hovered(&f_ui, close_rect) {
+        c.fill_rounded_rect(close_rect.origin.x, close_rect.origin.y, 22.0, 22.0, 6.0, pal.card_hover);
+    }
+    c.draw_text_center("×", close_rect.origin.x + 11.0, close_rect.origin.y + 5.5, 13.0, false, true, pal.text_secondary);
+    hits.push(HitRegion {
+        rect: close_rect,
+        action: UiAction::CloseFlyout,
+    });
+
+    let Some(v) = vol else {
+        c.draw_text_semibold("Drive Detail", 22.0, h - 32.0, 13.0, pal.text_primary);
+        c.draw_text("Select any volume to inspect activity & capacity.", 22.0, h - 62.0, 9.8, false, pal.text_secondary);
+        return Some(RenderedFlyout {
+            image: c.finish()?,
+            hits,
+            width: w,
+            height: h,
+        });
+    };
+
+    let ring_col = if v.used_pct >= 90.0 {
+        pal.crit
+    } else if v.used_pct >= 75.0 {
+        pal.warn
+    } else {
+        pal.cpu_user
+    };
+    c.draw_ring_gauge(38.0, h - 36.0, 15.0, 2.8, v.used_pct / 100.0, pal.well_bg, ring_col);
+    c.draw_text_center(&format!("{:.0}%", v.used_pct.round()), 38.0, h - 39.5, 8.2, true, true, pal.text_primary);
+    c.draw_text_semibold(&trunc_label(&v.name, 26), 62.0, h - 33.0, 13.0, pal.text_primary);
+    let kind_tag = if v.is_network { "Network Share" } else if v.is_removable { "External Drive" } else { "Internal Volume" };
+    c.draw_text(
+        &format!("{} · {} · {}", kind_tag, v.fs_type, trunc_label(&v.device, 24)),
+        62.0,
+        h - 48.0,
+        8.6,
+        false,
+        pal.text_secondary,
+    );
+
+    // Capacity breakdown bar
+    let mut y = h - 72.0;
+    c.fill_rounded_rect(20.0, y - 38.0, w - 40.0, 38.0, 8.0, pal.well_bg);
+    c.draw_text(
+        &format!("Used {} of {}", format_bytes(v.used_bytes), format_bytes(v.total_bytes)),
+        30.0,
+        y - 16.0,
+        9.4,
+        true,
+        pal.text_primary,
+    );
+    c.draw_text_right(
+        &format!("{} free", format_bytes(v.free_bytes)),
+        w - 30.0,
+        y - 16.0,
+        9.2,
+        true,
+        true,
+        pal.good,
+    );
+    c.fill_rounded_rect(30.0, y - 30.0, w - 60.0, 6.0, 3.0, pal.card_bg);
+    c.fill_rounded_rect(30.0, y - 30.0, (w - 60.0) * (v.used_pct / 100.0).clamp(0.02, 1.0), 6.0, 3.0, ring_col);
+    y -= 50.0;
+
+    // Live per-drive activity over time (uses network I/O series for SMB/NFS shares)
+    let (chart_title, series, chart_col) = if v.is_network {
+        let s: Vec<f64> = hist.network.iter().map(|&(rx, tx)| rx + tx).collect();
+        ("NETWORK SHARE THROUGHPUT", s, pal.accent)
+    } else {
+        let s = hist.sensor_values(&format!("disk_vol:{}", v.mount_point));
+        ("DRIVE READ + WRITE ACTIVITY", s, pal.good)
+    };
+    let max_io = series.iter().copied().fold(64.0 * 1024.0, f64::max) * 1.15;
+    let now_io = series.last().copied().unwrap_or(v.read_bytes_per_sec + v.write_bytes_per_sec);
+    let pk_io = series.iter().copied().fold(0.0f64, f64::max);
+    c.draw_text(chart_title, 22.0, y - 2.0, 8.8, true, pal.text_muted);
+    c.draw_text_right(
+        &format!("Now {} · Peak {}", format_rate(now_io), format_rate(pk_io)),
+        w - 22.0,
+        y - 2.0,
+        8.4,
+        true,
+        false,
+        chart_col,
+    );
+    let chart_rect = CGRect::new(20.0, y - 82.0, w - 40.0, 72.0);
+    c.fill_rounded_rect(chart_rect.origin.x, chart_rect.origin.y, chart_rect.size.width, chart_rect.size.height, 8.0, pal.well_bg);
+    if series.len() >= 2 {
+        c.draw_smooth_area_chart(chart_rect, &series, max_io.max(1.0), chart_col, 0.30);
+        if hover_pos.is_some() {
+            draw_chart_hover_overlay(&c, &f_ui, &pal, chart_rect, &series, max_io.max(1.0), chart_col, |val| format_rate(val));
+        }
+    }
+    y -= 98.0;
+
+    // Metadata rows
+    c.draw_text("DRIVE DETAILS", 22.0, y - 2.0, 8.8, true, pal.text_muted);
+    y -= 16.0;
+    let rows: Vec<(&str, String)> = vec![
+        ("Mount Point", v.mount_point.clone()),
+        ("Device / Export", v.device.clone()),
+        ("Filesystem", v.fs_type.clone()),
+        ("Read Rate", format_rate(v.read_bytes_per_sec)),
+        ("Write Rate", format_rate(v.write_bytes_per_sec)),
+    ];
+    for (k, val) in rows {
+        c.draw_text(k, 24.0, y - 10.0, 8.8, false, pal.text_secondary);
+        c.draw_text_right(&trunc_label(&val, 38), w - 24.0, y - 10.0, 8.8, true, false, pal.text_primary);
+        y -= 18.0;
+    }
+
+    if v.is_removable {
+        draw_pill_button(
+            &c,
+            &mut hits,
+            &f_ui,
+            &pal,
+            CGRect::new(w - 94.0, 22.0, 72.0, 22.0),
+            "Eject Drive",
+            false,
+            UiAction::EjectVolume(v.mount_point.clone()),
+        );
+    }
+
+    Some(RenderedFlyout {
+        image: c.finish()?,
+        hits,
+        width: w,
+        height: h,
+    })
 }
 
 #[cfg(test)]
