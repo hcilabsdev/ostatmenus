@@ -215,6 +215,8 @@ pub struct AppConfig {
     pub show_disks: bool,
     pub show_network: bool,
     pub show_sensors: bool,
+    #[serde(default = "default_true")]
+    pub show_search: bool,
     pub show_battery: bool,
     pub show_clock: bool,
     pub show_weather: bool,
@@ -278,6 +280,7 @@ impl Default for AppConfig {
             show_disks: true,
             show_network: true,
             show_sensors: true,
+            show_search: true,
             show_battery: true,
             show_clock: true,
             show_weather: true,

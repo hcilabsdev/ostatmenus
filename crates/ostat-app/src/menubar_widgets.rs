@@ -146,3 +146,17 @@ pub fn render_combined_widget(
 ) -> Option<OwnedCgImage> {
     render_module_tokens("combined", snap, hist, cfg, pal, text_col)
 }
+
+pub fn render_search_widget(
+    _pal: &ThemePalette,
+    text_col: Rgba,
+) -> Option<OwnedCgImage> {
+    let w = 22.0;
+    let h = 22.0;
+    let c = crate::cg::Canvas::new(w, h, 2.0)?;
+    let cx = 10.0;
+    let cy = 12.2;
+    c.stroke_circle(cx, cy, 4.6, 1.55, text_col);
+    c.line(cx + 3.2, cy - 3.2, cx + 7.2, cy - 7.2, 1.75, text_col);
+    c.finish()
+}

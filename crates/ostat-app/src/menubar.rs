@@ -17,7 +17,7 @@ use crate::config::AppConfig;
 use crate::menubar_widgets::{
     render_astronomy_widget, render_battery_widget, render_clock_widget, render_combined_widget,
     render_cpu_widget, render_disk_widget, render_mem_widget, render_net_widget,
-    render_sensor_widget, render_weather_widget,
+    render_search_widget, render_sensor_widget, render_weather_widget,
 };
 use crate::panels::{
     render_detail_flyout, render_loading_panel, render_panel, DetailChartKind, HitRegion,
@@ -1339,6 +1339,7 @@ fn panel_to_tag(k: PanelKind) -> isize {
         PanelKind::Astronomy => 9,
         PanelKind::Combined => 10,
         PanelKind::Devices => 11,
+        PanelKind::Search => 12,
     }
 }
 
@@ -1354,6 +1355,7 @@ fn tag_to_panel(t: isize) -> PanelKind {
         8 => PanelKind::Weather,
         9 => PanelKind::Astronomy,
         11 => PanelKind::Devices,
+        12 => PanelKind::Search,
         _ => PanelKind::Combined,
     }
 }
@@ -1433,6 +1435,7 @@ fn panel_autosave_name(k: PanelKind) -> &'static str {
         PanelKind::Astronomy => "OStatMenus.astronomy",
         PanelKind::Combined => "OStatMenus.combined",
         PanelKind::Devices => "OStatMenus.devices",
+        PanelKind::Search => "OStatMenus.search",
     }
 }
 
@@ -1449,6 +1452,7 @@ fn set_module_enabled(cfg: &mut AppConfig, k: PanelKind, on: bool) {
         PanelKind::Astronomy => cfg.show_astronomy = on,
         PanelKind::Combined => cfg.combined_mode = on,
         PanelKind::Devices => {}
+        PanelKind::Search => cfg.show_search = on,
     }
 }
 
@@ -2343,6 +2347,13 @@ fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
         st.popover.anchor_x = anchor_x;
         st.popover.anchor_top_y = anchor_top_y;
         st.popover.ui.copied_toast = None;
+        if kind == PanelKind::Search {
+            st.popover.ui.quick_search_open = true;
+            st.popover.ui.quick_search_query.clear();
+            st.popover.ui.quick_search_sel = 0;
+        } else {
+            st.popover.ui.quick_search_open = false;
+        }
         (true, None)
     });
 
@@ -2409,9 +2420,13 @@ fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
             unsafe {
                 let panel = panel_ptr as *const AnyObject;
                 let view = view_ptr as *const AnyObject;
-                let _: () = msg_send![panel, orderFrontRegardless];
-                let _: () = msg_send![panel, makeKeyAndOrderFront: ptr::null::<AnyObject>()];
-                let _: Bool = msg_send![panel, makeFirstResponder: view];
+                if kind == PanelKind::Search {
+                    focus_panel_for_typing(&*panel, view);
+                } else {
+                    let _: () = msg_send![panel, orderFrontRegardless];
+                    let _: () = msg_send![panel, makeKeyAndOrderFront: ptr::null::<AnyObject>()];
+                    let _: Bool = msg_send![panel, makeFirstResponder: view];
+                }
                 let _: () = msg_send![view, displayIfNeeded];
             }
         }
@@ -3251,8 +3266,12 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             }
         }
         UiAction::CloseQuickSearch => {
+            let mut should_close_pop = false;
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
+                    if detached_id.is_none() && st.popover.open_kind == Some(PanelKind::Search) {
+                        should_close_pop = true;
+                    }
                     let ui = if let Some(id) = detached_id {
                         st.detached.iter_mut().find(|d| d.id == id).map(|d| &mut d.ui)
                     } else {
@@ -3265,6 +3284,10 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     }
                 }
             });
+            if should_close_pop {
+                close_popover();
+                return;
+            }
             if let Some(id) = detached_id {
                 need_detached = Some(id);
             } else {
@@ -5051,6 +5074,9 @@ fn desired_slot_kinds(cfg: &AppConfig) -> Vec<PanelKind> {
     if cfg.show_sensors || kinds.is_empty() {
         kinds.push(PanelKind::Sensors);
     }
+    if cfg.show_search {
+        kinds.push(PanelKind::Search);
+    }
     kinds
 }
 
@@ -5160,6 +5186,7 @@ fn update_all() {
                     render_combined_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
                 }
                 PanelKind::Devices => None,
+                PanelKind::Search => render_search_widget(&pal, text_col),
             };
             if let Some(i) = img {
                 set_slot_image(slot, &i);

@@ -61,6 +61,7 @@ pub enum PanelKind {
     Weather,
     Combined,
     Devices,
+    Search,
 }
 
 #[allow(dead_code)]
@@ -1139,6 +1140,7 @@ pub fn render_loading_panel(kind: PanelKind, cfg: &AppConfig) -> Option<Rendered
         PanelKind::Weather => "Weather",
         PanelKind::Astronomy => "Astronomy",
         PanelKind::Devices => "Devices & Connection Tree",
+        PanelKind::Search => "Quick Search",
         PanelKind::Combined => "OpenStatMenus Overview",
     };
 
@@ -1185,6 +1187,7 @@ pub fn render_panel(
         PanelKind::Weather => render_weather_panel(snap, cfg, ui, &pal),
         PanelKind::Combined => render_combined_panel(snap, hist, db, cfg, ui, &pal),
         PanelKind::Devices => render_devices_panel(cfg, ui, &pal),
+        PanelKind::Search => render_quick_search_panel(snap, cfg, ui, &pal),
     };
     let _ = hist;
     rendered
@@ -1283,6 +1286,7 @@ fn render_collapsed_panel(
                 .unwrap_or_else(|| "Scanning…".into());
             ("sensors", "Devices", summary, None)
         }
+        PanelKind::Search => ("combined", "Search", "⌘K Quick Search".into(), None),
     };
 
     c.draw_vector_icon(icon, 20.0, h * 0.5, 14.0, pal.accent);
@@ -9203,6 +9207,11 @@ pub fn build_panel_json(
             "panel": "devices",
             "timestamp": snap.timestamp,
             "devices": ui.devices_snapshot,
+        }),
+        PanelKind::Search => serde_json::json!({
+            "panel": "search",
+            "query": ui.quick_search_query,
+            "results_count": build_quick_search_results(snap, ui, &ui.quick_search_query).len(),
         }),
         PanelKind::Combined => serde_json::json!({
             "panel": "overview",
