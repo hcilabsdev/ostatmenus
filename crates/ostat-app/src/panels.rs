@@ -17,8 +17,10 @@ pub const FLYOUT_H: f64 = 224.0;
 pub enum DetailChartKind {
     CpuHistory,
     CpuCores,
+    LoadHistory,
     GpuHistory,
     MemoryPressure,
+    SwapHistory,
     DiskActivity,
     NetworkBandwidth,
     SensorsTemp,
@@ -135,6 +137,7 @@ pub enum UiAction {
     SpaceMapGoUp,
     SelectTreemapTile(Option<String>),
     DetachCurrentPanel,
+    ToggleCollapseDetached,
     CloseDetachedPanel,
     ToggleDetachedFloat,
     ToggleFlyout(DetailChartKind),
@@ -245,6 +248,7 @@ pub struct PanelUiState {
     pub copied_toast: Option<String>,
     pub fan_status: Option<String>,
     pub detached: bool,
+    pub collapsed: bool,
     pub pinned_on_top: bool,
     pub active_flyout: Option<DetailChartKind>,
     pub flyout_map_global: bool,
@@ -324,6 +328,7 @@ impl Default for PanelUiState {
             copied_toast: None,
             fan_status: None,
             detached: false,
+            collapsed: false,
             pinned_on_top: true,
             active_flyout: None,
             flyout_map_global: false,
@@ -488,7 +493,176 @@ fn draw_chart_hover_overlay(
 fn draw_panel_shell(c: &Canvas, pal: &ThemePalette, w: f64, h: f64) {
     c.draw_liquid_glass_shell(w, h, 18.0, pal.window_tint, pal.border, pal.specular, pal.is_light);
     // Subtle top-center drag handle pill indicating you can grab & detach onto desktop!
-    c.fill_rounded_rect(w * 0.5 - 18.0, h - 6.8, 36.0, 2.8, 1.4, pal.specular.with_alpha(0.42));
+    c.fill_rounded_rect(w * 0.5 - 18.0, h - 6.8, 36.0, 2.8, 1.4, pal.specular.with_alpha(0.45));
+}
+
+/// Draws the crisp top-right collapse (`▾`) button on every expanded detached window.
+fn draw_detached_collapse_button(
+    c: &Canvas,
+    hits: &mut Vec<HitRegion>,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    h: f64,
+) {
+    if !ui.detached || ui.collapsed {
+        return;
+    }
+    let rect = CGRect::new(w - 30.0, h - 13.0, 20.0, 11.0);
+    let hov = hovered(ui, rect);
+    if hov {
+        c.fill_rounded_rect(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, 4.0, pal.card_hover);
+    }
+    let col = if hov { pal.text_primary } else { pal.text_muted };
+    let cx = rect.origin.x + rect.size.width * 0.5;
+    let cy = rect.origin.y + rect.size.height * 0.5;
+    // Crisp downward chevron ▾
+    c.line(cx - 3.5, cy + 1.5, cx, cy - 2.0, 1.3, col);
+    c.line(cx, cy - 2.0, cx + 3.5, cy + 1.5, 1.3, col);
+    hits.push(HitRegion {
+        rect,
+        action: UiAction::ToggleCollapseDetached,
+    });
+}
+
+/// Draws a sleek inline history sparkline tooltip when hovering over any measure card/row.
+fn draw_measure_hover_tooltip(
+    c: &Canvas,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    snap: &TelemetrySnapshot,
+    hist: &TelemetryHistory,
+    cfg: &AppConfig,
+    rect: CGRect,
+    kind: DetailChartKind,
+) {
+    let Some((hx, hy)) = ui.hover_pos else {
+        return;
+    };
+    if !rect.contains(hx, hy) {
+        return;
+    }
+    let (title, series, max_override, col, fmt_now): (
+        &str,
+        Vec<f64>,
+        Option<f64>,
+        Rgba,
+        Box<dyn Fn(f64) -> String>,
+    ) = match kind {
+        DetailChartKind::CpuHistory => (
+            "CPU History",
+            hist.cpu.iter().map(|&(u, s)| (u + s).min(100.0)).collect(),
+            Some(100.0),
+            pal.cpu_user,
+            Box::new(|v| format!("{v:.1}%")),
+        ),
+        DetailChartKind::LoadHistory => (
+            "Load Avg (1m)",
+            hist.load_1m.iter().copied().collect(),
+            None,
+            pal.accent,
+            Box::new(|v| format!("{v:.2}")),
+        ),
+        DetailChartKind::GpuHistory => (
+            "GPU History",
+            hist.gpu.iter().copied().collect(),
+            Some(100.0),
+            pal.gpu,
+            Box::new(|v| format!("{v:.0}%")),
+        ),
+        DetailChartKind::MemoryPressure => (
+            "Memory Pressure",
+            hist.memory_pressure.iter().copied().collect(),
+            Some(100.0),
+            pal.mem_app,
+            Box::new(|v| format!("{v:.0}%")),
+        ),
+        DetailChartKind::SwapHistory => (
+            "Swap Used",
+            hist.swap_bytes.iter().copied().collect(),
+            None,
+            pal.mem_wired,
+            Box::new(|v| format_bytes(v.max(0.0) as u64)),
+        ),
+        DetailChartKind::DiskActivity => (
+            "Disk I/O",
+            hist.disk_io.iter().map(|&(r, w)| r + w).collect(),
+            None,
+            pal.disk_read,
+            Box::new(|v| format_rate(v.max(0.0))),
+        ),
+        DetailChartKind::NetworkBandwidth => (
+            "Network",
+            hist.network.iter().map(|&(r, t)| r + t).collect(),
+            None,
+            pal.net_down,
+            Box::new(|v| format_rate(v.max(0.0))),
+        ),
+        DetailChartKind::SensorsTemp => (
+            "CPU Temp",
+            hist.cpu_temp_c.iter().copied().collect(),
+            Some(110.0),
+            pal.warn,
+            Box::new(move |v| cfg.format_temp_short(v)),
+        ),
+        DetailChartKind::BatteryLevel => (
+            "Battery",
+            hist.battery_pct.iter().copied().collect(),
+            Some(100.0),
+            pal.good,
+            Box::new(|v| format!("{v:.0}%")),
+        ),
+        DetailChartKind::CpuCores => {
+            let core_vals: Vec<f64> = snap.cpu.cores.iter().map(|co| co.total_pct).collect();
+            (
+                "Per-Core Load",
+                core_vals,
+                Some(100.0),
+                pal.pcore,
+                Box::new(|v| format!("{v:.0}%")),
+            )
+        }
+        _ => return,
+    };
+
+    if series.len() < 2 {
+        return;
+    }
+
+    let last = *series.last().unwrap_or(&0.0);
+    let min_v = series.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_v = series.iter().copied().fold(0.0f64, f64::max);
+    let avg_v = series.iter().sum::<f64>() / series.len() as f64;
+    let chart_max = max_override.unwrap_or_else(|| (max_v * 1.15).max(1.0));
+
+    let tip_w = 186.0;
+    let tip_h = 56.0;
+    let tx = (rect.origin.x + rect.size.width - tip_w - 6.0)
+        .max(rect.origin.x + 6.0);
+    let ty = if rect.size.height >= tip_h + 14.0 {
+        rect.origin.y + rect.size.height - tip_h - 6.0
+    } else {
+        rect.origin.y + rect.size.height + 4.0
+    };
+
+    // High-contrast frosted tooltip card
+    let bg = if pal.is_light {
+        Rgba(0.98, 0.98, 0.99, 0.94)
+    } else {
+        Rgba(0.06, 0.07, 0.10, 0.92)
+    };
+    c.fill_rounded_rect(tx, ty, tip_w, tip_h, 8.0, bg);
+    c.stroke_rounded_rect(tx, ty, tip_w, tip_h, 8.0, 0.85, col.with_alpha(0.65));
+
+    c.draw_text(title, tx + 8.0, ty + tip_h - 14.0, 8.0, true, pal.text_muted);
+    c.draw_text_right(&fmt_now(last), tx + tip_w - 8.0, ty + tip_h - 14.0, 8.4, true, true, col);
+
+    let sp = CGRect::new(tx + 8.0, ty + 16.0, tip_w - 16.0, 22.0);
+    c.fill_rounded_rect(sp.origin.x, sp.origin.y, sp.size.width, sp.size.height, 4.0, pal.well_bg);
+    c.draw_smooth_area_chart(sp, &series, chart_max, col, 0.34);
+
+    let stats = format!("Min {} · Avg {} · Max {}", fmt_now(min_v), fmt_now(avg_v), fmt_now(max_v));
+    c.draw_text(&trunc_label(&stats, 34), tx + 8.0, ty + 4.5, 7.1, false, pal.text_secondary);
 }
 
 fn register_chart_card(
@@ -546,6 +720,8 @@ fn draw_app_launcher_dock(
     let y = 9.0;
     let h = 28.0;
     c.draw_glass_card(10.0, y, w - 20.0, h, 9.0, pal.card_bg, pal.border, pal.specular);
+    // Automatically add top-right collapse chevron (▾) on every expanded detached window & sub-tab
+    draw_detached_collapse_button(c, hits, ui, pal, c.width, c.height);
 
     let items: Vec<(&str, Rgba, UiAction)> = if ui.detached {
         vec![
@@ -553,6 +729,7 @@ fn draw_app_launcher_dock(
             ("terminal", pal.text_primary, UiAction::LaunchApp("Terminal")),
             ("gear", pal.text_secondary, UiAction::OpenSettings),
             ("theme", pal.sun, UiAction::CycleTheme),
+            ("collapse", pal.text_secondary, UiAction::ToggleCollapseDetached),
             (
                 "pin",
                 if ui.pinned_on_top { pal.accent } else { pal.text_secondary },
@@ -605,6 +782,11 @@ fn draw_app_launcher_dock(
                 c.fill_circle(cx, cy + 2.2, 3.2, *col);
                 c.line(cx, cy - 1.0, cx, cy - 6.0, 1.5, *col);
                 c.line(cx - 4.0, cy - 0.5, cx + 4.0, cy - 0.5, 1.3, *col);
+            }
+            "collapse" => {
+                // Crisp collapse-to-header chevron ▴
+                c.line(cx - 4.4, cy - 1.6, cx, cy + 2.6, 1.5, *col);
+                c.line(cx, cy + 2.6, cx + 4.4, cy - 1.6, 1.5, *col);
             }
             "close" => {
                 c.line(cx - 4.2, cy - 4.2, cx + 4.2, cy + 4.2, 1.6, *col);
@@ -836,7 +1018,10 @@ pub fn render_panel(
     ui: &PanelUiState,
 ) -> Option<RenderedPanel> {
     let pal = cfg.theme.palette();
-    match kind {
+    if ui.detached && ui.collapsed {
+        return render_collapsed_panel(kind, snap, hist, cfg, ui, &pal);
+    }
+    let rendered = match kind {
         PanelKind::Cpu => render_cpu_panel(snap, hist, db, cfg, ui, &pal),
         PanelKind::Memory => render_memory_panel(snap, hist, db, cfg, ui, &pal),
         PanelKind::Disks => render_disks_panel(snap, hist, db, cfg, ui, &pal),
@@ -847,7 +1032,165 @@ pub fn render_panel(
         PanelKind::Astronomy => render_astronomy_panel(snap, cfg, ui, &pal),
         PanelKind::Weather => render_weather_panel(snap, cfg, ui, &pal),
         PanelKind::Combined => render_combined_panel(snap, hist, db, cfg, ui, &pal),
+    };
+    let _ = hist;
+    rendered
+}
+
+/// Sleek collapsed header pill for ALL detached floating windows (`368 × 40pt`).
+/// Shows live headline telemetry, inline hover history, expand chevron, pin, and close controls.
+fn render_collapsed_panel(
+    kind: PanelKind,
+    snap: &TelemetrySnapshot,
+    hist: &TelemetryHistory,
+    cfg: &AppConfig,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+) -> Option<RenderedPanel> {
+    let w = PANEL_WIDTH;
+    let h = 40.0;
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    let mut flyouts = Vec::new();
+
+    c.draw_liquid_glass_shell(w, h, 14.0, pal.window_tint, pal.border, pal.specular, pal.is_light);
+
+    let (icon, title, metric, chart_kind): (&str, &str, String, Option<DetailChartKind>) = match kind {
+        PanelKind::Cpu => (
+            "cpu",
+            "CPU",
+            format!(
+                "{:.0}% · {}",
+                snap.cpu.total_pct,
+                snap.sensors.cpu_temp_c.map(|t| cfg.format_temp_short(t)).unwrap_or_else(|| format!("Load {:.1}", snap.cpu.load_1m))
+            ),
+            Some(DetailChartKind::CpuHistory),
+        ),
+        PanelKind::Memory => (
+            "memory",
+            "Memory",
+            format!("{:.0}% · {}", snap.memory.used_pct, format_bytes(snap.memory.used_bytes)),
+            Some(DetailChartKind::MemoryPressure),
+        ),
+        PanelKind::Disks => {
+            let free = snap.disks.volumes.first().map(|v| format_bytes(v.free_bytes)).unwrap_or_else(|| "—".into());
+            let io = format_rate(snap.disks.activity.read_bytes_per_sec + snap.disks.activity.write_bytes_per_sec);
+            ("disks", "Disks", format!("{free} free · {io}"), Some(DetailChartKind::DiskActivity))
+        }
+        PanelKind::Network => (
+            "network",
+            "Network",
+            format!(
+                "↓ {}  ↑ {}",
+                format_rate(snap.network.total_rx_bytes_per_sec),
+                format_rate(snap.network.total_tx_bytes_per_sec)
+            ),
+            Some(DetailChartKind::NetworkBandwidth),
+        ),
+        PanelKind::Sensors => (
+            "sensors",
+            "Sensors",
+            snap.sensors.cpu_temp_c.map(|t| cfg.format_temp_short(t)).unwrap_or_else(|| "—".into()),
+            Some(DetailChartKind::SensorsTemp),
+        ),
+        PanelKind::Battery => (
+            "battery",
+            "Power",
+            if snap.battery.present {
+                format!("{:.0}% · {}", snap.battery.percentage, snap.battery.power_source)
+            } else {
+                snap.battery.power_source.clone()
+            },
+            Some(DetailChartKind::BatteryLevel),
+        ),
+        PanelKind::Time => ("time", "Time", Local::now().format("%H:%M:%S").to_string(), None),
+        PanelKind::Astronomy => (
+            "astronomy",
+            "Astronomy",
+            format!("{} · {:.0}%", snap.astronomy.moon_phase_name, snap.astronomy.moon_illumination_pct),
+            None,
+        ),
+        PanelKind::Weather => (
+            "weather",
+            "Weather",
+            format!("{} · {}", cfg.format_temp_short(snap.weather.temp_c), snap.weather.condition),
+            None,
+        ),
+        PanelKind::Combined => (
+            "combined",
+            "Overview",
+            format!("CPU {:.0}% · MEM {:.0}%", snap.cpu.total_pct, snap.memory.used_pct),
+            Some(DetailChartKind::CpuHistory),
+        ),
+    };
+
+    c.draw_vector_icon(icon, 20.0, h * 0.5, 14.0, pal.accent);
+    c.draw_text_semibold(title, 34.0, h * 0.5 - 5.2, 11.2, pal.text_primary);
+    c.draw_mono(&trunc_label(&metric, 24), 104.0, h * 0.5 - 4.6, 9.6, true, pal.text_secondary);
+
+    if let Some(ck) = chart_kind {
+        let m_rect = CGRect::new(10.0, 4.0, w - 94.0, h - 8.0);
+        flyouts.push(HoverFlyoutRegion { rect: m_rect, kind: ck });
     }
+
+    // Expand (▾), Pin, and Close buttons on the right
+    let btn_specs = [
+        ("expand", w - 78.0, UiAction::ToggleCollapseDetached, pal.accent),
+        ("pin", w - 53.0, UiAction::ToggleDetachedFloat, if ui.pinned_on_top { pal.accent } else { pal.text_secondary }),
+        ("close", w - 28.0, UiAction::CloseDetachedPanel, pal.crit),
+    ];
+    for (bicon, bx, bact, bcol) in btn_specs {
+        let rect = CGRect::new(bx, 9.0, 22.0, 22.0);
+        if hovered(ui, rect) {
+            c.fill_rounded_rect(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, 6.0, pal.card_hover);
+        }
+        let cx = rect.origin.x + 11.0;
+        let cy = rect.origin.y + 11.0;
+        match bicon {
+            "expand" => {
+                c.line(cx - 4.0, cy + 1.8, cx, cy - 2.2, 1.45, bcol);
+                c.line(cx, cy - 2.2, cx + 4.0, cy + 1.8, 1.45, bcol);
+            }
+            "pin" => {
+                c.fill_circle(cx, cy + 2.0, 2.8, bcol);
+                c.line(cx, cy - 0.8, cx, cy - 5.2, 1.4, bcol);
+                c.line(cx - 3.4, cy - 0.4, cx + 3.4, cy - 0.4, 1.2, bcol);
+            }
+            _ => {
+                c.line(cx - 3.8, cy - 3.8, cx + 3.8, cy + 3.8, 1.5, bcol);
+                c.line(cx - 3.8, cy + 3.8, cx + 3.8, cy - 3.8, 1.5, bcol);
+            }
+        }
+        hits.push(HitRegion { rect, action: bact });
+    }
+
+    // Mini sparkline on hover inside the collapsed bar if applicable
+    if let Some(ck) = chart_kind {
+        let vals: Vec<f64> = match ck {
+            DetailChartKind::CpuHistory => hist.cpu.iter().map(|&(u, s)| (u + s).min(100.0)).collect(),
+            DetailChartKind::GpuHistory => hist.gpu.iter().copied().collect(),
+            DetailChartKind::MemoryPressure => hist.memory_pressure.iter().copied().collect(),
+            DetailChartKind::DiskActivity => hist.disk_io.iter().map(|&(r, w)| r + w).collect(),
+            DetailChartKind::NetworkBandwidth => hist.network.iter().map(|&(r, t)| r + t).collect(),
+            DetailChartKind::SensorsTemp => hist.cpu_temp_c.iter().copied().collect(),
+            DetailChartKind::BatteryLevel => hist.battery_pct.iter().copied().collect(),
+            _ => Vec::new(),
+        };
+        if vals.len() >= 2 {
+            let max_v = vals.iter().copied().fold(1.0f64, f64::max);
+            let sr = CGRect::new(w - 134.0, 11.0, 48.0, 18.0);
+            c.draw_smooth_area_chart(sr, &vals, max_v, pal.accent, 0.28);
+        }
+    }
+
+    let _ = cfg;
+    Some(RenderedPanel {
+        image: c.finish()?,
+        hits,
+        flyouts,
+        width: w,
+        height: h,
+    })
 }
 
 fn format_cpu_time(secs: f64) -> String {
@@ -1657,8 +2000,10 @@ fn render_cpu_panel(
     }
     y -= gpu_card_h + 8.0;
 
-    // 5. LOAD & UPTIME Rows (Screenshot 1!)
-    c.draw_glass_card(10.0, y - load_h, w - 20.0, load_h, 9.0, pal.card_bg, pal.border, pal.specular);
+    // 5. LOAD & UPTIME Rows (with click/hover history!)
+    let load_rect = CGRect::new(10.0, y - load_h, w - 20.0, load_h);
+    c.draw_glass_card(load_rect.origin.x, load_rect.origin.y, load_rect.size.width, load_rect.size.height, 9.0, pal.card_bg, pal.border, pal.specular);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, load_rect, DetailChartKind::LoadHistory);
     c.draw_text("LOAD", 22.0, y - 21.0, 10.2, true, pal.text_muted);
     c.draw_text_right(
         &format!("{:.2}  {:.2}  {:.2}", snap.cpu.load_1m, snap.cpu.load_5m, snap.cpu.load_15m),
@@ -1700,6 +2045,9 @@ fn render_cpu_panel(
     );
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    for f in &flyouts {
+        draw_measure_hover_tooltip(&c, ui, pal, snap, hist, cfg, f.rect, f.kind);
+    }
     Some(RenderedPanel {
         image: c.finish()?,
         hits,
@@ -1817,16 +2165,20 @@ fn render_memory_panel(
     draw_process_card(&c, &mut hits, ui, pal, 10.0, y, w - 20.0, "PROCESSES", &rows);
     y -= proc_h + 8.0;
 
-    // Page Ins / Page Outs Card
-    c.draw_glass_card(10.0, y - pages_h, w - 20.0, pages_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    // Page Ins / Page Outs Card (with hover history!)
+    let pages_rect = CGRect::new(10.0, y - pages_h, w - 20.0, pages_h);
+    c.draw_glass_card(pages_rect.origin.x, pages_rect.origin.y, pages_rect.size.width, pages_rect.size.height, 10.0, pal.card_bg, pal.border, pal.specular);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, pages_rect, DetailChartKind::MemoryPressure);
     c.draw_text("Page Ins", 22.0, y - 19.0, 10.5, false, pal.text_secondary);
     c.draw_text_right(&format!("{} ({:.0}/s)", m.pageins, m.pageins_per_sec), w - 22.0, y - 19.0, 10.2, true, true, pal.text_primary);
     c.draw_text("Page Outs", 22.0, y - 38.0, 10.5, false, pal.text_secondary);
     c.draw_text_right(&format!("{} ({:.0}/s)", m.pageouts, m.pageouts_per_sec), w - 22.0, y - 38.0, 10.2, true, true, pal.text_primary);
     y -= pages_h + 8.0;
 
-    // SWAP Card
-    c.draw_glass_card(10.0, y - swap_h, w - 20.0, swap_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    // SWAP Card (with click/hover history!)
+    let swap_rect = CGRect::new(10.0, y - swap_h, w - 20.0, swap_h);
+    c.draw_glass_card(swap_rect.origin.x, swap_rect.origin.y, swap_rect.size.width, swap_rect.size.height, 10.0, pal.card_bg, pal.border, pal.specular);
+    register_chart_card(&c, &mut hits, &mut flyouts, ui, pal, swap_rect, DetailChartKind::SwapHistory);
     c.draw_text("SWAP", 22.0, y - 18.0, 10.0, true, pal.text_muted);
     c.draw_text_right(
         &format!("{} of {}", format_bytes(m.swap_used_bytes), format_bytes(m.swap_total_bytes)),
@@ -1845,6 +2197,9 @@ fn render_memory_panel(
     c.draw_segmented_bar(22.0, y - 36.0, w - 44.0, 7.0, pal.well_bg, &[(sw_frac, pal.cpu_user)]);
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    for f in &flyouts {
+        draw_measure_hover_tooltip(&c, ui, pal, snap, hist, cfg, f.rect, f.kind);
+    }
     Some(RenderedPanel {
         image: c.finish()?,
         hits,
@@ -2447,6 +2802,9 @@ fn render_disks_panel(
     draw_process_card(&c, &mut hits, ui, pal, 10.0, y, w - 20.0, "PROCESSES", &rows);
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    for f in &flyouts {
+        draw_measure_hover_tooltip(&c, ui, pal, snap, hist, cfg, f.rect, f.kind);
+    }
     Some(RenderedPanel {
         image: c.finish()?,
         hits,
@@ -3217,6 +3575,9 @@ fn render_network_panel(
     }
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    for f in &flyouts {
+        draw_measure_hover_tooltip(&c, ui, pal, snap, hist, cfg, f.rect, f.kind);
+    }
     Some(RenderedPanel {
         image: c.finish()?,
         hits,
@@ -5639,6 +6000,9 @@ fn render_battery_panel(
     draw_process_card(&c, &mut hits, ui, pal, 10.0, y, w - 20.0, "USING SIGNIFICANT ENERGY", &rows);
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    for f in &flyouts {
+        draw_measure_hover_tooltip(&c, ui, pal, snap, hist, cfg, f.rect, f.kind);
+    }
     Some(RenderedPanel {
         image: c.finish()?,
         hits,
@@ -6212,6 +6576,9 @@ fn render_combined_panel(
     }
 
     draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    for f in &flyouts {
+        draw_measure_hover_tooltip(&c, ui, pal, snap, hist, cfg, f.rect, f.kind);
+    }
     Some(RenderedPanel {
         image: c.finish()?,
         hits,
@@ -6289,8 +6656,10 @@ pub fn render_detail_flyout(
     let (title, subtitle) = match kind {
         DetailChartKind::CpuHistory => ("CPU", format!("{} · {}", cfg.format_temp_short(snap.sensors.cpu_temp_c.unwrap_or(35.0)), snap.cpu.brand.chars().take(18).collect::<String>())),
         DetailChartKind::CpuCores => ("CPU CORES", format!("{}P + {}E Cores", snap.cpu.performance_cores, snap.cpu.efficiency_cores)),
+        DetailChartKind::LoadHistory => ("SYSTEM LOAD", format!("1m {:.2} · 5m {:.2} · 15m {:.2}", snap.cpu.load_1m, snap.cpu.load_5m, snap.cpu.load_15m)),
         DetailChartKind::GpuHistory => ("GPU", snap.gpu.devices.first().map(|g| g.name.clone()).unwrap_or_else(|| "Apple GPU".into())),
         DetailChartKind::MemoryPressure => ("MEMORY PRESSURE", format!("{} / {}", format_bytes(snap.memory.used_bytes), format_bytes(snap.memory.total_bytes))),
+        DetailChartKind::SwapHistory => ("SWAP MEMORY", format!("{} of {}", format_bytes(snap.memory.swap_used_bytes), format_bytes(snap.memory.swap_total_bytes))),
         DetailChartKind::DiskActivity => ("DISK ACTIVITY", format!("IOPS R:{:.0} W:{:.0}", snap.disks.activity.read_iops, snap.disks.activity.write_iops)),
         DetailChartKind::NetworkBandwidth => ("NETWORK", snap.network.primary_interface.clone().unwrap_or_else(|| "Primary".into())),
         DetailChartKind::SensorsTemp => ("TEMPERATURE", format!("{} Sensors · {} Fans", snap.sensors.temperatures.len(), snap.sensors.fans.len())),
@@ -6360,8 +6729,10 @@ pub fn render_detail_flyout(
     if matches!(
         kind,
         DetailChartKind::CpuHistory
+            | DetailChartKind::LoadHistory
             | DetailChartKind::GpuHistory
             | DetailChartKind::MemoryPressure
+            | DetailChartKind::SwapHistory
             | DetailChartKind::DiskActivity
             | DetailChartKind::NetworkBandwidth
             | DetailChartKind::SensorsTemp
@@ -6461,7 +6832,7 @@ pub fn render_detail_flyout(
                 }
             }
             (
-                format!("Now {:.1}% (U {:.0}% · S {:.0}%)", snap.cpu.total_pct, snap.cpu.user_pct, snap.cpu.system_pct),
+                format!("Now {:.1}% (U {:.0}·S {:.0})", snap.cpu.total_pct, snap.cpu.user_pct, snap.cpu.system_pct),
                 format!("Avg {:.1}%", avg),
                 format!("Peak {:.1}%", pk),
             )
@@ -6515,6 +6886,46 @@ pub fn render_detail_flyout(
                 format!("P-Cores {:.0}%", p_avg),
                 format!("E-Cores {:.0}%", e_avg),
                 format!("Load {:.2}", snap.cpu.load_1m),
+            )
+        }
+        DetailChartKind::LoadHistory => {
+            let series: Vec<f64> = hist.load_1m.iter().copied().collect();
+            let max_l = series.iter().copied().fold(snap.cpu.logical_cores.max(4) as f64, f64::max).max(1.0);
+            draw_flyout_grid(&c, &pal, chart_rect, [
+                &format!("{:.1}", max_l * 0.33),
+                &format!("{:.1}", max_l * 0.66),
+                &format!("{:.1}", max_l),
+            ]);
+            c.draw_smooth_area_chart(chart_rect, &series, max_l, pal.accent, 0.36);
+            let dummy = PanelUiState { hover_pos, ..PanelUiState::default() };
+            draw_chart_hover_overlay(&c, &dummy, &pal, chart_rect, &series, max_l, pal.accent, |v| format!("Load {v:.2}"));
+            let avg = if series.is_empty() { 0.0 } else { series.iter().sum::<f64>() / series.len() as f64 };
+            let pk = series.iter().copied().fold(0.0f64, f64::max);
+            (
+                format!("Now {:.2} · 5m {:.2} · 15m {:.2}", snap.cpu.load_1m, snap.cpu.load_5m, snap.cpu.load_15m),
+                format!("Avg {:.2}", avg),
+                format!("Peak {:.2}", pk),
+            )
+        }
+        DetailChartKind::SwapHistory => {
+            let series: Vec<f64> = hist.swap_bytes.iter().copied().collect();
+            let max_s = (snap.memory.swap_total_bytes as f64)
+                .max(series.iter().copied().fold(0.0f64, f64::max))
+                .max(1024.0 * 1024.0);
+            draw_flyout_grid(&c, &pal, chart_rect, [
+                &format_bytes((max_s * 0.33) as u64),
+                &format_bytes((max_s * 0.66) as u64),
+                &format_bytes(max_s as u64),
+            ]);
+            c.draw_smooth_area_chart(chart_rect, &series, max_s, pal.mem_wired, 0.36);
+            let dummy = PanelUiState { hover_pos, ..PanelUiState::default() };
+            draw_chart_hover_overlay(&c, &dummy, &pal, chart_rect, &series, max_s, pal.mem_wired, |v| format_bytes(v as u64));
+            let avg = if series.is_empty() { 0.0 } else { series.iter().sum::<f64>() / series.len() as f64 };
+            let pk = series.iter().copied().fold(0.0f64, f64::max);
+            (
+                format!("Used {} / {}", format_bytes(snap.memory.swap_used_bytes), format_bytes(snap.memory.swap_total_bytes)),
+                format!("Avg {}", format_bytes(avg as u64)),
+                format!("Peak {}", format_bytes(pk as u64)),
             )
         }
         DetailChartKind::GpuHistory => {
@@ -6784,9 +7195,9 @@ pub fn render_detail_flyout(
     };
 
     // Bottom live summary strip inside the flyout
-    c.draw_mono(&stat1, 22.0, 21.0, 9.6, true, pal.text_primary);
-    c.draw_text_center(&stat2, w * 0.46, 21.0, 9.0, false, false, pal.text_secondary);
-    c.draw_text_right(&stat3, w - 22.0, 21.0, 9.4, true, true, pal.accent);
+    c.draw_mono(&stat1, 22.0, 21.0, 9.2, true, pal.text_primary);
+    c.draw_text_center(&stat2, w * 0.57, 21.0, 9.0, false, false, pal.text_secondary);
+    c.draw_text_right(&stat3, w - 22.0, 21.0, 9.2, true, true, pal.accent);
 
     Some(RenderedFlyout {
         image: c.finish()?,

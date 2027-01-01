@@ -647,6 +647,8 @@ define_class!(
             let self_ptr = self as *const Self as usize;
             let pt = event_local_point(self as *const Self as *const AnyObject, event);
             let screen_pt = mouse_screen_location();
+            let click_count: isize = unsafe { msg_send![event, clickCount] };
+            let mut dbl_collapse_id: Option<u64> = None;
             STATE.with(|cell| {
                 let mut guard = cell.borrow_mut();
                 if let Some(st) = guard.as_mut() {
@@ -656,6 +658,13 @@ define_class!(
                         .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)
                     {
                         let frame: CGRect = unsafe { msg_send![&*det.panel, frame] };
+                        if click_count == 2 && (det.ui.collapsed || pt.y >= frame.size.height - 20.0) {
+                            dbl_collapse_id = Some(det.id);
+                            det.drag_start_screen = None;
+                            det.pending_action = None;
+                            det.did_drag = false;
+                            return;
+                        }
                         det.drag_start_screen = Some(screen_pt);
                         det.win_start_origin = frame.origin;
                         det.did_drag = false;
@@ -668,33 +677,51 @@ define_class!(
                     }
                 }
             });
+            if let Some(id) = dbl_collapse_id {
+                handle_ui_action_for(UiAction::ToggleCollapseDetached, Some(id));
+            }
         }
 
         #[unsafe(method(mouseDragged:))]
-        fn mouse_dragged(&self, _event: *mut AnyObject) {
+        fn mouse_dragged(&self, event: *mut AnyObject) {
             let self_ptr = self as *const Self as usize;
             let screen_pt = mouse_screen_location();
+            // Holding Option (1 << 19) temporarily bypasses magnetic snapping for free placement.
+            let mod_flags: usize = unsafe { msg_send![event, modifierFlags] };
+            let bypass_snap = (mod_flags & (1 << 19)) != 0;
             let moved = STATE.with(|cell| {
                 let mut guard = cell.borrow_mut();
                 let st = guard.as_mut()?;
-                let det = st
+                let cur_idx = st
                     .detached
-                    .iter_mut()
-                    .find(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)?;
-                let start = det.drag_start_screen?;
+                    .iter()
+                    .position(|d| (&*d.canvas_view as *const OStatDetachedView as usize) == self_ptr)?;
+                let start = st.detached[cur_idx].drag_start_screen?;
                 let dx = screen_pt.x - start.x;
                 let dy = screen_pt.y - start.y;
-                if !det.did_drag && (dx * dx + dy * dy).sqrt() < 4.0 {
+                if !st.detached[cur_idx].did_drag && (dx * dx + dy * dy).sqrt() < 4.0 {
                     return None;
                 }
-                det.did_drag = true;
-                det.pending_action = None;
-                let origin = CGPoint {
-                    x: det.win_start_origin.x + dx,
-                    y: det.win_start_origin.y + dy,
+                st.detached[cur_idx].did_drag = true;
+                st.detached[cur_idx].pending_action = None;
+
+                let cur_frame: CGRect = unsafe { msg_send![&*st.detached[cur_idx].panel, frame] };
+                let mut origin = CGPoint {
+                    x: st.detached[cur_idx].win_start_origin.x + dx,
+                    y: st.detached[cur_idx].win_start_origin.y + dy,
                 };
+                if !bypass_snap {
+                    let other_frames: Vec<CGRect> = st
+                        .detached
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i != cur_idx)
+                        .map(|(_, d)| unsafe { msg_send![&*d.panel, frame] })
+                        .collect();
+                    origin = compute_snapped_origin(origin, cur_frame.size, &other_frames);
+                }
                 unsafe {
-                    let _: () = msg_send![&*det.panel, setFrameOrigin: origin];
+                    let _: () = msg_send![&*st.detached[cur_idx].panel, setFrameOrigin: origin];
                 }
                 Some(())
             });
@@ -1376,18 +1403,147 @@ fn frame_differs(a: CGRect, b: CGRect) -> bool {
         || (a.size.height - b.size.height).abs() > 0.5
 }
 
+fn os_accessibility_reduce_transparency() -> bool {
+    unsafe {
+        let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        if ws.is_null() {
+            return false;
+        }
+        let reduce: Bool = msg_send![ws, accessibilityDisplayShouldReduceTransparency];
+        reduce.as_bool()
+    }
+}
+
+/// Magnetic Snap & Stack helper for ALL detached floating windows.
+/// Snaps edges against the active screen `visibleFrame` and every other detached window.
+fn compute_snapped_origin(
+    proposed: CGPoint,
+    size: crate::cg::CGSize,
+    others: &[CGRect],
+) -> CGPoint {
+    const SNAP_DIST: f64 = 14.0;
+    const STACK_GAP: f64 = 6.0;
+    const SCREEN_MARGIN: f64 = 8.0;
+
+    let mut x = proposed.x;
+    let mut y = proposed.y;
+    let mut best_dx = SNAP_DIST + 0.1;
+    let mut best_dy = SNAP_DIST + 0.1;
+
+    let mut try_snap_x = |target_x: f64| {
+        let d = (target_x - proposed.x).abs();
+        if d < best_dx {
+            best_dx = d;
+            x = target_x;
+        }
+    };
+    let mut try_snap_y = |target_y: f64| {
+        let d = (target_y - proposed.y).abs();
+        if d < best_dy {
+            best_dy = d;
+            y = target_y;
+        }
+    };
+
+    // 1. Screen visibleFrame edges
+    let vis: CGRect = unsafe {
+        let screen: *mut AnyObject = msg_send![class!(NSScreen), mainScreen];
+        if !screen.is_null() {
+            msg_send![screen, visibleFrame]
+        } else {
+            CGRect::new(0.0, 0.0, 1440.0, 900.0)
+        }
+    };
+    try_snap_x(vis.origin.x + SCREEN_MARGIN);
+    try_snap_x(vis.origin.x + vis.size.width - size.width - SCREEN_MARGIN);
+    try_snap_y(vis.origin.y + SCREEN_MARGIN);
+    try_snap_y(vis.origin.y + vis.size.height - size.height - SCREEN_MARGIN);
+
+    // 2. Other detached windows (align edges, vertical stack, horizontal dock)
+    for o in others {
+        // Align left/right edges
+        try_snap_x(o.origin.x);
+        try_snap_x(o.origin.x + o.size.width - size.width);
+        // Side-by-side docking
+        try_snap_x(o.origin.x + o.size.width + STACK_GAP);
+        try_snap_x(o.origin.x - size.width - STACK_GAP);
+
+        // Vertical stacking (directly below / directly above)
+        try_snap_y(o.origin.y - size.height - STACK_GAP);
+        try_snap_y(o.origin.y + o.size.height + STACK_GAP);
+        // Align top/bottom edges
+        try_snap_y(o.origin.y);
+        try_snap_y(o.origin.y + o.size.height - size.height);
+    }
+
+    CGPoint { x, y }
+}
+
+/// Reflows any detached windows stacked directly beneath `anchor_old_frame`
+/// so collapsing, expanding, or switching tabs keeps vertical stacks flush.
+fn reflow_detached_stack(
+    detached: &[DetachedHost],
+    anchor_id: u64,
+    old_frame: CGRect,
+    new_frame: CGRect,
+) {
+    const STACK_GAP: f64 = 6.0;
+    let dy = new_frame.origin.y - old_frame.origin.y;
+    if dy.abs() < 0.5 {
+        return;
+    }
+
+    let mut queue = vec![(anchor_id, old_frame, dy)];
+    let mut moved_ids = vec![anchor_id];
+    while let Some((_pid, prev_f, delta_y)) = queue.pop() {
+        for d in detached {
+            if moved_ids.contains(&d.id) {
+                continue;
+            }
+            let df: CGRect = unsafe { msg_send![&*d.panel, frame] };
+            let x_aligned = (df.origin.x - prev_f.origin.x).abs() <= 20.0;
+            let d_top = df.origin.y + df.size.height;
+            let directly_below = (prev_f.origin.y - d_top - STACK_GAP).abs() <= 16.0;
+            if x_aligned && directly_below {
+                let shifted_origin = CGPoint {
+                    x: df.origin.x,
+                    y: df.origin.y + delta_y,
+                };
+                unsafe {
+                    let _: () = msg_send![&*d.panel, setFrameOrigin: shifted_origin];
+                }
+                moved_ids.push(d.id);
+                queue.push((d.id, df, delta_y));
+            }
+        }
+    }
+}
+
 fn update_backdrop_appearance(
     effect_view: &AnyObject,
     is_glass: bool,
     theme: ThemeId,
     window: &AnyObject,
 ) {
+    let reduce = os_accessibility_reduce_transparency();
+    crate::theme::set_reduce_transparency(reduce);
     update_window_appearance(window, theme);
     unsafe {
-        if is_glass {
+        if is_glass && !reduce {
             let tint = glass_tint_nscolor(theme);
             let _: () = msg_send![effect_view, setTintColor: &*tint];
             // NSGlassEffectViewStyleRegular = 0
+            let _: () = msg_send![effect_view, setStyle: 0isize];
+        } else if is_glass && reduce {
+            let pal = theme.palette();
+            let solid: *mut AnyObject = msg_send![
+                class!(NSColor),
+                colorWithRed: pal.window_tint.0,
+                green: pal.window_tint.1,
+                blue: pal.window_tint.2,
+                alpha: 1.0f64
+            ];
+            let _: () = msg_send![effect_view, setTintColor: solid];
             let _: () = msg_send![effect_view, setStyle: 0isize];
         } else {
             // NSVisualEffectMaterial: HUDWindow = 13 (dark), Popover = 6 (light)
@@ -1742,14 +1898,17 @@ fn redraw_detached(det_id: u64) {
         det.hits = rendered.hits;
         det.flyouts = rendered.flyouts;
         det.current_image = ns_image_from_cg(&rendered.image);
-        if det.last_backdrop_theme != Some(st.config.theme) {
+        let reduce_now = os_accessibility_reduce_transparency();
+        let prev_reduce = crate::theme::reduce_transparency();
+        if det.last_backdrop_theme != Some(st.config.theme) || reduce_now != prev_reduce {
             update_backdrop_appearance(&det.effect_view, det.is_glass, st.config.theme, &det.panel);
             det.last_backdrop_theme = Some(st.config.theme);
         }
 
+        let mut reflow_pair: Option<(CGRect, CGRect)> = None;
         unsafe {
             let cur: CGRect = msg_send![&*det.panel, frame];
-            // Anchor top edge when panel height adapts dynamically
+            // Anchor top edge when panel height adapts dynamically (collapse/expand/tab switch)
             let top = cur.origin.y + cur.size.height;
             let new_frame = CGRect::new(cur.origin.x, top - rendered.height, rendered.width, rendered.height);
             if frame_differs(cur, new_frame) {
@@ -1757,8 +1916,12 @@ fn redraw_detached(det_id: u64) {
                 let _: () = msg_send![&*det.panel, setFrame: new_frame, display: Bool::YES];
                 let _: () = msg_send![&*det.effect_view, setFrame: local];
                 let _: () = msg_send![&*det.canvas_view, setFrame: local];
+                reflow_pair = Some((cur, new_frame));
             }
             let _: () = msg_send![&*det.canvas_view, setNeedsDisplay: Bool::YES];
+        }
+        if let Some((old_f, new_f)) = reflow_pair {
+            reflow_detached_stack(&st.detached, det_id, old_f, new_f);
         }
     }));
 }
@@ -2285,6 +2448,19 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             close_flyout();
             let _ = detach_current_popover((-16.0, -16.0), true);
             return;
+        }
+        UiAction::ToggleCollapseDetached => {
+            if let Some(id) = detached_id {
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.collapsed = !d.ui.collapsed;
+                        }
+                    }
+                });
+                close_flyout();
+                need_detached = Some(id);
+            }
         }
         UiAction::CloseDetachedPanel => {
             if let Some(id) = detached_id {

@@ -24,7 +24,12 @@ rm -f "$APP_DIR/Contents/MacOS/OStatMenus"
 cp "$BIN_SRC" "$APP_DIR/Contents/MacOS/OStatMenus"
 chmod +x "$APP_DIR/Contents/MacOS/OStatMenus"
 
-cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
+VERSION="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
+VERSION="${VERSION:-0.3.3}"
+BUILD_NUM="$(grep -m1 'CFBundleVersion' -A1 "$ROOT/apple-app/Info.plist" | sed -n 's/.*<string>\([0-9]*\)<\/string>.*/\1/p' || true)"
+BUILD_NUM="${BUILD_NUM:-8}"
+
+cat > "$APP_DIR/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -42,9 +47,9 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
     <key>CFBundleIdentifier</key>
     <string>org.ostatmenus.app</string>
     <key>CFBundleVersion</key>
-    <string>5</string>
+    <string>${BUILD_NUM}</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.3.2</string>
+    <string>${VERSION}</string>
     <key>CFBundleExecutable</key>
     <string>OStatMenus</string>
     <key>CFBundleIconFile</key>

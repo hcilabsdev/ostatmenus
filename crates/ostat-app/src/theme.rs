@@ -1,6 +1,19 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static REDUCE_TRANSPARENCY: AtomicBool = AtomicBool::new(false);
+
+/// Updates whether the OS has requested reduced transparency (Accessibility -> Reduce Transparency).
+pub fn set_reduce_transparency(reduce: bool) {
+    REDUCE_TRANSPARENCY.store(reduce, Ordering::Relaxed);
+}
+
+/// Returns `true` when the OS requests opaque high-contrast surfaces instead of translucent Liquid Glass.
+pub fn reduce_transparency() -> bool {
+    REDUCE_TRANSPARENCY.load(Ordering::Relaxed)
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Rgba(pub f64, pub f64, pub f64, pub f64);
@@ -50,6 +63,36 @@ impl ThemeId {
     }
 
     pub fn palette(self) -> ThemePalette {
+        let mut pal = self.raw_palette();
+        // On macOS, when OS transparency is allowed (Accessibility -> Reduce Transparency is OFF),
+        // let the native NSGlassEffectView / NSVisualEffectView visibly refract & glow through every window.
+        // When Reduce Transparency is ON (or on headless opaque surfaces), keep solid high-contrast surfaces.
+        #[cfg(target_os = "macos")]
+        if !reduce_transparency() {
+            if pal.is_light {
+                pal.window_tint = pal.window_tint.with_alpha(0.46);
+                pal.card_bg = pal.card_bg.with_alpha(0.56);
+                pal.card_hover = pal.card_hover.with_alpha(0.72);
+                pal.well_bg = pal.well_bg.with_alpha(0.44);
+                pal.pill_bg = pal.pill_bg.with_alpha(0.48);
+                pal.pill_active = pal.pill_active.with_alpha(0.82);
+                pal.border = Rgba(0.0, 0.0, 0.0, 0.11);
+                pal.specular = Rgba(1.0, 1.0, 1.0, 0.65);
+            } else {
+                pal.window_tint = pal.window_tint.with_alpha(0.38);
+                pal.card_bg = pal.card_bg.with_alpha(0.44);
+                pal.card_hover = pal.card_hover.with_alpha(0.60);
+                pal.well_bg = pal.well_bg.with_alpha(0.36);
+                pal.pill_bg = pal.pill_bg.with_alpha(0.42);
+                pal.pill_active = pal.pill_active.with_alpha(0.74);
+                pal.border = Rgba(1.0, 1.0, 1.0, 0.14);
+                pal.specular = Rgba(1.0, 1.0, 1.0, 0.24);
+            }
+        }
+        pal
+    }
+
+    fn raw_palette(self) -> ThemePalette {
         match self {
             ThemeId::LiquidGlassDark => ThemePalette {
                 is_light: false,

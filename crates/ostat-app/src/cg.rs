@@ -511,19 +511,24 @@ impl Canvas {
         _specular: Rgba,
         is_light: bool,
     ) {
-        // Calm tonal window shell over native macOS vibrancy (zero harsh glare)
+        // Calm Liquid Glass window shell over native macOS vibrancy (refraction when translucent)
         let top_sheen = if is_light {
-            Rgba(1.0, 1.0, 1.0, (tint.3 + 0.04).min(0.96))
+            Rgba(1.0, 1.0, 1.0, (tint.3 + 0.10).min(0.96))
         } else {
             Rgba(
-                (tint.0 + 0.015).min(1.0),
-                (tint.1 + 0.018).min(1.0),
-                (tint.2 + 0.025).min(1.0),
-                tint.3,
+                (tint.0 + 0.045).min(1.0),
+                (tint.1 + 0.050).min(1.0),
+                (tint.2 + 0.070).min(1.0),
+                (tint.3 + 0.06).min(0.96),
             )
         };
         self.fill_rounded_gradient_v(0.0, 0.0, w, h, r, top_sheen, tint);
-        self.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, r, 0.75, border);
+        // Outer refractive rim
+        self.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, r, 0.9, border);
+        // Subtle top inner specular highlight arc
+        if _specular.3 > 0.01 {
+            self.line(r * 0.9, h - 1.1, w - r * 0.9, h - 1.1, 0.8, _specular);
+        }
     }
 
     /// Draws a calm borderless tonal card with gentle elevation and zero wireframe clutter.

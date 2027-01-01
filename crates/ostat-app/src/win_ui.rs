@@ -2649,6 +2649,14 @@ impl WinAppState {
             UiAction::DetachCurrentPanel => {
                 self.detach_current_popover();
             }
+            UiAction::ToggleCollapseDetached => {
+                if let Some(k) = detached_key {
+                    if let Some(dw) = self.detached.get_mut(&k) {
+                        dw.ui.collapsed = !dw.ui.collapsed;
+                    }
+                    self.render_detached_window(k, false);
+                }
+            }
             UiAction::CloseDetachedPanel => {
                 if let Some(k) = detached_key {
                     if let Some(dw) = self.detached.remove(&k) {
