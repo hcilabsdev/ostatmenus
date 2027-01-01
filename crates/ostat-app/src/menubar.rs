@@ -2320,15 +2320,18 @@ fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
         let focus_ptrs: Option<(usize, usize)> = STATE.with(|cell| {
             let guard = cell.borrow();
             let st = guard.as_ref()?;
-            let panel_ptr = &*st.popover.panel as *const AnyObject as usize;
-            let view_ptr = &*st.popover.canvas_view as *const OStatPopoverView as usize;
-            Some((panel_ptr, view_ptr))
+            Some((
+                &*st.popover.panel as *const AnyObject as usize,
+                &*st.popover.canvas_view as *const OStatPopoverView as usize,
+            ))
         });
         if let Some((panel_ptr, view_ptr)) = focus_ptrs {
             unsafe {
                 let panel = panel_ptr as *const AnyObject;
                 let view = view_ptr as *const AnyObject;
-                focus_panel_for_typing(&*panel, view);
+                // Order popover front immediately without blocking on full app activation
+                let _: () = msg_send![panel, makeKeyAndOrderFront: ptr::null::<AnyObject>()];
+                let _: Bool = msg_send![panel, makeFirstResponder: view];
             }
         }
     }
@@ -5074,6 +5077,22 @@ fn schedule_progress_timer(ctrl: &OStatController) -> Retained<AnyObject> {
 }
 
 pub fn run_menubar_app() {
+    std::panic::set_hook(Box::new(|info| {
+        let bt = std::backtrace::Backtrace::force_capture();
+        let home = std::env::var_os("HOME").unwrap_or_default();
+        let log_path = std::path::PathBuf::from(home).join(".config/ostatmenus/crash.log");
+        let msg = format!(
+            "[{}] PANIC: {}\n{}\n\n",
+            chrono::Utc::now().to_rfc3339(),
+            info,
+            bt
+        );
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, msg.as_bytes()));
+    }));
     unsafe {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         // NSApplicationActivationPolicyAccessory = 1 (Menu bar app without Dock icon)
