@@ -433,8 +433,8 @@ pub fn grade_connection_tree(devices: &mut [DeviceNode]) -> (u8, String, String,
             }
         }
 
-        // 3. Shared root controller contention (multiple high-BW peers)
-        if d.high_bandwidth && !d.is_hub && d.bandwidth_share_count >= 2 {
+        // 3. Shared root controller contention (multiple high-BW physical peers)
+        if d.bus != DeviceBus::Share && d.high_bandwidth && !d.is_hub && d.bandwidth_share_count >= 2 {
             let peers = d.bandwidth_share_count - 1;
             let (sev, pen) = if peers >= 3 {
                 (FindingSeverity::Warn, 20)

@@ -2683,8 +2683,17 @@ fn render_disks_panel(
     }
 
     let breakdown = ostat_core::storage_map::sample_storage_breakdown_nonblocking();
-    let vols: Vec<_> = snap.disks.volumes.iter().take(4).collect();
-    let vols_h = 12.0 + vols.len().max(1) as f64 * 40.0;
+    let is_net_fs = |fs: &str| {
+        let f = fs.to_ascii_lowercase();
+        matches!(f.as_str(), "smbfs" | "nfs" | "nfs4" | "afpfs" | "webdav" | "davfs" | "cifs" | "smb3" | "sshfs")
+            || f.contains("smb")
+            || f.contains("nfs")
+    };
+    let local_vols: Vec<_> = snap.disks.volumes.iter().filter(|v| !is_net_fs(&v.fs_type)).take(6).collect();
+    let net_vols: Vec<_> = snap.disks.volumes.iter().filter(|v| is_net_fs(&v.fs_type)).take(6).collect();
+    let vols: Vec<_> = local_vols.iter().chain(net_vols.iter()).copied().collect();
+    let has_net_hdr = !local_vols.is_empty() && !net_vols.is_empty();
+    let vols_h = 12.0 + vols.len().max(1) as f64 * 36.0 + if has_net_hdr { 18.0 } else { 0.0 };
     let cat_rows = ((breakdown.categories.len().min(6) + 1) / 2).max(1);
     let breakdown_h = 44.0 + cat_rows as f64 * 16.0 + 6.0;
     let wave_h = 136.0;
@@ -2726,12 +2735,18 @@ fn render_disks_panel(
     draw_disk_tab_strip(&c, &mut hits, ui, pal, w, y);
     y -= tab_bar_h + 6.0;
 
-    // 1. Volumes Card with Circular % Ring Badges (Screenshot 4!)
+    // 1. Volumes Card with Circular % Ring Badges (Local Drives first, then Network Drives!)
     c.draw_glass_card(10.0, y - vols_h, w - 20.0, vols_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    let mut cur_ry = y - 24.0;
     for (i, v) in vols.iter().enumerate() {
-        let ry = y - 26.0 - i as f64 * 40.0;
+        if has_net_hdr && i == local_vols.len() {
+            c.draw_text("NETWORK DRIVES", 22.0, cur_ry + 4.0, 8.6, true, pal.text_muted);
+            cur_ry -= 18.0;
+        }
+        let ry = cur_ry;
+        cur_ry -= 36.0;
         let right_lim = if v.is_removable { w - 72.0 } else { w - 20.0 };
-        let row_rect = CGRect::new(16.0, ry - 16.0, right_lim - 16.0, 34.0);
+        let row_rect = CGRect::new(16.0, ry - 15.0, right_lim - 16.0, 32.0);
         if hovered(ui, row_rect) {
             c.fill_rounded_rect(row_rect.origin.x, row_rect.origin.y, row_rect.size.width, row_rect.size.height, 6.0, pal.card_hover);
         }
