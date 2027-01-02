@@ -780,6 +780,44 @@ struct RemotePeerStatePayload: Decodable {
     let error: String?
 }
 
+struct PeerServerStartResponse: Decodable {
+    let ok: Bool
+    let port: UInt16?
+    let device_id: String?
+    let fingerprint: String?
+    let host_hint: String?
+    let name: String?
+    let os: String?
+    let arch: String?
+    let error: String?
+}
+
+struct PeerPairingTicket: Decodable {
+    let pin: String
+    let expires_in_secs: UInt64
+    let qr_uri: String
+    let host_hint: String
+    let port: UInt16
+    let device_id: String
+    let fingerprint: String
+}
+
+struct PeerPairingStartResponse: Decodable {
+    let ok: Bool
+    let ticket: PeerPairingTicket?
+    let error: String?
+}
+
+struct PeerServerStatusPayload: Decodable {
+    let running: Bool
+    let port: UInt16
+    let host_hint: String
+    let active_pin: String?
+    let pin_ttl_secs: UInt64
+    let paired_count: Int
+    let connected_count: Int
+}
+
 // MARK: - Themes & Navigation
 
 enum OStatTheme: String, CaseIterable, Identifiable {

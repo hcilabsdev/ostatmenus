@@ -1344,6 +1344,50 @@ struct PeerDevicesSheetView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { engine.isSharingLocalPeer },
+                        set: { engine.setLocalPeerSharing($0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Share This Device")
+                                .font(.headline)
+                            Text(engine.isSharingLocalPeer
+                                 ? "Advertising _ostatmenus._tcp · \(engine.localPeerHostHint):\(engine.localPeerPort) · \(engine.localPeerConnectedClients) live"
+                                 : "Allow your Mac, iPad, TV & other devices to view this device while open")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if engine.isSharingLocalPeer {
+                        if let pin = engine.localPeerPin {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Pairing PIN (valid \(engine.localPeerPinTtl)s)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Text(pin)
+                                        .font(.title2.bold().monospacedDigit())
+                                        .foregroundStyle(Color.green)
+                                }
+                                Spacer()
+                                Button("New PIN") {
+                                    engine.startLocalPeerPairing()
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        } else {
+                            Button {
+                                engine.startLocalPeerPairing()
+                            } label: {
+                                Label("Generate 6-Digit Pairing PIN", systemImage: "key.fill")
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Host Mode (Read-Only E2EE)")
+                }
+
                 Section("Active Device") {
                     Button {
                         engine.selectPeer(nil)

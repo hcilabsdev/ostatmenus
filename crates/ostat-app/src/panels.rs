@@ -190,6 +190,11 @@ pub enum UiAction {
     TogglePeerSharing,
     StartPeerPairing,
     RevokeAllPeers,
+    ScanMeshPeers,
+    PromptPairMeshPeer(String, u16),
+    ConnectMeshPeer(String),
+    DisconnectMeshPeer,
+    RevokeMeshPeer(String),
     ToggleRecordHistory,
     ToggleNotifications,
     TogglePauseMonitoring,
@@ -281,10 +286,15 @@ pub struct PanelUiState {
     pub proc_detail_tab: usize, // 0=Overview, 1=Files, 2=Network, 3=Tree & Env
     pub busy_proc_detail: bool,
     pub armed_signal: Option<(i32, bool)>,
-    pub devices_tab: usize, // 0=Tree, 1=Grades, 2=History
+    pub devices_tab: usize, // 0=Tree, 1=Grades, 2=History, 3=Peers
     pub devices_snapshot: Option<ostat_core::devices::DeviceSnapshot>,
     pub selected_device_id: Option<String>,
     pub busy_devices: bool,
+    pub mesh_paired_peers: Vec<ostat_core::peer_mesh::PairedPeer>,
+    pub mesh_discovered_peers: Vec<ostat_core::peer_mesh::DiscoveredPeer>,
+    pub mesh_active_peer_id: Option<String>,
+    pub mesh_remote_state: Option<ostat_core::peer_mesh::RemotePeerState>,
+    pub busy_mesh_scan: bool,
     pub selected_sensor_key: Option<String>,
     pub selected_sensor_label: Option<String>,
     pub selected_drive_mount: Option<String>,
@@ -379,6 +389,11 @@ impl Default for PanelUiState {
             devices_snapshot: None,
             selected_device_id: None,
             busy_devices: false,
+            mesh_paired_peers: Vec::new(),
+            mesh_discovered_peers: Vec::new(),
+            mesh_active_peer_id: None,
+            mesh_remote_state: None,
+            busy_mesh_scan: false,
             selected_sensor_key: None,
             selected_sensor_label: None,
             selected_drive_mount: None,
@@ -8298,10 +8313,13 @@ fn draw_scrollbar_thumb(
 }
 
 pub fn devices_max_scroll(ui: &PanelUiState) -> f64 {
+    let tab = ui.devices_tab.min(3);
+    if tab == 3 {
+        return 0.0;
+    }
     let Some(s) = ui.devices_snapshot.as_ref() else {
         return 0.0;
     };
-    let tab = ui.devices_tab.min(2);
     let row_h = if tab == 1 { 34.0 } else { 26.0 };
     let total_content_h = match tab {
         0 => 22.0 + s.devices.len().max(1) as f64 * row_h + 10.0,
@@ -8319,17 +8337,23 @@ pub fn devices_max_scroll(ui: &PanelUiState) -> f64 {
 }
 
 fn render_devices_panel(
-    _cfg: &AppConfig,
+    cfg: &AppConfig,
     ui: &PanelUiState,
     pal: &ThemePalette,
 ) -> Option<RenderedPanel> {
     let w = ui.panel_width_override.unwrap_or(PANEL_WIDTH).clamp(320.0, 680.0);
     let extra_chars = ((w - PANEL_WIDTH) / 5.4).max(0.0) as usize;
     let snap = ui.devices_snapshot.as_ref();
-    let tab = ui.devices_tab.min(2);
+    let tab = ui.devices_tab.min(3);
 
     let row_h = if tab == 1 { 34.0 } else { 26.0 };
     let total_content_h = match (snap, tab) {
+        (_, 3) => {
+            let live_h = if ui.mesh_active_peer_id.is_some() { 124.0 } else { 0.0 };
+            let paired_h = 24.0 + ui.mesh_paired_peers.len().max(1) as f64 * 28.0;
+            let disc_h = 26.0 + ui.mesh_discovered_peers.len().max(1) as f64 * 28.0;
+            (28.0 + live_h + paired_h + disc_h + 12.0).max(200.0)
+        }
         (None, _) => 64.0,
         (Some(s), 0) => 22.0 + s.devices.len().max(1) as f64 * row_h + 10.0,
         (Some(s), 1) => {
@@ -8406,9 +8430,9 @@ fn render_devices_panel(
     }
     y -= hero_h + 8.0;
 
-    // 2. Sub-tabs: Tree · Grades · History
-    let tab_w = (w - 28.0) / 3.0;
-    for (ti, tlabel) in ["Tree", "Grades", "History"].iter().enumerate() {
+    // 2. Sub-tabs: Tree · Grades · History · Peers
+    let tab_w = (w - 32.0) / 4.0;
+    for (ti, tlabel) in ["Tree", "Grades", "History", "Peers"].iter().enumerate() {
         let tx = 10.0 + ti as f64 * (tab_w + 4.0);
         draw_pill_button(
             &c,
@@ -8432,6 +8456,196 @@ fn render_devices_panel(
     let right_x = w - 22.0 - sb_pad;
 
     match (snap, tab) {
+        (_, 3) => {
+            // Mesh Peers (Bonjour + Tailscale / Manual IP · Live Encrypted Telemetry)
+            c.draw_text("MESH PEERS (_ostatmenus._tcp)", 22.0, inner_top, 9.0, true, pal.text_muted);
+            draw_pill_button(
+                &c,
+                &mut hits,
+                ui,
+                pal,
+                CGRect::new(right_x - 118.0, inner_top - 4.0, 56.0, 18.0),
+                if ui.busy_mesh_scan { "…" } else { "Scan" },
+                ui.busy_mesh_scan,
+                UiAction::ScanMeshPeers,
+            );
+            draw_pill_button(
+                &c,
+                &mut hits,
+                ui,
+                pal,
+                CGRect::new(right_x - 58.0, inner_top - 4.0, 58.0, 18.0),
+                "+ Pair",
+                true,
+                UiAction::PromptPairMeshPeer(String::new(), ostat_core::peer_mesh::DEFAULT_PEER_PORT),
+            );
+            let mut py = inner_top - 22.0;
+
+            if let Some(active_id) = &ui.mesh_active_peer_id {
+                let card_h = 112.0;
+                if py - card_h >= clip_bottom {
+                    c.fill_rounded_rect(18.0, py - card_h, w - 36.0 - sb_pad, card_h, 8.0, pal.well_bg);
+                    let rs = ui.mesh_remote_state.as_ref();
+                    let host_name = rs
+                        .and_then(|r| r.host.as_ref().map(|h| h.name.as_str()))
+                        .or_else(|| ui.mesh_paired_peers.iter().find(|p| &p.id == active_id).map(|p| p.name.as_str()))
+                        .unwrap_or("Remote Peer");
+                    let is_conn = rs.map(|r| r.connected).unwrap_or(false);
+                    let lat = rs.map(|r| r.latency_ms).unwrap_or(0);
+                    c.fill_circle(28.0, py - 14.0, 3.8, if is_conn { pal.good } else { pal.warn });
+                    c.draw_text_semibold(&trunc_label(host_name, 26), 37.0, py - 18.0, 10.6, pal.text_primary);
+                    let status_lbl = if is_conn { format!("LIVE · {lat}ms") } else { "Connecting…".to_string() };
+                    c.draw_text_right(&status_lbl, right_x - 52.0, py - 18.0, 8.2, true, true, if is_conn { pal.good } else { pal.warn });
+                    draw_pill_button(
+                        &c,
+                        &mut hits,
+                        ui,
+                        pal,
+                        CGRect::new(right_x - 46.0, py - 22.0, 40.0, 16.0),
+                        "Stop",
+                        false,
+                        UiAction::DisconnectMeshPeer,
+                    );
+
+                    if let Some(s) = rs.and_then(|r| r.snapshot.as_ref()) {
+                        let gpu_pct = s.gpu.devices.first().map(|g| g.device_utilization_pct).unwrap_or(0.0);
+                        let batt_lbl = if s.battery.present {
+                            format!("{:.0}%", s.battery.percentage)
+                        } else {
+                            "AC".to_string()
+                        };
+                        let temp_lbl = s
+                            .sensors
+                            .cpu_temp_c
+                            .map(|t| cfg.format_temp(t))
+                            .unwrap_or_else(|| "—".to_string());
+                        c.draw_mono(
+                            &format!("CPU {:4.1}%  ·  GPU {:4.1}%  ·  RAM {:4.1}%", s.cpu.total_pct, gpu_pct, s.memory.used_pct),
+                            26.0,
+                            py - 38.0,
+                            8.8,
+                            true,
+                            pal.text_primary,
+                        );
+                        c.draw_mono(
+                            &format!(
+                                "NET ▼ {}  ▲ {}  ·  BATT {}  ·  {}",
+                                format_rate(s.network.total_rx_bytes_per_sec),
+                                format_rate(s.network.total_tx_bytes_per_sec),
+                                batt_lbl,
+                                temp_lbl
+                            ),
+                            26.0,
+                            py - 54.0,
+                            8.2,
+                            false,
+                            pal.text_secondary,
+                        );
+                        c.draw_mono(
+                            &format!(
+                                "DISK R {}  W {}  ·  Health {}/100 ({})",
+                                format_rate(s.disks.activity.read_bytes_per_sec),
+                                format_rate(s.disks.activity.write_bytes_per_sec),
+                                s.insights.health_score,
+                                s.insights.grade
+                            ),
+                            26.0,
+                            py - 69.0,
+                            8.2,
+                            false,
+                            pal.text_secondary,
+                        );
+                        if let Some(hist_cpu) = rs.map(|r| r.history.cpu.iter().map(|(u, sy)| u + sy).collect::<Vec<f64>>()) {
+                            if hist_cpu.len() >= 2 {
+                                let sp_rect = CGRect::new(26.0, py - 104.0, w - 52.0 - sb_pad, 28.0);
+                                c.draw_smooth_area_chart(sp_rect, &hist_cpu, 100.0, pal.cpu_user, 0.28);
+                            }
+                        }
+                    } else if let Some(err) = rs.and_then(|r| r.error.as_deref()) {
+                        c.draw_text(&trunc_label(err, 52), 26.0, py - 44.0, 8.6, false, pal.warn);
+                    } else {
+                        c.draw_text("Establishing X25519 + ChaCha20-Poly1305 session…", 26.0, py - 44.0, 8.8, false, pal.text_secondary);
+                    }
+                    py -= card_h + 10.0;
+                }
+            }
+
+            c.draw_text(&format!("PAIRED NODES ({})", ui.mesh_paired_peers.len()), 22.0, py, 8.6, true, pal.text_muted);
+            py -= 14.0;
+            if ui.mesh_paired_peers.is_empty() {
+                c.draw_text("No paired nodes yet. Click Scan or + Pair to add an iPhone, iPad, TV or Mac.", 22.0, py - 6.0, 8.8, false, pal.text_secondary);
+                py -= 26.0;
+            } else {
+                for p in &ui.mesh_paired_peers {
+                    if py - 24.0 < clip_bottom {
+                        break;
+                    }
+                    let is_act = ui.mesh_active_peer_id.as_deref() == Some(p.id.as_str());
+                    let r = CGRect::new(18.0, py - 22.0, w - 36.0 - sb_pad, 24.0);
+                    c.fill_rounded_rect(r.origin.x, r.origin.y, r.size.width, r.size.height, 6.0, if is_act { pal.pill_active.with_alpha(0.32) } else { pal.well_bg });
+                    c.draw_text(&trunc_label(&p.name, 20), 26.0, py - 13.0, 9.4, true, pal.text_primary);
+                    c.draw_mono(&format!("{}:{}", p.last_host, p.last_port), 152.0, py - 13.0, 8.0, false, pal.text_muted);
+                    draw_pill_button(
+                        &c,
+                        &mut hits,
+                        ui,
+                        pal,
+                        CGRect::new(right_x - 74.0, py - 19.0, 46.0, 17.0),
+                        if is_act { "Live" } else { "View" },
+                        is_act,
+                        if is_act { UiAction::DisconnectMeshPeer } else { UiAction::ConnectMeshPeer(p.id.clone()) },
+                    );
+                    draw_pill_button(
+                        &c,
+                        &mut hits,
+                        ui,
+                        pal,
+                        CGRect::new(right_x - 24.0, py - 19.0, 20.0, 17.0),
+                        "×",
+                        false,
+                        UiAction::RevokeMeshPeer(p.id.clone()),
+                    );
+                    py -= 28.0;
+                }
+            }
+
+            py -= 4.0;
+            if py - 24.0 >= clip_bottom {
+                c.draw_text(&format!("DISCOVERED VIA BONJOUR ({})", ui.mesh_discovered_peers.len()), 22.0, py, 8.6, true, pal.text_muted);
+                py -= 14.0;
+                if ui.mesh_discovered_peers.is_empty() {
+                    c.draw_text(
+                        if ui.busy_mesh_scan { "Scanning _ostatmenus._tcp on local network…" } else { "Click Scan to discover nearby OpenStatMenus devices." },
+                        22.0,
+                        py - 6.0,
+                        8.8,
+                        false,
+                        pal.text_secondary,
+                    );
+                } else {
+                    for d in &ui.mesh_discovered_peers {
+                        if py - 24.0 < clip_bottom {
+                            break;
+                        }
+                        let r = CGRect::new(18.0, py - 22.0, w - 36.0 - sb_pad, 24.0);
+                        c.fill_rounded_rect(r.origin.x, r.origin.y, r.size.width, r.size.height, 6.0, pal.well_bg);
+                        c.draw_text(&trunc_label(&d.name, 20), 26.0, py - 13.0, 9.4, false, pal.text_primary);
+                        c.draw_mono(&format!("{}:{}", d.host, d.port), 152.0, py - 13.0, 8.0, false, pal.text_muted);
+                        draw_pill_button(
+                            &c,
+                            &mut hits,
+                            ui,
+                            pal,
+                            CGRect::new(right_x - 52.0, py - 19.0, 48.0, 17.0),
+                            "Pair",
+                            true,
+                            UiAction::PromptPairMeshPeer(d.host.clone(), d.port),
+                        );
+                        py -= 28.0;
+                    }
+                }
+            }
+        }
         (None, _) => {
             c.draw_text("Enumerating Thunderbolt, USB, NVMe, PCIe, Display, Audio & BT…", 22.0, inner_top - 18.0, 9.5, false, pal.text_secondary);
             c.draw_text("Click Refresh to trigger an immediate scan.", 22.0, inner_top - 38.0, 9.2, false, pal.text_muted);
@@ -8957,6 +9171,7 @@ pub fn build_quick_search_results(
         ("TOOL", "Auto-Update", "Toggle background SHA256 update checks", UiAction::ToggleAutoUpdate),
         ("TOOL", "Peer Sharing (Bonjour)", "Share read-only telemetry with paired devices on LAN/Tailscale", UiAction::TogglePeerSharing),
         ("TOOL", "Pair Remote Device", "Generate 6-digit PIN to pair iPhone, iPad, TV or Mac", UiAction::StartPeerPairing),
+        ("TOOL", "Mesh Peers (View Remote Nodes)", "Discover via Bonjour and view live stats from paired iPhone/iPad/Macs", UiAction::QuickSearchJumpPanel(PanelKind::Devices, Some(3))),
         ("TOOL", "Install Update", "Download, verify SHA256 & update now", UiAction::InstallUpdate),
         ("TOOL", "Record SQLite History", "Toggle 30-day history database", UiAction::ToggleRecordHistory),
         ("TOOL", "Pause Live Monitoring", "Suspend background telemetry polling", UiAction::TogglePauseMonitoring),

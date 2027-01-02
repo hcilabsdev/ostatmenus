@@ -39,6 +39,11 @@ fn build_sample_json() -> String {
         return "{}".to_string();
     };
     let snap = eng.collector.sample();
+    if let Ok(g) = PEER_SERVER.lock() {
+        if let Some(srv) = g.as_ref() {
+            srv.update_telemetry(&snap, &eng.collector.history);
+        }
+    }
     #[cfg(not(target_os = "android"))]
     if let Some(db) = eng.history_db.as_mut() {
         let _ = db.record_snapshot(&snap, 2);
@@ -339,6 +344,7 @@ pub extern "C" fn ostat_mobile_i18n_json(lang_code_utf8: *const c_char) -> *mut 
 
 static PEER_STORAGE_DIR: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 static PEER_SESSION: Mutex<Option<ostat_core::peer_mesh::RemotePeerSession>> = Mutex::new(None);
+static PEER_SERVER: Mutex<Option<ostat_core::peer_mesh::PeerServer>> = Mutex::new(None);
 
 fn peer_dir() -> std::path::PathBuf {
     PEER_STORAGE_DIR
@@ -457,6 +463,110 @@ pub extern "C" fn ostat_mobile_peer_latest_json() -> *mut c_char {
         .and_then(|g| g.as_ref().map(|s| s.latest_state()))
         .unwrap_or_default();
     let s = serde_json::to_string(&state).unwrap_or_else(|_| "{}".to_string());
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_peer_server_start_json(
+    device_name_utf8: *const c_char,
+    port: u16,
+) -> *mut c_char {
+    let name_raw = cstr_opt(device_name_utf8);
+    let name_opt = if name_raw.trim().is_empty() {
+        None
+    } else {
+        Some(name_raw.trim())
+    };
+    let preferred_port = if port == 0 {
+        ostat_core::peer_mesh::DEFAULT_PEER_PORT
+    } else {
+        port
+    };
+    // On iOS/Apple Mobile, native Swift NetService handles Bonjour advertising cleanly.
+    let s = match ostat_core::peer_mesh::PeerServer::start(
+        peer_dir(),
+        name_opt,
+        preferred_port,
+        false,
+    ) {
+        Ok(srv) => {
+            let ident = srv.identity().clone();
+            let bound = srv.bound_port();
+            let host_hint = ostat_core::peer_mesh::local_lan_ipv4_hint();
+            if let Ok(mut g) = PEER_SERVER.lock() {
+                *g = Some(srv);
+            }
+            serde_json::json!({
+                "ok": true,
+                "port": bound,
+                "device_id": ident.id,
+                "fingerprint": ident.fingerprint,
+                "host_hint": host_hint,
+                "name": ident.name,
+                "os": ident.os,
+                "arch": ident.arch
+            })
+            .to_string()
+        }
+        Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+    };
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_peer_server_stop() {
+    if let Ok(mut g) = PEER_SERVER.lock() {
+        *g = None;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_peer_server_start_pairing_json() -> *mut c_char {
+    let s = if let Ok(g) = PEER_SERVER.lock() {
+        if let Some(srv) = g.as_ref() {
+            match srv.start_pairing() {
+                Ok(ticket) => serde_json::json!({ "ok": true, "ticket": ticket }).to_string(),
+                Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+            }
+        } else {
+            serde_json::json!({ "ok": false, "error": "Peer sharing is not enabled" }).to_string()
+        }
+    } else {
+        serde_json::json!({ "ok": false, "error": "Lock error" }).to_string()
+    };
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_peer_server_status_json() -> *mut c_char {
+    let s = if let Ok(g) = PEER_SERVER.lock() {
+        if let Some(srv) = g.as_ref() {
+            let active = srv.active_pairing();
+            serde_json::json!({
+                "running": true,
+                "port": srv.bound_port(),
+                "host_hint": ostat_core::peer_mesh::local_lan_ipv4_hint(),
+                "active_pin": active.as_ref().map(|t| t.pin.clone()),
+                "pin_ttl_secs": active.as_ref().map(|t| t.expires_in_secs).unwrap_or(0),
+                "paired_count": srv.paired_peers().len(),
+                "connected_count": srv.connected_clients()
+            })
+            .to_string()
+        } else {
+            serde_json::json!({
+                "running": false,
+                "port": ostat_core::peer_mesh::DEFAULT_PEER_PORT,
+                "host_hint": "",
+                "active_pin": null,
+                "pin_ttl_secs": 0,
+                "paired_count": ostat_core::peer_mesh::PeerTrustStore::load(&peer_dir()).peers.len(),
+                "connected_count": 0
+            })
+            .to_string()
+        }
+    } else {
+        "{}".to_string()
+    };
     CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
 }
 

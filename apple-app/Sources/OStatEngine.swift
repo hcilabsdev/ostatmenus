@@ -133,9 +133,16 @@ final class OStatEngine: ObservableObject {
     @Published var peerError: String? = nil
     @Published var isPairingPeer: Bool = false
     @Published var isBrowsingPeers: Bool = false
+    @Published var isSharingLocalPeer: Bool = false
+    @Published var localPeerPin: String? = nil
+    @Published var localPeerPinTtl: UInt64 = 0
+    @Published var localPeerHostHint: String = ""
+    @Published var localPeerPort: UInt16 = 47821
+    @Published var localPeerConnectedClients: Int = 0
     private var localDeviceName: String = "Apple Device"
     #if !os(watchOS)
     private var peerBrowser: PeerBonjourBrowser? = nil
+    private var localBonjourService: NetService? = nil
     #endif
 
     private var timer: Timer?
@@ -225,7 +232,16 @@ final class OStatEngine: ObservableObject {
     }
 
     func sampleNow() {
+        if isSharingLocalPeer {
+            refreshLocalPeerServerStatus()
+        }
         if activePeer != nil {
+            if isSharingLocalPeer {
+                // Keep feeding local telemetry to PeerServer even while viewing a remote node
+                if let tmp = ostat_mobile_sample_json() {
+                    ostat_mobile_free_string(tmp)
+                }
+            }
             pollActivePeerSnapshot()
             return
         }
@@ -368,12 +384,106 @@ final class OStatEngine: ObservableObject {
             ostat_mobile_peer_disconnect()
             peerConnected = false
         }
+        #if !os(watchOS)
+        if isSharingLocalPeer {
+            localBonjourService?.stop()
+            localBonjourService = nil
+        }
+        #endif
     }
 
     func resumePeerStreamIfNeeded() {
         if let peer = activePeer {
             selectPeer(peer)
         }
+        if isSharingLocalPeer {
+            setLocalPeerSharing(true)
+        }
+    }
+
+    func setLocalPeerSharing(_ enabled: Bool) {
+        if enabled {
+            localDeviceName.withCString { namePtr in
+                guard let raw = ostat_mobile_peer_server_start_json(namePtr, 47821) else { return }
+                defer { ostat_mobile_free_string(raw) }
+                guard let data = String(cString: raw).data(using: .utf8),
+                      let resp = try? JSONDecoder().decode(PeerServerStartResponse.self, from: data),
+                      resp.ok, let boundPort = resp.port else {
+                    self.isSharingLocalPeer = false
+                    return
+                }
+                self.isSharingLocalPeer = true
+                self.localPeerPort = boundPort
+                self.localPeerHostHint = resp.host_hint ?? ""
+                // Immediately seed a fresh local snapshot so first remote viewer gets instant data
+                if let tmp = ostat_mobile_sample_json() {
+                    ostat_mobile_free_string(tmp)
+                }
+                #if !os(watchOS)
+                self.localBonjourService?.stop()
+                let svc = NetService(
+                    domain: "local.",
+                    type: "_ostatmenus._tcp.",
+                    name: resp.name ?? self.localDeviceName,
+                    port: Int32(boundPort)
+                )
+                let txtDict: [String: Data] = [
+                    "v": Data("1".utf8),
+                    "id": Data((resp.device_id ?? "").utf8),
+                    "name": Data((resp.name ?? self.localDeviceName).utf8),
+                    "os": Data((resp.os ?? "ios").utf8),
+                    "arch": Data((resp.arch ?? "aarch64").utf8),
+                    "fp": Data((resp.fingerprint ?? "").utf8),
+                ]
+                svc.setTXTRecord(NetService.data(fromTXTRecord: txtDict))
+                svc.publish()
+                self.localBonjourService = svc
+                #endif
+                self.refreshLocalPeerServerStatus()
+            }
+        } else {
+            ostat_mobile_peer_server_stop()
+            #if !os(watchOS)
+            localBonjourService?.stop()
+            localBonjourService = nil
+            #endif
+            isSharingLocalPeer = false
+            localPeerPin = nil
+            localPeerPinTtl = 0
+            localPeerConnectedClients = 0
+        }
+    }
+
+    func startLocalPeerPairing() {
+        if !isSharingLocalPeer {
+            setLocalPeerSharing(true)
+        }
+        guard let raw = ostat_mobile_peer_server_start_pairing_json() else { return }
+        defer { ostat_mobile_free_string(raw) }
+        guard let data = String(cString: raw).data(using: .utf8),
+              let resp = try? JSONDecoder().decode(PeerPairingStartResponse.self, from: data),
+              resp.ok, let ticket = resp.ticket else {
+            return
+        }
+        localPeerPin = ticket.pin
+        localPeerPinTtl = ticket.expires_in_secs
+        localPeerHostHint = ticket.host_hint
+        localPeerPort = ticket.port
+    }
+
+    func refreshLocalPeerServerStatus() {
+        guard let raw = ostat_mobile_peer_server_status_json() else { return }
+        defer { ostat_mobile_free_string(raw) }
+        guard let data = String(cString: raw).data(using: .utf8),
+              let st = try? JSONDecoder().decode(PeerServerStatusPayload.self, from: data) else {
+            return
+        }
+        isSharingLocalPeer = st.running
+        localPeerPort = st.port
+        if !st.host_hint.isEmpty { localPeerHostHint = st.host_hint }
+        localPeerPin = st.active_pin
+        localPeerPinTtl = st.pin_ttl_secs
+        localPeerConnectedClients = st.connected_count
     }
 
     private func pollActivePeerSnapshot() {

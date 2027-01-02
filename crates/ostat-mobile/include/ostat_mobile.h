@@ -99,6 +99,21 @@ void ostat_mobile_peer_disconnect(void);
 /// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
 char *ostat_mobile_peer_latest_json(void);
 
+/// Start this mobile device as an encrypted read-only Peer Host. Returns JSON `{"ok":true,"port":...,"device_id":"...","fingerprint":"...","host_hint":"...","name":"...","os":"...","arch":"..."}`.
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_peer_server_start_json(const char *device_name_utf8, uint16_t port);
+
+/// Stop this mobile device's Peer Host server.
+void ostat_mobile_peer_server_stop(void);
+
+/// Generate a 120-second 6-digit pairing PIN + QR URI on this mobile Peer Host.
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_peer_server_start_pairing_json(void);
+
+/// Return current mobile Peer Host status (`{"running":bool,"port":...,"host_hint":"...","active_pin":...,"pin_ttl_secs":...,"paired_count":...,"connected_count":...}`).
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_peer_server_status_json(void);
+
 /// Free a string previously returned by `ostat_mobile_*`.
 void ostat_mobile_free_string(char *ptr);
 

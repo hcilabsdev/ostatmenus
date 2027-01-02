@@ -149,6 +149,8 @@ enum AsyncPayload {
     PublicIpGeo(ostat_core::net_analyzer::IpGeoInfo),
     ProcessDetail(i32, Option<ostat_core::process_detail::ProcessDetail>),
     Devices(ostat_core::devices::DeviceSnapshot),
+    MeshScan(Vec<ostat_core::peer_mesh::DiscoveredPeer>),
+    MeshPaired(Result<ostat_core::peer_mesh::PairedPeer, String>),
 }
 
 struct AsyncEnvelope {
@@ -175,6 +177,7 @@ struct AppState {
     flyout: FlyoutHost,
     settings: SettingsHost,
     peer_server: Option<ostat_core::peer_mesh::PeerServer>,
+    remote_peer_session: Option<(String, ostat_core::peer_mesh::RemotePeerSession)>,
     last_snapshot: Option<TelemetrySnapshot>,
     tick_count: u64,
 }
@@ -355,6 +358,22 @@ fn apply_async_payload(ui: &mut PanelUiState, payload: AsyncPayload) {
         AsyncPayload::Devices(snap) => {
             ui.busy_devices = false;
             ui.devices_snapshot = Some(snap);
+        }
+        AsyncPayload::MeshScan(peers) => {
+            ui.mesh_discovered_peers = peers;
+            ui.mesh_paired_peers = ostat_core::peer_mesh::PeerTrustStore::load(&AppConfig::config_dir()).peers;
+            ui.busy_mesh_scan = false;
+        }
+        AsyncPayload::MeshPaired(res) => {
+            ui.mesh_paired_peers = ostat_core::peer_mesh::PeerTrustStore::load(&AppConfig::config_dir()).peers;
+            match res {
+                Ok(p) => {
+                    ui.copied_toast = Some(format!("Paired with {}", p.name));
+                }
+                Err(msg) => {
+                    ui.copied_toast = Some(format!("Pair failed: {msg}"));
+                }
+            }
         }
     }
 }
@@ -3493,19 +3512,46 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             return;
         }
         UiAction::SelectDevicesTab(idx) => {
+            let mut should_scan_mesh = false;
             STATE.with(|cell| {
                 if let Some(st) = cell.borrow_mut().as_mut() {
+                    let paired = ostat_core::peer_mesh::PeerTrustStore::load(&AppConfig::config_dir()).peers;
+                    let active_id = st.remote_peer_session.as_ref().map(|(id, _)| id.clone());
+                    let rstate = st.remote_peer_session.as_ref().map(|(_, s)| s.latest_state());
                     if let Some(id) = detached_id {
                         if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
                             d.ui.devices_tab = idx;
                             d.ui.scroll_offset = 0.0;
+                            if idx == 3 {
+                                d.ui.mesh_paired_peers = paired;
+                                d.ui.mesh_active_peer_id = active_id;
+                                d.ui.mesh_remote_state = rstate;
+                                if d.ui.mesh_discovered_peers.is_empty() && !d.ui.busy_mesh_scan {
+                                    d.ui.busy_mesh_scan = true;
+                                    should_scan_mesh = true;
+                                }
+                            }
                         }
                     } else {
                         st.popover.ui.devices_tab = idx;
                         st.popover.ui.scroll_offset = 0.0;
+                        if idx == 3 {
+                            st.popover.ui.mesh_paired_peers = paired;
+                            st.popover.ui.mesh_active_peer_id = active_id;
+                            st.popover.ui.mesh_remote_state = rstate;
+                            if st.popover.ui.mesh_discovered_peers.is_empty() && !st.popover.ui.busy_mesh_scan {
+                                st.popover.ui.busy_mesh_scan = true;
+                                should_scan_mesh = true;
+                            }
+                        }
                     }
                 }
             });
+            if should_scan_mesh {
+                spawn_bg(detached_id, || {
+                    AsyncPayload::MeshScan(ostat_core::peer_mesh::discover_bonjour_peers_quick(900))
+                });
+            }
             if let Some(id) = detached_id {
                 need_detached = Some(id);
             } else {
@@ -5168,6 +5214,139 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
             });
             need_settings = true;
         }
+        UiAction::ScanMeshPeers => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let paired = ostat_core::peer_mesh::PeerTrustStore::load(&AppConfig::config_dir()).peers;
+                    if let Some(id) = detached_id {
+                        if let Some(d) = st.detached.iter_mut().find(|d| d.id == id) {
+                            d.ui.busy_mesh_scan = true;
+                            d.ui.mesh_paired_peers = paired;
+                        }
+                    } else {
+                        st.popover.ui.busy_mesh_scan = true;
+                        st.popover.ui.mesh_paired_peers = paired;
+                    }
+                }
+            });
+            spawn_bg(detached_id, || {
+                AsyncPayload::MeshScan(ostat_core::peer_mesh::discover_bonjour_peers_quick(1000))
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::PromptPairMeshPeer(host, port) => {
+            spawn_bg(detached_id, move || {
+                let target_host = if host.trim().is_empty() {
+                    let out = std::process::Command::new("/usr/bin/osascript")
+                        .args([
+                            "-e",
+                            "text returned of (display dialog \"Enter remote host IP or Tailscale IP (e.g. 192.168.1.50):\" default answer \"\" with title \"OpenStatMenus Pair Device\")",
+                        ])
+                        .output();
+                    match out {
+                        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+                        _ => return AsyncPayload::MeshPaired(Err("Cancelled".to_string())),
+                    }
+                } else {
+                    host
+                };
+                if target_host.is_empty() {
+                    return AsyncPayload::MeshPaired(Err("Cancelled".to_string()));
+                }
+                let prompt = format!(
+                    "text returned of (display dialog \"Enter the 6-digit Pairing PIN shown on {}:{}:\" default answer \"\" with title \"OpenStatMenus Pair Device\")",
+                    target_host.replace('"', "'"),
+                    port
+                );
+                let out = std::process::Command::new("/usr/bin/osascript")
+                    .args(["-e", &prompt])
+                    .output();
+                let pin = match out {
+                    Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+                    _ => return AsyncPayload::MeshPaired(Err("Cancelled".to_string())),
+                };
+                let res = ostat_core::peer_mesh::pair_with_host(
+                    &AppConfig::config_dir(),
+                    &target_host,
+                    port,
+                    &pin,
+                );
+                AsyncPayload::MeshPaired(res)
+            });
+        }
+        UiAction::ConnectMeshPeer(peer_id) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    let sess = ostat_core::peer_mesh::RemotePeerSession::connect(
+                        AppConfig::config_dir(),
+                        peer_id.clone(),
+                        None,
+                        None,
+                        1000,
+                    );
+                    let rstate = sess.latest_state();
+                    st.remote_peer_session = Some((peer_id.clone(), sess));
+                    st.popover.ui.mesh_active_peer_id = Some(peer_id.clone());
+                    st.popover.ui.mesh_remote_state = Some(rstate.clone());
+                    for d in &mut st.detached {
+                        d.ui.mesh_active_peer_id = Some(peer_id.clone());
+                        d.ui.mesh_remote_state = Some(rstate.clone());
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::DisconnectMeshPeer => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.remote_peer_session = None;
+                    st.popover.ui.mesh_active_peer_id = None;
+                    st.popover.ui.mesh_remote_state = None;
+                    for d in &mut st.detached {
+                        d.ui.mesh_active_peer_id = None;
+                        d.ui.mesh_remote_state = None;
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
+        UiAction::RevokeMeshPeer(peer_id) => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if st.remote_peer_session.as_ref().map(|(id, _)| id.as_str()) == Some(peer_id.as_str()) {
+                        st.remote_peer_session = None;
+                    }
+                    let mut ts = ostat_core::peer_mesh::PeerTrustStore::load(&AppConfig::config_dir());
+                    ts.revoke(&peer_id);
+                    let _ = ts.save(&AppConfig::config_dir());
+                    let paired = ts.peers;
+                    let active_id = st.remote_peer_session.as_ref().map(|(id, _)| id.clone());
+                    st.popover.ui.mesh_paired_peers = paired.clone();
+                    st.popover.ui.mesh_active_peer_id = active_id.clone();
+                    for d in &mut st.detached {
+                        d.ui.mesh_paired_peers = paired.clone();
+                        d.ui.mesh_active_peer_id = active_id.clone();
+                    }
+                }
+            });
+            if let Some(id) = detached_id {
+                need_detached = Some(id);
+            } else {
+                need_popover = true;
+            }
+        }
     }
 
     if need_full_update {
@@ -5294,6 +5473,15 @@ fn update_all() {
 
         if let Some(srv) = &st.peer_server {
             srv.update_telemetry(&snap, &st.collector.history);
+        }
+        if let Some((active_id, sess)) = &st.remote_peer_session {
+            let rstate = sess.latest_state();
+            st.popover.ui.mesh_active_peer_id = Some(active_id.clone());
+            st.popover.ui.mesh_remote_state = Some(rstate.clone());
+            for d in &mut st.detached {
+                d.ui.mesh_active_peer_id = Some(active_id.clone());
+                d.ui.mesh_remote_state = Some(rstate.clone());
+            }
         }
 
         // Evaluate threshold alerts
@@ -5558,6 +5746,7 @@ pub fn run_menubar_app() {
                 flyout,
                 settings,
                 peer_server,
+                remote_peer_session: None,
                 last_snapshot: None,
                 tick_count: 0,
             });

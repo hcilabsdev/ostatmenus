@@ -3116,7 +3116,13 @@ impl WinAppState {
                 self.config.save();
                 self.render_settings(false);
             }
-            UiAction::StartPeerPairing | UiAction::RevokeAllPeers => {
+            UiAction::StartPeerPairing
+            | UiAction::RevokeAllPeers
+            | UiAction::ScanMeshPeers
+            | UiAction::PromptPairMeshPeer(_, _)
+            | UiAction::ConnectMeshPeer(_)
+            | UiAction::DisconnectMeshPeer
+            | UiAction::RevokeMeshPeer(_) => {
                 self.render_settings(false);
             }
             UiAction::CheckForUpdates => {
