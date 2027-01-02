@@ -33,12 +33,23 @@ fn ensure_engine(db_path: Option<PathBuf>) -> &'static Mutex<MobileEngine> {
     })
 }
 
+static NATIVE_BATTERY: Mutex<Option<(f64, bool, bool)>> = Mutex::new(None);
+
 fn build_sample_json() -> String {
     let mtx = ensure_engine(None);
     let Ok(mut eng) = mtx.lock() else {
         return "{}".to_string();
     };
-    let snap = eng.collector.sample();
+    let mut snap = eng.collector.sample();
+    if let Ok(g) = NATIVE_BATTERY.lock() {
+        if let Some((pct, charging, present)) = *g {
+            snap.battery.present = present;
+            snap.battery.percentage = pct.clamp(0.0, 100.0);
+            snap.battery.is_charging = charging;
+            snap.battery.external_connected = charging;
+            snap.battery.is_charged = !charging && pct >= 99.0;
+        }
+    }
     if let Ok(g) = PEER_SERVER.lock() {
         if let Some(srv) = g.as_ref() {
             srv.update_telemetry(&snap, &eng.collector.history);
@@ -568,6 +579,13 @@ pub extern "C" fn ostat_mobile_peer_server_status_json() -> *mut c_char {
         "{}".to_string()
     };
     CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_set_native_battery(pct: f64, charging: bool, present: bool) {
+    if let Ok(mut g) = NATIVE_BATTERY.lock() {
+        *g = Some((pct, charging, present));
+    }
 }
 
 #[no_mangle]

@@ -1221,10 +1221,12 @@ pub struct RemotePeerState {
 
 fn connect_tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, String> {
     let addr_str = format!("{host}:{port}");
-    let addrs: Vec<SocketAddr> = addr_str
+    let mut addrs: Vec<SocketAddr> = addr_str
         .to_socket_addrs()
         .map_err(|e| format!("resolve {addr_str}: {e}"))?
         .collect();
+    // Prefer IPv4 over link-local IPv6 on LAN to avoid 3s mDNS IPv6 connect stalls
+    addrs.sort_by_key(|a| if a.is_ipv4() { 0u8 } else { 1u8 });
     let mut last_err = "no addresses resolved".to_string();
     for addr in addrs {
         match TcpStream::connect_timeout(&addr, timeout) {
@@ -1540,9 +1542,15 @@ pub fn discover_bonjour_peers_quick(timeout_ms: u64) -> Vec<DiscoveredPeer> {
                 }
             }
         }
+        let self_id = PeerIdentity::load_or_create(&default_storage_dir(), None)
+            .ok()
+            .map(|i| i.id);
         let mut results = Vec::new();
         for name in names {
             if let Some(peer) = resolve_bonjour_instance_macos(&name) {
+                if self_id.is_some() && peer.id == self_id {
+                    continue;
+                }
                 results.push(peer);
             }
         }
@@ -1587,9 +1595,11 @@ fn resolve_bonjour_instance_macos(instance_name: &str) -> Option<DiscoveredPeer>
                 }
             }
         } else if line.contains("id=") || line.contains("fp=") {
-            for tok in line.split_whitespace() {
+            // Unescape Bonjour `\ ` spaces before splitting key=value tokens
+            let normalized = line.replace("\\ ", "\u{001F}");
+            for tok in normalized.split_whitespace() {
                 if let Some((k, v)) = tok.split_once('=') {
-                    txt_map.insert(k.to_string(), v.to_string());
+                    txt_map.insert(k.to_string(), v.replace('\u{001F}', " "));
                 }
             }
         }

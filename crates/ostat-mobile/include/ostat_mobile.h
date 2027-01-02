@@ -114,6 +114,9 @@ char *ostat_mobile_peer_server_start_pairing_json(void);
 /// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
 char *ostat_mobile_peer_server_status_json(void);
 
+/// Feed native mobile battery state (e.g. iOS UIDevice.current.batteryLevel) into sampled snapshots & Peer Host streams.
+void ostat_mobile_set_native_battery(double pct, bool charging, bool present);
+
 /// Free a string previously returned by `ostat_mobile_*`.
 void ostat_mobile_free_string(char *ptr);
 

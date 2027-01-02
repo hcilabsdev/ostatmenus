@@ -384,7 +384,12 @@ fn apply_async_payload(ui: &mut PanelUiState, payload: AsyncPayload) {
             if changed {
                 let _ = ts.save(&dir);
             }
-            ui.mesh_discovered_peers = peers;
+            let paired_ids: std::collections::HashSet<String> =
+                ts.peers.iter().map(|p| p.id.clone()).collect();
+            ui.mesh_discovered_peers = peers
+                .into_iter()
+                .filter(|d| !d.id.as_deref().map(|id| paired_ids.contains(id)).unwrap_or(false))
+                .collect();
             ui.mesh_paired_peers = ts.peers;
             ui.busy_mesh_scan = false;
         }

@@ -233,6 +233,8 @@ final class OStatEngine: ObservableObject {
 
     func sampleNow() {
         if isSharingLocalPeer {
+            updateAppleSystemState()
+            ostat_mobile_set_native_battery(nativeBatteryPct, nativeBatteryCharging, nativeBatteryState != "Full / AC" || nativeBatteryPct < 100.0)
             refreshLocalPeerServerStatus()
         }
         if activePeer != nil {

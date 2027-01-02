@@ -833,7 +833,7 @@ fn register_chart_card(
 /// Iconic App Launcher Dock at the bottom of every dropdown (+ Detach / Pin / Close controls!)
 fn draw_mesh_host_badge(
     c: &Canvas,
-    hits: &mut Vec<HitRegion>,
+    _hits: &mut Vec<HitRegion>,
     ui: &PanelUiState,
     pal: &ThemePalette,
     h: f64,
@@ -841,41 +841,77 @@ fn draw_mesh_host_badge(
     if ui.collapsed {
         return;
     }
-    let by = h - 22.0;
-    if let Some(active_id) = &ui.mesh_active_peer_id {
-        let rs = ui.mesh_remote_state.as_ref();
-        let name = rs
-            .and_then(|r| r.host.as_ref().map(|hi| hi.name.as_str()))
-            .or_else(|| ui.mesh_paired_peers.iter().find(|p| &p.id == active_id).map(|p| p.name.as_str()))
-            .unwrap_or("Remote");
-        let is_conn = rs.map(|r| r.connected).unwrap_or(false);
-        let lat = rs.map(|r| r.latency_ms).unwrap_or(0);
-        let label = if is_conn {
-            format!("{} · {}ms ▾", trunc_label(name, 14), lat)
-        } else {
-            format!("{} … ▾", trunc_label(name, 14))
-        };
-        let pill_w = (label.len() as f64 * 5.2 + 24.0).clamp(76.0, 156.0);
-        let switch_rect = CGRect::new(12.0, by, pill_w, 16.0);
-        let close_rect = CGRect::new(12.0 + pill_w + 3.0, by, 18.0, 16.0);
-        let dot_col = if is_conn { pal.good } else { pal.warn };
-        c.fill_rounded_rect(switch_rect.origin.x, switch_rect.origin.y, switch_rect.size.width, switch_rect.size.height, 8.0, dot_col.with_alpha(0.22));
-        c.stroke_rounded_rect(switch_rect.origin.x, switch_rect.origin.y, switch_rect.size.width, switch_rect.size.height, 8.0, 0.75, dot_col.with_alpha(0.75));
-        c.fill_circle(switch_rect.origin.x + 8.0, by + 8.0, 3.0, dot_col);
-        c.draw_text(&label, switch_rect.origin.x + 14.5, by + 4.2, 8.0, true, pal.text_primary);
-        hits.push(HitRegion {
-            rect: switch_rect,
-            action: UiAction::QuickSearchJumpPanel(PanelKind::Devices, Some(3)),
-        });
-
-        c.fill_rounded_rect(close_rect.origin.x, close_rect.origin.y, close_rect.size.width, close_rect.size.height, 8.0, pal.well_bg);
-        c.stroke_rounded_rect(close_rect.origin.x, close_rect.origin.y, close_rect.size.width, close_rect.size.height, 8.0, 0.65, pal.border);
-        c.draw_text_center("×", close_rect.origin.x + 9.0, by + 3.5, 9.5, true, true, pal.text_secondary);
-        hits.push(HitRegion {
-            rect: close_rect,
-            action: UiAction::DisconnectMeshPeer,
-        });
+    if ui.mesh_active_peer_id.is_some() {
+        let is_conn = ui.mesh_remote_state.as_ref().map(|r| r.connected).unwrap_or(false);
+        let col = if is_conn { pal.good } else { pal.warn };
+        // Clean non-overlapping 2pt top-edge live remote indicator (menu bar shows the active peer name)
+        c.fill_rounded_rect(32.0, h - 3.5, c.width - 64.0, 2.2, 1.1, col.with_alpha(0.85));
     }
+}
+
+fn render_remote_readonly_notice_panel(
+    title: &str,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    w: f64,
+    tab_bar_h: f64,
+    is_disk_tabs: bool,
+) -> Option<RenderedPanel> {
+    let body_h = 152.0;
+    let h = 12.0 + tab_bar_h + 6.0 + body_h + 12.0 + 38.0;
+    let c = Canvas::new(w, h, 2.0)?;
+    let mut hits = Vec::new();
+    draw_panel_shell(&c, pal, w, h);
+    let mut y = h - 12.0;
+    if is_disk_tabs {
+        draw_disk_tab_strip(&c, &mut hits, ui, pal, w, y);
+    } else {
+        draw_cpu_tab_strip(&c, &mut hits, ui, pal, w, y);
+    }
+    y -= tab_bar_h + 6.0;
+
+    c.draw_glass_card(10.0, y - body_h, w - 20.0, body_h, 12.0, pal.card_bg, pal.border, pal.specular);
+    let peer_name = ui
+        .mesh_remote_state
+        .as_ref()
+        .and_then(|r| r.host.as_ref().map(|h| h.name.as_str()))
+        .unwrap_or("Remote Peer");
+    c.fill_circle(26.0, y - 24.0, 4.0, pal.good);
+    c.draw_text_semibold(&format!("Remote Read-Only · {peer_name}"), 36.0, y - 28.0, 11.2, pal.text_primary);
+    c.draw_text(
+        &format!("{title} runs local host diagnostics and is disabled"),
+        22.0,
+        y - 54.0,
+        9.4,
+        false,
+        pal.text_secondary,
+    );
+    c.draw_text(
+        "while viewing a remote read-only peer. Switch back to This Mac to run it.",
+        22.0,
+        y - 70.0,
+        9.4,
+        false,
+        pal.text_secondary,
+    );
+    draw_primary_action_button(
+        &c,
+        &mut hits,
+        ui,
+        pal,
+        CGRect::new(22.0, y - 128.0, w - 44.0, 26.0),
+        "Return to This Mac",
+        UiAction::DisconnectMeshPeer,
+    );
+
+    draw_app_launcher_dock(&c, &mut hits, ui, pal, w);
+    Some(RenderedPanel {
+        image: c.finish()?,
+        hits,
+        flyouts: Vec::new(),
+        width: w,
+        height: h,
+    })
 }
 
 fn draw_app_launcher_dock(
@@ -1994,9 +2030,15 @@ fn render_cpu_panel(
         return render_cpu_activity_monitor(snap, ui, pal, w, tab_bar_h);
     }
     if ui.cpu_tab == 2 {
+        if ui.mesh_active_peer_id.is_some() {
+            return render_remote_readonly_notice_panel("System Triage", ui, pal, w, tab_bar_h, false);
+        }
         return render_cpu_triage_panel(snap, ui, pal, w, tab_bar_h);
     }
     if ui.cpu_tab == 3 {
+        if ui.mesh_active_peer_id.is_some() {
+            return render_remote_readonly_notice_panel("Compute Benchmark", ui, pal, w, tab_bar_h, false);
+        }
         return render_cpu_sys_bench_panel(ui, pal, w, tab_bar_h);
     }
 
@@ -2751,12 +2793,21 @@ fn render_disks_panel(
     let tab_bar_h = 28.0;
 
     if ui.disk_tab == 1 {
+        if ui.mesh_active_peer_id.is_some() {
+            return render_remote_readonly_notice_panel("Space Map", ui, pal, w, tab_bar_h, true);
+        }
         return render_space_map_panel(ui, pal, w, tab_bar_h);
     }
     if ui.disk_tab == 2 {
+        if ui.mesh_active_peer_id.is_some() {
+            return render_remote_readonly_notice_panel("File Locks Inspector", ui, pal, w, tab_bar_h, true);
+        }
         return render_inspector_panel(ui, pal, w, tab_bar_h, false);
     }
     if ui.disk_tab == 3 {
+        if ui.mesh_active_peer_id.is_some() {
+            return render_remote_readonly_notice_panel("Disk Speed Test", ui, pal, w, tab_bar_h, true);
+        }
         return render_disk_bench_panel(snap, ui, pal, w, tab_bar_h);
     }
 
