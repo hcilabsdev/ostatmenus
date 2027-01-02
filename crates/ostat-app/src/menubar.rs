@@ -2114,23 +2114,49 @@ fn move_detached_window(det_id: u64, origin: CGPoint) {
     });
 }
 
+fn history_from_peer(h: &ostat_core::peer_mesh::PeerHistorySummary) -> ostat_core::TelemetryHistory {
+    let mut out = ostat_core::TelemetryHistory::new(120);
+    for &v in &h.cpu {
+        out.cpu.push_back(v);
+    }
+    for &v in &h.memory_pressure {
+        out.memory_pressure.push_back(v);
+    }
+    for &v in &h.network {
+        out.network.push_back(v);
+    }
+    for &v in &h.disk_io {
+        out.disk_io.push_back(v);
+    }
+    out
+}
+
 fn redraw_detached(det_id: u64) {
     autoreleasepool(|_| STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(st) = guard.as_mut() else {
             return;
         };
-        let Some(snap) = st.last_snapshot.as_ref() else {
+        let Some(local_snap) = st.last_snapshot.as_ref() else {
             return;
+        };
+        let remote_pair = st.remote_peer_session.as_ref().and_then(|(_, sess)| {
+            let rs = sess.latest_state();
+            rs.snapshot.map(|s| (s, history_from_peer(&rs.history)))
+        });
+        let (eff_snap, eff_hist_ref, eff_db) = if let Some((ref rs, ref rh)) = remote_pair {
+            (rs, rh, None)
+        } else {
+            (local_snap, &st.collector.history, st.history.as_ref())
         };
         let Some(det) = st.detached.iter_mut().find(|d| d.id == det_id) else {
             return;
         };
         let Some(rendered) = render_panel(
             det.kind,
-            snap,
-            &st.collector.history,
-            st.history.as_ref(),
+            eff_snap,
+            eff_hist_ref,
+            eff_db,
             &st.config,
             &det.ui,
         ) else {
@@ -2541,7 +2567,20 @@ fn redraw_popover_only() {
         let Some(kind) = st.popover.open_kind else {
             return;
         };
-        let rendered_opt = if let Some(snap) = st.last_snapshot.as_ref() {
+        let remote_pair = st.remote_peer_session.as_ref().and_then(|(_, sess)| {
+            let rs = sess.latest_state();
+            rs.snapshot.map(|s| (s, history_from_peer(&rs.history)))
+        });
+        let rendered_opt = if let Some((ref rs, ref rh)) = remote_pair {
+            render_panel(
+                kind,
+                rs,
+                rh,
+                None,
+                &st.config,
+                &st.popover.ui,
+            )
+        } else if let Some(snap) = st.last_snapshot.as_ref() {
             render_panel(
                 kind,
                 snap,
@@ -5322,11 +5361,8 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     }
                 }
             });
-            if let Some(id) = detached_id {
-                need_detached = Some(id);
-            } else {
-                need_popover = true;
-            }
+            need_popover = true;
+            need_all_detached = true;
         }
         UiAction::DisconnectMeshPeer => {
             STATE.with(|cell| {
@@ -5340,11 +5376,8 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                     }
                 }
             });
-            if let Some(id) = detached_id {
-                need_detached = Some(id);
-            } else {
-                need_popover = true;
-            }
+            need_popover = true;
+            need_all_detached = true;
         }
         UiAction::RevokeMeshPeer(peer_id) => {
             STATE.with(|cell| {
@@ -5497,6 +5530,11 @@ fn update_all() {
 
         if let Some(srv) = &st.peer_server {
             srv.update_telemetry(&snap, &st.collector.history);
+        }
+        let paired_cached = ostat_core::peer_mesh::PeerTrustStore::load(&AppConfig::config_dir()).peers;
+        st.popover.ui.mesh_paired_peers = paired_cached.clone();
+        for d in &mut st.detached {
+            d.ui.mesh_paired_peers = paired_cached.clone();
         }
         if let Some((active_id, sess)) = &st.remote_peer_session {
             let rstate = sess.latest_state();

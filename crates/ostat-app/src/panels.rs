@@ -831,6 +831,64 @@ fn register_chart_card(
 }
 
 /// Iconic App Launcher Dock at the bottom of every dropdown (+ Detach / Pin / Close controls!)
+fn draw_mesh_host_badge(
+    c: &Canvas,
+    hits: &mut Vec<HitRegion>,
+    ui: &PanelUiState,
+    pal: &ThemePalette,
+    h: f64,
+) {
+    if ui.collapsed {
+        return;
+    }
+    let by = h - 22.0;
+    if let Some(active_id) = &ui.mesh_active_peer_id {
+        let rs = ui.mesh_remote_state.as_ref();
+        let name = rs
+            .and_then(|r| r.host.as_ref().map(|hi| hi.name.as_str()))
+            .or_else(|| ui.mesh_paired_peers.iter().find(|p| &p.id == active_id).map(|p| p.name.as_str()))
+            .unwrap_or("Remote");
+        let is_conn = rs.map(|r| r.connected).unwrap_or(false);
+        let lat = rs.map(|r| r.latency_ms).unwrap_or(0);
+        let label = if is_conn {
+            format!("{} · {}ms ▾", trunc_label(name, 14), lat)
+        } else {
+            format!("{} … ▾", trunc_label(name, 14))
+        };
+        let pill_w = (label.len() as f64 * 5.2 + 24.0).clamp(76.0, 156.0);
+        let switch_rect = CGRect::new(12.0, by, pill_w, 16.0);
+        let close_rect = CGRect::new(12.0 + pill_w + 3.0, by, 18.0, 16.0);
+        let dot_col = if is_conn { pal.good } else { pal.warn };
+        c.fill_rounded_rect(switch_rect.origin.x, switch_rect.origin.y, switch_rect.size.width, switch_rect.size.height, 8.0, dot_col.with_alpha(0.22));
+        c.stroke_rounded_rect(switch_rect.origin.x, switch_rect.origin.y, switch_rect.size.width, switch_rect.size.height, 8.0, 0.75, dot_col.with_alpha(0.75));
+        c.fill_circle(switch_rect.origin.x + 8.0, by + 8.0, 3.0, dot_col);
+        c.draw_text(&label, switch_rect.origin.x + 14.5, by + 4.2, 8.0, true, pal.text_primary);
+        hits.push(HitRegion {
+            rect: switch_rect,
+            action: UiAction::QuickSearchJumpPanel(PanelKind::Devices, Some(3)),
+        });
+
+        c.fill_rounded_rect(close_rect.origin.x, close_rect.origin.y, close_rect.size.width, close_rect.size.height, 8.0, pal.well_bg);
+        c.stroke_rounded_rect(close_rect.origin.x, close_rect.origin.y, close_rect.size.width, close_rect.size.height, 8.0, 0.65, pal.border);
+        c.draw_text_center("×", close_rect.origin.x + 9.0, by + 3.5, 9.5, true, true, pal.text_secondary);
+        hits.push(HitRegion {
+            rect: close_rect,
+            action: UiAction::DisconnectMeshPeer,
+        });
+    } else if !ui.mesh_paired_peers.is_empty() {
+        let label = "This Mac ▾";
+        let pill_w = 66.0;
+        let switch_rect = CGRect::new(12.0, by, pill_w, 16.0);
+        c.fill_rounded_rect(switch_rect.origin.x, switch_rect.origin.y, switch_rect.size.width, switch_rect.size.height, 8.0, pal.well_bg.with_alpha(0.85));
+        c.stroke_rounded_rect(switch_rect.origin.x, switch_rect.origin.y, switch_rect.size.width, switch_rect.size.height, 8.0, 0.65, pal.border);
+        c.draw_text_center(label, switch_rect.origin.x + pill_w * 0.5, by + 4.2, 7.8, false, true, pal.text_secondary);
+        hits.push(HitRegion {
+            rect: switch_rect,
+            action: UiAction::QuickSearchJumpPanel(PanelKind::Devices, Some(3)),
+        });
+    }
+}
+
 fn draw_app_launcher_dock(
     c: &Canvas,
     hits: &mut Vec<HitRegion>,
@@ -843,6 +901,8 @@ fn draw_app_launcher_dock(
     c.draw_glass_card(10.0, y, w - 20.0, h, 9.0, pal.card_bg, pal.border, pal.specular);
     // Automatically add top-right collapse chevron (▾) on every expanded detached window & sub-tab
     draw_detached_collapse_button(c, hits, ui, pal, c.width, c.height);
+    // Top-left Remote Host / Mesh Switcher capsule (shows active remote peer or 1-click switcher when paired nodes exist)
+    draw_mesh_host_badge(c, hits, ui, pal, c.height);
 
     let items: Vec<(&str, Rgba, UiAction)> = if ui.detached {
         vec![

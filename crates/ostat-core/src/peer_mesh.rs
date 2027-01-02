@@ -1509,7 +1509,7 @@ pub fn discover_bonjour_peers_quick(timeout_ms: u64) -> Vec<DiscoveredPeer> {
     #[cfg(target_os = "macos")]
     {
         use std::process::{Command, Stdio};
-        let mut child = match Command::new("/usr/bin/dns-sd")
+        let child = match Command::new("/usr/bin/dns-sd")
             .args(["-B", BONJOUR_SERVICE_TYPE, "local."])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -1558,7 +1558,7 @@ pub fn discover_bonjour_peers_quick(timeout_ms: u64) -> Vec<DiscoveredPeer> {
 #[cfg(target_os = "macos")]
 fn resolve_bonjour_instance_macos(instance_name: &str) -> Option<DiscoveredPeer> {
     use std::process::{Command, Stdio};
-    let mut child = Command::new("/usr/bin/dns-sd")
+    let child = Command::new("/usr/bin/dns-sd")
         .args(["-L", instance_name, BONJOUR_SERVICE_TYPE, "local."])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
