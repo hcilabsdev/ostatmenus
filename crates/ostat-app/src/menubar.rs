@@ -17,7 +17,7 @@ use crate::config::AppConfig;
 use crate::menubar_widgets::{
     render_astronomy_widget, render_battery_widget, render_clock_widget, render_combined_widget,
     render_cpu_widget, render_disk_widget, render_mem_widget, render_net_widget,
-    render_search_widget, render_sensor_widget, render_weather_widget,
+    render_peers_widget, render_search_widget, render_sensor_widget, render_weather_widget,
 };
 use crate::panels::{
     render_detail_flyout, render_loading_panel, render_panel, DetailChartKind, HitRegion,
@@ -5463,6 +5463,7 @@ fn desired_slot_kinds(cfg: &AppConfig) -> Vec<PanelKind> {
     if cfg.show_search {
         kinds.push(PanelKind::Search);
     }
+    kinds.push(PanelKind::Devices);
     kinds
 }
 
@@ -5589,7 +5590,31 @@ fn update_all() {
                 PanelKind::Combined => {
                     render_combined_widget(&snap, &st.collector.history, &st.config, &pal, text_col)
                 }
-                PanelKind::Devices => None,
+                PanelKind::Devices => {
+                    let active_info = st.remote_peer_session.as_ref().map(|(id, sess)| {
+                        let rs = sess.latest_state();
+                        let name = rs
+                            .host
+                            .as_ref()
+                            .map(|h| h.name.clone())
+                            .or_else(|| {
+                                st.popover
+                                    .ui
+                                    .mesh_paired_peers
+                                    .iter()
+                                    .find(|p| &p.id == id)
+                                    .map(|p| p.name.clone())
+                            })
+                            .unwrap_or_else(|| "Remote".to_string());
+                        (name, rs.connected)
+                    });
+                    render_peers_widget(
+                        active_info.as_ref().map(|(n, _)| n.as_str()),
+                        active_info.as_ref().map(|(_, c)| *c).unwrap_or(false),
+                        &pal,
+                        text_col,
+                    )
+                }
                 PanelKind::Search => render_search_widget(&pal, text_col),
             };
             if let Some(i) = img {

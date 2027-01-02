@@ -160,3 +160,27 @@ pub fn render_search_widget(
     c.line(cx + 3.2, cy - 3.2, cx + 7.2, cy - 7.2, 1.75, text_col);
     c.finish()
 }
+
+pub fn render_peers_widget(
+    active_peer_name: Option<&str>,
+    connected: bool,
+    pal: &ThemePalette,
+    text_col: Rgba,
+) -> Option<OwnedCgImage> {
+    let h = 22.0;
+    let (label, dot_col, w) = if let Some(name) = active_peer_name {
+        let short: String = name.chars().take(9).collect();
+        let w = (short.len() as f64 * 6.0 + 20.0).clamp(48.0, 80.0);
+        (short, if connected { pal.good } else { pal.warn }, w)
+    } else {
+        ("MAC".to_string(), text_col.with_alpha(0.70), 42.0)
+    };
+    let c = crate::cg::Canvas::new(w, h, 2.0)?;
+    if active_peer_name.is_some() {
+        c.fill_rounded_rect(1.0, 3.0, w - 2.0, 16.0, 5.0, dot_col.with_alpha(0.24));
+        c.stroke_rounded_rect(1.0, 3.0, w - 2.0, 16.0, 5.0, 0.75, dot_col.with_alpha(0.85));
+    }
+    c.fill_circle(8.0, 11.0, 2.8, dot_col);
+    c.draw_text(&label, 14.0, 7.2, 9.2, true, text_col);
+    c.finish()
+}

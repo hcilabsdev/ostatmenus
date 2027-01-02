@@ -875,17 +875,6 @@ fn draw_mesh_host_badge(
             rect: close_rect,
             action: UiAction::DisconnectMeshPeer,
         });
-    } else if !ui.mesh_paired_peers.is_empty() {
-        let label = "This Mac ▾";
-        let pill_w = 66.0;
-        let switch_rect = CGRect::new(12.0, by, pill_w, 16.0);
-        c.fill_rounded_rect(switch_rect.origin.x, switch_rect.origin.y, switch_rect.size.width, switch_rect.size.height, 8.0, pal.well_bg.with_alpha(0.85));
-        c.stroke_rounded_rect(switch_rect.origin.x, switch_rect.origin.y, switch_rect.size.width, switch_rect.size.height, 8.0, 0.65, pal.border);
-        c.draw_text_center(label, switch_rect.origin.x + pill_w * 0.5, by + 4.2, 7.8, false, true, pal.text_secondary);
-        hits.push(HitRegion {
-            rect: switch_rect,
-            action: UiAction::QuickSearchJumpPanel(PanelKind::Devices, Some(3)),
-        });
     }
 }
 
