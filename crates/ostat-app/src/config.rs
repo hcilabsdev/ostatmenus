@@ -270,6 +270,35 @@ pub struct AppConfig {
     pub language: String,
     #[serde(default)]
     pub win_bar_pos: Option<(i32, i32)>,
+    #[serde(default)]
+    pub peer_mesh: PeerMeshConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeerMeshConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_peer_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub device_name: String,
+    #[serde(default = "default_true")]
+    pub advertise_bonjour: bool,
+}
+
+fn default_peer_port() -> u16 {
+    ostat_core::peer_mesh::DEFAULT_PEER_PORT
+}
+
+impl Default for PeerMeshConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: default_peer_port(),
+            device_name: String::new(),
+            advertise_bonjour: true,
+        }
+    }
 }
 
 impl Default for AppConfig {
@@ -331,6 +360,7 @@ impl Default for AppConfig {
             monitoring_paused: false,
             language: default_language(),
             win_bar_pos: None,
+            peer_mesh: PeerMeshConfig::default(),
         }
     }
 }

@@ -174,6 +174,7 @@ struct AppState {
     next_detached_id: u64,
     flyout: FlyoutHost,
     settings: SettingsHost,
+    peer_server: Option<ostat_core::peer_mesh::PeerServer>,
     last_snapshot: Option<TelemetrySnapshot>,
     tick_count: u64,
 }
@@ -2562,6 +2563,27 @@ fn redraw_settings() {
         let Some(st) = guard.as_mut() else {
             return;
         };
+        if let Some(srv) = &st.peer_server {
+            if let Some(ticket) = srv.active_pairing() {
+                st.settings.ui.peer_active_pin = Some(ticket.pin);
+                st.settings.ui.peer_pin_ttl_secs = ticket.expires_in_secs;
+                st.settings.ui.peer_host_hint = ticket.host_hint;
+                st.settings.ui.peer_bound_port = ticket.port;
+            } else {
+                st.settings.ui.peer_active_pin = None;
+                st.settings.ui.peer_pin_ttl_secs = 0;
+                st.settings.ui.peer_bound_port = srv.bound_port();
+            }
+            st.settings.ui.peer_paired_count = srv.paired_peers().len();
+            st.settings.ui.peer_connected_count = srv.connected_clients();
+        } else {
+            st.settings.ui.peer_active_pin = None;
+            st.settings.ui.peer_pin_ttl_secs = 0;
+            st.settings.ui.peer_bound_port = st.config.peer_mesh.port;
+            st.settings.ui.peer_paired_count =
+                ostat_core::peer_mesh::PeerTrustStore::load(&AppConfig::config_dir()).peers.len();
+            st.settings.ui.peer_connected_count = 0;
+        }
         update_backdrop_appearance(
             &st.settings.effect_view,
             st.settings.is_glass,
@@ -5053,6 +5075,99 @@ fn handle_ui_action_for(action: UiAction, detached_id: Option<u64>) {
                 let _ = std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).spawn();
             });
         }
+        UiAction::TogglePeerSharing => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.config.peer_mesh.enabled = !st.config.peer_mesh.enabled;
+                    st.config.save();
+                    if st.config.peer_mesh.enabled {
+                        let name_opt = if st.config.peer_mesh.device_name.trim().is_empty() {
+                            None
+                        } else {
+                            Some(st.config.peer_mesh.device_name.as_str())
+                        };
+                        match ostat_core::peer_mesh::PeerServer::start(
+                            AppConfig::config_dir(),
+                            name_opt,
+                            st.config.peer_mesh.port,
+                            st.config.peer_mesh.advertise_bonjour,
+                        ) {
+                            Ok(srv) => {
+                                if let Some(snap) = &st.last_snapshot {
+                                    srv.update_telemetry(snap, &st.collector.history);
+                                }
+                                st.peer_server = Some(srv);
+                            }
+                            Err(_) => {
+                                st.config.peer_mesh.enabled = false;
+                                st.config.save();
+                                st.peer_server = None;
+                            }
+                        }
+                    } else {
+                        st.peer_server = None;
+                    }
+                }
+            });
+            need_settings = true;
+        }
+        UiAction::StartPeerPairing => {
+            let ticket_opt = STATE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let st = guard.as_mut()?;
+                if st.peer_server.is_none() {
+                    st.config.peer_mesh.enabled = true;
+                    st.config.save();
+                    let name_opt = if st.config.peer_mesh.device_name.trim().is_empty() {
+                        None
+                    } else {
+                        Some(st.config.peer_mesh.device_name.as_str())
+                    };
+                    if let Ok(srv) = ostat_core::peer_mesh::PeerServer::start(
+                        AppConfig::config_dir(),
+                        name_opt,
+                        st.config.peer_mesh.port,
+                        st.config.peer_mesh.advertise_bonjour,
+                    ) {
+                        if let Some(snap) = &st.last_snapshot {
+                            srv.update_telemetry(snap, &st.collector.history);
+                        }
+                        st.peer_server = Some(srv);
+                    }
+                }
+                st.settings.ui.active_tab = 0;
+                st.peer_server.as_ref().and_then(|srv| srv.start_pairing().ok())
+            });
+            if let Some(ticket) = ticket_opt {
+                let body = format!(
+                    "PIN: {} (valid {}s) · {}:{}",
+                    ticket.pin, ticket.expires_in_secs, ticket.host_hint, ticket.port
+                );
+                let script = format!(
+                    "display notification \"{}\" with title \"OpenStatMenus Peer Pairing\" subtitle \"Enter PIN on your iPhone, iPad, TV or Mac\"",
+                    body.replace('"', "'")
+                );
+                let _ = std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).spawn();
+                open_settings_window();
+            }
+            need_settings = true;
+        }
+        UiAction::RevokeAllPeers => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(srv) = &st.peer_server {
+                        for p in srv.paired_peers() {
+                            srv.revoke_peer(&p.id);
+                        }
+                    } else {
+                        let mut ts = ostat_core::peer_mesh::PeerTrustStore::load(&AppConfig::config_dir());
+                        ts.peers.clear();
+                        let _ = ts.save(&AppConfig::config_dir());
+                    }
+                }
+            });
+            need_settings = true;
+        }
     }
 
     if need_full_update {
@@ -5175,6 +5290,10 @@ fn update_all() {
                 let do_prune = st.tick_count % 300 == 0;
                 let _ = tx.try_send((snap.clone(), st.config.update_interval_secs as i64, do_prune));
             }
+        }
+
+        if let Some(srv) = &st.peer_server {
+            srv.update_telemetry(&snap, &st.collector.history);
         }
 
         // Evaluate threshold alerts
@@ -5402,6 +5521,23 @@ pub fn run_menubar_app() {
             });
         }
 
+        let peer_server = if config.peer_mesh.enabled {
+            let name_opt = if config.peer_mesh.device_name.trim().is_empty() {
+                None
+            } else {
+                Some(config.peer_mesh.device_name.as_str())
+            };
+            ostat_core::peer_mesh::PeerServer::start(
+                AppConfig::config_dir(),
+                name_opt,
+                config.peer_mesh.port,
+                config.peer_mesh.advertise_bonjour,
+            )
+            .ok()
+        } else {
+            None
+        };
+
         STATE.with(|cell| {
             *cell.borrow_mut() = Some(AppState {
                 config,
@@ -5421,6 +5557,7 @@ pub fn run_menubar_app() {
                 next_detached_id: 1,
                 flyout,
                 settings,
+                peer_server,
                 last_snapshot: None,
                 tick_count: 0,
             });

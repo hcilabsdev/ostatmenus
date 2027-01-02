@@ -723,6 +723,56 @@ struct SpeedTestProgress: Decodable {
     let upload_samples_mbps: [Double]?
 }
 
+// MARK: - Peer Discovery & Remote Telemetry Mesh Models
+
+struct PeerHostInfo: Decodable, Equatable {
+    let id: String
+    let name: String
+    let os: String
+    let arch: String
+    let version: String
+    let fingerprint: String
+}
+
+struct PairedPeerInfo: Decodable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let os: String
+    let arch: String
+    let pubkey_hex: String
+    let fingerprint: String
+    let last_host: String
+    let last_port: UInt16
+    let paired_at_unix: UInt64
+    let last_seen_unix: UInt64
+}
+
+struct DiscoveredBonjourPeer: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let host: String
+    let port: UInt16
+    let os: String
+    let arch: String
+    let fingerprint: String
+}
+
+struct PeerPairResponse: Decodable {
+    let ok: Bool
+    let peer: PairedPeerInfo?
+    let error: String?
+}
+
+struct RemotePeerStatePayload: Decodable {
+    let connected: Bool
+    let host: PeerHostInfo?
+    let snapshot: TelemetrySnapshot?
+    let history: OStatHistory?
+    let latency_ms: UInt64
+    let last_update_unix: UInt64
+    let error: String?
+}
+
 // MARK: - Themes & Navigation
 
 enum OStatTheme: String, CaseIterable, Identifiable {

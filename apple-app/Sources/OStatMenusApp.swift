@@ -62,6 +62,7 @@ struct RootShellView: View {
     @State private var systemSubTab: Int = 0 // 0 CPU, 1 Memory, 2 Thermal, 3 Power
     @State private var skySubTab: Int = 0    // 0 Weather, 1 Sky & Clocks
     @State private var showSettingsSheet: Bool = false
+    @State private var showPeersSheet: Bool = false
     @State private var iPadSidebarSelection: AppleSidebarItem? = .hub(.overview)
     @State private var visionSettingsOpen: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -157,9 +158,20 @@ struct RootShellView: View {
         #endif
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active || phase == .background {
+            if phase == .active {
+                engine.resumePeerStreamIfNeeded()
+                WidgetCenter.shared.reloadTimelines(ofKind: "OpenStatHomeWidgets")
+            } else if phase == .background {
+                engine.pausePeerStreamForBackground()
                 WidgetCenter.shared.reloadTimelines(ofKind: "OpenStatHomeWidgets")
             }
+        }
+        #endif
+        #if !os(watchOS)
+        .sheet(isPresented: $showPeersSheet) {
+            PeerDevicesSheetView(engine: engine)
+                .preferredColorScheme(engine.theme.isLight ? .light : .dark)
+                .tint(engine.theme.accent)
         }
         #endif
         #endif
@@ -193,6 +205,26 @@ struct RootShellView: View {
                     #if os(iOS)
                     .navigationBarTitleDisplayMode(.large)
                     .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                showPeersSheet = true
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(engine.activePeer != nil ? (engine.peerConnected ? Color.green : Color.orange) : engine.theme.accent)
+                                        .frame(width: 7, height: 7)
+                                    Text(engine.activePeer?.name ?? "This Device")
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.down")
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(.ultraThinMaterial, in: Capsule())
+                            }
+                            .accessibilityLabel("Switch Monitored Device")
+                        }
                         ToolbarItemGroup(placement: .topBarTrailing) {
                             if engine.isPowerEdition && pipHud.isSupported {
                                 Button {
@@ -249,6 +281,22 @@ struct RootShellView: View {
     private var iPadLayout: some View {
         NavigationSplitView {
             List(selection: $iPadSidebarSelection) {
+                Section("Device Source") {
+                    Button {
+                        showPeersSheet = true
+                    } label: {
+                        HStack {
+                            Image(systemName: engine.activePeer == nil ? "ipad" : "desktopcomputer")
+                            Text(engine.activePeer?.name ?? "This Device")
+                            Spacer()
+                            if engine.activePeer != nil {
+                                Circle()
+                                    .fill(engine.peerConnected ? Color.green : Color.orange)
+                                    .frame(width: 8, height: 8)
+                            }
+                        }
+                    }
+                }
                 Section("Monitors") {
                     ForEach(AppleHub.allCases) { hub in
                         Label(hub.rawValue, systemImage: hub.symbol)
@@ -1277,6 +1325,193 @@ struct IPadFloatingStatusBarView: View {
             }
         }
         .frame(height: 16, alignment: .bottom)
+    }
+}
+#endif
+
+#if !os(watchOS)
+/// Liquid Glass Device Switcher & Peer Pairing Sheet (Bonjour `_ostatmenus._tcp` + Tailscale/Manual IP).
+struct PeerDevicesSheetView: View {
+    @ObservedObject var engine: OStatEngine
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var manualHost: String = ""
+    @State private var manualPort: String = "47821"
+    @State private var pinInput: String = ""
+    @State private var selectedDiscovered: DiscoveredBonjourPeer? = nil
+    @State private var statusMessage: String? = nil
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Active Device") {
+                    Button {
+                        engine.selectPeer(nil)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Image(systemName: "iphone")
+                                .foregroundStyle(engine.theme.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("This Device")
+                                    .font(.headline)
+                                Text("Local real-time telemetry")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if engine.activePeer == nil {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(engine.theme.accent)
+                            }
+                        }
+                    }
+                }
+
+                if !engine.pairedPeers.isEmpty {
+                    Section("Paired Devices (Read-Only E2EE)") {
+                        ForEach(engine.pairedPeers) { peer in
+                            HStack {
+                                Button {
+                                    engine.selectPeer(peer)
+                                    dismiss()
+                                } label: {
+                                    HStack {
+                                        Image(systemName: peer.os == "macos" ? "desktopcomputer" : "server.rack")
+                                            .foregroundStyle(engine.theme.accent)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(peer.name)
+                                                .font(.headline)
+                                            Text("\(peer.last_host):\(peer.last_port) · \(peer.os.uppercased())/\(peer.arch)")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        if engine.activePeer?.id == peer.id {
+                                            HStack(spacing: 4) {
+                                                Circle()
+                                                    .fill(engine.peerConnected ? Color.green : Color.orange)
+                                                    .frame(width: 8, height: 8)
+                                                Text(engine.peerConnected ? "\(engine.peerLatencyMs)ms" : "Connecting")
+                                                    .font(.caption.monospacedDigit())
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                    }
+                                }
+                                Button(role: .destructive) {
+                                    engine.revokePeer(peer)
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    if engine.discoveredPeers.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Scanning Bonjour (_ostatmenus._tcp)…")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        ForEach(engine.discoveredPeers) { peer in
+                            Button {
+                                selectedDiscovered = peer
+                                manualHost = peer.host
+                                manualPort = "\(peer.port)"
+                                statusMessage = "Enter the 6-digit PIN shown on \(peer.name)"
+                            } label: {
+                                HStack {
+                                    Image(systemName: "bonjour")
+                                        .foregroundStyle(engine.theme.accent)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(peer.name)
+                                            .font(.headline)
+                                        Text("\(peer.host):\(peer.port) · \(peer.os.uppercased())")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text("Pair")
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(engine.theme.accent.opacity(0.18), in: Capsule())
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Discovered on Local Network")
+                }
+
+                Section("Pair via PIN (LAN or Tailscale IP)") {
+                    TextField("Host or Tailscale IP (e.g. 192.168.1.50)", text: $manualHost)
+                        #if os(iOS)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
+                    TextField("Port (default 47821)", text: $manualPort)
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        #endif
+                    TextField("6-Digit Pairing PIN", text: $pinInput)
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        #endif
+                    if let msg = statusMessage ?? engine.peerError {
+                        Text(msg)
+                            .font(.caption)
+                            .foregroundStyle(engine.peerError != nil ? .red : .secondary)
+                    }
+                    Button {
+                        let p = UInt16(manualPort.trimmingCharacters(in: .whitespaces)) ?? 47821
+                        statusMessage = nil
+                        engine.pairPeer(host: manualHost, port: p, pin: pinInput) { peer, err in
+                            if peer != nil {
+                                dismiss()
+                            } else if let err {
+                                statusMessage = err
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if engine.isPairingPeer {
+                                ProgressView()
+                            } else {
+                                Text("Pair & Connect")
+                                    .fontWeight(.semibold)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(engine.isPairingPeer || manualHost.trimmingCharacters(in: .whitespaces).isEmpty || pinInput.trimmingCharacters(in: .whitespaces).count != 6)
+                }
+            }
+            .navigationTitle("Devices & Peers")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .onAppear {
+                engine.refreshPairedPeers()
+                engine.startBonjourPeerDiscovery()
+            }
+            .onDisappear {
+                engine.stopBonjourPeerDiscovery()
+            }
+        }
     }
 }
 #endif

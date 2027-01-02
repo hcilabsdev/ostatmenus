@@ -75,6 +75,30 @@ char *ostat_mobile_edition_json(void);
 /// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
 char *ostat_mobile_i18n_json(const char *lang_code_utf8);
 
+/// Initialize persistent Peer Mesh identity & trust store directory (sandboxed Application Support path).
+bool ostat_mobile_peer_init(const char *storage_dir_utf8);
+
+/// Pair with a remote OpenStatMenus host using its 6-digit PIN. Returns JSON `{"ok":true,"peer":...}` or `{"ok":false,"error":"..."}`.
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_peer_pair_json(const char *host_utf8, uint16_t port, const char *pin_utf8);
+
+/// List saved paired peers as JSON array.
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_peer_list_json(void);
+
+/// Remove a paired peer by ID. Returns true if removed.
+bool ostat_mobile_peer_revoke(const char *peer_id_utf8);
+
+/// Start encrypted 1 Hz read-only telemetry subscription to a paired peer.
+bool ostat_mobile_peer_connect(const char *peer_id_utf8, const char *host_utf8, uint16_t port);
+
+/// Disconnect any active remote peer stream (0 idle traffic).
+void ostat_mobile_peer_disconnect(void);
+
+/// Return latest remote peer stream state (`{"connected":bool,"host":...,"snapshot":...,"history":...,"latency_ms":...,"error":...}`).
+/// Caller MUST free the returned pointer using `ostat_mobile_free_string`.
+char *ostat_mobile_peer_latest_json(void);
+
 /// Free a string previously returned by `ostat_mobile_*`.
 void ostat_mobile_free_string(char *ptr);
 

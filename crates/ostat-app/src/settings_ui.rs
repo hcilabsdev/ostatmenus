@@ -20,6 +20,12 @@ pub struct SettingsUiState {
     pub hover_pos: Option<(f64, f64)>,
     pub token_picker_open: bool,
     pub token_picker_scroll: f64,
+    pub peer_active_pin: Option<String>,
+    pub peer_pin_ttl_secs: u64,
+    pub peer_host_hint: String,
+    pub peer_bound_port: u16,
+    pub peer_paired_count: usize,
+    pub peer_connected_count: usize,
 }
 
 impl Default for SettingsUiState {
@@ -29,6 +35,12 @@ impl Default for SettingsUiState {
             hover_pos: None,
             token_picker_open: false,
             token_picker_scroll: 0.0,
+            peer_active_pin: None,
+            peer_pin_ttl_secs: 0,
+            peer_host_hint: String::new(),
+            peer_bound_port: ostat_core::peer_mesh::DEFAULT_PEER_PORT,
+            peer_paired_count: 0,
+            peer_connected_count: 0,
         }
     }
 }
@@ -846,64 +858,92 @@ fn draw_general_and_themes_page(
     y -= 24.0;
 
     // General Settings Cards
-    let rh = 44.0;
+    let rh = 40.0;
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text(ostat_core::i18n::t("settings.update_interval"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
-    c.draw_text(ostat_core::i18n::t("settings.update_interval_desc"), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    c.draw_text(ostat_core::i18n::t("settings.update_interval"), cx + 16.0, y - 16.0, 11.4, true, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.update_interval_desc"), cx + 16.0, y - 31.0, 9.4, false, pal.text_secondary);
     for (i, &(secs, lbl)) in [(1u64, "1s Fast"), (2, "2s Normal"), (5, "5s Eco")].iter().enumerate() {
-        draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 226.0 + i as f64 * 72.0, y - 33.0, 66.0, 23.0), lbl, cfg.update_interval_secs == secs, UiAction::SetInterval(secs));
+        draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 226.0 + i as f64 * 72.0, y - 31.0, 66.0, 22.0), lbl, cfg.update_interval_secs == secs, UiAction::SetInterval(secs));
     }
-    y -= rh + 7.0;
+    y -= rh + 6.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text(ostat_core::i18n::t("settings.ping_host"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
-    c.draw_text(ostat_core::i18n::t("settings.ping_host_desc"), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    c.draw_text(ostat_core::i18n::t("settings.ping_host"), cx + 16.0, y - 16.0, 11.4, true, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.ping_host_desc"), cx + 16.0, y - 31.0, 9.4, false, pal.text_secondary);
     for (i, &host) in ["1.1.1.1", "8.8.8.8", "9.9.9.9"].iter().enumerate() {
-        draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 226.0 + i as f64 * 72.0, y - 33.0, 66.0, 23.0), host, cfg.ping_host == host, UiAction::SetPingHost(host));
+        draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 226.0 + i as f64 * 72.0, y - 31.0, 66.0, 22.0), host, cfg.ping_host == host, UiAction::SetPingHost(host));
     }
-    y -= rh + 7.0;
+    y -= rh + 6.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text(&format!("{} & {}", ostat_core::i18n::t("settings.language"), ostat_core::i18n::t("settings.temp_scale")), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
-    c.draw_text(ostat_core::i18n::t("settings.language_desc"), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
+    c.draw_text(&format!("{} & {}", ostat_core::i18n::t("settings.language"), ostat_core::i18n::t("settings.temp_scale")), cx + 16.0, y - 16.0, 11.4, true, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.language_desc"), cx + 16.0, y - 31.0, 9.4, false, pal.text_secondary);
     let lang_lbl = format!("{}  ▾", ostat_core::i18n::display_label_for_code(&cfg.language));
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 284.0, y - 33.0, 142.0, 23.0), &lang_lbl, true, UiAction::CycleLanguage);
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 134.0, y - 33.0, 56.0, 23.0), "°C", !cfg.fahrenheit, UiAction::ToggleTempUnit);
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 72.0, y - 33.0, 56.0, 23.0), "°F", cfg.fahrenheit, UiAction::ToggleTempUnit);
-    y -= rh + 7.0;
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 284.0, y - 31.0, 142.0, 22.0), &lang_lbl, true, UiAction::CycleLanguage);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 134.0, y - 31.0, 56.0, 22.0), "°C", !cfg.fahrenheit, UiAction::ToggleTempUnit);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 72.0, y - 31.0, 56.0, 22.0), "°F", cfg.fahrenheit, UiAction::ToggleTempUnit);
+    y -= rh + 6.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text(ostat_core::i18n::t("settings.record_history"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
-    c.draw_text("~/.config/ostatmenus/history.sqlite", cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
-    draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 32.0, cfg.record_history, UiAction::ToggleRecordHistory);
-    y -= rh + 7.0;
+    c.draw_text(ostat_core::i18n::t("settings.record_history"), cx + 16.0, y - 16.0, 11.4, true, pal.text_primary);
+    c.draw_text("~/.config/ostatmenus/history.sqlite", cx + 16.0, y - 31.0, 9.4, false, pal.text_secondary);
+    draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 30.0, cfg.record_history, UiAction::ToggleRecordHistory);
+    y -= rh + 6.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text(ostat_core::i18n::t("settings.launch_login"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
-    c.draw_text(ostat_core::i18n::t("settings.launch_login_desc"), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
-    draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 32.0, cfg.launch_at_login, UiAction::ToggleLaunchAtLogin);
-    y -= rh + 7.0;
+    c.draw_text(ostat_core::i18n::t("settings.launch_login"), cx + 16.0, y - 16.0, 11.4, true, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.launch_login_desc"), cx + 16.0, y - 31.0, 9.4, false, pal.text_secondary);
+    draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 30.0, cfg.launch_at_login, UiAction::ToggleLaunchAtLogin);
+    y -= rh + 6.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text(ostat_core::i18n::t("settings.pause_monitoring"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
+    c.draw_text(ostat_core::i18n::t("settings.pause_monitoring"), cx + 16.0, y - 16.0, 11.4, true, pal.text_primary);
     c.draw_text(
         if cfg.monitoring_paused { ostat_core::i18n::t("settings.pause_monitoring_active") } else { ostat_core::i18n::t("settings.pause_monitoring_desc") },
         cx + 16.0,
-        y - 33.0,
-        9.6,
+        y - 31.0,
+        9.4,
         false,
         if cfg.monitoring_paused { pal.warn } else { pal.text_secondary },
     );
-    draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 32.0, cfg.monitoring_paused, UiAction::TogglePauseMonitoring);
-    y -= rh + 7.0;
+    draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 30.0, cfg.monitoring_paused, UiAction::TogglePauseMonitoring);
+    y -= rh + 6.0;
+
+    // Peer Sharing (Bonjour / Tailscale Read-Only Telemetry Mesh)
+    let peer_h = 48.0;
+    c.draw_glass_card(cx, y - peer_h, cw, peer_h, 10.0, pal.card_bg, pal.border, pal.specular);
+    c.draw_text("Peer Sharing (Bonjour / Tailscale)", cx + 16.0, y - 17.0, 11.4, true, pal.text_primary);
+    let peer_sub = if let Some(pin) = &ui.peer_active_pin {
+        format!("PIN: {}  ({}s) · {}:{} · Read-only E2EE", pin, ui.peer_pin_ttl_secs, ui.peer_host_hint, ui.peer_bound_port)
+    } else if cfg.peer_mesh.enabled {
+        format!("Advertising _ostatmenus._tcp :{} · {} paired · {} live", ui.peer_bound_port, ui.peer_paired_count, ui.peer_connected_count)
+    } else {
+        "Share read-only live stats with your paired iPhone, iPad, TV & Macs".to_string()
+    };
+    c.draw_text(
+        &peer_sub,
+        cx + 16.0,
+        y - 34.0,
+        9.4,
+        ui.peer_active_pin.is_some(),
+        if ui.peer_active_pin.is_some() { pal.good } else { pal.text_secondary },
+    );
+    if cfg.peer_mesh.enabled {
+        draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 252.0, y - 35.0, 96.0, 22.0), "Pair Device", true, UiAction::StartPeerPairing);
+        if ui.peer_paired_count > 0 {
+            draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 150.0, y - 35.0, 82.0, 22.0), "Revoke All", false, UiAction::RevokeAllPeers);
+        }
+    }
+    draw_toggle_switch(c, hits, pal, cx + cw - 58.0, y - 34.0, cfg.peer_mesh.enabled, UiAction::TogglePeerSharing);
+    y -= peer_h + 6.0;
 
     c.draw_glass_card(cx, y - rh, cw, rh, 10.0, pal.card_bg, pal.border, pal.specular);
-    c.draw_text(ostat_core::i18n::t("settings.backup_updates"), cx + 16.0, y - 18.0, 11.6, true, pal.text_primary);
-    c.draw_text(&format!("v{} · Auto-update & SHA256-verified installer.", env!("CARGO_PKG_VERSION")), cx + 16.0, y - 33.0, 9.6, false, pal.text_secondary);
-    draw_toggle_switch(c, hits, pal, cx + cw - 330.0, y - 32.0, cfg.auto_update, UiAction::ToggleAutoUpdate);
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 278.0, y - 33.0, 86.0, 23.0), ostat_core::i18n::t("action.export"), false, UiAction::ExportConfig);
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 186.0, y - 33.0, 82.0, 23.0), ostat_core::i18n::t("action.reset"), false, UiAction::ResetAllConfig);
-    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 98.0, y - 33.0, 86.0, 23.0), "Update", true, UiAction::InstallUpdate);
+    c.draw_text(ostat_core::i18n::t("settings.backup_updates"), cx + 16.0, y - 16.0, 11.4, true, pal.text_primary);
+    c.draw_text(&format!("v{} · Auto-update & SHA256-verified installer.", env!("CARGO_PKG_VERSION")), cx + 16.0, y - 31.0, 9.4, false, pal.text_secondary);
+    draw_toggle_switch(c, hits, pal, cx + cw - 330.0, y - 30.0, cfg.auto_update, UiAction::ToggleAutoUpdate);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 278.0, y - 31.0, 86.0, 22.0), ostat_core::i18n::t("action.export"), false, UiAction::ExportConfig);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 186.0, y - 31.0, 82.0, 22.0), ostat_core::i18n::t("action.reset"), false, UiAction::ResetAllConfig);
+    draw_pill(c, hits, ui, pal, CGRect::new(cx + cw - 98.0, y - 31.0, 86.0, 22.0), "Update", true, UiAction::InstallUpdate);
 }
 
 fn draw_alerts_page(

@@ -39,6 +39,7 @@
 	<false/>
 	<key>NSBonjourServices</key>
 	<array>
+		<string>_ostatmenus._tcp</string>
 		<string>_services._dns-sd._udp</string>
 		<string>_airplay._tcp</string>
 		<string>_raop._tcp</string>
@@ -67,7 +68,7 @@
 		<string>_sleep-proxy._udp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>OpenStatMenus scans your local network on demand to discover LAN devices, Bonjour services, and UPnP media/router descriptors.</string>
+	<string>OpenStatMenus uses your local network to discover paired OpenStatMenus hosts via Bonjour (_ostatmenus._tcp) for live read-only telemetry, and on demand for LAN/Bonjour/UPnP diagnostics.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

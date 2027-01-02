@@ -124,6 +124,20 @@ final class OStatEngine: ObservableObject {
     @Published var netToolHistory: [String] = ["1.1.1.1", "8.8.8.8", "cloudflare.com", "apple.com"]
     @Published var starredNetTargets: Set<String> = ["1.1.1.1"]
 
+    // Peer Discovery & Encrypted Read-Only Telemetry Mesh
+    @Published var pairedPeers: [PairedPeerInfo] = []
+    @Published var discoveredPeers: [DiscoveredBonjourPeer] = []
+    @Published var activePeer: PairedPeerInfo? = nil
+    @Published var peerConnected: Bool = false
+    @Published var peerLatencyMs: UInt64 = 0
+    @Published var peerError: String? = nil
+    @Published var isPairingPeer: Bool = false
+    @Published var isBrowsingPeers: Bool = false
+    private var localDeviceName: String = "Apple Device"
+    #if !os(watchOS)
+    private var peerBrowser: PeerBonjourBrowser? = nil
+    #endif
+
     private var timer: Timer?
 
     init() {
@@ -153,11 +167,13 @@ final class OStatEngine: ObservableObject {
         #if os(watchOS)
         WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
         deviceName = WKInterfaceDevice.current().name
+        localDeviceName = deviceName
         #elseif canImport(UIKit)
         #if !os(visionOS) && !os(tvOS)
         UIDevice.current.isBatteryMonitoringEnabled = true
         #endif
         deviceName = UIDevice.current.name
+        localDeviceName = deviceName
         #endif
     }
 
@@ -171,6 +187,10 @@ final class OStatEngine: ObservableObject {
         dbPath.withCString { cstr in
             _ = ostat_mobile_init(cstr)
         }
+        dir.path.withCString { cstr in
+            _ = ostat_mobile_peer_init(cstr)
+        }
+        refreshPairedPeers()
         if let ePtr = ostat_mobile_edition_json() {
             defer { ostat_mobile_free_string(ePtr) }
             if let data = String(cString: ePtr).data(using: .utf8),
@@ -205,6 +225,10 @@ final class OStatEngine: ObservableObject {
     }
 
     func sampleNow() {
+        if activePeer != nil {
+            pollActivePeerSnapshot()
+            return
+        }
         updateAppleSystemState()
         guard let rawPtr = ostat_mobile_sample_json() else { return }
         defer { ostat_mobile_free_string(rawPtr) }
@@ -230,6 +254,149 @@ final class OStatEngine: ObservableObject {
     func selectRange(_ r: HistoryWindow) {
         selectedRange = r
         refreshHistoryRange(r)
+    }
+
+    // MARK: - Peer Mesh (Bonjour + Manual/Tailscale IP + Encrypted 1 Hz Streaming)
+
+    func refreshPairedPeers() {
+        guard let ptr = ostat_mobile_peer_list_json() else { return }
+        defer { ostat_mobile_free_string(ptr) }
+        guard let data = String(cString: ptr).data(using: .utf8),
+              let list = try? JSONDecoder().decode([PairedPeerInfo].self, from: data) else {
+            return
+        }
+        pairedPeers = list
+    }
+
+    func startBonjourPeerDiscovery() {
+        #if !os(watchOS)
+        isBrowsingPeers = true
+        discoveredPeers = []
+        let browser = PeerBonjourBrowser { [weak self] peers in
+            Task { @MainActor in
+                self?.discoveredPeers = peers
+            }
+        }
+        peerBrowser = browser
+        browser.start()
+        #endif
+    }
+
+    func stopBonjourPeerDiscovery() {
+        #if !os(watchOS)
+        peerBrowser?.stop()
+        peerBrowser = nil
+        isBrowsingPeers = false
+        #endif
+    }
+
+    func pairPeer(host: String, port: UInt16, pin: String, completion: @escaping (PairedPeerInfo?, String?) -> Void) {
+        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPin = pin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanHost.isEmpty else {
+            completion(nil, "Enter a host or IP address")
+            return
+        }
+        isPairingPeer = true
+        peerError = nil
+        Task.detached(priority: .userInitiated) {
+            let outcome: (PairedPeerInfo?, String?) = cleanHost.withCString { hPtr in
+                cleanPin.withCString { pPtr in
+                    guard let raw = ostat_mobile_peer_pair_json(hPtr, port, pPtr) else {
+                        return (nil, "Pairing failed")
+                    }
+                    defer { ostat_mobile_free_string(raw) }
+                    guard let data = String(cString: raw).data(using: .utf8),
+                          let resp = try? JSONDecoder().decode(PeerPairResponse.self, from: data) else {
+                        return (nil, "Invalid pairing response")
+                    }
+                    if resp.ok, let peer = resp.peer {
+                        return (peer, nil)
+                    }
+                    return (nil, resp.error ?? "Pairing rejected")
+                }
+            }
+            await MainActor.run {
+                self.isPairingPeer = false
+                if let peer = outcome.0 {
+                    self.refreshPairedPeers()
+                    self.selectPeer(peer)
+                    completion(peer, nil)
+                } else {
+                    let msg = outcome.1 ?? "Pairing rejected"
+                    self.peerError = msg
+                    completion(nil, msg)
+                }
+            }
+        }
+    }
+
+    func selectPeer(_ peer: PairedPeerInfo?, hostOverride: String? = nil, portOverride: UInt16 = 0) {
+        ostat_mobile_peer_disconnect()
+        peerConnected = false
+        peerLatencyMs = 0
+        peerError = nil
+        activePeer = peer
+        if let peer {
+            deviceName = peer.name
+            let host = hostOverride ?? discoveredPeers.first(where: { $0.id == peer.id })?.host ?? peer.last_host
+            let port = portOverride > 0 ? portOverride : (discoveredPeers.first(where: { $0.id == peer.id })?.port ?? peer.last_port)
+            peer.id.withCString { idPtr in
+                host.withCString { hPtr in
+                    _ = ostat_mobile_peer_connect(idPtr, hPtr, port)
+                }
+            }
+            pollActivePeerSnapshot()
+        } else {
+            deviceName = localDeviceName
+            sampleNow()
+        }
+    }
+
+    func revokePeer(_ peer: PairedPeerInfo) {
+        if activePeer?.id == peer.id {
+            selectPeer(nil)
+        }
+        peer.id.withCString { idPtr in
+            _ = ostat_mobile_peer_revoke(idPtr)
+        }
+        refreshPairedPeers()
+    }
+
+    func pausePeerStreamForBackground() {
+        if activePeer != nil {
+            ostat_mobile_peer_disconnect()
+            peerConnected = false
+        }
+    }
+
+    func resumePeerStreamIfNeeded() {
+        if let peer = activePeer {
+            selectPeer(peer)
+        }
+    }
+
+    private func pollActivePeerSnapshot() {
+        guard let ptr = ostat_mobile_peer_latest_json() else { return }
+        defer { ostat_mobile_free_string(ptr) }
+        guard let data = String(cString: ptr).data(using: .utf8),
+              let state = try? JSONDecoder().decode(RemotePeerStatePayload.self, from: data) else {
+            return
+        }
+        peerConnected = state.connected
+        peerLatencyMs = state.latency_ms
+        peerError = state.error
+        if let host = state.host {
+            deviceName = host.name
+        }
+        if let snap = state.snapshot {
+            self.snapshot = snap
+        }
+        if let hist = state.history {
+            self.cpuHistory = hist.cpu.compactMap { $0.count >= 2 ? ($0[0], $0[1]) : nil }
+            self.memHistory = hist.memory_pressure
+            self.netHistory = hist.network.compactMap { $0.count >= 2 ? ($0[0], $0[1]) : nil }
+        }
     }
 
     /// Strictly on-demand scan of open sockets/ports and locked/open files (0% idle cost).
@@ -1693,3 +1860,95 @@ final class OStatEngine: ObservableObject {
         }
     }
 }
+
+#if !os(watchOS)
+/// Native Apple Bonjour browser for `_ostatmenus._tcp` peers on the local network.
+private final class PeerBonjourBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+    private let browser = NetServiceBrowser()
+    private var services: [NetService] = []
+    private var resolved: [String: DiscoveredBonjourPeer] = [:]
+    private let onUpdate: ([DiscoveredBonjourPeer]) -> Void
+
+    init(onUpdate: @escaping ([DiscoveredBonjourPeer]) -> Void) {
+        self.onUpdate = onUpdate
+        super.init()
+        browser.delegate = self
+    }
+
+    func start() {
+        services.removeAll()
+        resolved.removeAll()
+        browser.searchForServices(ofType: "_ostatmenus._tcp.", inDomain: "local.")
+    }
+
+    func stop() {
+        browser.stop()
+        for s in services {
+            s.stop()
+            s.delegate = nil
+        }
+        services.removeAll()
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        services.append(service)
+        service.delegate = self
+        service.resolve(withTimeout: 4.0)
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
+        resolved.removeValue(forKey: service.name)
+        emit()
+    }
+
+    func netServiceDidResolveAddress(_ sender: NetService) {
+        var txtMap: [String: String] = [:]
+        if let txtData = sender.txtRecordData() {
+            let dict = NetService.dictionary(fromTXTRecord: txtData)
+            for (k, v) in dict {
+                if let s = String(data: v, encoding: .utf8) {
+                    txtMap[k] = s
+                }
+            }
+        }
+        let ip = extractIPv4(from: sender.addresses) ?? sender.hostName?.trimmingCharacters(in: CharacterSet(charactersIn: ".")) ?? ""
+        guard !ip.isEmpty, sender.port > 0 else { return }
+        let peer = DiscoveredBonjourPeer(
+            id: txtMap["id"] ?? sender.name,
+            name: txtMap["name"] ?? sender.name,
+            host: ip,
+            port: UInt16(sender.port),
+            os: txtMap["os"] ?? "macos",
+            arch: txtMap["arch"] ?? "arm64",
+            fingerprint: txtMap["fp"] ?? ""
+        )
+        resolved[sender.name] = peer
+        emit()
+    }
+
+    private func emit() {
+        let sorted = resolved.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        onUpdate(sorted)
+    }
+
+    private func extractIPv4(from addresses: [Data]?) -> String? {
+        guard let addresses else { return nil }
+        for data in addresses {
+            let ip: String? = data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return nil }
+                let sa = base.assumingMemoryBound(to: sockaddr.self)
+                if sa.pointee.sa_family == sa_family_t(AF_INET) {
+                    var addrIn = base.assumingMemoryBound(to: sockaddr_in.self).pointee
+                    var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                    if inet_ntop(AF_INET, &addrIn.sin_addr, &buf, socklen_t(INET_ADDRSTRLEN)) != nil {
+                        return String(cString: buf)
+                    }
+                }
+                return nil
+            }
+            if let ip, !ip.isEmpty { return ip }
+        }
+        return nil
+    }
+}
+#endif

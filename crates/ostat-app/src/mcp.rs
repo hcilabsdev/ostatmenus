@@ -271,6 +271,46 @@ impl McpServer {
                 "annotations": { "readOnlyHint": true, "idempotentHint": true, "openWorldHint": false }
             }),
             json!({
+                "name": "list_peers",
+                "description": "Discover OpenStatMenus hosts advertised via Bonjour (_ostatmenus._tcp) on the local network and list previously paired peers from the local trust store.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "discover": {
+                            "type": "boolean",
+                            "default": true,
+                            "description": "Run a quick Bonjour scan for nearby OpenStatMenus peers (defaults to true)."
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "annotations": { "readOnlyHint": true, "idempotentHint": true, "openWorldHint": false }
+            }),
+            json!({
+                "name": "get_peer_snapshot",
+                "description": "Fetch a live read-only telemetry snapshot (CPU, GPU, Memory, Disks, Network, Sensors, Battery, Processes) over an encrypted X25519 + ChaCha20-Poly1305 session from a paired OpenStatMenus peer by ID or name.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "peer": {
+                            "type": "string",
+                            "description": "Paired peer device ID or friendly name (e.g. 'Mac Studio')."
+                        },
+                        "host": {
+                            "type": "string",
+                            "description": "Optional host/IP override (e.g. Tailscale IP)."
+                        },
+                        "port": {
+                            "type": "integer",
+                            "description": "Optional TCP port override."
+                        }
+                    },
+                    "required": ["peer"],
+                    "additionalProperties": false
+                },
+                "annotations": { "readOnlyHint": true, "idempotentHint": true, "openWorldHint": false }
+            }),
+            json!({
                 "name": "list_devices",
                 "description": "Enumerate all hardware devices, buses, and shared drives (Thunderbolt/USB4, USB, NVMe, PCIe, Displays, Audio, Bluetooth, SMB/NFS/AFP/WebDAV shares & local exports) as a parent-child connection tree with per-device metadata, persistent plug/link historics, and a connection performance grade (A–F / 0–100) with actionable optimization advice. Optionally filter by bus.",
                 "inputSchema": {
@@ -575,6 +615,53 @@ impl McpServer {
                     _ => serde_json::to_value(&ins).unwrap_or_else(|_| json!({})),
                 };
                 Ok(val)
+            }
+            "list_peers" => {
+                let discover = args
+                    .get("discover")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let dir = AppConfig::config_dir();
+                let ts = ostat_core::peer_mesh::PeerTrustStore::load(&dir);
+                let discovered = if discover {
+                    ostat_core::peer_mesh::discover_bonjour_peers_quick(700)
+                } else {
+                    Vec::new()
+                };
+                Ok(json!({
+                    "paired_peers": ts.peers,
+                    "discovered_bonjour": discovered,
+                    "service_type": ostat_core::peer_mesh::BONJOUR_SERVICE_TYPE
+                }))
+            }
+            "get_peer_snapshot" => {
+                let query = args
+                    .get("peer")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                if query.is_empty() {
+                    Err("Missing required string parameter `peer`.".to_string())
+                } else {
+                    let dir = AppConfig::config_dir();
+                    let ts = ostat_core::peer_mesh::PeerTrustStore::load(&dir);
+                    match ts.find_by_id_or_name(query) {
+                        Some(peer) => {
+                            let host_ov = args.get("host").and_then(|v| v.as_str());
+                            let port_ov = args.get("port").and_then(|v| v.as_u64()).map(|p| p as u16);
+                            match ostat_core::peer_mesh::fetch_peer_snapshot_once(
+                                &dir,
+                                &peer.id,
+                                host_ov,
+                                port_ov,
+                            ) {
+                                Ok(remote) => Ok(serde_json::to_value(&remote).unwrap_or_else(|_| json!({}))),
+                                Err(e) => Err(e),
+                            }
+                        }
+                        None => Err(format!("Paired peer '{query}' not found. Run `list_peers` first.")),
+                    }
+                }
             }
             "list_devices" => {
                 let mut snap = ostat_core::devices::sample_devices();

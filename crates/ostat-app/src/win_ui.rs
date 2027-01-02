@@ -3111,6 +3111,14 @@ impl WinAppState {
                 self.config.save();
                 self.render_settings(false);
             }
+            UiAction::TogglePeerSharing => {
+                self.config.peer_mesh.enabled = !self.config.peer_mesh.enabled;
+                self.config.save();
+                self.render_settings(false);
+            }
+            UiAction::StartPeerPairing | UiAction::RevokeAllPeers => {
+                self.render_settings(false);
+            }
             UiAction::CheckForUpdates => {
                 std::thread::spawn(|| {
                     let info = crate::check_latest_github_release();

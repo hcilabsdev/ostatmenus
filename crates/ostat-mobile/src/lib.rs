@@ -333,6 +333,133 @@ pub extern "C" fn ostat_mobile_i18n_json(lang_code_utf8: *const c_char) -> *mut 
     CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
 }
 
+// ---------------------------------------------------------------------------
+// Peer Discovery & Encrypted Read-Only Telemetry Mesh FFI
+// ---------------------------------------------------------------------------
+
+static PEER_STORAGE_DIR: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+static PEER_SESSION: Mutex<Option<ostat_core::peer_mesh::RemotePeerSession>> = Mutex::new(None);
+
+fn peer_dir() -> std::path::PathBuf {
+    PEER_STORAGE_DIR
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_else(ostat_core::peer_mesh::default_storage_dir)
+}
+
+fn cstr_opt(p: *const c_char) -> String {
+    if p.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_peer_init(storage_dir_utf8: *const c_char) -> bool {
+    let raw = cstr_opt(storage_dir_utf8);
+    let dir = if raw.trim().is_empty() {
+        ostat_core::peer_mesh::default_storage_dir()
+    } else {
+        std::path::PathBuf::from(raw.trim())
+    };
+    if let Ok(mut g) = PEER_STORAGE_DIR.lock() {
+        *g = Some(dir.clone());
+    }
+    ostat_core::peer_mesh::PeerIdentity::load_or_create(&dir, None).is_ok()
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_peer_pair_json(
+    host_utf8: *const c_char,
+    port: u16,
+    pin_utf8: *const c_char,
+) -> *mut c_char {
+    let host = cstr_opt(host_utf8);
+    let pin = cstr_opt(pin_utf8);
+    let port = if port == 0 {
+        ostat_core::peer_mesh::DEFAULT_PEER_PORT
+    } else {
+        port
+    };
+    let s = match ostat_core::peer_mesh::pair_with_host(&peer_dir(), host.trim(), port, pin.trim())
+    {
+        Ok(peer) => serde_json::json!({ "ok": true, "peer": peer }).to_string(),
+        Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+    };
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_peer_list_json() -> *mut c_char {
+    let ts = ostat_core::peer_mesh::PeerTrustStore::load(&peer_dir());
+    let s = serde_json::to_string(&ts.peers).unwrap_or_else(|_| "[]".to_string());
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_peer_revoke(peer_id_utf8: *const c_char) -> bool {
+    let id = cstr_opt(peer_id_utf8);
+    let dir = peer_dir();
+    let mut ts = ostat_core::peer_mesh::PeerTrustStore::load(&dir);
+    let removed = ts.revoke(id.trim());
+    if removed {
+        let _ = ts.save(&dir);
+    }
+    removed
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_peer_connect(
+    peer_id_utf8: *const c_char,
+    host_utf8: *const c_char,
+    port: u16,
+) -> bool {
+    let peer_id = cstr_opt(peer_id_utf8);
+    if peer_id.trim().is_empty() {
+        return false;
+    }
+    let host_raw = cstr_opt(host_utf8);
+    let host_ov = if host_raw.trim().is_empty() {
+        None
+    } else {
+        Some(host_raw.trim().to_string())
+    };
+    let port_ov = if port == 0 { None } else { Some(port) };
+    let session = ostat_core::peer_mesh::RemotePeerSession::connect(
+        peer_dir(),
+        peer_id.trim().to_string(),
+        host_ov,
+        port_ov,
+        1000,
+    );
+    if let Ok(mut g) = PEER_SESSION.lock() {
+        *g = Some(session);
+        true
+    } else {
+        false
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_peer_disconnect() {
+    if let Ok(mut g) = PEER_SESSION.lock() {
+        *g = None;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn ostat_mobile_peer_latest_json() -> *mut c_char {
+    let state = PEER_SESSION
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|s| s.latest_state()))
+        .unwrap_or_default();
+    let s = serde_json::to_string(&state).unwrap_or_else(|_| "{}".to_string());
+    CString::new(s).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
 #[no_mangle]
 pub extern "C" fn ostat_mobile_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {

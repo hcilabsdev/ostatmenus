@@ -655,6 +655,7 @@ fn run_export_previews(dir: &str) {
             hover_pos: None,
             token_picker_open: open_picker,
             token_picker_scroll: 0.0,
+            ..SettingsUiState::default()
         };
         if let Some(rs) = render_settings_window(&cfg, Some(&snap), &collector.history, db.as_ref(), &[], &sui) {
             let path = out_dir.join(format!("settings_{tname}.png"));
@@ -1330,6 +1331,145 @@ fn main() {
                 } else {
                     println!("{}", res.summary);
                     if let Some(err) = &res.error { println!("Error: {err}"); }
+                }
+            }
+        }
+        "peers" | "mesh" => {
+            let sub = args.get(2).map(|s| s.as_str()).unwrap_or("list");
+            let json = args.iter().any(|a| a == "--json");
+            let dir = config::AppConfig::config_dir();
+            match sub {
+                "list" | "ls" | "discover" => {
+                    let ts = ostat_core::peer_mesh::PeerTrustStore::load(&dir);
+                    let discovered = ostat_core::peer_mesh::discover_bonjour_peers_quick(900);
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "paired_peers": ts.peers,
+                                "discovered_bonjour": discovered,
+                                "service_type": ostat_core::peer_mesh::BONJOUR_SERVICE_TYPE
+                            }))
+                            .unwrap_or_else(|_| "{}".into())
+                        );
+                    } else {
+                        println!("Paired OpenStatMenus Peers ({}):", ts.peers.len());
+                        for p in &ts.peers {
+                            println!(
+                                "  • {:<20} id={}  {}:{}  [{} / {}]",
+                                p.name, p.id, p.last_host, p.last_port, p.os, p.arch
+                            );
+                        }
+                        println!("\nDiscovered via Bonjour ({}) ({}):", ostat_core::peer_mesh::BONJOUR_SERVICE_TYPE, discovered.len());
+                        for d in &discovered {
+                            println!(
+                                "  • {:<20} {}:{}  os={}  id={}",
+                                d.name,
+                                d.host,
+                                d.port,
+                                d.os.as_deref().unwrap_or("-"),
+                                d.id.as_deref().unwrap_or("-")
+                            );
+                        }
+                    }
+                }
+                "pair" => {
+                    let target = args.get(3).map(|s| s.as_str()).unwrap_or("");
+                    let pin = args
+                        .windows(2)
+                        .find(|w| w[0] == "--pin")
+                        .map(|w| w[1].as_str())
+                        .unwrap_or("");
+                    if target.is_empty() || pin.is_empty() {
+                        eprintln!("Usage: ostatmenus peers pair <host[:port]> --pin <6-digit-pin>");
+                        std::process::exit(2);
+                    }
+                    let (host, port) = if let Some((h, p)) = target.rsplit_once(':') {
+                        (h, p.parse::<u16>().unwrap_or(ostat_core::peer_mesh::DEFAULT_PEER_PORT))
+                    } else {
+                        (target, ostat_core::peer_mesh::DEFAULT_PEER_PORT)
+                    };
+                    match ostat_core::peer_mesh::pair_with_host(&dir, host, port, pin) {
+                        Ok(paired) => {
+                            if json {
+                                println!("{}", serde_json::to_string_pretty(&paired).unwrap_or_else(|_| "{}".into()));
+                            } else {
+                                println!(
+                                    "Paired with {} (id={}, {}:{}, fp={})",
+                                    paired.name, paired.id, paired.last_host, paired.last_port, paired.fingerprint
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Pairing failed: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                "watch" | "snapshot" => {
+                    let query = args.get(3).map(|s| s.as_str()).unwrap_or("");
+                    let once = sub == "snapshot" || args.iter().any(|a| a == "--once");
+                    let ts = ostat_core::peer_mesh::PeerTrustStore::load(&dir);
+                    let Some(peer) = ts.find_by_id_or_name(query).cloned() else {
+                        eprintln!("Paired peer '{query}' not found. Run `ostatmenus peers list` first.");
+                        std::process::exit(1);
+                    };
+                    let cfg = config::AppConfig::load();
+                    if once {
+                        match ostat_core::peer_mesh::fetch_peer_snapshot_once(&dir, &peer.id, None, None) {
+                            Ok(remote) => {
+                                if json {
+                                    println!("{}", serde_json::to_string_pretty(&remote).unwrap_or_else(|_| "{}".into()));
+                                } else if let Some(snap) = &remote.snapshot {
+                                    println!("=== Remote Peer: {} ({} ms) ===", peer.name, remote.latency_ms);
+                                    cli::print_snapshot(snap, &cfg);
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("Failed to fetch peer snapshot: {e}");
+                                std::process::exit(1);
+                            }
+                        }
+                    } else {
+                        let sess = ostat_core::peer_mesh::RemotePeerSession::connect(
+                            dir,
+                            peer.id.clone(),
+                            None,
+                            None,
+                            1000,
+                        );
+                        let mut last_ts = 0u64;
+                        loop {
+                            let st = sess.latest_state();
+                            if st.last_update_unix != last_ts {
+                                last_ts = st.last_update_unix;
+                                if json {
+                                    println!("{}", serde_json::to_string(&st).unwrap_or_else(|_| "{}".into()));
+                                } else if let Some(snap) = &st.snapshot {
+                                    print!("\x1B[2J\x1B[1;1H");
+                                    println!("=== Remote Peer: {} ({} ms · E2EE Read-Only) ===", peer.name, st.latency_ms);
+                                    cli::print_snapshot(snap, &cfg);
+                                }
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(250));
+                        }
+                    }
+                }
+                "revoke" => {
+                    let query = args.get(3).map(|s| s.as_str()).unwrap_or("");
+                    let mut ts = ostat_core::peer_mesh::PeerTrustStore::load(&dir);
+                    if let Some(id) = ts.find_by_id_or_name(query).map(|p| p.id.clone()) {
+                        ts.revoke(&id);
+                        let _ = ts.save(&dir);
+                        println!("Revoked peer {id}.");
+                    } else {
+                        eprintln!("Peer '{query}' not found.");
+                        std::process::exit(1);
+                    }
+                }
+                _ => {
+                    eprintln!("Usage: ostatmenus peers [list|pair <host[:port]> --pin <PIN>|watch <peer>|revoke <peer>]");
+                    std::process::exit(2);
                 }
             }
         }

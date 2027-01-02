@@ -187,6 +187,9 @@ pub enum UiAction {
     ToggleLaunchAtLogin,
     ToggleAutoUpdate,
     InstallUpdate,
+    TogglePeerSharing,
+    StartPeerPairing,
+    RevokeAllPeers,
     ToggleRecordHistory,
     ToggleNotifications,
     TogglePauseMonitoring,
@@ -8952,6 +8955,8 @@ pub fn build_quick_search_results(
         ("TOOL", "Theme: Sunset Glass", "Apply Sunset Glass theme", UiAction::SetTheme(ThemeId::SunsetGlass)),
         ("TOOL", "Launch at Login", "Toggle auto-start at OS login", UiAction::ToggleLaunchAtLogin),
         ("TOOL", "Auto-Update", "Toggle background SHA256 update checks", UiAction::ToggleAutoUpdate),
+        ("TOOL", "Peer Sharing (Bonjour)", "Share read-only telemetry with paired devices on LAN/Tailscale", UiAction::TogglePeerSharing),
+        ("TOOL", "Pair Remote Device", "Generate 6-digit PIN to pair iPhone, iPad, TV or Mac", UiAction::StartPeerPairing),
         ("TOOL", "Install Update", "Download, verify SHA256 & update now", UiAction::InstallUpdate),
         ("TOOL", "Record SQLite History", "Toggle 30-day history database", UiAction::ToggleRecordHistory),
         ("TOOL", "Pause Live Monitoring", "Suspend background telemetry polling", UiAction::TogglePauseMonitoring),
@@ -9604,6 +9609,7 @@ mod tests {
                     hover_pos: None,
                     token_picker_open: tab >= 2,
                     token_picker_scroll: 0.0,
+                    ..SettingsUiState::default()
                 };
                 assert!(render_settings_window(&cfg, Some(&snap), &collector.history, None, &[], &sui).is_some());
             }
