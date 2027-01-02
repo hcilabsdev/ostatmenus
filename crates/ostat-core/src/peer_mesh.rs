@@ -1017,7 +1017,7 @@ fn handle_server_conn(shared: Arc<ServerShared>, stream: TcpStream, peer_addr: S
                                 pubkey_hex: client_pubkey_hex,
                                 fingerprint: fp,
                                 last_host: peer_addr.ip().to_string(),
-                                last_port: peer_addr.port(),
+                                last_port: DEFAULT_PEER_PORT,
                                 paired_at_unix: now,
                                 last_seen_unix: now,
                             };
@@ -1504,7 +1504,7 @@ pub struct DiscoveredPeer {
     pub fingerprint: Option<String>,
 }
 
-/// Quick on-demand Bonjour discovery for `_ostatmenus._tcp` peers on macOS (uses `dns-sd` with a short timeout).
+/// Quick on-demand Bonjour discovery for `_ostatmenus._tcp` peers on macOS (uses `dns-sd` with SIGTERM flush).
 pub fn discover_bonjour_peers_quick(timeout_ms: u64) -> Vec<DiscoveredPeer> {
     #[cfg(target_os = "macos")]
     {
@@ -1519,7 +1519,9 @@ pub fn discover_bonjour_peers_quick(timeout_ms: u64) -> Vec<DiscoveredPeer> {
             Err(_) => return Vec::new(),
         };
         thread::sleep(Duration::from_millis(timeout_ms.clamp(300, 3000)));
-        let _ = child.kill();
+        unsafe {
+            libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+        }
         let out = match child.wait_with_output() {
             Ok(o) => o,
             Err(_) => return Vec::new(),
@@ -1529,8 +1531,10 @@ pub fn discover_bonjour_peers_quick(timeout_ms: u64) -> Vec<DiscoveredPeer> {
         for line in text.lines() {
             if line.contains("Add") && line.contains(BONJOUR_SERVICE_TYPE) {
                 if let Some(idx) = line.find(BONJOUR_SERVICE_TYPE) {
-                    let tail = line[idx + BONJOUR_SERVICE_TYPE.len()..].trim();
-                    if !tail.is_empty() && !names.contains(&tail.to_string()) {
+                    let tail = line[idx + BONJOUR_SERVICE_TYPE.len()..]
+                        .trim_start_matches('.')
+                        .trim();
+                    if !tail.is_empty() && !names.iter().any(|n| n == tail) {
                         names.push(tail.to_string());
                     }
                 }
@@ -1560,8 +1564,10 @@ fn resolve_bonjour_instance_macos(instance_name: &str) -> Option<DiscoveredPeer>
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    thread::sleep(Duration::from_millis(400));
-    let _ = child.kill();
+    thread::sleep(Duration::from_millis(450));
+    unsafe {
+        libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+    }
     let out = child.wait_with_output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
 

@@ -360,8 +360,32 @@ fn apply_async_payload(ui: &mut PanelUiState, payload: AsyncPayload) {
             ui.devices_snapshot = Some(snap);
         }
         AsyncPayload::MeshScan(peers) => {
+            let dir = AppConfig::config_dir();
+            let mut ts = ostat_core::peer_mesh::PeerTrustStore::load(&dir);
+            let mut changed = false;
+            for d in &peers {
+                if let Some(did) = &d.id {
+                    if let Some(p) = ts.peers.iter_mut().find(|p| &p.id == did) {
+                        if (p.name.is_empty() || p.name == "localhost") && !d.name.is_empty() {
+                            p.name = d.name.clone();
+                            changed = true;
+                        }
+                        if p.last_port != d.port {
+                            p.last_port = d.port;
+                            changed = true;
+                        }
+                        if !d.host.is_empty() && p.last_host != d.host {
+                            p.last_host = d.host.clone();
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if changed {
+                let _ = ts.save(&dir);
+            }
             ui.mesh_discovered_peers = peers;
-            ui.mesh_paired_peers = ostat_core::peer_mesh::PeerTrustStore::load(&AppConfig::config_dir()).peers;
+            ui.mesh_paired_peers = ts.peers;
             ui.busy_mesh_scan = false;
         }
         AsyncPayload::MeshPaired(res) => {
