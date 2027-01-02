@@ -763,11 +763,18 @@ struct PeerPairResponse: Decodable {
     let error: String?
 }
 
+struct PeerHistoryPayload: Decodable {
+    let cpu: [[Double]]
+    let memory_pressure: [Double]
+    let network: [[Double]]
+    let disk_io: [[Double]]
+}
+
 struct RemotePeerStatePayload: Decodable {
     let connected: Bool
     let host: PeerHostInfo?
     let snapshot: TelemetrySnapshot?
-    let history: OStatHistory?
+    let history: PeerHistoryPayload?
     let latency_ms: UInt64
     let last_update_unix: UInt64
     let error: String?
