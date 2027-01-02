@@ -2400,23 +2400,24 @@ fn create_settings_host(theme: ThemeId) -> SettingsHost {
 }
 
 fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
-    let (should_open, close_panel_ptr): (bool, Option<usize>) = STATE.with(|cell| {
+    let (should_open, close_panel_ptr, should_scan_mesh): (bool, Option<usize>, bool) = STATE.with(|cell| {
         let Ok(mut guard) = cell.try_borrow_mut() else {
-            return (false, None);
+            return (false, None, false);
         };
         let Some(st) = guard.as_mut() else {
-            return (false, None);
+            return (false, None, false);
         };
         if st.popover.open_kind == Some(kind) {
             st.popover.open_kind = None;
             st.popover.ui.hover_pos = None;
             st.popover.ui.active_flyout = None;
-            return (false, Some(&*st.popover.panel as *const AnyObject as usize));
+            return (false, Some(&*st.popover.panel as *const AnyObject as usize), false);
         }
         st.popover.open_kind = Some(kind);
         st.popover.anchor_x = anchor_x;
         st.popover.anchor_top_y = anchor_top_y;
         st.popover.ui.copied_toast = None;
+        let mut scan_mesh = false;
         if kind == PanelKind::Search {
             st.popover.ui.quick_search_open = true;
             st.popover.ui.quick_search_query.clear();
@@ -2424,8 +2425,24 @@ fn toggle_popover(kind: PanelKind, anchor_x: f64, anchor_top_y: f64) {
         } else {
             st.popover.ui.quick_search_open = false;
         }
-        (true, None)
+        if kind == PanelKind::Devices {
+            st.popover.ui.devices_tab = 3;
+            st.popover.ui.scroll_offset = 0.0;
+            st.popover.ui.mesh_paired_peers =
+                ostat_core::peer_mesh::PeerTrustStore::load(&AppConfig::config_dir()).peers;
+            if !st.popover.ui.busy_mesh_scan {
+                st.popover.ui.busy_mesh_scan = true;
+                scan_mesh = true;
+            }
+        }
+        (true, None, scan_mesh)
     });
+
+    if should_scan_mesh {
+        spawn_bg(None, || {
+            AsyncPayload::MeshScan(ostat_core::peer_mesh::discover_bonjour_peers_quick(900))
+        });
+    }
 
     if let Some(ptr_val) = close_panel_ptr {
         close_flyout();
